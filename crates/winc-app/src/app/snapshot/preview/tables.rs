@@ -725,7 +725,9 @@ fn wide_tables_spread_into_the_margins() {
     use crate::app::preview::markdown::TocTarget;
     use winc_typeset::Item;
 
-    let columns = 20;
+    // 默认 15 像素正文下每列至少 54 像素：18 列宽于 880 像素正文，又能放入右侧留白。
+    // 20 列的最小宽度已超过保留行号时的可用宽度，应当横滚，不适合本用例。
+    let columns = 18;
     let line = |cell: &str| {
         let cells: Vec<String> = (1..=columns).map(|n| format!("{cell}{n}")).collect();
         format!("| {} |", cells.join(" | "))
