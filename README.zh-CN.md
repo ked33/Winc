@@ -26,6 +26,8 @@
 本仓库 [ked33/Winc](https://github.com/ked33/Winc) 是基于
 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc) 的 Windows x64 便携分支。Markdown 预览中的表格
 按可用空间自适应分配列宽并换行；列数过多、无法合理容纳时保留横向滚动。
+Windows 下所选字体缺字时，会通过 DirectWrite 自动寻找已安装的系统后备字体。
+这补齐了字形回退；复杂文字的连写、组合及双向排版仍受现有排版引擎限制。
 
 ## 概述
 
@@ -71,8 +73,8 @@ Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠
 | Windows | Windows 10 1809 及以上，x86_64 | 便携 ZIP |
 
 1. 打开 [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml)，选择 `dev` 分支一次成功的构建。
-2. 下载 `windows-x64-portable` artifact，解压后取得其中的 `Winc-<版本>-windows-x64-portable.zip`。
-3. 将内层 ZIP 解压到一个目录，运行 `winc.exe`。
+2. 下载 `Winc-<版本>-windows-x64-portable` artifact。
+3. 将下载的 ZIP 解压到一个目录，直接运行 `winc.exe`，无需再次解压。
 
 设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，手动更新时请保留该目录；没有该目录时保存在用户目录中。
 本分支不发布安装程序或签名的自动更新。其他平台和安装包见[上游发行版](https://github.com/DEEIX-AI/Winc/releases)。
@@ -93,7 +95,8 @@ cargo build 2>&1 | winc -   # 读取标准输入
 本分支统一通过 GitHub Actions 编译、测试和打包，本地只做源码审查与静态检查。
 [构建工作流](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) 在推送到 `dev` 或 `main`、向这两个分支提交 PR，以及手动点击
 **Run workflow** 时运行。工作流使用 `rust-toolchain.toml` 指定的 Rust 版本，在 Windows x64 runner 上
-完成格式、Clippy、workspace 测试、文档检查及内置控制台宿主测试后，构建便携 ZIP。
+并行执行质量检查和 Release 构建，两项任务各自缓存依赖。质量检查保留格式、Clippy、workspace 测试、
+文档检查及内置控制台宿主测试；两项任务均通过才算构建成功，请只下载成功运行的产物。
 
 ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构建时会交叉编译这些辅助程序，
 但不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，

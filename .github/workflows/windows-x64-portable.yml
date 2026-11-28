@@ -20,8 +20,10 @@ env:
   TARGET: x86_64-pc-windows-msvc
 
 jobs:
-  build:
-    name: Check and build Windows x64 portable
+  # Independent runners compile debug/test and release profiles in parallel.
+  # A run is successful only when both jobs pass; download artifacts from green runs.
+  checks:
+    name: Windows quality checks
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -49,7 +51,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-x64-portable
+          shared-key: windows-x64-portable-checks
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -75,6 +79,39 @@ jobs:
           } finally {
             Remove-Item -LiteralPath target/debug/conpty.dll, target/debug/OpenConsole.exe
           }
+
+  build:
+    name: Build Windows x64 portable
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Fixtures, language bundles, and shell launchers must retain their LF endings.
+      - name: Preserve source line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add $env:TARGET
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-x64-portable-build
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Compile Windows executables
         run: |
@@ -106,7 +143,8 @@ jobs:
             Set-Content -LiteralPath "$env:RUNNER_TEMP/build-config.json" -Encoding utf8NoBOM
           ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
 
-      - name: Verify portable contents
+      - name: Verify and stage portable contents
+        id: portable
         run: |
           $ErrorActionPreference = 'Stop'
           $packages = @(Get-ChildItem "target/$env:TARGET/release/bundle/portable/*-windows-x64-portable.zip")
@@ -128,12 +166,18 @@ jobs:
           } finally {
             $archive.Dispose()
           }
-          "Portable package: $($packages[0].Name)" >> $env:GITHUB_STEP_SUMMARY
+          # upload-artifact creates the downloadable ZIP. Upload its contents so
+          # users only need to extract once, with the version in the artifact name.
+          $artifact = Join-Path $env:RUNNER_TEMP 'portable-artifact'
+          Expand-Archive -LiteralPath $packages[0].FullName -DestinationPath $artifact
+          "name=$($packages[0].BaseName)" >> $env:GITHUB_OUTPUT
+          "path=$artifact" >> $env:GITHUB_OUTPUT
+          "Portable artifact: $($packages[0].BaseName)" >> $env:GITHUB_STEP_SUMMARY
           "Source commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-x64-portable
-          path: target/x86_64-pc-windows-msvc/release/bundle/portable/*-windows-x64-portable.zip
-          compression-level: 0
+          name: ${{ steps.portable.outputs.name }}
+          path: ${{ steps.portable.outputs.path }}
+          compression-level: 6
           if-no-files-found: error
