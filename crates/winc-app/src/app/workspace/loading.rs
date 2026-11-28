@@ -39,6 +39,8 @@ pub(crate) struct Loads {
     pub(in crate::app) results: (mpsc::Sender<LoadBack>, mpsc::Receiver<LoadBack>),
     /// 各标签读好之后要执行的动作。
     pub(in crate::app) then: Vec<(DocumentId, Then)>,
+    /// 正在等待读取完成后同步父目录的文档；反复激活同一个未读好的标签时不重复登记。
+    parents: HashSet<DocumentId>,
     /// 当前标签开始读取的时刻：到 [`HOLD`] 之前不绘制新的一帧。
     pub(in crate::app) since: Option<(DocumentId, Instant)>,
     /// 是否因正在读取而跳过了一帧：读取完成或到达 [`HOLD`] 时重绘。
@@ -81,6 +83,7 @@ impl Default for Loads {
             tickets: Tickets::default(),
             results: mpsc::channel(),
             then: Vec::new(),
+            parents: HashSet::new(),
             since: None,
             held: false,
             progress: HashMap::new(),
@@ -106,27 +109,48 @@ impl App {
             .collect();
         for doc in &self.editor.documents {
             if doc.path.as_ref().is_some_and(|path| paths.contains(path)) {
-                self.disk
-                    .loads
-                    .then
-                    .push((doc.id, Box::new(Self::open_active_file_parent)));
+                let id = doc.id;
+                if self.disk.loads.parents.insert(id) {
+                    self.disk.loads.then.push((
+                        id,
+                        Box::new(move |app| {
+                            app.disk.loads.parents.remove(&id);
+                            app.open_active_file_parent();
+                        }),
+                    ));
+                }
             }
         }
     }
 
-    /// 显式打开本机文本文件时，为没有目录的窗口加载其父目录，保留当前全部标签。
+    /// 本机文本标签成为当前标签时，文件树跟随它的父目录，保留全部标签、修改和窗格。
     ///
-    /// 只在文件读好后进行，不恢复父目录的旧标签、终端或目录组。临时打开、测量、远端文件、
-    /// 新文件和特殊预览保持原来的打开方式；读取期间切走时，等切回这个标签再加载目录。
+    /// 同目录直接返回，不重读目录、重启监视或写现场；显式项目和目录组保持项目根。只在文件
+    /// 读好后进行，不恢复父目录的旧标签、终端或目录组；临时打开、测量、远端文件、新文件和
+    /// 特殊预览保持原来的方式。读取期间切走时，等切回这个标签再加载目录。
     pub(crate) fn open_active_file_parent(&mut self) {
-        if self.editor.workspace.is_some() || self.one_off.enabled || self.frame.bench.silent() {
+        if self.one_off.enabled || self.frame.bench.silent() || self.disk.solo {
+            return;
+        }
+        if self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.project().is_some() || !ws.extra_folders().is_empty())
+        {
             return;
         }
         let Some(doc) = self.editor.active() else {
             return;
         };
         if doc.is_pending() {
-            self.when_loaded(Self::open_active_file_parent);
+            let id = doc.id;
+            if self.disk.loads.parents.insert(id) {
+                self.when_loaded(move |app| {
+                    app.disk.loads.parents.remove(&id);
+                    app.open_active_file_parent();
+                });
+            }
             return;
         }
         let Some(path) = doc.path.as_ref().filter(|path| {
@@ -134,23 +158,37 @@ impl App {
         }) else {
             return;
         };
-        let path = path.clone();
         let Some(parent) = path.parent() else {
             return;
         };
+        if self.editor.root() == Some(parent) {
+            return;
+        }
+        let parent = parent.to_path_buf();
+        let switching = self.editor.workspace.is_some();
+        if switching {
+            self.remember_session();
+        }
         // 与显式打开目录一样，真实窗口在后台读目录，避免慢磁盘阻塞界面。
         let opened = match self.link.proxy {
-            Some(_) => self.editor.open_folder_later(parent),
-            None => self.editor.open_folder(parent),
+            Some(_) => self.editor.open_folder_later(&parent),
+            None => self.editor.open_folder(&parent),
         };
         if opened.is_err() {
             // 文件已经打开；父目录不可列出时仍保留可读的文件。
             return;
         }
-        let visible = self.current_session().map_or_else(
-            || self.state.sidebar_visible.unwrap_or(true),
-            |session| !session.sidebar_hidden,
-        );
+        // 原目录仍在后台恢复的现场已过时，晚到的结果不能把标签、终端换回去。
+        self.disk.restoring = None;
+        let visible = if switching {
+            self.panels.sidebar.visible
+        } else {
+            self.current_session().map_or_else(
+                || self.state.sidebar_visible.unwrap_or(true),
+                |session| !session.sidebar_hidden,
+            )
+        };
+        self.reset_folder_browser();
         self.apply_compact_folders();
         self.watch_folder();
         self.switch_run_configs(None);
@@ -252,6 +290,10 @@ impl App {
             .loads
             .then
             .retain(|(id, _)| editor.index_of(*id).is_some());
+        self.disk
+            .loads
+            .parents
+            .retain(|id| editor.index_of(*id).is_some());
     }
 
     /// 当前标签刚读取完成：重新布局、提示只读的原因、保证光标可见并请求重绘。
@@ -355,7 +397,7 @@ impl App {
         let bar = self.disk.loads.bar.filter(|b| b.id == id);
         if bar.is_none_or(|b| (to - b.to).abs() >= 0.001) {
             let from = bar.map_or(0.0, |b| b.value());
-            let clock = self.clock(PROGRESS_STEP);
+            let clock = self.motion_clock(crate::app::animation::Kind::Layout, PROGRESS_STEP);
             self.disk.loads.bar = Some(ReadingBar {
                 id,
                 from,

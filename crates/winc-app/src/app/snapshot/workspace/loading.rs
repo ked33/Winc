@@ -104,9 +104,9 @@ fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
     let ws = app.editor.workspace.as_ref().unwrap();
     assert_eq!(ws.selected_entry().unwrap().path, first);
 
-    // 已有目录时打开其他目录下的文件，保留原来的项目和标签顺序。
+    // 打开另一个目录的文本标签时跟随其父目录，保留全部标签和顺序。
     app.open_from_outside(&second);
-    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
     assert_eq!(
         app.editor
             .documents
@@ -218,6 +218,152 @@ fn loading_a_file_parent_preserves_saved_sidebar_visibility() {
         assert_eq!(app.state.sidebar_visible, global);
         assert_eq!(app.current_session().unwrap().sidebar_hidden, !visible);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 标签激活只切换浏览目录，跨目录来回不会丢未保存内容；同目录不重建文件树或写现场。
+#[test]
+fn text_tab_activation_follows_parent_and_keeps_documents() {
+    let dir = sample_folder("loading-parent-tabs");
+    let first = dir.join("a.txt");
+    let second = dir.join("src/main.rs");
+    let mut app = unscoped_app(Editor::default());
+    app.open_path(&first);
+    let first_id = app.editor.active().unwrap().id;
+    app.run(Command::Insert("unsaved change".into()));
+    let changed = app.editor.active().unwrap().text().end_pos();
+    app.open_path(&second);
+    let second_id = app.editor.active().unwrap().id;
+    assert_eq!(app.editor.root(), second.parent());
+    let ids: Vec<_> = app.editor.documents.iter().map(|doc| doc.id).collect();
+
+    app.activate_tab(app.editor.index_of(first_id).unwrap());
+    assert_eq!(app.editor.root(), first.parent());
+    assert_eq!(
+        app.editor.document(first_id).unwrap().text().end_pos(),
+        changed
+    );
+    assert!(app.editor.document(first_id).unwrap().is_dirty());
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .map(|doc| doc.id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    // 文件树别名只保存在当前 Workspace 中，同目录激活不能重建它；现场标记也不能变化。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_alias(Some("same workspace"));
+    let recent = app.state.last.clone();
+    app.run.selected = Some("same run selection".into());
+    app.open_path(&dir.join("short.rs"));
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().alias(),
+        Some("same workspace")
+    );
+    assert_eq!(app.run.selected.as_deref(), Some("same run selection"));
+    assert_eq!(app.state.last, recent);
+
+    app.activate_tab(app.editor.index_of(second_id).unwrap());
+    assert_eq!(app.editor.root(), second.parent());
+    app.cycle_tab(true);
+    assert_eq!(app.editor.root(), first.parent());
+    app.focus_tab_number(app.editor.index_of(second_id).unwrap());
+    assert_eq!(app.editor.root(), second.parent());
+    app.switch_tab(true);
+    app.accept_tab_switch();
+    assert_eq!(app.editor.root(), first.parent());
+
+    app.activate_tab(app.editor.index_of(second_id).unwrap());
+    app.remove_tabs(&[second_id]);
+    assert_eq!(app.editor.root(), first.parent());
+    assert!(app.editor.document(first_id).unwrap().is_dirty());
+    assert!(app.history.closed.iter().any(|(path, _)| path == &second));
+    app.reopen_closed();
+    assert_eq!(app.editor.root(), second.parent());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 未读好时重复激活仅登记一次；后台读完的非当前标签不能抢走当前目录。
+#[test]
+fn a_pending_tab_follows_its_parent_once_when_selected() {
+    let dir = sample_folder("loading-parent-deferred-switch");
+    let first = dir.join("a.txt");
+    let second = dir.join("src/main.rs");
+    let mut app = unscoped_app(Editor::default());
+    app.open_path(&first);
+    let first_id = app.editor.active().unwrap().id;
+    let load = open_unloaded(&mut app, &second);
+    let second_id = load.0;
+    for _ in 0..3 {
+        app.open_active_file_parent();
+    }
+    assert_eq!(
+        app.disk
+            .loads
+            .then
+            .iter()
+            .filter(|(id, _)| *id == second_id)
+            .count(),
+        1
+    );
+    app.activate_tab(app.editor.index_of(first_id).unwrap());
+    deliver(&mut app, load);
+    assert_eq!(app.editor.root(), first.parent());
+    app.activate_tab(app.editor.index_of(second_id).unwrap());
+    app.run_when_loaded();
+    assert_eq!(app.editor.root(), second.parent());
+    assert!(!app.disk.loads.then.iter().any(|(id, _)| *id == second_id));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 自动跟随保留显式项目与多目录工作区；普通目录的旧异步现场不能在切回后恢复旧标签。
+#[test]
+fn following_file_parents_preserves_projects_and_cancels_old_restore() {
+    let dir = sample_folder("loading-parent-project");
+    let first = dir.join("a.txt");
+    let second = dir.join("src/main.rs");
+    let mut app = unscoped_app(Editor::default());
+    app.open_path(&first);
+    let first_id = app.editor.active().unwrap().id;
+    let project = dir.join("project.winc");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(project.clone()));
+    app.open_path(&second);
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().project(),
+        Some(project.as_path())
+    );
+    app.editor.workspace.as_mut().unwrap().set_project(None);
+    app.disk.restoring = Some(dir.clone());
+    app.open_active_file_parent();
+    assert_eq!(app.editor.root(), second.parent());
+    assert!(!app.restoring_tabs());
+    app.activate_tab(app.editor.index_of(first_id).unwrap());
+    assert_eq!(app.editor.root(), first.parent());
+    assert!(!app.restoring_tabs());
+    let extra = sample_folder("loading-parent-project-extra");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .add_folder(&extra)
+        .unwrap();
+    app.activate_tab(tab_of(&app, &second).unwrap());
+    assert_eq!(app.editor.root(), first.parent());
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().extra_folders(),
+        std::slice::from_ref(&extra)
+    );
+    let _ = std::fs::remove_dir_all(&extra);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

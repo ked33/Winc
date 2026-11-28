@@ -2,7 +2,7 @@
 //! 淡入，关掉的窗格随之淡出；内容一开始就在最终的位置，不移动，也不重新断行。
 
 use super::*;
-use crate::app::animation::{Clock, SIDEBAR_ANIMATION};
+use crate::app::animation::{Clock, Kind, SIDEBAR_ANIMATION};
 use winc_render::Snapshot;
 
 /// 窗格增减后的过渡：变化之前的编辑区卡片和时钟。
@@ -53,11 +53,14 @@ impl App {
 
     /// 窗格过渡的时钟；动态效果关闭或没有窗口时为 `None`。
     fn pane_clock(&mut self) -> Option<Clock> {
+        if !self.animation_on(Kind::Layout) {
+            return None;
+        }
         #[cfg(test)]
         if self.panes.animate_without_window {
             return Some(Clock::new(SIDEBAR_ANIMATION));
         }
-        self.clock(SIDEBAR_ANIMATION)
+        self.motion_clock(Kind::Layout, SIDEBAR_ANIMATION)
     }
 }
 

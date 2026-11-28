@@ -50,6 +50,68 @@ fn panes_take_focus_on_click_resize_and_close_with_their_last_tab() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 真实点击、快捷键切换窗格时目录跟随前台文件；后台绘制和悬停用的临时切换不改变目录。
+#[test]
+fn the_browser_follows_focused_panes_but_not_temporary_switches() {
+    let dir = sample_folder("panes-parent-follow");
+    let first = dir.join("a.txt");
+    let second = dir.join("src/main.rs");
+    let mut app = app_with(&first, false);
+    app.run_action(Action::SplitRight);
+    app.open_path(&second);
+    paint(&mut app);
+    let [left, right] = app.panes.rects[..] else {
+        panic!("{:?}", app.panes.rects);
+    };
+    assert_eq!(app.editor.panes.focused, right.id);
+    assert_eq!(app.editor.root(), second.parent());
+    // 同一窗格内真正点击标签也经激活入口同步，随后切回第二个文本标签。
+    let first_index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.path.as_deref() == Some(first.as_path()))
+        .unwrap();
+    let hit = app
+        .hits
+        .tabs
+        .iter()
+        .find(|hit| hit.index == first_index)
+        .unwrap()
+        .tab;
+    click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+    assert_eq!(app.editor.root(), first.parent());
+    let second_index = app
+        .editor
+        .documents
+        .iter()
+        .position(|doc| doc.path.as_deref() == Some(second.as_path()))
+        .unwrap();
+    app.activate_tab(second_index);
+    assert_eq!(app.editor.root(), second.parent());
+    app.with_pane(left.id, |app| {
+        assert_eq!(
+            app.editor.active().unwrap().path.as_deref(),
+            Some(first.as_path())
+        );
+        assert_eq!(app.editor.root(), second.parent());
+    });
+    paint(&mut app);
+    assert_eq!(app.editor.root(), second.parent());
+
+    click(&mut app, (left.editor.x + 120.0, left.editor.y + 60.0));
+    assert_eq!(app.editor.panes.focused, left.id);
+    assert_eq!(app.editor.root(), first.parent());
+    app.cycle_pane(true);
+    assert_eq!(app.editor.panes.focused, right.id);
+    assert_eq!(app.editor.root(), second.parent());
+    let ids: Vec<_> = app.editor.tabs().iter().map(|doc| doc.id).collect();
+    app.remove_tabs(&ids);
+    assert!(!app.editor.panes.is_split());
+    assert_eq!(app.editor.root(), first.parent());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn splits_are_saved_with_the_session_and_restored() {
     let dir = sample_folder("panes-session");

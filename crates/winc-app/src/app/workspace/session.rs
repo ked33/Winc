@@ -383,6 +383,13 @@ impl App {
     /// 包括输入框和浮层、全局搜索结果、`⌘P` 面板的文件表、文件树的滚动位置和动画、
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
+        self.reset_folder_browser();
+        self.history.closed.clear();
+        self.jumps.navigation.clear();
+    }
+
+    /// 换了浏览目录后清除旧目录的界面和异步回调，保留已关闭标签与后退、前进历史。
+    pub(super) fn reset_folder_browser(&mut self) {
         // 等文件树读好后要做的事（选中某一行等）属于旧目录。
         self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
@@ -409,8 +416,6 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
-        self.history.closed.clear();
-        self.jumps.navigation.clear();
     }
 
     /// 把当前项目（见 [`App::session_key`]）移到最近列表的最前面并立即写入状态文件，避免进程
