@@ -550,20 +550,59 @@ fn headings_fold_their_sections_in_the_preview() {
     assert!(!text.contains("第一段") && !text.contains("第二段") && text.contains("第三段"));
     assert!(app.preview.markdown.height < full);
 
-    // 鼠标停在标题上时显示箭头，单击展开。
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let area = app.preview.markdown.area;
-    let top = area.y - app.preview.markdown.scroll() + laid.pad + laid.tops[0];
-    app.on_mouse_move(area.x + area.w / 2.0, top + 4.0);
-    paint(&mut app);
+    // 正文铺满时左侧留白最窄，仍有独立的折叠列；钉住目录也不占用折叠按钮的命中区。
+    let source = doc_text(&app);
+    let id = app.editor.active().unwrap().id;
+    let is_folded = |app: &App| {
+        app.preview
+            .markdown
+            .folds
+            .get(&id)
+            .is_some_and(|folds| folds.contains("甲"))
+    };
+    for width in [
+        winc_config::TextWidth::Standard,
+        winc_config::TextWidth::Full,
+    ] {
+        app.config.markdown_text_width = Some(width);
+        for pinned in [false, true] {
+            app.state.markdown_toc_pinned = pinned;
+            settle(&mut app);
+            // 每组从收起开始，鼠标悬停标题后通过实际按钮展开、再次收起。
+            for folded in [true, false] {
+                assert_eq!(is_folded(&app), folded);
+                let laid = app.preview.markdown.layout.as_ref().unwrap();
+                let area = app.preview.markdown.area;
+                let top = area.y - app.preview.markdown.scroll() + laid.pad + laid.tops[0];
+                app.on_mouse_move(area.x + area.w / 2.0, top + 4.0);
+                paint(&mut app);
+                let (index, (arrow, _)) = (app.hits.markdown_links.iter().enumerate())
+                    .find(|(_, (_, url))| url.ends_with("fold:甲"))
+                    .unwrap();
+                let arrow = *arrow;
+                for (toc, _) in &app.hits.markdown_toc {
+                    let overlap = arrow.intersect(*toc);
+                    assert!(
+                        overlap.w == 0.0 || overlap.h == 0.0,
+                        "{width:?} pinned={pinned}: {arrow:?} {toc:?}"
+                    );
+                }
+                let center = (arrow.x + arrow.w / 2.0, arrow.y + arrow.h / 2.0);
+                app.on_mouse_move(center.0, center.1);
+                assert_eq!(app.pointer.hover, Hover::MarkdownLink(index));
+                super::click(&mut app, center);
+                settle(&mut app);
+                assert_eq!(is_folded(&app), !folded);
+                assert_eq!(shown(&app).contains("第一段"), folded);
+                assert_eq!(shown(&app).contains("第二段"), folded);
+                assert_eq!(doc_text(&app), source);
+            }
+        }
+    }
     shoot(&mut app, "md-fold");
-    let (arrow, _) = (app.hits.markdown_links.iter())
-        .find(|(_, url)| url.ends_with("fold:甲"))
-        .unwrap()
-        .clone();
-    super::click(&mut app, (arrow.x + arrow.w / 2.0, arrow.y + arrow.h / 2.0));
-    settle(&mut app);
-    assert!(shown(&app).contains("第一段"));
+    app.toggle_heading_fold("甲");
+    app.state.markdown_toc_pinned = false;
+    app.config.markdown_text_width = None;
 
     // 分栏时左边的光标在标题「乙」上：箭头与标出光标所在行的竖条同一列，竖条不再另画。
     app.set_preview_mode(PreviewMode::Split);

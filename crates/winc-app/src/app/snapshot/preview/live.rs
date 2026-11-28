@@ -85,39 +85,67 @@ fn the_full_preview_edits_the_document() {
     paint(&mut app);
     let down = app.live_caret_source().unwrap();
     assert!(down > start);
-    // 继续向下：经过提示块的标题（没有对应的原文，取块的开头），到达其正文的最后一行；保持
-    // 原来的横坐标，落在该行末尾。一段折成几行取决于字体，因此逐行移动到该处，每一步都向前。
+    // 继续向下：经过提示块的标题，到达其正文的最后一行。标记隐藏后保留的是可见文字的横坐标，
+    // 不要求碰巧落在原文行尾；按显示行和原文段落验证，每一步都向前。
+    let text = doc_text(&app);
+    let note = "预览跟着左边的文字实时更新。";
+    let note_start = text.find(note).unwrap();
+    let note_end = note_start + note.len();
+    let row_y = |app: &App, source| {
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(source)
+            .unwrap()
+            .1
+    };
+    let last_row = row_y(&app, note_end);
     let mut last = down;
     for _ in 0..8 {
-        if after_caret(&app, 12).starts_with("\n\n## 安装") {
+        if (row_y(&app, last) - last_row).abs() < 0.5 {
             break;
         }
+        let previous_y = row_y(&app, last);
         assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
         paint(&mut app);
         let now = app.live_caret_source().unwrap();
-        assert!(now > last);
+        assert!(now > last, "{last} -> {now}");
+        assert!(row_y(&app, now) > previous_y);
         last = now;
     }
     assert!(
-        after_caret(&app, 12).starts_with("\n\n## 安装"),
-        "{}",
+        (note_start..=note_end).contains(&last),
+        "{last}: {}",
         after_caret(&app, 12)
     );
-    // 继续向下：越过块间留白到达下一个标题（保持横坐标，落在该行末尾），
-    // 不因留白高于一行而停在原处或跳到文末。
+    assert!((row_y(&app, last) - last_row).abs() < 0.5);
+    // 继续向下：越过块间留白到达下一个标题，不停在原处或跳到后面的列表。
+    let heading_start = text.find("## 安装").unwrap() + "## ".len();
+    let heading_end = heading_start + "安装".len();
     assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
     paint(&mut app);
+    let heading = app.live_caret_source().unwrap();
+    assert!(heading > last);
     assert!(
-        after_caret(&app, 5).starts_with("\n\n1. "),
-        "{:?}",
+        (heading_start..=heading_end).contains(&heading),
+        "{heading}: {}",
         after_caret(&app, 8)
     );
-    // ⇧↑ 扩展选区。
+    assert!((row_y(&app, heading) - row_y(&app, heading_end)).abs() < 0.5);
+    // ⇧↑ 返回提示块的最后一行，并从标题处扩展选区。
+    let anchor = app.editor.active().unwrap().selection.head;
     app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
     assert!(app.markdown_key(&Key::Named(NamedKey::ArrowUp), false));
     app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
     paint(&mut app);
-    assert!(!app.editor.active().unwrap().selection.is_empty());
+    let back = app.live_caret_source().unwrap();
+    assert!(back < heading && (note_start..=note_end).contains(&back));
+    assert!((row_y(&app, back) - last_row).abs() < 0.5);
+    let selection = app.editor.active().unwrap().selection;
+    assert!(!selection.is_empty());
+    assert_eq!(selection.anchor, anchor);
     // 其他键交给编辑区。
     assert!(!app.markdown_key(&Key::Character("x".into()), false));
     assert!(!app.markdown_key(&Key::Named(NamedKey::ArrowLeft), false));
@@ -133,7 +161,7 @@ fn the_full_preview_edits_the_document() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 回归：只看预览时文件被其他程序改写，整个重新读入之后预览仍可直接编辑，左侧仍写原文行号。
+/// 回归：只看预览时文件被其他程序改写，整个重新读入之后预览仍可直接编辑。
 #[test]
 fn the_full_preview_stays_editable_after_the_file_changes_on_disk() {
     let (mut app, dir) = live_doc("md-live-reload", "# 标题\n\n第一段\n");

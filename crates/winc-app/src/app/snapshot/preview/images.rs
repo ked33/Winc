@@ -39,29 +39,56 @@ fn split_sides_scroll_together() {
 }
 
 #[test]
-fn clicking_an_image_shows_its_source_above_it() {
+fn clicking_an_image_keeps_its_layout_and_maps_to_its_source() {
     let dir = sample_folder("md-image-click");
     std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
     let path = dir.join("LIVE.md");
-    std::fs::write(&path, "前\n\n![标志](logo.svg)\n\n后\n").unwrap();
+    let source = "前\n\n![标志](logo.svg)\n\n后\n";
+    std::fs::write(&path, source).unwrap();
     let mut app = app_with(&path, false);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
-    // 点击图片中部：光标进入图片的原文，原文显示在图片上方，图片另起一行。
+    let image = |app: &App| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let top = app.preview.markdown.area.y - app.preview.markdown.scroll() + laid.pad;
+        laid.blocks
+            .iter()
+            .enumerate()
+            .find_map(|(i, (_, block))| {
+                block.items.iter().find_map(|item| match item {
+                    winc_typeset::Item::Image {
+                        rect,
+                        at: Some((_, at)),
+                        ..
+                    } => Some((
+                        winc_render::Rect::new(
+                            laid.left + rect.x,
+                            top + laid.tops[i] + rect.y,
+                            rect.w,
+                            rect.h,
+                        ),
+                        laid.ranges[i].start + *at as usize,
+                    )),
+                    _ => None,
+                })
+            })
+            .expect("图片保留排版与原文映射")
+    };
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    let (x, top) = point_of(&app, shown.find('前').unwrap());
-    let (_, bottom) = point_of(&app, shown.chars().position(|c| c == '后').unwrap());
-    app.on_mouse_move(x + 20.0, (top + bottom) / 2.0 + 20.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(shown, "前\n后\n");
+    let (rect, at) = image(&app);
+    assert_eq!(at, source.find("![").unwrap());
+    // 点击图片中心：光标进入图片的原文位置，图片与相邻文字都保持原来的排版。
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     settle(&mut app);
-    let at = app.live_caret_source().unwrap();
-    let text = doc_text(&app);
-    let image = text.find("![").unwrap();
-    assert!((image..=text.find("后").unwrap() - 2).contains(&at), "{at}");
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains("![标志](logo.svg)\n"), "{shown:?}");
+    assert_eq!(app.live_caret_source(), Some(at));
+    assert_eq!(doc_text(&app), source);
+    assert_eq!(image(&app), (rect, at));
+    assert_eq!(
+        crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+        shown
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

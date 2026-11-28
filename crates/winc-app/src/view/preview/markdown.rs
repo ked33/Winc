@@ -789,19 +789,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
 
-/// 分栏时标出编辑区光标所在行的竖条（窗口坐标）：宽 2 逻辑像素，在内容左边的留白正中。
+/// 分栏时标出编辑区光标所在行的竖条（窗口坐标）：宽 2 逻辑像素，与标题折叠箭头位于内容左侧同一列。
 ///
 /// `(y, h)` 是光标的上边缘（内容坐标，含上边距）和高度，`top` 是内容坐标原点的窗口纵坐标。所在
 /// 行是向左展开的表格时，竖条随表格的左边缘左移，不压在表格上。
 pub(crate) fn caret_bar(laid: &Laid, (y, h): (f32, f32), top: f32) -> Rect {
     let spread = (laid.table_span(y + h / 2.0 - laid.pad)).map_or(0.0, |(x, _)| x.min(0.0));
-    Rect::new(laid.left + spread - laid.pad / 2.0 - 1.0, top + y, 2.0, h)
+    Rect::new(laid.left + spread - FOLD_ROOM / 2.0 - 1.0, top + y, 2.0, h)
 }
 
 /// 在标题左边画收起、展开下面一节的箭头：鼠标在标题上时显示，收起的标题一直显示，朝右；
 /// 点击的范围记成链接（[`FOLD`]）。
 ///
-/// 箭头画在留白正中，与分栏时标出光标所在行的竖条 `bar` 同一列；竖条落在画了箭头的
+/// 箭头画在紧邻正文的折叠列，与分栏时标出光标所在行的竖条 `bar` 同一列；竖条落在画了箭头的
 /// 标题上时箭头改用强调色、不再画竖条。返回竖条是否被箭头代替。
 fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Option<Rect>) -> bool {
     let mut covered = false;
@@ -812,7 +812,7 @@ fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Opt
     let scroll = drawn_scroll(app.preview.markdown.scroll());
     let (mx, my) = app.mouse();
     let p = app.palette;
-    let x = laid.left - laid.pad / 2.0;
+    let x = laid.left - FOLD_ROOM / 2.0;
     let view = scroll - laid.pad;
     for i in laid.blocks_in(view, view + area.h) {
         let Some(section) = laid.sections.get(i).and_then(Option::as_ref) else {
@@ -845,7 +845,7 @@ fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Opt
             std::f32::consts::FRAC_PI_2
         };
         icons::chevron_turned(frame, (x, cy), ARROW, turned, color, area);
-        let hit = Rect::new(x - ARROW - 2.0, cy - 10.0, 2.0 * ARROW + 4.0, 20.0);
+        let hit = Rect::new(laid.left - FOLD_ROOM, cy - 10.0, FOLD_ROOM, 20.0);
         let url = format!("{FOLD}{}", section.key);
         app.hits.markdown_links.push((hit, url));
     }
@@ -864,6 +864,9 @@ fn room_below(laid: &Laid, i: usize) -> f32 {
 const TALL_SHARE: f32 = 0.66;
 /// mermaid 图高度上限的最小值（逻辑像素）。
 const TALL_MIN: f32 = 320.0;
+
+/// 紧邻正文的标题折叠列；与标题指示条的点击范围分开，避免折叠按钮被目录截获。
+const FOLD_ROOM: f32 = 12.0;
 
 /// 标题折叠箭头的大小（逻辑像素）。
 const ARROW: f32 = 8.0;
@@ -908,9 +911,9 @@ const TOC_WIDTHS: (f32, f32) = (180.0, 320.0);
 /// 正文为钉住的标题列表让出的列宽（逻辑像素），等于列表的最小宽度。取固定值，
 /// 使正文的位置不随标题长短变化；留白更宽时列表可以更宽，至多为 [`TOC_WIDTHS`] 的上限。
 const TOC_PINNED_COLUMN: f32 = TOC_WIDTHS.0;
-/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧距正文 8，与
+/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧为标题折叠列，与
 /// [`draw_toc`] 的布局一致。
-const TOC_PINNED_EDGE: f32 = 12.0;
+const TOC_PINNED_EDGE: f32 = 4.0 + FOLD_ROOM;
 /// 让出一列后正文的最小宽度（逻辑像素），等于区域宽 600 逻辑像素、使用窄留白时的正文宽度；
 /// 不足时不让出，列表显示为指示条。
 const TOC_PINNED_BODY: f32 = 600.0 - 2.0 * PAD_NARROW;
@@ -1060,13 +1063,13 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     });
     let natural = widest
         .map(|w| (w + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1));
-    // 钉住的列表靠着正文放在左侧留白里，右边与正文之间留 8，留白不够时变窄（标题省略）；窄于
+    // 钉住的列表靠着正文放在左侧留白里，右边为标题折叠列留出位置，留白不够时变窄（标题省略）；窄于
     // [`TOC_PINNED_MIN`] 时收成指示条，不遮住正文。鼠标停留展开时卡片在指示条处展开、遮住指示条，
     // 不超出预览的左边，钉住的列表与正文始终保留间距。
-    let edge = left - 8.0;
+    let edge = left - FOLD_ROOM;
     let room = (edge - (area.x + 4.0)).max(0.0);
     // 正文过渡期间按过渡结束后的位置判断能否容纳列表；取消钉住时按过渡开始前的位置。
-    let fits_at = |left: f32| left - 8.0 - (area.x + 4.0) >= TOC_PINNED_MIN;
+    let fits_at = |left: f32| left - FOLD_ROOM - (area.x + 4.0) >= TOC_PINNED_MIN;
     let fits = fits_at(app.preview.markdown.toc_left);
     let fitted = app.preview.markdown.toc_slide.is_some_and(fits_at);
     let stays = pinned && fits;

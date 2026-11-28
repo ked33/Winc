@@ -125,7 +125,17 @@ fn hidden_prefixes_keep_a_caret_and_arrow_keys_skip_inline_markers() {
 #[test]
 fn home_end_and_arrows_cross_hidden_edges_without_extra_stops() {
     use winit::keyboard::NamedKey;
-    for source in ["**首尾**\n\n下一段\n", "`首尾`\n\n下一段\n"] {
+    for source in [
+        "**首尾**\n\n下一段\n",
+        "*首尾*\n\n下一段\n",
+        "`首尾`\n\n下一段\n",
+        "[首尾](https://a.dev)\n\n下一段\n",
+        "`首尾`\r\n\r\n下一段\r\n",
+        "**首尾**\n\n# 下一段\n",
+        "`首尾`\n\n> 下一段\n",
+        "**首尾**\n\n**下一段**\n",
+        "**首尾**\n\n# **下一段**\n",
+    ] {
         let (mut app, dir) = live_doc("md-hidden-edge-roundtrip", source);
         put_caret(&mut app, "首尾", false);
         let start = app.editor.active().unwrap().selection.head;

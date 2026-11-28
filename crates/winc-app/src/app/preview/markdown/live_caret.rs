@@ -311,8 +311,14 @@ impl App {
         }
         let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
         match (0..line).rev().find(|&l| !blank(l)) {
-            Some(above) if !forward => line_end(rope, above),
-            _ => start + hidden,
+            Some(above) if !forward => {
+                let end = line_end(rope, above);
+                self.live_inline_visible(end, false).unwrap_or(end)
+            }
+            _ => {
+                let content = start + hidden;
+                self.live_inline_visible(content, true).unwrap_or(content)
+            }
         }
     }
 
@@ -341,6 +347,7 @@ impl App {
         let base = laid.ranges[block].start;
         let mut nearest = None;
         let mut first = None;
+        let mut previous = None;
         for (.., span, _, text) in laid.spans(block..block + 1) {
             let k = span
                 .char_at_source(text, byte.saturating_sub(base))
@@ -361,6 +368,9 @@ impl App {
                 if boundary == byte {
                     return Some(pos);
                 }
+                if boundary < byte {
+                    previous = Some(previous.map_or(boundary, |old: usize| old.max(boundary)));
+                }
                 if forward && boundary > byte {
                     nearest = Some(nearest.map_or(boundary, |old: usize| old.min(boundary)));
                 } else if !forward && boundary < byte {
@@ -370,7 +380,19 @@ impl App {
         }
         let target = nearest.or_else(|| {
             if forward {
-                return Some(leaf.range.end);
+                // 行内代码等叶子的范围不一定包含换行；越过闭标记时把行尾换行一起跨过。
+                let end = leaf.range.end;
+                let line = rope.byte_to_line(end);
+                let line_end = rope.char_to_byte(line_end(rope, line));
+                if end <= line_end
+                    && rope
+                        .byte_slice(end..line_end)
+                        .chars()
+                        .all(char::is_whitespace)
+                {
+                    return Some(rope.try_line_to_byte(line + 1).unwrap_or(end));
+                }
+                return Some(end);
             }
             // 从段首隐藏前缀向左仍按已有规则到上一非空行；文首停在首个可见字之前。
             let line = rope.byte_to_line(leaf.range.start);
@@ -379,13 +401,21 @@ impl App {
                     .rev()
                     .find(|&line| !rope.line(line).chars().all(char::is_whitespace))
             {
-                return Some(rope.char_to_byte(line_end(rope, above)));
+                let end = line_end(rope, above);
+                let visible = self.live_inline_visible(end, false).unwrap_or(end);
+                return Some(rope.char_to_byte(visible));
             }
             first
         })?;
         // 正在输入的段首/行尾空白保留原文位置；只跳过含语法符号的隐藏片段。
+        // 单字符闭标记可能刚被这一步越过：尾部没有后续可见字时，从最后的可见边界检查。
+        let hidden_start = if forward && nearest.is_none() {
+            previous.unwrap_or(byte)
+        } else {
+            byte
+        };
         if rope
-            .byte_slice(byte.min(target)..byte.max(target))
+            .byte_slice(hidden_start.min(target)..byte.max(target))
             .chars()
             .all(char::is_whitespace)
         {

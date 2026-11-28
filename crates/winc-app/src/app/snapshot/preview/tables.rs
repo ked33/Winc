@@ -930,15 +930,14 @@ fn relayouts_leave_a_wide_table_where_it_was_scrolled() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 比正文宽、但放得下的表格占用两侧留白，不横向滚动：左侧有原文行号时只向右展开，没有时以
-/// 正文为中心向两侧展开。留白中的单元格同样可以点击编辑，标题指示条仍浮在表格之上、响应悬停。
+/// 比正文宽、但放得下的表格以正文为中心占用两侧留白，不横向滚动。代码块行号设置不影响
+/// 表格几何；留白中的单元格同样可以点击编辑，标题指示条仍浮在表格之上、响应悬停。
 #[test]
 fn wide_tables_spread_into_the_margins() {
     use crate::app::preview::markdown::TocTarget;
     use winc_typeset::Item;
 
-    // 默认 15 像素正文下每列至少 54 像素：18 列宽于 880 像素正文，又能放入右侧留白。
-    // 20 列的最小宽度已超过保留行号时的可用宽度，应当横滚，不适合本用例。
+    // 18 列宽于 880 像素正文，又能放入预览的两侧留白。
     let columns = 18;
     let line = |cell: &str| {
         let cells: Vec<String> = (1..=columns).map(|n| format!("{cell}{n}")).collect();
@@ -976,15 +975,18 @@ fn wide_tables_spread_into_the_margins() {
         (rect, laid.left, laid.key.width)
     };
     let area = app.preview.markdown.area;
-    let (rect, left, width) = table(&app);
-    assert!(rect.x == 0.0 && rect.w > width, "{rect:?} {width}");
-    assert!(left + rect.right() <= area.right(), "{rect:?}");
+    let before = table(&app);
+    let (rect, left, width) = before;
+    let pad = app.preview.markdown.layout.as_ref().unwrap().pad;
+    assert!(rect.w > width, "{rect:?} {width}");
+    let spread = ((rect.w - width) / 2.0).round();
+    assert!((rect.x + spread).abs() <= 1.0, "{rect:?} {width}");
+    assert!(left + rect.x >= area.x + pad - 1.0, "{rect:?}");
+    assert!(left + rect.right() <= area.right() - pad + 1.0, "{rect:?}");
 
     app.config.markdown_line_numbers = Some(false);
     settle(&mut app);
-    let (rect, left, width) = table(&app);
-    let spread = ((rect.w - width) / 2.0).round();
-    assert!((rect.x + spread).abs() <= 1.0, "{rect:?} {width}");
+    assert_eq!(table(&app), before, "代码块行号不改变表格的位置和宽度");
 
     // 留白中的单元格：点击后光标进入该单元格。
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
