@@ -365,7 +365,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             shown.extend(head.items.clone());
             table::cover_header_hits(&mut app.hits, head.rect);
             // 表头底色本身半透明；先铺实色，避免透出下方正文。
-            frame.rect(head.rect, p.editor_bg);
+            table::draw_header_background(frame, head.rect, p.editor_bg);
         } else {
             block.visible(
                 area.y - top - reach,

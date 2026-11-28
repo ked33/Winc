@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// 与文字使用相同的向外取整裁剪边界，铺满吸顶表头遮住的物理像素。
+pub(super) fn draw_header_background(frame: &mut Frame<'_>, rect: Rect, color: Color) {
+    // 矩形边缘四舍五入，文字裁剪边缘向外取整；小数缩放时直接画 rect 会漏出一行正文。
+    // 实底向外多画一个物理像素，再裁剪回原范围，保持布局与命中区域不变。
+    let pixel = 1.0 / frame.scale();
+    frame.rect_clipped(rect.inset(-pixel, -pixel), color, 0.0, rect);
+}
+
 /// 正文光标不能透到吸顶表头上；表头自己的光标裁剪在吸顶区域内。
 pub(super) fn caret_clip(area: Rect, head: Option<&StickyHeader>, x: f32, pinned: bool) -> Rect {
     let Some(head) = head else {

@@ -62,6 +62,90 @@ fn table_scroll_to(app: &mut App, y: f32) {
     paint(app);
 }
 
+/// 表头覆盖到字形裁剪的最外层物理像素；125%/175% 下预览顶边落在半像素处。
+#[test]
+fn pinned_headers_cover_body_glyphs_at_fractional_pixel_edges() {
+    const BODY: &str = "MMMMMMMMMMMMMMMMMM";
+    let dir = sample_folder("sticky-table-pixel-edge");
+    let path = dir.join("table.md");
+    let body = format!("| {BODY} |\n").repeat(30);
+    let text = format!("| MMMMMMMMMMMMMMMMMMMMMMMM |\n|---|\n| |\n| |\n{body}");
+    std::fs::write(&path, text).unwrap();
+
+    // 与正常 paint 一样走整个应用绘制入口；滚动只需绘制一帧，无需再次计算悬停。
+    let draw_at = |app: &mut App, scroll: f32| {
+        app.preview.markdown.motion = None;
+        app.preview.markdown.scroll_to(scroll);
+        let mut renderer = app.frame.renderer.take().unwrap();
+        app.declare_base(&mut renderer);
+        renderer.draw(|frame| view::draw(app, frame));
+        app.frame.renderer = Some(renderer);
+        assert!((app.preview.markdown.scroll() - scroll).abs() < 0.01);
+    };
+    // 取表头中部的顶端三行，避开圆角、边框和右侧滚动条；这个高度还未到表头文字。
+    let top_pixels = |app: &App, scale: f32| {
+        let head = pinned_header(app).expect("表头已经吸顶");
+        assert!((head.rect.y - app.preview.markdown.area.y).abs() < 0.01);
+        let x0 = ((head.rect.x + head.rect.w * 0.25) * scale).ceil() as usize;
+        let x1 = ((head.rect.x + head.rect.w * 0.65) * scale).floor() as usize;
+        let y0 = (head.rect.y * scale).floor() as usize;
+        assert!(x1 > x0);
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        (y0..y0 + 3)
+            .flat_map(|y| {
+                let start = y * image.width as usize;
+                image.pixels[start + x0..start + x1].iter().copied()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for dark in [false, true] {
+        let mut app = app_with(&path, dark);
+        app.editor.active_mut().unwrap().set_locked(true);
+        paint(&mut app);
+        app.set_preview_mode(PreviewMode::Preview);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            app.frame.renderer = Some(
+                Renderer::offscreen(800.0, 480.0, scale, app.palette.frame_bg, None, None).unwrap(),
+            );
+            app.measure_fonts();
+            settle(&mut app);
+            // 使用真实标题栏高度；46 * 1.25 = 57.5，旧的底色 round 比字形 clip floor 少一行。
+            assert_eq!(app.preview.markdown.area.y, crate::theme::TOP_BAR_END);
+            let (block, item, table, header_h) = table_boxes(&app)[0];
+            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let winc_typeset::Item::Table { rows, .. } = &laid.blocks[block].1.items[item] else {
+                unreachable!()
+            };
+            let reference_scroll = table.y + header_h + rows[1] / 2.0;
+            let body_baseline = laid.blocks[block]
+                .1
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    winc_typeset::Item::Text { baseline, text, .. } if &**text == BODY => {
+                        Some(laid.pad + laid.tops[block] + baseline)
+                    }
+                    _ => None,
+                })
+                .expect("真实正文行已排版");
+            // 同一张表的空单元格提供无字的底层参考，列宽和表头排版完全一致。
+            draw_at(&mut app, reference_scroll);
+            let reference = top_pixels(&app, scale);
+            // 把密集字形的不同高度逐次滚过视口顶边，防止只测试到行间空白而漏检。
+            for phase in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0] {
+                draw_at(&mut app, body_baseline - phase / scale);
+                assert_eq!(
+                    top_pixels(&app, scale),
+                    reference,
+                    "表头顶边不得透出正文：dark={dark}, scale={scale}, phase={phase}"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn table_headers_pin_push_out_and_switch_between_nested_tables() {
     let rows = "| cell | value |\n".repeat(30);
