@@ -338,9 +338,11 @@ impl App {
         if row >= doc.row_count() {
             return Some(doc.text().end_pos());
         }
-        let cell = ((x - (t.x + TEXT_PAD - doc.scroll_x)) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
+        // 超长行末尾的滚动距离可达数千万像素；先升到双精度，避免加回滚动量时丢失半字宽。
+        let cell = ((f64::from(x) - f64::from(t.x + TEXT_PAD) + f64::from(doc.scroll_x))
+            / f64::from(self.metrics.cell))
+        .round()
+        .max(0.0) as usize;
         if doc.is_wrapping() {
             return Some(doc.pos_in_row(row, cell, self.editor.active_tab_width()));
         }

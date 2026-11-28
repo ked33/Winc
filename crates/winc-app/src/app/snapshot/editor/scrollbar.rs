@@ -86,12 +86,16 @@ fn the_text_cursor_leaves_the_editor_horizontal_scrollbar() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(cursor(&mut app, t.x + 40.0, t.y + 8.0), CursorIcon::Text);
 
-    // 行宽不超过编辑区时没有水平滚动条，同一位置上是文字区，显示文本光标。
+    // 行宽不超过编辑区时没有水平滚动条。三位行号可能使文字区右移，按新轨道检查底部光标。
     std::fs::write(dir.join("short.txt"), "short\n".repeat(400)).unwrap();
     app.open_path(&dir.join("short.txt"));
     paint(&mut app);
     assert!(app.text_content_w <= app.text_hscroll_track().w);
-    assert_eq!(cursor(&mut app, bar.0, bar.1), CursorIcon::Text);
+    let track = app.text_hscroll_track();
+    assert_eq!(
+        cursor(&mut app, track.x + 8.0, track.bottom() - 4.0),
+        CursorIcon::Text
+    );
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
