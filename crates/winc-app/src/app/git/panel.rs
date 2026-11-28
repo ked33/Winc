@@ -261,7 +261,10 @@ impl App {
         }
         let from = self.git.panel.share();
         self.git.panel.open = open;
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::SIDEBAR_ANIMATION,
+        );
         self.git.panel.motion = clock.map(|clock| (from, clock));
         self.fold_history_for_panel(open);
     }

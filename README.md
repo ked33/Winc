@@ -30,10 +30,14 @@ On Windows, missing characters fall back to installed system fonts through Direc
 selected fonts have been tried. This adds glyph coverage; it does not replace the text shaping engine.
 
 Sidebar visibility, outline expansion, and divider positions survive restarts. In the Markdown outline,
-click a heading to navigate and double-click to expand or collapse its children. Opening a text file
-without an open project loads its parent directory and reveals the file; an existing project stays open.
+click a heading to navigate and double-click to expand or collapse its children. Headings use compact
+h1–h6 labels without text icons. Switching local text tabs follows each file’s parent directory;
+unchanged directories are reused, and explicit projects and folder groups keep their roots.
 Markdown formatting commands are available in the context menu’s Format submenu, without a floating
-selection toolbar.
+selection toolbar. Editable preview keeps inline formatting markers hidden and omits the source-line
+gutter; code-block line numbers remain configurable. Settings → General controls quitting after the
+last tab closes (enabled by default). Settings → Appearance provides separate layout/list, popup, and
+preview animation switches under the master animation switch.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
 through column sizing and text wrapping, with separators between rows and columns. Table headers stay

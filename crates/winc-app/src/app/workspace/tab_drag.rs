@@ -418,7 +418,7 @@ impl App {
     /// 新位置按关掉以后的宽度计算：用鼠标关闭时，紧邻的标签暂用被关标签的宽度（`width_lock`），
     /// 该标签不动，再往右的标签仍然滑过来。没有窗口、动态效果关闭时不做动画。
     pub(in crate::app) fn animate_tab_close(&mut self, index: usize) {
-        if let Some(fade) = self.clock(EXIT_FADE) {
+        if let Some(fade) = self.motion_clock(crate::app::animation::Kind::Layout, EXIT_FADE) {
             self.animate_tab_close_with(index, fade);
         }
     }
@@ -482,7 +482,8 @@ impl App {
                 .copied()
                 .collect();
             if let [id] = new[..]
-                && let Some(clock) = self.clock(TAB_SLIDE)
+                && let Some(clock) =
+                    self.motion_clock(crate::app::animation::Kind::Layout, TAB_SLIDE)
             {
                 self.tabs.opening.retain(|(o, _)| *o != id);
                 self.tabs.opening.push((id, clock));
@@ -507,7 +508,7 @@ impl App {
     fn slide_tab(&mut self, id: DocumentId, from: f32) {
         let from = from + self.tab_slide(id);
         self.tabs.slides.retain(|s| s.id != id);
-        if let Some(clock) = self.clock(TAB_SLIDE) {
+        if let Some(clock) = self.motion_clock(crate::app::animation::Kind::Layout, TAB_SLIDE) {
             self.tabs.slides.push(TabSlide { id, from, clock });
         }
     }

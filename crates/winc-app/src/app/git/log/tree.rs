@@ -230,7 +230,10 @@ impl App {
     pub(in crate::app) fn toggle_log_files_panel(&mut self) {
         let from = self.log_files_shown();
         self.git.log.files.closed = Some(self.log_files_open());
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::SIDEBAR_ANIMATION,
+        );
         self.git.log.files_motion = clock.map(|clock| (from, clock));
         self.sync_log_files_panel();
         self.clamp_scroll();

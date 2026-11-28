@@ -669,7 +669,8 @@ impl App {
         self.overlays.picker.places_out = None;
         self.jumps.name_hint = None;
         self.overlays.picker.places_wheel = 0.0;
-        self.overlays.picker.places_in = self.clock(POPUP_IN);
+        self.overlays.picker.places_in =
+            self.motion_clock(crate::app::animation::Kind::Popup, POPUP_IN);
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;

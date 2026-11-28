@@ -108,7 +108,7 @@ impl App {
     /// 此时才修正滚动位置并启动动画。光标原本不在屏幕上时（用滚轮滚开后在行号栏点击箭头），
     /// 不把光标滚动到可见范围，否则最上方的行会改变，动画随之取消。
     fn keep_top_line(&mut self, change: impl FnOnce(&mut Document) -> bool) {
-        let clock = self.clock(FOLD_ANIMATION);
+        let clock = self.motion_clock(crate::app::animation::Kind::Layout, FOLD_ANIMATION);
         let visible = self.visible_lines() as f64;
         let Some(doc) = self.editor.active_mut() else {
             return;

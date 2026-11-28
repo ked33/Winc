@@ -103,7 +103,8 @@ impl App {
 
     /// 请求按钮是否在动画中：发送中且开着动画效果时转动，结束后淡回常态。
     pub(in crate::app) fn http_animating(&self) -> bool {
-        self.http.running.is_some() && self.animations_on() || self.http.finished.is_some()
+        self.http.running.is_some() && self.animation_on(crate::app::animation::Kind::Layout)
+            || self.http.finished.is_some()
     }
 
     /// 当前标签页是否为 `.http` 请求文件。
@@ -218,12 +219,13 @@ impl App {
             Err(_) => false,
         };
         let (doc, line) = (running.doc, running.line);
-        self.http.finished = (self.clock(RESULT_FADE)).map(|clock| Finished {
-            doc,
-            line,
-            ok,
-            clock,
-        });
+        self.http.finished = (self.motion_clock(crate::app::animation::Kind::Layout, RESULT_FADE))
+            .map(|clock| Finished {
+                doc,
+                line,
+                ok,
+                clock,
+            });
         match result {
             Ok(response) => self.show_response(&running.title, &response),
             Err(SendError::Cancelled) => {}

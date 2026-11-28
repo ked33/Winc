@@ -214,7 +214,10 @@ impl App {
         }
         // 各行等高、连续排列，原来那一行与新的一行相距的行数即卡片要移动的距离。
         let offset = (from as f32 - to as f32) * COMMIT_ROW;
-        let slide = self.clock(crate::app::animation::HISTORY_CARD_SLIDE);
+        let slide = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::HISTORY_CARD_SLIDE,
+        );
         self.git.commit.history.card_slide = slide.map(|clock| (offset, clock));
         true
     }
@@ -394,7 +397,10 @@ impl App {
     /// 收起或展开提交历史一组。
     fn toggle_history(&mut self) {
         let from = self.history_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.history.drawer.toggle(from, clock);
         self.git.commit.history.drawer.settled = self.history_settled_height();
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());

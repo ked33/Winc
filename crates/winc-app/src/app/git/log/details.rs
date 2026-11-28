@@ -243,7 +243,10 @@ impl App {
             return;
         }
         if self.git.log.shown.is_some() && oid.is_some() {
-            self.git.log.fade = self.clock(crate::app::animation::DETAILS_FADE);
+            self.git.log.fade = self.motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::DETAILS_FADE,
+            );
         }
         self.git.log.shown = oid;
     }
@@ -509,12 +512,18 @@ impl App {
 
     /// 文件列表里的名字本帧是否播放过渡；没有窗口、动态效果关闭时为假。
     pub(crate) fn animate_log_names(&mut self) -> bool {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return false;
+        }
         #[cfg(test)]
         if self.git.log.details_names.animate_without_window {
             return true;
         }
-        self.clock(crate::app::status::motion::STATUS_SLIDE)
-            .is_some()
+        self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::status::motion::STATUS_SLIDE,
+        )
+        .is_some()
     }
 
     /// 只有一个子目录的几级是否合成一行：同文件视图的设置。
@@ -582,7 +591,10 @@ impl App {
         let expanding = after.len() > before.len();
         let count = after.len().abs_diff(before.len());
         let rows = if expanding { after } else { before };
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION)?;
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        )?;
         (count > 0).then_some(PanelFold {
             rows,
             parent,

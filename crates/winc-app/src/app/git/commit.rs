@@ -1217,7 +1217,10 @@ impl App {
         }
         let changing = self.git.commit.card.changes(card) || self.git.commit.undo.changes(undo);
         let clock = if changing && self.commit_shown() {
-            self.clock(crate::app::animation::TREE_ANIMATION)
+            self.motion_clock(
+                crate::app::animation::Kind::Popup,
+                crate::app::animation::TREE_ANIMATION,
+            )
         } else {
             None
         };
@@ -1335,7 +1338,10 @@ impl App {
         }
         let from = self.commit_parts().message.h;
         self.git.commit.message_lines = lines;
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.message_motion = clock.map(|c| (from, c));
     }
 
@@ -1355,7 +1361,10 @@ impl App {
         let after = self.commit_parts();
         let from = before.commit.w;
         if (from - after.commit.w).abs() >= 0.5 {
-            let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+            let clock = self.motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::TREE_ANIMATION,
+            );
             self.git.commit.button_motion = clock.map(|c| (from, c));
         }
     }
@@ -1385,7 +1394,10 @@ impl App {
             return;
         }
         let scroll = self.git.commit.scroll;
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.shift = clock.map(|clock| CommitShift {
             status: old,
             rows,
@@ -1490,7 +1502,10 @@ impl App {
             return self.git.context_row.shown(target);
         };
         let from = row.shown(before);
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.context_row = ContextRow {
             target: Some(target),
             motion: clock.map(|clock| (from, clock)),

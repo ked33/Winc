@@ -105,7 +105,10 @@ impl App {
     /// 点击储藏一组的标题：收起或展开，从现在的高度过渡过去。
     pub(super) fn toggle_stashes(&mut self) {
         let from = self.stash_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.stashes.toggle(from, clock);
         self.git.commit.stashes.settled = self.stash_settled_height();
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());

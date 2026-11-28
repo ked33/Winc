@@ -85,7 +85,11 @@ impl App {
         }
 
         // 刚开始动时确认可以播放动画（有窗口、动态效果开启），否则直接到位。
-        if fold.at.is_none() && self.clock(TOOL_FOLD).is_none() {
+        if fold.at.is_none()
+            && self
+                .motion_clock(crate::app::animation::Kind::Layout, TOOL_FOLD)
+                .is_none()
+        {
             self.motion.tool_fold.shown = target;
             return;
         }

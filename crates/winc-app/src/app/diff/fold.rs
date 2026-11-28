@@ -8,7 +8,7 @@ impl App {
     /// 调用时差异中该段须为展开状态。以下情况不做过渡：动态效果已关闭；该段无法折叠为一个
     /// 连续的区间；该段的起点不在编辑区顶部之下（顶部的行需要保持不动）。
     pub(super) fn start_diff_fold(&mut self, gap: usize, expanding: bool) -> bool {
-        (self.clock(FOLD_ANIMATION))
+        (self.motion_clock(crate::app::animation::Kind::Layout, FOLD_ANIMATION))
             .is_some_and(|clock| self.begin_diff_fold(gap, expanding, clock))
     }
 

@@ -296,7 +296,7 @@ impl App {
         if zoom != old {
             let anchor = anchor.unwrap_or((area.x + area.w / 2.0, area.y + area.h / 2.0));
             // 有过渡时由每帧的绘制推进；没有时立即到位。
-            let clock = self.clock(PDF_MOTION);
+            let clock = self.motion_clock(crate::app::animation::Kind::Preview, PDF_MOTION);
             self.preview
                 .picture_view
                 .zoom_to(zoom, anchor, (fit, area), clock);

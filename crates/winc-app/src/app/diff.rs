@@ -861,7 +861,7 @@ impl App {
         self.clamp_scroll();
         // 被替换的改动不立即失去颜色，而是在原处淡出；动态效果关闭时不显示淡出。
         self.diff.fade = self
-            .clock(REPLACE_FADE)
+            .motion_clock(crate::app::animation::Kind::Layout, REPLACE_FADE)
             .map(|clock| DiffFade { clock, ..fade });
         self.flash(t!("git-change-reverted"));
         self.request_redraw();
@@ -1146,7 +1146,10 @@ impl App {
         self.glide_scroll(before);
         self.place_diff_caret(hunk);
         self.diff.cross = None;
-        self.diff.pulse = self.clock(crate::app::animation::DIFF_PULSE);
+        self.diff.pulse = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::DIFF_PULSE,
+        );
         if let Some(doc) = self.editor.active_mut() {
             let scroll = doc.scroll_line;
             if let Some(view) = doc.diff.as_deref_mut() {

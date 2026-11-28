@@ -55,7 +55,7 @@ impl App {
         let until = Instant::now() + TOOLS_IDLE;
         self.preview.pdf.tools.until = Some(until);
         if !self.preview.pdf.tools.shown {
-            let clock = self.clock(POPUP_IN);
+            let clock = self.motion_clock(crate::app::animation::Kind::Preview, POPUP_IN);
             let tools = &mut self.preview.pdf.tools;
             tools.shown = true;
             tools.motion = clock.map(|clock| (true, clock));
@@ -83,7 +83,7 @@ impl App {
             self.preview.pdf.tools.until = Some(until);
             return Some(until);
         }
-        let clock = self.clock(POPUP_OUT);
+        let clock = self.motion_clock(crate::app::animation::Kind::Preview, POPUP_OUT);
         let tools = &mut self.preview.pdf.tools;
         tools.until = None;
         tools.shown = false;

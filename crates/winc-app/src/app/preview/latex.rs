@@ -470,7 +470,9 @@ impl App {
             let appearing = latex.status_width.is_none();
             let motion = match appearing {
                 true => None,
-                false => self.clock(LATEX_STATUS_MOTION).map(|c| (shown, target, c)),
+                false => self
+                    .motion_clock(crate::app::animation::Kind::Preview, LATEX_STATUS_MOTION)
+                    .map(|c| (shown, target, c)),
             };
             let animated = motion.is_some();
             let latex = &mut self.preview.latex;

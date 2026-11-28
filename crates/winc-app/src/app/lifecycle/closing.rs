@@ -244,7 +244,7 @@ impl App {
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
-            CloseRequest::Tabs(ids) => {
+            CloseRequest::Tabs(ids) if !dirty.is_empty() => {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
@@ -376,7 +376,22 @@ impl App {
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
     fn finish_close(&mut self, request: CloseRequest) {
         match request {
-            CloseRequest::Tabs(ids) => self.remove_tabs(&ids),
+            CloseRequest::Tabs(ids) => {
+                let had_tabs = ids.iter().any(|id| self.editor.index_of(*id).is_some());
+                self.remove_tabs(&ids);
+                // 只响应用户完成的关标签请求；替换预览标签、切目录和内部清理不触发退出。
+                if had_tabs
+                    && self.editor.documents.is_empty()
+                    && self.config.quit_on_last_tab_close.unwrap_or(true)
+                {
+                    // 其他窗口仍可有文档，只关闭当前空窗口；最后一个窗口结束整个进程。
+                    if self.link.shared.others() {
+                        self.request_close_window();
+                    } else {
+                        self.ask_quit();
+                    }
+                }
+            }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
             CloseRequest::Quit => {
                 self.quit_backups();
@@ -464,6 +479,7 @@ impl App {
             // 前台窗格的标签都关掉了：窗格跟着去掉。
             self.drop_empty_pane();
             self.forget_closed_panes();
+            self.open_active_file_parent();
             self.relayout();
             self.request_redraw();
         }

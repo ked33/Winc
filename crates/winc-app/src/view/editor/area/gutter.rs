@@ -151,7 +151,7 @@ impl Screen<'_> {
             .filter(|&(line, _)| line == row.line)
             .map(|(_, mark)| mark);
         match mark {
-            Some(RunMark::Running) if app.animations_on() => {
+            Some(RunMark::Running) if app.animation_on(crate::app::animation::Kind::Layout) => {
                 icons::spinner(frame, center, 4.0, icons::spin_turn(), p.git_added, gutter);
             }
             Some(RunMark::Running) => {

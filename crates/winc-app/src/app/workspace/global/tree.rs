@@ -291,7 +291,7 @@ impl App {
         }
         let before = std::mem::take(&mut g.rows);
         g.rebuild_rows();
-        let clock = self.clock(TREE_ANIMATION);
+        let clock = self.motion_clock(crate::app::animation::Kind::Layout, TREE_ANIMATION);
         let g = &mut self.panels.global;
         let count = before.len().abs_diff(g.rows.len());
         // 动画期间按行数较多的状态绘制：展开时绘制展开后的行，折叠时绘制折叠前的行。

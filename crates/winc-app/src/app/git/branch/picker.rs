@@ -559,12 +559,14 @@ impl App {
         let most = (rows as f32 * PICKER_ROW - span).max(0.0);
         self.overlays.picker.scroll = scroll.clamp(0.0, most);
         if count > 0 {
-            self.overlays.picker.fold = self.clock(TREE_ANIMATION).map(|clock| PickerFold {
-                before,
-                count,
-                expanding,
-                clock,
-            });
+            self.overlays.picker.fold = self
+                .motion_clock(crate::app::animation::Kind::Popup, TREE_ANIMATION)
+                .map(|clock| PickerFold {
+                    before,
+                    count,
+                    expanding,
+                    clock,
+                });
         }
         self.relayout();
         self.request_redraw();

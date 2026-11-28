@@ -48,7 +48,10 @@ impl App {
         if !self.git.commit.sections_known {
             return None;
         }
-        self.clock(crate::app::animation::TREE_ANIMATION)
+        self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        )
     }
 
     /// 记录这一帧是否已读到仓库的状态。各组的高度跟踪之后调用。
@@ -82,7 +85,10 @@ impl App {
     /// 收起或展开工作树一组。
     fn toggle_worktrees(&mut self) {
         let from = self.worktree_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.worktrees.toggle(from, clock);
         self.git.commit.worktrees.settled = self.worktree_settled_height();
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());

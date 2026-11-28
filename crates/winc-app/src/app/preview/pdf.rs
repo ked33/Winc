@@ -705,13 +705,15 @@ impl App {
                     (self.preview.pdf.zoom_motion).map_or(old, |m| m.clock.between(m.from, old));
                 self.preview.pdf.zoom = zoom;
                 // 有过渡时由每帧的排版推进；没有时立即到位。
-                self.preview.pdf.zoom_motion = self.clock(PDF_MOTION).map(|clock| ZoomMotion {
-                    from,
-                    clock,
-                    page,
-                    at,
-                    anchor,
-                });
+                self.preview.pdf.zoom_motion = self
+                    .motion_clock(crate::app::animation::Kind::Preview, PDF_MOTION)
+                    .map(|clock| ZoomMotion {
+                        from,
+                        clock,
+                        page,
+                        at,
+                        anchor,
+                    });
                 if self.preview.pdf.zoom_motion.is_none() {
                     let (after, ..) = page_rects(&pages, body.w, zoom);
                     self.preview.pdf.hold(&after, page, at, anchor);
@@ -788,7 +790,9 @@ impl App {
     pub(in crate::app) fn toggle_pdf_thumbnails(&mut self) {
         self.update_state(move |state| state.pdf_thumbnails_hidden = !state.pdf_thumbnails_hidden);
         let shown = !self.state.pdf_thumbnails_hidden;
-        self.preview.pdf.strip_motion = self.clock(PDF_MOTION).map(|clock| (shown, clock));
+        self.preview.pdf.strip_motion = self
+            .motion_clock(crate::app::animation::Kind::Preview, PDF_MOTION)
+            .map(|clock| (shown, clock));
         self.request_redraw();
     }
 

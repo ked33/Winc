@@ -139,7 +139,7 @@ impl App {
         // 换一条消息时重新播放入场动画；同一条消息再来一次只延长显示时间，不重新播放。
         let message = message.into();
         if self.notice.text.as_deref() != Some(message.as_str()) || self.notice.kind != kind {
-            self.notice.entering = self.clock(POPUP_IN);
+            self.notice.entering = self.motion_clock(crate::app::animation::Kind::Popup, POPUP_IN);
         }
         self.notice.kind = kind;
         self.notice.text = Some(message);

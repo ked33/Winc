@@ -43,7 +43,7 @@ impl App {
             |s| s.0,
         );
         let id = doc.id;
-        let fade_in = self.clock(POPUP_IN);
+        let fade_in = self.motion_clock(crate::app::animation::Kind::Popup, POPUP_IN);
         self.jumps.name_hint = Some(NameHint {
             text,
             doc: id,
@@ -63,7 +63,7 @@ impl App {
         if hint.fade_out.is_some() {
             return;
         }
-        match self.clock(POPUP_OUT) {
+        match self.motion_clock(crate::app::animation::Kind::Popup, POPUP_OUT) {
             Some(clock) => {
                 if let Some(hint) = &mut self.jumps.name_hint {
                     hint.fade_out = Some(clock);

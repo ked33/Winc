@@ -364,7 +364,10 @@ impl App {
         self.git.commit.fold_motion = None;
         let rows = if expanding { after } else { before };
         self.git.commit.motion = self
-            .clock(crate::app::animation::TREE_ANIMATION)
+            .motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::TREE_ANIMATION,
+            )
             .map(|clock| CommitMotion {
                 rows,
                 parent,

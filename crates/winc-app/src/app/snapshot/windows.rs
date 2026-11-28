@@ -63,6 +63,30 @@ fn the_last_window_quits_when_set_to() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 关闭最后标签只关闭当前空窗口，其他窗口的未保存文档继续保留。
+#[test]
+fn last_tab_close_keeps_other_windows_and_quits_when_the_last_window_is_empty() {
+    let (mut winc, a, b, dir) = two_windows("windows-last-tab");
+    winc.app(b).new_file();
+    winc.app(b).run(Command::Insert("unsaved".into()));
+    winc.app(a).close_tab(0);
+    assert!(winc.app(a).window.hidden);
+    assert!(!winc.app(a).closing.quit_requested);
+    let (_, exit) = winc.settle_for_test();
+    assert!(!exit);
+    assert_eq!(winc.keys(), [b]);
+    assert!(winc.app(b).editor.active().unwrap().is_dirty());
+    assert!(winc.app(b).closing.prompt.is_none());
+
+    winc.app(b).close_tab(0);
+    assert!(winc.app(b).closing.prompt.is_some());
+    assert!(!winc.app(b).closing.quit_requested);
+    winc.app(b).answer_save_prompt(SaveChoice::Discard);
+    let (_, exit) = winc.settle_for_test();
+    assert!(exit);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn closing_a_window_without_a_folder_asks_about_unsaved_files() {
     let (mut winc, a, b, dir) = two_windows("windows-close-untitled");
@@ -232,10 +256,10 @@ fn dropped_on_the_dock_icon_open_in_the_window_that_has_them_or_the_current_one(
     // 开着它所在目录的窗口收下。
     assert_eq!(winc.window_for_test(&[target(&src.join("main.rs"))]), Ok(a));
 
-    // 项目外的文件交给当前窗口：已有项目保留目录，空窗口自动加载文件所在的目录。
+    // 项目外的文件交给当前窗口：普通目录随前台文件同步，两个窗口都加载文件的父目录。
     let elsewhere = winc_config::files::canonicalize(&dir).unwrap();
     let file = elsewhere.join("a.txt");
-    for (key, root) in [(a, Some(src.clone())), (b, Some(elsewhere.clone()))] {
+    for (key, root) in [(a, Some(elsewhere.clone())), (b, Some(elsewhere.clone()))] {
         winc.set_active(key);
         assert_eq!(winc.window_for_test(&[target(&file)]), Ok(key));
         winc.app(key).open_files(&[target(&file)]);

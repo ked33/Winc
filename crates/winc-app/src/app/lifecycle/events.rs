@@ -697,7 +697,10 @@ impl App {
             // 到期后原地淡出；淡出期间按钮不可点击。
             let (message, action) = self.clear_notice();
             let label = action.map(|a| a.label());
-            self.notice.leaving = match (message, self.clock(POPUP_OUT)) {
+            self.notice.leaving = match (
+                message,
+                self.motion_clock(animation::Kind::Popup, POPUP_OUT),
+            ) {
                 (Some(message), Some(clock)) => Some(NoticeGhost {
                     kind: self.notice.kind,
                     message,
@@ -764,7 +767,8 @@ impl App {
             if now >= at {
                 self.preview.markdown.toc_shown = true;
                 self.preview.markdown.toc_close = None;
-                self.preview.markdown.toc_fade = self.clock(animation::TOC_FADE);
+                self.preview.markdown.toc_fade =
+                    self.motion_clock(animation::Kind::Preview, animation::TOC_FADE);
                 self.request_redraw();
             } else {
                 earliest(&mut wake, Some(at));

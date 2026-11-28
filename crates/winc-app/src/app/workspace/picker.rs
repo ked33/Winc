@@ -169,7 +169,7 @@ impl App {
         self.overlays.picker.fold = None;
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
-            && let Some(clock) = self.clock(POPUP_OUT)
+            && let Some(clock) = self.motion_clock(crate::app::animation::Kind::Popup, POPUP_OUT)
         {
             self.overlays.picker.places_out = Some(PlacesGhost {
                 places,
@@ -216,7 +216,7 @@ impl App {
             Some((last, at)) if at == size && last != target => {
                 let motion = self.overlays.picker.motion;
                 self.overlays.picker.motion = self
-                    .clock(PICKER_ANIMATION)
+                    .motion_clock(crate::app::animation::Kind::Popup, PICKER_ANIMATION)
                     .map(|clock| PickerMotion::toward(motion, last, target, clock));
             }
             Some((_, at)) if at != size => self.overlays.picker.motion = None,

@@ -76,7 +76,7 @@ impl App {
     /// 动态效果关闭时没有时钟，页面直接显示最终的样子。
     pub(in crate::app) fn start_setup_intro(&mut self) {
         if self.setup_shown() {
-            self.motion.setup_intro = self.clock(INTRO);
+            self.motion.setup_intro = self.motion_clock(crate::app::animation::Kind::Popup, INTRO);
         }
     }
 
@@ -125,7 +125,7 @@ impl App {
     fn turn_setup_page(&mut self, keys: bool) {
         if self.setup.shown != keys {
             self.setup.shown = keys;
-            self.motion.setup_page = self.clock(OUTRO);
+            self.motion.setup_page = self.motion_clock(crate::app::animation::Kind::Popup, OUTRO);
         }
         self.request_redraw();
     }
@@ -160,7 +160,7 @@ impl App {
         }
         self.motion.setup_intro = None;
         self.motion.setup_page = None;
-        self.motion.setup_outro = self.clock(OUTRO);
+        self.motion.setup_outro = self.motion_clock(crate::app::animation::Kind::Popup, OUTRO);
         self.update_state(move |state| state.setup_pending = false);
         self.request_redraw();
     }

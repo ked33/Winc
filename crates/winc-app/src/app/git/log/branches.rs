@@ -169,7 +169,10 @@ impl App {
         let from = self.log_branches_shown();
         let shown = !self.state.log_branches.unwrap_or(true);
         self.update_state(move |state| state.log_branches = Some(shown));
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::SIDEBAR_ANIMATION,
+        );
         self.git.log.branches_motion = clock.map(|clock| (from, clock));
         self.relayout();
     }
@@ -230,7 +233,12 @@ impl App {
         let count = after.len().abs_diff(before.len());
         let rows = if expanding { after } else { before };
         self.git.log.branch_fold = (count > 0)
-            .then(|| self.clock(crate::app::animation::TREE_ANIMATION))
+            .then(|| {
+                self.motion_clock(
+                    crate::app::animation::Kind::Layout,
+                    crate::app::animation::TREE_ANIMATION,
+                )
+            })
             .flatten()
             .map(|clock| PanelFold {
                 rows,

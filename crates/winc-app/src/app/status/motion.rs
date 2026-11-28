@@ -257,6 +257,17 @@ impl<K: Copy + Ord> StatusMotion<K> {
         })
     }
 
+    /// 立即完成已有过渡；已消失的项移除，其余采用目标宽度和当前文字。
+    pub(crate) fn finish_animations(&mut self) {
+        self.rows
+            .retain(|row| !matches!(row.presence, Presence::Leaving(_)));
+        for row in &mut self.rows {
+            row.width.clock = None;
+            row.previous = None;
+            row.presence = Presence::Shown;
+        }
+    }
+
     /// 结束已到终点的过渡，并移除已消失的项。
     pub fn settle(&mut self) {
         self.rows
@@ -344,11 +355,15 @@ impl<K: Copy> Row<K> {
 impl App {
     /// 状态栏本帧是否播放过渡；没有窗口、动态效果已关闭时为假。
     pub(crate) fn animate_status(&mut self) -> bool {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return false;
+        }
         #[cfg(test)]
         if self.status.motion.animate_without_window {
             return true;
         }
-        self.clock(STATUS_SLIDE).is_some()
+        self.motion_clock(crate::app::animation::Kind::Layout, STATUS_SLIDE)
+            .is_some()
     }
 }
 

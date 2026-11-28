@@ -399,7 +399,10 @@ impl App {
         if self.panels.global.settled_field_heights() == settled {
             return;
         }
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.panels.global.field_motion = clock.map(|c| (from_q, from_r, c));
         self.clamp_results_scroll();
     }
@@ -412,7 +415,7 @@ impl App {
         let changed = g.replace_fx.changed(g.replace_open) || g.details_fx.changed(g.details_open);
         let primed = std::mem::replace(&mut self.panels.global.fx_primed, true);
         let clock = if primed && changed {
-            self.clock(TREE_ANIMATION)
+            self.motion_clock(crate::app::animation::Kind::Layout, TREE_ANIMATION)
         } else {
             None
         };
@@ -444,7 +447,10 @@ impl App {
 
         let from = std::mem::replace(&mut self.panels.sidebar.view, view);
         self.panels.sidebar.view_slide = self
-            .clock(crate::app::animation::VIEW_SLIDE)
+            .motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::VIEW_SLIDE,
+            )
             .map(|clock| (from, clock));
         self.finish_name_input();
         self.relayout();

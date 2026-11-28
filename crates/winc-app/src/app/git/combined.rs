@@ -911,7 +911,7 @@ impl App {
 
     /// 折叠或展开第 `i` 段（点段头），带过渡。视口顶边在这一段里时停在它的段头上。
     pub(in crate::app) fn toggle_combined_section(&mut self, i: usize) {
-        let clock = self.clock(FOLD_ANIMATION);
+        let clock = self.motion_clock(crate::app::animation::Kind::Layout, FOLD_ANIMATION);
         self.fold_combined_section(i, clock);
     }
 

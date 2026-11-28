@@ -168,7 +168,7 @@ impl App {
         let from = self.sidebar_shown();
         self.panels.sidebar.visible = visible;
         self.panels.sidebar.motion = self
-            .clock(SIDEBAR_ANIMATION)
+            .motion_clock(crate::app::animation::Kind::Layout, SIDEBAR_ANIMATION)
             .map(|clock| SidebarMotion { from, clock });
         self.relayout();
         self.request_redraw();
@@ -314,13 +314,15 @@ impl App {
         change(ws);
         let count = ws.rows().len().abs_diff(before);
 
-        self.panels.tree.motion = self.clock(TREE_ANIMATION).map(|clock| TreeMotion {
-            parent: index,
-            count,
-            expanding,
-            removed,
-            clock,
-        });
+        self.panels.tree.motion = self
+            .motion_clock(crate::app::animation::Kind::Layout, TREE_ANIMATION)
+            .map(|clock| TreeMotion {
+                parent: index,
+                count,
+                expanding,
+                removed,
+                clock,
+            });
         // 展开或收起的可能是链接目录：它们各自监视。
         self.watch_extra_folders();
         self.request_redraw();

@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use super::*;
 
+mod close_last_tab;
+
 fn names(app: &App) -> Vec<String> {
     app.editor
         .documents
@@ -538,6 +540,7 @@ fn close_tab_key_closes_the_window_once_no_tab_is_left_without_quitting() {
 
     let dir = search_folder("close-tab-key");
     let mut app = app_with(&dir.join("Cargo.toml"), false);
+    app.config.quit_on_last_tab_close = Some(false);
     assert_eq!(app.editor.documents.len(), 1);
     // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
     let close = |app: &mut App| match cfg!(target_os = "macos") {

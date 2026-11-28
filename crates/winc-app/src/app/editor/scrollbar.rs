@@ -200,6 +200,14 @@ pub(crate) struct Scrollbars {
 }
 
 impl Scrollbars {
+    /// 结束透明度和悬停颜色过渡，保留自动隐藏计时及滚动位置。
+    pub(crate) fn finish_animations(&mut self) {
+        for reveal in &mut self.reveals {
+            reveal.opacity.clock = None;
+            reveal.heat.clock = None;
+        }
+    }
+
     /// 和 `other` 交换 `areas` 的显示状态。
     pub(crate) fn exchange(&mut self, other: &mut Scrollbars, areas: &[ScrollArea]) {
         for &area in areas {
@@ -302,7 +310,7 @@ impl App {
         let from = tween.value();
         let distance = (to - from).abs();
         let clock = if distance > 0.01 {
-            self.clock(full.mul_f32(distance))
+            self.motion_clock(crate::app::animation::Kind::Layout, full.mul_f32(distance))
         } else {
             None
         };

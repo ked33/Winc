@@ -335,7 +335,9 @@ impl App {
     pub(in crate::app) fn toggle_outline_section(&mut self) {
         let from = self.outline_list().h;
         self.panels.outline.open = !self.panels.outline.open;
-        self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
+        self.panels.outline.motion = self
+            .motion_clock(crate::app::animation::Kind::Layout, TREE_ANIMATION)
+            .map(|clock| (from, clock));
         let open = self.panels.outline.open;
         self.update_state(move |state| state.outline_open = open);
         if !self.panels.outline.open && self.focus == Focus::Outline {
@@ -773,7 +775,7 @@ impl App {
         if !expanding {
             set.insert(path.clone());
         }
-        let clock = self.clock(TREE_ANIMATION);
+        let clock = self.motion_clock(crate::app::animation::Kind::Layout, TREE_ANIMATION);
         self.panels.outline.fold = clock.map(|clock| OutlineFold {
             symbol: i,
             expanding,

@@ -93,6 +93,15 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
+    /// 动画关闭后立即到达终态，保留标签滚动和拖动状态。
+    pub(crate) fn finish_animations(&mut self) {
+        self.opening.clear();
+        self.closing.clear();
+        self.slides.clear();
+        self.stop_motion = None;
+        self.position.finish();
+    }
+
     /// 设置排列方向；方向变化时结束旧方向上的动画和拖动。
     pub fn orient(&mut self, vertical: bool) {
         if self.vertical == vertical {
@@ -178,7 +187,7 @@ impl App {
     /// 排版前记录标签位置变化：先按显示比例让出宽度，内容使用与侧栏相同的淡入、淡出曲线。
     pub(crate) fn note_terminal_tab_position(&mut self) {
         let vertical = self.config.terminal_vertical_tabs == Some(true);
-        let animate = self.animations_on();
+        let animate = self.animation_on(crate::app::animation::Kind::Layout);
         let position = &self.terminal.strip.position;
         let clock = if animate
             && position.changed(vertical)
@@ -195,11 +204,14 @@ impl App {
     }
 
     fn strip_clock(&mut self) -> Option<Clock> {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return None;
+        }
         #[cfg(test)]
         if let Some(at) = self.terminal.strip.frozen {
             return Some(Clock::frozen(at, TAB_SLIDE));
         }
-        self.clock(TAB_SLIDE)
+        self.motion_clock(crate::app::animation::Kind::Layout, TAB_SLIDE)
     }
 
     /// 绘制标签栏前调用：配置开始或结束运行时启动停止按钮的淡入、淡出，首次绘制时直接到位。

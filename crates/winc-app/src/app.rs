@@ -1325,11 +1325,12 @@ impl App {
         if toc(hover) != toc(self.pointer.hover) {
             // 鼠标离开时收起已展开的列表。
             if self.preview.markdown.toc_shown {
-                self.preview.markdown.toc_close = self.clock(animation::TOC_FADE);
+                self.preview.markdown.toc_close =
+                    self.motion_clock(animation::Kind::Preview, animation::TOC_FADE);
             }
             self.preview.markdown.toc_rest = toc(hover).then(Instant::now);
             self.preview.markdown.toc_shown = false;
-            let glow = self.clock(animation::TOC_GLOW);
+            let glow = self.motion_clock(animation::Kind::Preview, animation::TOC_GLOW);
             self.preview.markdown.toc_glow = glow.map(|clock| (toc(hover), clock));
         }
         if self.move_history_card(self.pointer.hover, hover) {

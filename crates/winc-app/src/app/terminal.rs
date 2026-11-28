@@ -707,11 +707,14 @@ impl App {
     }
 
     fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return None;
+        }
         #[cfg(test)]
         if let Some(at) = self.terminal.frozen {
             return Some(Clock::frozen(at, duration));
         }
-        self.clock(duration)
+        self.motion_clock(crate::app::animation::Kind::Layout, duration)
     }
 
     /// 显示或收起面板，带动画；收起时焦点回到编辑区。
