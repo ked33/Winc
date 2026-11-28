@@ -16,12 +16,16 @@
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
+  <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
 </p>
 
 <p align="center">
-  <a href="https://winc.si/downloads"><img alt="Download Winc" src="./.github/assets/download-en.svg" /></a>
+  <a href="https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml"><img alt="Download Winc" src="./.github/assets/download-en.svg" /></a>
 </p>
+
+This is [ked33/Winc](https://github.com/ked33/Winc), a Windows x64 portable fork of
+[DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc). Markdown preview tables adapt their column widths
+and wrap cell text to fit the available space; tables with too many columns retain horizontal scrolling.
 
 ## Overview
 
@@ -36,7 +40,7 @@ of a second, stays light with large files open, and responds to every keystroke 
 | Keystroke to frame | 1.0 ms |
 | Frame time while scrolling | 0.6 ms |
 
-Measured on macOS; results vary with hardware and system load.
+Upstream measurements on macOS; these are not measurements of this Windows fork. Results vary with hardware and system load.
 
 ## Features
 
@@ -52,7 +56,7 @@ Measured on macOS; results vary with hardware and system load.
 | Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux hosts; on Windows, open folders in WSL distributions |
 | Interface | Sixteen built-in light and dark themes, and a complete interface in English and Simplified Chinese |
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
-| Updates | Signed in-app updates on all three platforms, with the release notes shown after each update |
+| Updates | Download new portable builds from this repository's Actions; this fork has no signed in-app update feed |
 
 On touchscreens, tap to press buttons and place the caret, double-tap to select a word, swipe to
 scroll, drag scrollbars and dividers, and hold for 500 ms to open the context menu. On Windows, the
@@ -62,42 +66,20 @@ Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinc
 `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and
 double-click to fit the window again.
 
-## Platforms
+## Download
 
 | Platform | Requirements | Package |
 | --- | --- | --- |
-| macOS | macOS 11 or later, Apple silicon or Intel | Disk image |
-| Linux | x86_64 or ARM64, glibc 2.28 or later, X11 or Wayland | AppImage, deb, rpm, Arch repository |
-| Windows | Windows 10 1809 or later, x86_64 | NSIS, MSI, portable ZIP, winget, Scoop |
+| Windows | Windows 10 1809 or later, x86_64 | Portable ZIP |
 
-Download winc from [winc.si](https://winc.si/downloads); every version is on
-[GitHub Releases](https://github.com/DEEIX-AI/Winc/releases). winc is developed and tested mainly
-on macOS.
+1. Open [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) and select a successful run for the `dev` branch.
+2. Download the `windows-x64-portable` artifact. Its archive contains `Winc-<version>-windows-x64-portable.zip`.
+3. Extract the inner ZIP into a folder and run `winc.exe`.
 
-On Windows, winc is also available through winget and Scoop. winget installs update in the app;
-Scoop installs update with `scoop update winc`.
-
-```powershell
-winget install DEEIX-AI.Winc
-scoop bucket add extras; scoop install extras/winc
-```
-
-On Arch Linux and Arch-based distributions such as CachyOS and Omarchy (x86_64), install winc from
-the official repository; it then updates with `sudo pacman -Syu`.
-
-```bash
-sudo pacman -S winc
-```
-
-To use the signed winc repository instead, run this command. It adds the repository ahead of the
-others so that pacman installs and updates winc from it; running it again reorders an earlier setup.
-
-```bash
-curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.sh && sudo bash install-arch.sh
-```
-
-The portable ZIP keeps settings and state in the `data` folder beside `winc.exe`. Without that
-folder, they are kept in the user profile.
+Settings and state stay in the `data` folder beside `winc.exe`. Keep that folder when manually
+updating to a newer build; without it, settings and state are stored in the user profile.
+This fork does not publish installers or signed automatic updates. Other platforms and installer
+packages remain available from [upstream](https://github.com/DEEIX-AI/Winc/releases).
 
 ## Command Line
 
@@ -108,34 +90,21 @@ winc --wait file        # wait until the tab closes, for example as the Git edit
 cargo build 2>&1 | winc -   # read standard input
 ```
 
-The Windows installers, winget, Scoop, and the deb, rpm, and Arch packages put `winc` on `PATH`;
-the portable ZIP does not. On macOS, choose **Winc → Install winc Command…** in the menu bar or run
-**Shell Command: Install winc Command** from the command palette; for the AppImage, use the command
-palette.
+The portable ZIP does not modify `PATH`. Add its `bin` directory to your user `PATH` manually to
+use `winc` from a terminal.
 
-On macOS the app is launched by the system and does not inherit the environment of your shell. Run
-`winc --new-instance` to keep it.
+## Cloud Builds and Development
 
-## Building from Source
+This fork uses GitHub Actions for compilation, tests, and packaging; local work is limited to
+source review and static checks. The [workflow](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) runs on Windows x64 after pushes to
+`dev` or `main`, pull requests to those branches, or **Run workflow**. It uses the Rust version in
+`rust-toolchain.toml` and runs formatting, Clippy, workspace tests, documentation checks, and
+bundled console-host tests before building the portable ZIP.
 
-winc builds with Rust 1.99.1; `rust-toolchain.toml` selects the toolchain automatically.
-
-```bash
-cargo run --release                 # build and run
-cargo run --release -- <path>       # open a file or folder
-```
-
-For versioning, signing configuration and release workflows, see [Releasing winc](release/README.md).
-
-## Development
-
-```bash
-cargo xtask test                    # test the crates changed since HEAD
-cargo xtask test --all              # test the whole workspace
-cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo xtask bench                   # measure startup, memory, and scrolling against budgets
-```
+The ZIP includes cross-compiled SSH servers and a WSL file watcher needed by the Windows app.
+These helpers are bundled dependencies; the workflow does not produce Linux or macOS distributions.
+The original [release documentation](release/README.md) describes upstream signing and publishing,
+not this fork's artifact-only workflow.
 
 The interface is written in Rust. Windows come from winit, and rendering is done by winc's own
 CPU rasterizer. On macOS, frames are written directly to an IOSurface.
@@ -164,12 +133,16 @@ The workspace is split into crates by responsibility:
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](.github/CONTRIBUTING.md) before you open a
-pull request, and open it against the `dev` branch. All contributors sign the [Contributor License
-Agreement](.github/CLA.md) and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md). To report a
-vulnerability, see [SECURITY.md](.github/SECURITY.md).
+Open issues and pull requests in [ked33/Winc](https://github.com/ked33/Winc); pull requests target
+`dev`. This fork does not run the upstream CLA automation. The retained
+[contribution guide](.github/CONTRIBUTING.md), [CLA](.github/CLA.md), and
+[security policy](.github/SECURITY.md) describe upstream policies; follow them when contributing
+to the upstream project.
 
-## Contact
+## Upstream Contacts
+
+For this fork, use [its issue tracker](https://github.com/ked33/Winc/issues). The following are the
+original project's contacts:
 
 - Website: [winc.si](https://winc.si)
 - Email: [support@deeix.com](mailto:support@deeix.com)

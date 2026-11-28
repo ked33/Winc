@@ -16,12 +16,16 @@
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
-  <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-555" />
+  <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
 </p>
 
 <p align="center">
-  <a href="https://winc.si/zh-cn/downloads"><img alt="下载 Winc" src="./.github/assets/download-zh.svg" /></a>
+  <a href="https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml"><img alt="下载 Winc" src="./.github/assets/download-zh.svg" /></a>
 </p>
+
+本仓库 [ked33/Winc](https://github.com/ked33/Winc) 是基于
+[DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc) 的 Windows x64 便携分支。Markdown 预览中的表格
+按可用空间自适应分配列宽并换行；列数过多、无法合理容纳时保留横向滚动。
 
 ## 概述
 
@@ -36,7 +40,7 @@ winc 是以 Rust 和自研渲染引擎构建的桌面编辑器：约 0.1 秒启�
 | 按键到画面更新 | 1.0 ms |
 | 滚动时每帧耗时 | 0.6 ms |
 
-在 macOS 上测得，随硬件和系统负载略有不同。
+以上为上游在 macOS 上测得的数据，不代表本 Windows 分支的实测结果；随硬件和系统负载略有不同。
 
 ## 功能
 
@@ -52,7 +56,7 @@ winc 是以 Rust 和自研渲染引擎构建的桌面编辑器：约 0.1 秒启�
 | 远程 | 实验性的 SSH 远程：在 Linux 主机的目录中编辑、搜索、格式化、使用 Git 和终端；Windows 上可打开 WSL 发行版中的目录 |
 | 界面 | 十六套内置的浅色和深色主题，完整的英文和简体中文界面 |
 | 模块 | Git、终端和 SSH 远程均可单独关闭；首次启动时在开始页设置外观、主题、语言和模块 |
-| 更新 | 三个平台都有签名的应用内更新，更新后可在应用内查看更新日志 |
+| 更新 | 从本仓库 Actions 手动下载新版便携包；本分支未配置签名的应用内更新源 |
 
 触摸屏上可点按按钮和定位光标、双击选词、滑动滚动、拖动滚动条和分隔条，长按 500 毫秒打开右键菜单。
 Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠标一致。
@@ -60,40 +64,18 @@ Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠
 图片、SVG 和 PDF 预览可按住 Ctrl（macOS 为 ⌘）滚动、双指捏合，或按 Ctrl/⌘ 加 `+`、`-`、`0` 缩放，
 鼠标所指的位置保持不动。放大后滚动或拖动查看，双击恢复适应窗口。
 
-## 平台
+## 下载
 
-| 平台 | 要求 | 安装包 |
+| 平台 | 要求 | 产物 |
 | --- | --- | --- |
-| macOS | macOS 11 及以上，Apple 芯片或 Intel | 磁盘映像 |
-| Linux | x86_64 或 ARM64，glibc 2.28 及以上，X11 或 Wayland | AppImage、deb、rpm、Arch 软件源 |
-| Windows | Windows 10 1809 及以上，x86_64 | NSIS、MSI、便携 ZIP、winget、Scoop |
+| Windows | Windows 10 1809 及以上，x86_64 | 便携 ZIP |
 
-可从 [winc.si](https://winc.si/zh-cn/downloads) 下载，所有版本见
-[GitHub Releases](https://github.com/DEEIX-AI/Winc/releases)。winc 主要在 macOS 上开发和测试。
+1. 打开 [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml)，选择 `dev` 分支一次成功的构建。
+2. 下载 `windows-x64-portable` artifact，解压后取得其中的 `Winc-<版本>-windows-x64-portable.zip`。
+3. 将内层 ZIP 解压到一个目录，运行 `winc.exe`。
 
-Windows 上也可以通过 winget 或 Scoop 安装。winget 安装的版本在应用内更新，Scoop 安装的版本用
-`scoop update winc` 更新。
-
-```powershell
-winget install DEEIX-AI.Winc
-scoop bucket add extras; scoop install extras/winc
-```
-
-在 Arch Linux 及 CachyOS、Omarchy 等基于 Arch 的发行版（x86_64）上，可从官方软件源安装 winc，之后随
-`sudo pacman -Syu` 更新。
-
-```bash
-sudo pacman -S winc
-```
-
-也可以改用 winc 的签名软件源。以下命令添加该软件源并排在其他软件源之前，使 pacman 从中安装和更新
-winc；已添加过的再运行一次即可调整顺序。
-
-```bash
-curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.sh && sudo bash install-arch.sh
-```
-
-便携 ZIP 把设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，没有该目录时保存在用户目录中。
+设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，手动更新时请保留该目录；没有该目录时保存在用户目录中。
+本分支不发布安装程序或签名的自动更新。其他平台和安装包见[上游发行版](https://github.com/DEEIX-AI/Winc/releases)。
 
 ## 命令行
 
@@ -104,32 +86,18 @@ winc --wait file        # 等标签页关闭后再退出，例如作为 Git 的�
 cargo build 2>&1 | winc -   # 读取标准输入
 ```
 
-Windows 安装包、winget、Scoop，以及 deb、rpm 和 Arch 包会把 `winc` 加入 `PATH`，便携 ZIP 不会。
-macOS 上在菜单栏选择「Winc → 安装 winc 命令…」，或在命令面板中运行「Shell 命令：安装 winc 命令」；
-AppImage 请使用命令面板。
+便携 ZIP 不修改 `PATH`。需要在终端运行 `winc` 时，可手动将解压目录中的 `bin` 加入用户 `PATH`。
 
-macOS 上的应用由系统启动，不继承 shell 的环境变量；需要保留时使用 `winc --new-instance`。
+## 云构建与开发
 
-## 从源代码构建
+本分支统一通过 GitHub Actions 编译、测试和打包，本地只做源码审查与静态检查。
+[构建工作流](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) 在推送到 `dev` 或 `main`、向这两个分支提交 PR，以及手动点击
+**Run workflow** 时运行。工作流使用 `rust-toolchain.toml` 指定的 Rust 版本，在 Windows x64 runner 上
+完成格式、Clippy、workspace 测试、文档检查及内置控制台宿主测试后，构建便携 ZIP。
 
-需要 Rust 1.99.1，`rust-toolchain.toml` 会自动选用工具链。
-
-```bash
-cargo run --release                 # 构建并运行
-cargo run --release -- <路径>        # 打开文件或目录
-```
-
-版本同步、签名配置和发布流程见[发布说明](release/README.md)。
-
-## 开发
-
-```bash
-cargo xtask test                    # 只测和 HEAD 相比改动涉及的 crate
-cargo xtask test --all              # 测整个 workspace
-cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo xtask bench                   # 测启动、内存、滚动，对照性能预算
-```
+ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构建时会交叉编译这些辅助程序，
+但不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，
+本分支采用上述仅产出 artifact 的工作流。
 
 界面由 Rust 编写，窗口用 winit，渲染由 winc 自己的 CPU 光栅化完成；在 macOS 上直接写入 IOSurface。
 
@@ -157,11 +125,13 @@ cargo xtask bench                   # 测启动、内存、滚动，对照性能
 
 ## 参与贡献
 
-欢迎贡献。提交合并请求前请阅读 [CONTRIBUTING.md](.github/CONTRIBUTING.md)，合并请求请提到
-`dev` 分支。所有贡献者都要签署[贡献者许可协议](.github/CLA.md)，并遵守
-[行为准则](.github/CODE_OF_CONDUCT.md)。报告安全漏洞见 [SECURITY.md](.github/SECURITY.md)。
+问题与合并请求请提交到 [ked33/Winc](https://github.com/ked33/Winc)，合并请求目标为 `dev` 分支。
+本分支不运行上游的 CLA 自动流程。仓库保留的[贡献指南](.github/CONTRIBUTING.md)、
+[贡献者许可协议](.github/CLA.md) 和[安全策略](.github/SECURITY.md) 描述上游约定，向上游贡献时请遵守其规则。
 
-## 联系我们
+## 上游联系方式
+
+本分支的问题请通过[本仓库 Issues](https://github.com/ked33/Winc/issues) 反馈。以下为原项目的联系方式：
 
 - 网站：[winc.si](https://winc.si)
 - 邮箱：[support@deeix.com](mailto:support@deeix.com)

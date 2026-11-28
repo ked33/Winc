@@ -1,0 +1,139 @@
+name: Windows x64 portable
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-portable-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  build:
+    name: Check and build Windows x64 portable
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Fixtures, language bundles, and shell launchers must retain their LF endings.
+      - name: Preserve source line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add $env:TARGET
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x64-portable
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Check documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+      - name: Test the bundled console host
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./release/windows/conpty.ps1 -Destination target/debug
+          try {
+            cargo test -p winc-pty --test windows --locked --no-fail-fast
+            if ($LASTEXITCODE -ne 0) { throw 'bundled ConPTY tests failed' }
+          } finally {
+            Remove-Item -LiteralPath target/debug/conpty.dll, target/debug/OpenConsole.exe
+          }
+
+      - name: Compile Windows executables
+        run: |
+          cargo build --release --locked --target $env:TARGET -p winc -p winc-pty
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo xtask icons "target/$env:TARGET/release/bundle/icons"
+
+      # These Linux helpers are dependencies inside the Windows ZIP: SSH uploads a
+      # server to the remote host, and WSL uses the watcher. No Linux app is packaged.
+      - name: Compile bundled SSH servers
+        run: cargo xtask server
+
+      - name: Compile bundled WSL watcher
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p winc-watch
+
+      - name: Fetch the bundled console host
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release"
+
+      - name: Package portable ZIP
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (& node release/common/version.mjs).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'cannot read VERSION' }
+          # Portable packaging only needs the version. Do not invoke the upstream
+          # release config, which requires a signing key and embeds its update feeds.
+          @{ version = $version } | ConvertTo-Json |
+            Set-Content -LiteralPath "$env:RUNNER_TEMP/build-config.json" -Encoding utf8NoBOM
+          ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
+
+      - name: Verify portable contents
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem "target/$env:TARGET/release/bundle/portable/*-windows-x64-portable.zip")
+          if ($packages.Count -ne 1) { throw 'expected exactly one portable ZIP' }
+          $archive = [IO.Compression.ZipFile]::OpenRead($packages[0].FullName)
+          try {
+            $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            $required = @(
+              'winc.exe', 'winc-pty.exe', 'conpty.dll', 'OpenConsole.exe',
+              'winc-watch', 'winc-server-Linux-x86_64', 'winc-server-Linux-aarch64',
+              'bin/winc', 'bin/winc.cmd', 'data/README.txt', 'LICENSE', 'NOTICE', 'winc.ico'
+            )
+            foreach ($name in $required) {
+              if ($entries -cnotcontains $name) { throw "portable ZIP is missing $name" }
+            }
+            if ($entries -match '(^|/)(winc-installation|uninstall\.exe)$|\.msi$|-setup\.exe$') {
+              throw 'installer files must not enter the portable ZIP'
+            }
+          } finally {
+            $archive.Dispose()
+          }
+          "Portable package: $($packages[0].Name)" >> $env:GITHUB_STEP_SUMMARY
+          "Source commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-portable
+          path: target/x86_64-pc-windows-msvc/release/bundle/portable/*-windows-x64-portable.zip
+          compression-level: 0
+          if-no-files-found: error
