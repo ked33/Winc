@@ -1036,10 +1036,17 @@ pub(crate) fn source_at(app: &App, x: f32, y: f32) -> Option<usize> {
 }
 
 /// 键盘按自然排版寻找相邻字，不把被吸顶层遮住的正文行映射到表头。
+///
+/// 提示块标题等生成文字无法直接编辑，命中时取同块首个有原文位置的文字。鼠标仍由
+/// [`source_at`] 定位到块首；键盘不能停在隐藏标记上、却把光标画到正文中。
 pub(super) fn source_at_natural(app: &App, x: f32, y: f32) -> Option<usize> {
     let hit = hit_natural(app, x, y)?;
     let laid = app.preview.markdown.layout.as_ref()?;
-    Some(laid.ranges.get(hit.block)?.start + hit.source.unwrap_or(0))
+    let source = hit.source.or_else(|| {
+        laid.spans(hit.block..hit.block + 1)
+            .find_map(|(.., span, _, text)| span.source_of(text, 0))
+    })?;
+    Some(laid.ranges.get(hit.block)?.start + source)
 }
 
 /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`（逻辑像素，向右滚动为负），返回是否

@@ -104,7 +104,7 @@ fn the_full_preview_edits_the_document() {
     let last_row = row_y(&app, note_end);
     let mut last = down;
     for _ in 0..8 {
-        if (row_y(&app, last) - last_row).abs() < 0.5 {
+        if (note_start..=note_end).contains(&last) && (row_y(&app, last) - last_row).abs() < 0.5 {
             break;
         }
         let previous_y = row_y(&app, last);
@@ -158,6 +158,47 @@ fn the_full_preview_edits_the_document() {
     let area = app.preview.markdown.area;
     assert!(y >= area.y && y < area.bottom(), "{y} {area:?}");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 键盘经过自动生成的提示块标题时，进入正文的可编辑位置，不停在隐藏的提示块标记上。
+#[test]
+fn arrow_keys_enter_alert_body_without_editing_generated_title_markers() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "前文\n\n> [!NOTE]\n> 正文\n\n后文\n";
+    let (mut app, dir) = live_doc("md-alert-keyboard-source", source);
+    // 鼠标命中生成标题仍定位到顶层块首，保留原来的点击语义。
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let title = shown[..shown.find("Note").unwrap()].chars().count();
+    let (x, y) = point_of(&app, title);
+    assert_eq!(
+        crate::app::preview::markdown::laid::source_at(&app, x, y),
+        source.find("> [!NOTE]")
+    );
+
+    put_caret(&mut app, "前文", true);
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    paint(&mut app);
+    assert_eq!(app.live_caret_source(), source.find("正文"));
+    assert_eq!(doc_text(&app), source);
+    assert!(app.ime.cursor.is_some());
+
+    // ↑ 能回到前文，重新 ↓ 后输入只修改正文，不会破坏 [!NOTE]。
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowUp), false));
+    paint(&mut app);
+    let before = app.live_caret_source().unwrap();
+    assert!(
+        before <= "前文".len(),
+        "{before}: {}",
+        after_caret(&app, 12)
+    );
+    assert!(app.markdown_key(&Key::Named(NamedKey::ArrowDown), false));
+    paint(&mut app);
+    assert_eq!(app.live_caret_source(), source.find("正文"));
+    app.run(winc_editor::Command::Insert("新".into()));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source.replace("> 正文", "> 新正文"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
