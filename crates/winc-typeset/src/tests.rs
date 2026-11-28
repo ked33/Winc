@@ -141,6 +141,180 @@ fn tables_report_their_columns_and_rows() {
     assert!(laid[0].0.scrolls.is_empty());
 }
 
+/// 窄表格按内容收缩并换行，不能只隐藏滚动条或裁掉单元格尾部。
+#[test]
+fn tables_wrap_long_content_to_the_available_width() {
+    for cell in [
+        "中文说明在较窄的窗口中应当自动换行并完整显示。".repeat(6),
+        "Long descriptions should wrap inside the available table width. ".repeat(6),
+    ] {
+        let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
+        let wide = lay(&markdown, 12_000.0);
+        let narrow = lay(&markdown, 600.0);
+        let out = &narrow[0].0;
+        assert!(out.scrolls.is_empty());
+        assert!(tables(&narrow)[0].w <= 600.01);
+        assert!(narrow[0].1 > wide[0].1);
+        assert!(lines(out) > lines(&wide[0].0));
+        let shown: String = texts(out).into_iter().map(|t| t.3).collect();
+        let expected = format!("ABC{cell}{cell}{cell}");
+        let compact = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        assert_eq!(compact(&shown), compact(&expected));
+        assert_table_text_fits_cells(out);
+    }
+}
+
+#[test]
+fn table_urls_and_inline_code_wrap_without_losing_characters() {
+    let url = format!(
+        "https://example.com/{}",
+        "very-long-path-segment/".repeat(8)
+    );
+    let code = "module::component::".repeat(10);
+    let path = "C:\\workspace\\project\\generated\\".repeat(6);
+    let markdown =
+        format!("| URL | Code | Path |\n|---|---|---|\n| [{url}]({url}) | `{code}` | `{path}` |\n");
+    let laid = lay(&markdown, 480.25);
+    let out = &laid[0].0;
+    assert!(out.scrolls.is_empty());
+    assert!(tables(&laid)[0].w <= 480.26);
+    assert!(lines(out) > 2);
+    let shown: String = texts(out).into_iter().map(|t| t.3).collect();
+    assert_eq!(shown, format!("URLCodePath{url}{code}{path}"));
+    assert_table_text_fits_cells(out);
+    assert!(
+        out.items.iter().any(|item| {
+            matches!(item, Item::Link { url: target, .. } if target.as_ref() == url)
+        })
+    );
+}
+
+#[test]
+fn table_descriptions_get_more_room_than_short_identifiers() {
+    let description = "A detailed description with several words. ".repeat(10);
+    let markdown =
+        format!("| ID | State | Description |\n|---|---|---|\n| 1 | OK | {description} |\n");
+    let laid = lay(&markdown, 600.0);
+    let out = &laid[0].0;
+    let cols = out.items.iter().find_map(|item| match item {
+        Item::Table { cols, .. } => Some(cols),
+        _ => None,
+    });
+    let cols = cols.unwrap();
+    assert!(out.scrolls.is_empty());
+    assert!(
+        cols[2] > cols[0] * 2.0 && cols[2] > cols[1] * 2.0,
+        "{cols:?}"
+    );
+    assert_table_text_fits_cells(out);
+}
+
+#[test]
+fn table_images_shrink_to_their_cells() {
+    let images = HashMap::from([(
+        PathBuf::from("wide.png"),
+        ImageSlot::Ready {
+            width: 2000,
+            height: 400,
+            density: 1,
+            picture: None,
+            pixels: Vec::new(),
+            drawing: Vec::new(),
+        },
+    )]);
+    let laid = lay_with(
+        "| Image | Description |\n|---|---|\n| ![wide](wide.png) | Some words to describe the picture |\n",
+        320.0,
+        &images,
+    );
+    let out = &laid[0].0;
+    assert!(out.scrolls.is_empty());
+    let first_right = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some(rect.x + cols[0]),
+            _ => None,
+        })
+        .unwrap();
+    let image = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Image { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(image.right() <= first_right && image.w < 320.0);
+    // 图像宽、高分别向下取整，各自允许不到一个逻辑像素的误差。
+    assert!((image.w - image.h * 5.0).abs() < 5.0);
+    assert_table_text_fits_cells(out);
+}
+
+/// 行内公式不能拆开：保留其所需列宽，以横向滚动兜底，不能覆盖相邻单元格。
+#[test]
+fn table_math_keeps_enough_room_for_unbreakable_content() {
+    let formula = "a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z";
+    let markdown = format!("| Formula | Value |\n|---|---|\n| ${formula}$ | 1 |\n");
+    let laid = lay(&markdown, 200.0);
+    let out = &laid[0].0;
+    assert_eq!(out.scrolls.len(), 1);
+    let first_right = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some(rect.x + cols[0]),
+            _ => None,
+        })
+        .unwrap();
+    let formula = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Spot { rect, .. } => Some(rect),
+            _ => None,
+        })
+        .unwrap();
+    assert!(formula.w > 200.0 && formula.right() <= first_right);
+}
+
+/// 检查每一段文字都在某一列内，避免表框适应了窗口、文字却越过列边界。
+fn assert_table_text_fits_cells(out: &Out) {
+    let (rect, cols) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some((rect, cols)),
+            _ => None,
+        })
+        .unwrap();
+    for item in &out.items {
+        let Item::Text {
+            x,
+            text,
+            span: Some(span),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        let right = x + span
+            .advances
+            .iter()
+            .take(text.trim_end().chars().count())
+            .sum::<f32>();
+        let mut left = rect.x;
+        assert!(
+            cols.iter().any(|width| {
+                let fits = *x >= left - 0.5 && right <= left + width + 0.5;
+                left += width;
+                fits
+            }),
+            "文字越过单元格边界：{text:?}, {x}..{right}"
+        );
+    }
+}
+
 #[test]
 fn tables_wider_than_the_text_scroll_sideways() {
     let cell = "a-long-unbreakable-cell-value";
@@ -184,18 +358,25 @@ fn wide_tables_spread_into_the_margins() {
     let rect = tables(&laid)[0];
     assert!(laid[0].0.scrolls.is_empty());
     assert!((rect.right() - (column + 40.0)).abs() <= 1.0, "{rect:?}");
-    // 超出的宽度只比两侧留白之和多不到半个像素：仍然放下，不横向滚动。
-    let total = lay_bled(&table(3), column, (0.0, 0.0))[0].0.scrolls[0].content;
-    let laid = lay_bled(&table(3), column, (100.0, total - column - 100.3));
+    // 没有额外留白时收缩列宽；留白仅差不到半个像素时也不产生伪溢出。
+    let compact = lay(&table(3), column);
+    assert!(compact[0].0.scrolls.is_empty());
+    assert!(tables(&compact)[0].w <= column + 0.01);
+    let laid = lay_bled(&table(3), column, (100.0, width - column - 100.3));
     assert!(laid[0].0.scrolls.is_empty());
 
-    let laid = lay_bled(&table(8), column, (100.0, 50.0));
+    // 列数确实过多时保留横向滚动，显示区域仍包括可用的两侧留白。
+    let laid = lay_bled(&table(24), column, (100.0, 50.0));
     let strip = laid[0].0.scrolls[0].rect;
     assert_eq!((strip.x, strip.w), (-100.0, column + 150.0));
 
     let nested = format!("- item\n\n  {}", table(3).replace('\n', "\n  "));
     let rect = tables(&lay_bled(&nested, column, (300.0, 300.0)))[0];
     assert!(rect.x > 0.0, "{rect:?}");
+    let narrow = lay_bled(&nested, 240.0, (300.0, 80.0));
+    let rect = tables(&narrow)[0];
+    assert!(narrow.iter().all(|(out, _)| out.scrolls.is_empty()));
+    assert!(rect.x > 0.0 && rect.right() <= 320.5, "{rect:?}");
 }
 
 #[test]

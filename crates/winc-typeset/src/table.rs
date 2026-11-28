@@ -54,7 +54,10 @@ impl Cx<'_, '_> {
         };
         let (min, max) =
             self.column_bounds(rows, cols, &live, pad_x, |r, c| para(head && r == 0, c));
-        let widths = column_widths(&min, &max, width);
+        let (left, right) = self.table_bleed(x);
+        // 列共享可显示的总宽度（含两侧留白），先扣掉外框，避免恰好铺满时多出 1 像素。
+        let room = (width + left + right - 1.0).max(0.0);
+        let widths = column_widths(&min, &max, room, base);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let (x, view) = self.table_place(x, width, total);
         let mut top = y;
@@ -174,9 +177,7 @@ impl Cx<'_, '_> {
         if total <= width + 0.5 {
             return (x, None);
         }
-        // 缩进的表格（列表、引用中）左边缘不动，只向右展开。
-        let left = if x <= 0.0 { self.bleed.0 } else { 0.0 };
-        let right = self.bleed.1;
+        let (left, right) = self.table_bleed(x);
         let extra = total - width;
         if extra <= left + right + 0.5 {
             // 右侧不够时左移得更多；超出不到半个像素的部分不计，下限不超过 `left`。
@@ -185,6 +186,11 @@ impl Cx<'_, '_> {
             return (x - shift, None);
         }
         (x - left, Some(width + left + right))
+    }
+
+    /// 缩进的表格（列表、引用中）左边缘不动，只向右展开；分配列宽和摆放使用同一份留白。
+    fn table_bleed(&self, x: f32) -> (f32, f32) {
+        (if x <= 0.0 { self.bleed.0 } else { 0.0 }, self.bleed.1)
     }
 
     /// 取走并返回光标所在的单元格：（行，列，内容在原文中的起点，按排版显示的内容）。
@@ -215,7 +221,7 @@ impl Cx<'_, '_> {
         Some((r, c, start, cell))
     }
 
-    /// 返回 `cols` 列各自最窄的宽度和不换行时的宽度（逻辑像素），都含左右各 `pad_x` 的内边距。
+    /// 返回 `cols` 列各自可读的最小宽度和自然宽度（逻辑像素），都含左右各 `pad_x` 的内边距。
     ///
     /// `live` 所指的单元格按其显示的内容度量；`para` 给出第 `r` 行、第 `c` 列的段落样式。
     fn column_bounds(
@@ -226,19 +232,27 @@ impl Cx<'_, '_> {
         pad_x: f32,
         para: impl Fn(usize, usize) -> Para,
     ) -> (Vec<f32>, Vec<f32>) {
-        let (mut min, mut max) = (vec![0f32; cols], vec![0f32; cols]);
+        // 空列也留出两个正文字符的位置，方便点击和编辑；下限随字号缩放。
+        let floor = para(0, 0).size * 2.0 + pad_x * 2.0;
+        let (mut min, mut max) = (vec![floor; cols], vec![floor; cols]);
         for (r, row) in rows.iter().enumerate() {
             for (c, cell) in row.iter().enumerate() {
                 let cell = match live {
                     Some((lr, lc, _, live)) if (*lr, *lc) == (r, c) => live.as_ref(),
                     _ => Some(cell),
                 };
+                let style = para(r, c);
                 let (lo, hi) = match cell {
-                    Some(cell) => self.measure(cell, para(r, c)),
+                    Some(cell) => self.measure(cell, style),
                     None => (0.0, 0.0),
                 };
+                // 普通文字可在必要时断词，长网址、路径和代码不应撑宽整表。含公式的单元格保留
+                // 原有不可断宽度：公式是一个不可拆的排版项，压窄会覆盖相邻列。
+                let math =
+                    cell.is_some_and(|cell| cell.runs().any(|(_, style)| style.has(Style::MATH)));
+                let lo = if math { lo } else { lo.min(style.size * 5.0) };
                 min[c] = min[c].max(lo + pad_x * 2.0);
-                max[c] = max[c].max(hi + pad_x * 2.0);
+                max[c] = max[c].max(hi + pad_x * 2.0).max(min[c]);
             }
         }
         (min, max)
@@ -250,25 +264,53 @@ type CaretCell = (usize, usize, usize, Option<Inline>);
 
 /// 把宽度 `width` 分给各列，返回各列的宽度（逻辑像素）。
 ///
-/// `min`、`max` 是各列最窄的宽度和不换行时的宽度。放得下时各列取不换行的宽度；放不下时每列
-/// 最宽为 `width`，更长的内容在列内换行，表格超出的部分横向滚动，不把各列压窄到逐字换行。
-/// 按该规则排出的表格比 `width` 窄时按比例放宽各列。
-fn column_widths(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
+/// `min`、`max` 是可读的最小宽度和自然宽度。放得下时保持紧凑；否则让各列共享 `width`，
+/// 长内容分到更多空间并在列内换行。权重封顶，避免一个很长的值挤占其余列。
+/// 只有最小宽度之和仍放不下时才横向滚动，不把多列表格压成逐字换行。
+fn column_widths(min: &[f32], max: &[f32], width: f32, size: f32) -> Vec<f32> {
     let (sum_min, sum_max): (f32, f32) = (min.iter().sum(), max.iter().sum());
-    // 向上取整：向下取整会少零点几像素，最后一个字放不下而换行。
-    let capped: Vec<f32> = (min.iter().zip(max))
-        .map(|(lo, hi)| hi.min(width.max(*lo)).ceil())
-        .collect();
     if sum_max <= width {
-        max.to_vec()
-    } else if capped.iter().sum::<f32>() > width || sum_min >= width {
-        capped
-    } else {
-        let t = (width - sum_min) / (sum_max - sum_min);
-        (min.iter().zip(max))
-            .map(|(lo, hi)| (lo + (hi - lo) * t).floor())
-            .collect()
+        return max.to_vec();
     }
+    if sum_min >= width {
+        return min.to_vec();
+    }
+    let weights: Vec<f32> = max
+        .iter()
+        .map(|hi| (hi / size).clamp(3.0, 24.0).powf(0.75))
+        .collect();
+    let mut widths = min.to_vec();
+    let mut remaining = width - sum_min;
+    loop {
+        let total_weight: f32 = widths
+            .iter()
+            .zip(max)
+            .zip(&weights)
+            .filter(|((w, hi), _)| w < hi)
+            .map(|(_, weight)| weight)
+            .sum();
+        if total_weight == 0.0 || remaining <= 0.01 {
+            break;
+        }
+        let mut used = 0.0;
+        let mut capped = false;
+        for ((w, hi), weight) in widths.iter_mut().zip(max).zip(&weights) {
+            if *w >= *hi {
+                continue;
+            }
+            let share = remaining * weight / total_weight;
+            let growth = share.min(hi - *w);
+            capped |= growth < share;
+            *w += growth;
+            used += growth;
+        }
+        // 短列已达到自然宽度时，把剩余空间继续分给长列；否则这一轮已经分完。
+        if !capped || used <= 0.01 {
+            break;
+        }
+        remaining -= used;
+    }
+    widths
 }
 
 /// 返回单元格原文 `segment`（两条 `|` 之间）中显示的范围，光标位于 `caret`；全为空白时为 `None`。

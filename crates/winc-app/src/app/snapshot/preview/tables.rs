@@ -341,7 +341,64 @@ fn the_text_cursor_leaves_the_table_scrollbar_and_heading_bars() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 回归：列很多的表格不把各列压窄到逐字换行，而是按自然宽度排版、超出正文的部分横向滚动；横向
+/// 正文宽度已经达到上限时，窗口只改变两侧留白也应重新分配列宽；换行后的文字仍可点击编辑。
+#[test]
+fn tables_reflow_when_only_the_available_margins_change() {
+    use crate::view::preview::markdown::tests::table_cells;
+
+    let chinese = format!(
+        "{}这里点击{}",
+        "自动换行的中文说明".repeat(4),
+        "后续内容完整显示".repeat(12)
+    );
+    let english = "Detailed descriptions adapt to the available width. ".repeat(12);
+    let markdown =
+        format!("| ID | 中文说明 | English |\n|---|---|---|\n| 1 | {chinese} | {english} |\n");
+    let (mut app, dir) = live_doc("md-table-responsive", &markdown);
+    app.config.markdown_line_numbers = Some(false);
+    let resize = |app: &mut App, width| {
+        let renderer = Renderer::offscreen(width, SIZE.1, SCALE, app.palette.frame_bg, None, None);
+        app.frame.renderer = Some(renderer.unwrap());
+        app.measure_fonts();
+        settle(app);
+    };
+    let grid = |app: &App| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert!(
+            laid.blocks
+                .iter()
+                .all(|(_, block)| block.scrolls.is_empty())
+        );
+        let cells = table_cells(app);
+        assert_eq!((cells.len(), cells[0].len()), (2, 3));
+        let area = app.preview.markdown.area;
+        assert!(cells[0][0].x >= area.x);
+        assert!(cells[0][2].right() <= area.right());
+        (laid.key.width, cells)
+    };
+    resize(&mut app, 1800.0);
+    let (wide_body, wide) = grid(&app);
+    resize(&mut app, 1400.0);
+    let (narrow_body, narrow) = grid(&app);
+    assert_eq!(wide_body, narrow_body);
+    assert!(narrow[0][1].w < wide[0][1].w);
+    assert!(narrow[1][1].h > wide[1][1].h);
+
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let at = shown[..shown.find("这里点击").unwrap()].chars().count();
+    let point = point_of(&app, at);
+    click(&mut app, point);
+    settle(&mut app);
+    assert!(
+        with_caret(&app).contains("|这里点击"),
+        "{}",
+        with_caret(&app)
+    );
+    assert_eq!(doc_text(&app), markdown);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 回归：列很多的表格保留可读的最小列宽、超出预览区域的部分横向滚动；横向
 /// 滚动后点击仍落在对应的字上；编辑表格时光标移到看不见的列，表格横向滚动使光标可见。
 #[test]
 fn wide_tables_keep_their_columns_and_scroll_sideways() {
@@ -435,7 +492,7 @@ fn relayouts_leave_a_wide_table_where_it_was_scrolled() {
     use winit::dpi::PhysicalPosition;
     use winit::event::MouseScrollDelta;
 
-    let columns = 16;
+    let columns = 24;
     let line = |cell: &str| {
         let cells: Vec<String> = (1..=columns).map(|n| format!("{cell}{n}")).collect();
         format!("| {} |", cells.join(" | "))
@@ -479,7 +536,7 @@ fn wide_tables_spread_into_the_margins() {
     use crate::app::preview::markdown::TocTarget;
     use winc_typeset::Item;
 
-    let columns = 13;
+    let columns = 20;
     let line = |cell: &str| {
         let cells: Vec<String> = (1..=columns).map(|n| format!("{cell}{n}")).collect();
         format!("| {} |", cells.join(" | "))
