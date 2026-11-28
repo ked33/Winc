@@ -133,9 +133,6 @@ fn rounded_frame(rect: Rect, radius: f32) -> Vec<Stroke> {
     ]
 }
 
-/// 表格文字与正文字号之比：表格比正文小一级。
-const TABLE_TEXT: f32 = 0.875;
-
 /// 可横向滚动的表格下方为滚动条留出的高度（逻辑像素）。
 pub const SCROLL_BAR_ROOM: f32 = 10.0;
 

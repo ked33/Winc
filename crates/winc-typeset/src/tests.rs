@@ -373,10 +373,10 @@ fn wide_tables_spread_into_the_margins() {
     let nested = format!("- item\n\n  {}", table(3).replace('\n', "\n  "));
     let rect = tables(&lay_bled(&nested, column, (300.0, 300.0)))[0];
     assert!(rect.x > 0.0, "{rect:?}");
-    let narrow = lay_bled(&nested, 240.0, (300.0, 80.0));
+    let narrow = lay_bled(&nested, 280.0, (300.0, 80.0));
     let rect = tables(&narrow)[0];
     assert!(narrow.iter().all(|(out, _)| out.scrolls.is_empty()));
-    assert!(rect.x > 0.0 && rect.right() <= 320.5, "{rect:?}");
+    assert!(rect.x > 0.0 && rect.right() <= 360.5, "{rect:?}");
 }
 
 #[test]

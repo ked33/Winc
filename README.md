@@ -35,7 +35,8 @@ without an open project loads its parent directory and reveals the file; an exis
 Markdown formatting commands are available in the context menu’s Format submenu, without a floating
 selection toolbar.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
-size unless a separate Markdown size is configured.
+size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
+through column sizing and text wrapping.
 
 ## Overview
 

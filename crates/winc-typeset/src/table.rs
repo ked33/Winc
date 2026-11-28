@@ -16,8 +16,8 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
         scrolls: &mut Vec<Scroller>,
     ) -> Flow {
-        // 表格的字号比正文小一级（正文 16 时为 14），表格内信息密度更高；内边距和行高随之缩放。
-        let base = (self.base * TABLE_TEXT).round();
+        // 表格与正文使用相同字号，内边距和行高随字号变化，列宽不足时折行。
+        let base = self.base;
         let first_item = out.len();
         let (pad_x, pad_y) = ((base * 0.8125).round(), (base * 0.5).round());
         let cols = rows
