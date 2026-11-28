@@ -59,7 +59,7 @@ fn clicking_and_editing_formatted_content_keeps_markup_hidden() {
         app.run(winc_editor::Command::Insert("新".into()));
         settle(&mut app);
         let mut changed = source.to_string();
-        changed.insert_str(byte, "新");
+        changed.insert(byte, '新');
         assert_eq!(doc_text(&app), changed);
         let rendered = crate::app::preview::markdown::laid::full_text(&app).unwrap();
         assert!(
