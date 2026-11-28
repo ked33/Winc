@@ -465,6 +465,133 @@ fn tables_are_edited_cell_by_cell() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 末格扩行的内部插入点在尾部 | 之后；撤销/重做必须回到用户单元格，表格始终保持排版。
+#[test]
+fn table_row_keys_restore_cells_through_undo_and_redo() {
+    use crate::app::snapshot::editor::navigation::press;
+    use crate::keymap::KeyCode;
+    use winit::keyboard::NamedKey;
+
+    use_vscode_keys();
+    let rendered = |app: &App| {
+        assert_eq!(
+            app.editor.active().unwrap().preview_mode(),
+            PreviewMode::Preview
+        );
+        assert_eq!(table_boxes(app).len(), 1, "撤销/重做之后仍应排版为表格");
+        let shown = crate::app::preview::markdown::laid::full_text(app).unwrap();
+        assert!(!shown.contains("|---|"), "表格不应退回原文：{shown}");
+    };
+    for ending in ["\n", "\r\n"] {
+        for key in [NamedKey::Tab, NamedKey::Enter] {
+            let original = "| A | B |\n|---|---|\n| 甲 | 末格 |\n\n后文\n".replace('\n', ending);
+            let (mut app, dir) = live_doc("md-table-row-history", &original);
+            put_caret(&mut app, "末格", false);
+            // 原来选中了末格的内容，Undo 不能只还原为行尾光标。
+            let from = original[..original.find("末格").unwrap()].chars().count();
+            app.select(from, from + 2);
+            settle(&mut app);
+            let before = app.editor.active().unwrap().selection;
+            app.press_editor_key(key);
+            settle(&mut app);
+            rendered(&app);
+            let first_text = doc_text(&app);
+            let first_after = app.editor.active().unwrap().selection;
+            let column = if key == NamedKey::Tab { 2 } else { 5 };
+            assert_eq!(
+                app.editor
+                    .active()
+                    .unwrap()
+                    .text()
+                    .pos_to_line_col(first_after.head),
+                (3, column),
+                "Tab 到新行首格，Enter 到新行同一列"
+            );
+            assert_ne!(first_text, original);
+            assert!(!first_text.contains("\r\r\n"));
+            if key == NamedKey::Tab {
+                // Tab 的目标是新增行首格；移到末格再扩一行。
+                app.press_editor_key(NamedKey::Tab);
+                settle(&mut app);
+            }
+            let second_before = app.editor.active().unwrap().selection;
+            app.press_editor_key(key);
+            settle(&mut app);
+            rendered(&app);
+            let second_text = doc_text(&app);
+            let second_after = app.editor.active().unwrap().selection;
+            assert_eq!(
+                app.editor
+                    .active()
+                    .unwrap()
+                    .text()
+                    .pos_to_line_col(second_after.head),
+                (4, column)
+            );
+            assert_ne!(second_text, first_text);
+            for (expected, selection) in [(&first_text, second_before), (&original, before)] {
+                assert!(press(&mut app, &["cmd"], KeyCode::Char('z')));
+                settle(&mut app);
+                assert_eq!(&doc_text(&app), expected);
+                assert_eq!(app.editor.active().unwrap().selection, selection);
+                rendered(&app);
+            }
+            for (expected, selection) in [(&first_text, first_after), (&second_text, second_after)]
+            {
+                assert!(press(&mut app, &["cmd", "shift"], KeyCode::Char('z')));
+                settle(&mut app);
+                assert_eq!(&doc_text(&app), expected);
+                assert_eq!(app.editor.active().unwrap().selection, selection);
+                rendered(&app);
+            }
+            // 同一撤销记录在源码模式执行，不得擅自切回预览。
+            app.set_preview_mode(PreviewMode::Source);
+            assert!(press(&mut app, &["cmd"], KeyCode::Char('z')));
+            settle(&mut app);
+            assert_eq!(
+                app.editor.active().unwrap().preview_mode(),
+                PreviewMode::Source
+            );
+            assert_eq!(doc_text(&app), first_text);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// 对齐工具实际修改分隔行；内部替换选区不能成为 Undo 的恢复位置。
+#[test]
+fn table_alignment_undo_keeps_the_original_cell_selection() {
+    use crate::app::snapshot::editor::navigation::press;
+    use crate::keymap::KeyCode;
+
+    use_vscode_keys();
+    let original = "| A | B |\r\n|---|---|\r\n| 甲 | 末格 |\r\n";
+    let (mut app, dir) = live_doc("md-table-align-history", original);
+    put_caret(&mut app, "末格", false);
+    let before = app.editor.active().unwrap().selection;
+    assert!(app.live_table_tool("center"));
+    settle(&mut app);
+    let aligned = doc_text(&app);
+    let after = app.editor.active().unwrap().selection;
+    assert_ne!(aligned, original);
+    assert!(aligned.contains(":---:"));
+    assert!(!aligned.contains("\r\r\n"));
+    assert_eq!(table_boxes(&app).len(), 1);
+    for _ in 0..2 {
+        assert!(press(&mut app, &["cmd"], KeyCode::Char('z')));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), original);
+        assert_eq!(app.editor.active().unwrap().selection, before);
+        assert_eq!(table_boxes(&app).len(), 1);
+        assert!(press(&mut app, &["cmd", "shift"], KeyCode::Char('z')));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), aligned);
+        assert_eq!(app.editor.active().unwrap().selection, after);
+        assert_eq!(table_boxes(&app).len(), 1);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_table_toolbar_adds_aligns_and_deletes() {
     use winit::keyboard::{Key, ModifiersState, NamedKey};

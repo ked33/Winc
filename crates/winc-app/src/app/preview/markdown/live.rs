@@ -176,7 +176,20 @@ impl App {
         new: &str,
         caret: usize,
     ) -> bool {
-        self.preview.markdown.slide = true;
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let ending = doc.line_ending.as_str();
+        let normalize = |text: &str| {
+            text.replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .replace('\n', ending)
+        };
+        let after = rope.byte_to_char(start) + normalize(&new[..caret]).chars().count();
+        let new = normalize(new);
         let prefix = old
             .char_indices()
             .zip(new.chars())
@@ -189,29 +202,67 @@ impl App {
             .take_while(|(a, b)| a == b)
             .map(|(a, _)| a.len_utf8())
             .sum::<usize>();
-        let Some(doc) = self.editor.active_mut() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let (a, b) = (
-            rope.byte_to_char(start + prefix),
-            rope.byte_to_char(start + old.len() - suffix),
-        );
-        doc.collapse_selections();
-        doc.selection = winc_core::Selection::new(a, b);
-        self.run(winc_editor::Command::Insert(
+        self.preview.markdown.slide = true;
+        if !self.apply_live_table_edit(
+            start + prefix..start + old.len() - suffix,
             new[prefix..new.len() - suffix].to_owned(),
-        ));
-        if let Some(doc) = self.editor.active_mut()
-            && let Some(rope) = doc.text().rope()
-        {
-            let at = rope.byte_to_char((start + caret).min(rope.len_bytes()));
-            doc.selection = winc_core::Selection::point(at);
+            winc_core::Selection::point(after),
+        ) {
+            return false;
         }
         self.preview.markdown.goal = None;
         self.start_live_editing();
+        true
+    }
+
+    /// 表格结构修改使用真正的用户选区记录撤销历史，而不是替换片段的临时选区。
+    fn apply_live_table_edit(
+        &mut self,
+        range: std::ops::Range<usize>,
+        inserted: String,
+        after: winc_core::Selection,
+    ) -> bool {
+        let lines_before = self.line_count();
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        if !doc.edits_text() {
+            return false;
+        }
+        let revision = doc.revision;
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let range =
+            winc_core::Selection::new(rope.byte_to_char(range.start), rope.byte_to_char(range.end));
+        let before = doc.selection;
+        // 仍按实际要替换的范围执行只读/大选区检查；校验后立即恢复用户的选区。
+        doc.selection = range;
+        let blocked = doc.edit_blocked(&winc_editor::Command::Insert(String::new()));
+        doc.selection = before;
+        if let Some(reason) = blocked {
+            self.flash(reason);
+            return false;
+        }
+        let mut transaction = winc_core::edit::replace_selection(
+            doc.text(),
+            range,
+            &inserted,
+            winc_core::EditKind::Other,
+        );
+        transaction.before = before;
+        transaction.after = after;
+        doc.collapse_selections();
+        doc.goal_cell = None;
+        doc.apply(transaction);
+        // 沿用普通编辑的收尾：行数变化时刷新行号和外层有序列表，解析仍走正常版本检查。
+        if self.line_count() != lines_before {
+            self.relayout();
+            self.renumber_markdown_lists(revision);
+        }
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
         true
     }
 
@@ -260,29 +311,34 @@ impl App {
         let Some(target) = cells::step(&text, caret - live.leaf.start, step) else {
             return false;
         };
-        let mut select = target.select;
+        let select = target.select;
         if let Some((at, row)) = target.insert {
-            let before = rope.len_bytes();
-            let at = live.leaf.start + at;
-            if let Some(doc) = self.editor.active_mut()
-                && let Some(rope) = doc.text().rope()
+            let Some(doc) = self.editor.active() else {
+                return false;
+            };
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
+            let mut insert = live.leaf.start + at;
+            // cells 按 LF 切行；原文为 CRLF 时，在整对换行符之前插入新行。
+            if insert > 0
+                && insert < rope.len_bytes()
+                && rope.byte(insert - 1) == b'\r'
+                && rope.byte(insert) == b'\n'
             {
-                let pos = rope.byte_to_char(at);
-                doc.collapse_selections();
-                doc.selection = winc_core::Selection::point(pos);
+                insert -= 1;
             }
-            let len = row.len();
-            self.run(winc_editor::Command::Insert(row));
-            // 文档的行尾为 `\r\n` 时，插入的文字比 `row` 长。
-            let after = self
-                .editor
-                .active()
-                .and_then(|d| d.text().rope())
-                .map_or(before, |r| r.len_bytes());
-            let grown = (after - before).saturating_sub(len);
-            select = select.start + grown..select.end + grown;
-        }
-        if let Some(doc) = self.editor.active_mut()
+            let pos = rope.byte_to_char(insert);
+            let ending = doc.line_ending.as_str();
+            let inserted = row.replace('\n', ending);
+            let char_at =
+                |byte: usize| pos + row[..byte - at].replace('\n', ending).chars().count();
+            let after = winc_core::Selection::new(char_at(select.start), char_at(select.end));
+            // 行尾 | 后的内部插入点不属于任何单元格；Undo/Redo 应恢复原选区/目标单元格。
+            if !self.apply_live_table_edit(insert..insert, inserted, after) {
+                return true;
+            }
+        } else if let Some(doc) = self.editor.active_mut()
             && let Some(rope) = doc.text().rope()
         {
             let char_at = |b: usize| rope.byte_to_char((live.leaf.start + b).min(rope.len_bytes()));
