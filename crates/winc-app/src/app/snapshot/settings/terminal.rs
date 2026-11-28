@@ -99,10 +99,14 @@ fn the_terminal_font_size_and_switches_write_the_config() {
 
     // 字号：未设置时显示默认字号；调整后只改终端，编辑区不变。
     let code = app.fonts.code;
-    assert_eq!(app.setting_value(Setting::TerminalSize).0, code.to_string());
+    let terminal = app.fonts.terminal;
+    assert_eq!(
+        app.setting_value(Setting::TerminalSize).0,
+        terminal.to_string()
+    );
     app.settings_adjust(Setting::TerminalSize, true);
-    assert_eq!(app.config.terminal_size, Some(code + 1.0));
-    assert_eq!((app.fonts.terminal, app.fonts.code), (code + 1.0, code));
+    assert_eq!(app.config.terminal_size, Some(terminal + 1.0));
+    assert_eq!((app.fonts.terminal, app.fonts.code), (terminal + 1.0, code));
     assert_eq!(app.config.editor_size, None);
 
     // 字重：调整前随编辑区字重，不随界面字重；调整后只改终端，调回与编辑区相同的值也不再随

@@ -901,9 +901,18 @@ impl App {
             let format = markdown_format_menu(|action| {
                 editable_view && self.markdown_format_available(action)
             });
-            entries.insert(0, MenuEntry::Separator);
+            // 源代码保留「打开链接」和导航项在前，格式子菜单放进既有格式化分组。
+            let at = if matches!(target, MenuTarget::Editor(_)) {
+                entries
+                    .iter()
+                    .position(|entry| matches!(entry, MenuEntry::Item(MenuCommand::Format, _)))
+                    .unwrap_or(entries.len())
+            } else {
+                entries.insert(0, MenuEntry::Separator);
+                0
+            };
             entries.insert(
-                0,
+                at,
                 MenuEntry::Submenu(t!("menu-markdown-format").into(), format),
             );
         }

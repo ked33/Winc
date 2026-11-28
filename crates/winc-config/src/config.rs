@@ -151,7 +151,7 @@ pub struct Config {
     pub markdown_text_width: Option<TextWidth>,
     /// Markdown 预览正文的字体，写法同 [`Config::editor_font`]；未设置时与界面字体相同。
     pub markdown_font: Option<String>,
-    /// Markdown 预览正文的字号（点）；未设置时随编辑区字号按比例变化。
+    /// Markdown 预览正文的字号（逻辑像素）；未设置时与编辑区字号一致。
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub markdown_size: Option<f32>,

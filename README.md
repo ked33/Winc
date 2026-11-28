@@ -34,6 +34,8 @@ click a heading to navigate and double-click to expand or collapse its children.
 without an open project loads its parent directory and reveals the file; an existing project stays open.
 Markdown formatting commands are available in the context menu’s Format submenu, without a floating
 selection toolbar.
+Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
+size unless a separate Markdown size is configured.
 
 ## Overview
 

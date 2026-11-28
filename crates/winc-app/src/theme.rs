@@ -582,15 +582,14 @@ pub const UI_FONT: f32 = 13.0;
 pub const UI_FONT_SMALL: f32 = 12.0;
 /// 项目名首字母徽章的默认字号。
 pub const INITIALS_FONT: f32 = 10.0;
-/// 编辑区代码的默认字号。
-///
-/// 比界面字号小 1 像素：代码的行距由 [`LINE_HEIGHT_RATIO`] 决定，字号放小后一屏多出几行，
-/// 代码也不显得拥挤。
-pub const CODE_FONT: f32 = 12.0;
+/// 普通文本与 Markdown 源代码的默认字号；预览正文未单独设置时使用相同字号。
+pub const CODE_FONT: f32 = 15.0;
+/// 终端的独立默认字号。
+pub const TERMINAL_FONT: f32 = 12.0;
 
 /// 行高与字号的比值：13 号字配 20 的行高。
 ///
-/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 12 号字的行高是 18。
+/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 15 号字的行高是 23。
 pub const LINE_HEIGHT_RATIO: f32 = 20.0 / 13.0;
 
 /// 运行期的字号和行高（逻辑像素）。
@@ -637,18 +636,17 @@ impl ViewFonts {
 
     /// 按 `config` 中的字号算出整套度量，未设置的用默认字号。
     ///
-    /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
-    /// 字号变化。
+    /// 终端字号与编辑区字号互不影响：终端未设置时使用 [`TERMINAL_FONT`]。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT))
+        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(TERMINAL_FONT))
     }
 }
 
 impl Default for ViewFonts {
     fn default() -> Self {
-        ViewFonts::new(CODE_FONT, UI_FONT, CODE_FONT)
+        ViewFonts::new(CODE_FONT, UI_FONT, TERMINAL_FONT)
     }
 }
 

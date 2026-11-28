@@ -398,27 +398,37 @@ fn the_preview_font_setting_changes_only_the_preview_body() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 没有设置 `markdown.size` 时预览正文的字号随编辑区字号按比例变化；设置后用设置的值。
+/// 预览默认与编辑区字号一致，包含小数字号；显式设置后使用独立的预览字号。
 #[test]
-fn the_preview_size_setting_overrides_the_scaled_size() {
+fn the_preview_size_setting_overrides_the_editor_size() {
     use crate::layout::Setting;
     let (mut app, dir) = readme("md-size", false, PreviewMode::Split);
     let body = |app: &mut App| {
         paint(app);
         app.preview.markdown.layout.as_ref().unwrap().key.base
     };
-    assert_eq!(body(&mut app), (app.fonts.code * 16.0 / 13.0).round());
+    assert_eq!(app.fonts.code, 15.0);
+    assert_eq!(body(&mut app), app.fonts.code);
+    app.config.editor_size = Some(15.5);
+    app.apply_font_sizes();
+    assert_eq!(body(&mut app), 15.5);
     app.config.markdown_size = Some(app.fonts.code);
     assert_eq!(body(&mut app), app.fonts.code);
     // 设置页的步进按钮从当前显示的字号起调整。
     app.settings_adjust(Setting::MarkdownSize, true);
     assert_eq!(app.config.markdown_size, Some(app.fonts.code + 1.0));
     assert_eq!(body(&mut app), app.fonts.code + 1.0);
-    // 调回按比例算出的字号时清除设置。
-    let scaled = (app.fonts.code * 16.0 / 13.0).round();
-    app.config.markdown_size = Some(scaled - 1.0);
+    // 调回编辑区字号时清除设置，之后继续跟随编辑区。
+    let editor_size = app.fonts.code;
+    app.config.markdown_size = Some(editor_size - 1.0);
     app.settings_adjust(Setting::MarkdownSize, true);
     assert_eq!(app.config.markdown_size, None);
-    assert_eq!(body(&mut app), scaled);
+    assert_eq!(body(&mut app), editor_size);
+    app.config.markdown_size = Some(20.0);
+    app.config.editor_size = Some(17.0);
+    app.apply_font_sizes();
+    assert_eq!(body(&mut app), 20.0);
+    app.config.markdown_size = None;
+    assert_eq!(body(&mut app), 17.0);
     let _ = std::fs::remove_dir_all(&dir);
 }

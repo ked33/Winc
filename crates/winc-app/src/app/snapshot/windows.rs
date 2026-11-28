@@ -232,10 +232,10 @@ fn dropped_on_the_dock_icon_open_in_the_window_that_has_them_or_the_current_one(
     // 开着它所在目录的窗口收下。
     assert_eq!(winc.window_for_test(&[target(&src.join("main.rs"))]), Ok(a));
 
-    // 项目外的文件：交给当前窗口，窗口打开的目录不变，也不打开文件所在的目录。
+    // 项目外的文件交给当前窗口：已有项目保留目录，空窗口自动加载文件所在的目录。
     let elsewhere = winc_config::files::canonicalize(&dir).unwrap();
     let file = elsewhere.join("a.txt");
-    for (key, root) in [(a, Some(src.clone())), (b, None)] {
+    for (key, root) in [(a, Some(src.clone())), (b, Some(elsewhere.clone()))] {
         winc.set_active(key);
         assert_eq!(winc.window_for_test(&[target(&file)]), Ok(key));
         winc.app(key).open_files(&[target(&file)]);
