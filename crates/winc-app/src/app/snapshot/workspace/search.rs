@@ -106,6 +106,12 @@ fn the_exclude_field_toggles_searching_ignored_files() {
 fn global_search_finds_opens_and_replaces() {
     let dir = search_folder("global");
     let mut app = app_with(&dir, false);
+    // 显式项目固定替换后的重搜范围，继续覆盖上层 Cargo.toml。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     paint(&mut app);
 
     // 点击侧栏顶部的「搜索」：侧栏切换为搜索面板，焦点在查找输入框，文件树高度变为 0。
@@ -243,6 +249,85 @@ fn global_search_finds_opens_and_replaces() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 普通目录跟随当前结果的父目录，但保留本次搜索，直到用户再次发起查询。
+#[test]
+fn browsing_search_results_keeps_the_query_while_the_folder_follows() {
+    let dir = search_folder("global-parent-navigation");
+    std::fs::create_dir_all(dir.join("other")).unwrap();
+    std::fs::write(dir.join("other/notes.txt"), "config in another folder\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.set_sidebar_view(SidebarView::Search);
+    app.panels.global.query.set_text("config");
+    app.run_global_search();
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.results.len(), 4);
+
+    // 折叠未浏览的文件，核对切换目录不会丢失结果列表的交互状态。
+    app.panels.global.collapsed.insert(dir.join("src/main.rs"));
+    app.panels.global.rebuild_rows();
+    let collapsed = app.panels.global.collapsed.clone();
+    let rows = app.panels.global.rows().to_vec();
+    let version = app.panels.global.engine.version();
+    let query = app.panels.global.engine.query().cloned();
+    let files = |app: &App| {
+        app.panels
+            .global
+            .engine
+            .results
+            .iter()
+            .map(|file| (file.path.clone(), file.relative.clone(), file.matches.len()))
+            .collect::<Vec<_>>()
+    };
+    let before = files(&app);
+    for (relative, keep) in [("src/config.rs", false), ("other/notes.txt", true)] {
+        let path = dir.join(relative);
+        let file = app
+            .panels
+            .global
+            .engine
+            .results
+            .iter()
+            .position(|file| file.path == path)
+            .unwrap();
+        let index = app
+            .panels
+            .global
+            .rows()
+            .iter()
+            .position(|&row| row == ResultRow::Match(file, 0))
+            .unwrap();
+        app.panels.global.select_row(index);
+        app.open_result(index, false, keep);
+        paint(&mut app);
+
+        assert_eq!(app.editor.root(), path.parent());
+        assert_eq!(
+            app.editor.active().unwrap().path.as_deref(),
+            Some(path.as_path())
+        );
+        assert_eq!(app.focus, Focus::Results);
+        assert_eq!(files(&app), before);
+        assert_eq!(app.panels.global.rows(), rows.as_slice());
+        assert_eq!(app.panels.global.selected_row(), Some(index));
+        assert_eq!(app.panels.global.collapsed, collapsed);
+        assert_eq!(app.panels.global.engine.version(), version);
+        assert_eq!(app.panels.global.engine.query(), query.as_ref());
+        assert_eq!(app.panels.global.query.text(), "config");
+        assert!(app.panels.global.due.is_none());
+        assert!(!app.panels.global.engine.is_running());
+    }
+
+    // 用户重新搜索时才改用当前目录，结果中的相对路径也相应更新。
+    app.run_global_search();
+    finish_search(&mut app);
+    assert_eq!(
+        files(&app),
+        vec![(dir.join("other/notes.txt"), "notes.txt".to_owned(), 1)]
+    );
+    assert!(app.panels.global.selected.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn sidebar_top_buttons_hover_in_both_views() {
     let dir = search_folder("top-hover");
@@ -321,6 +406,12 @@ fn hover_and_click_agree_on_what_is_under_the_mouse() {
 fn only_the_editor_seeds_find_in_files() {
     let dir = winc_config::files::canonicalize(search_folder("global-seed")).unwrap();
     let mut app = app_with(&dir, false);
+    // 显式项目固定根目录，以验证子目录过滤条件和编辑区取词。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("src/main.rs"));
     app.panels.global.query.set_text("earlier");
 
