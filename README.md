@@ -38,9 +38,10 @@ Plain text, Markdown source, and preview body text default to size 15. The previ
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
 through column sizing and text wrapping, with separators between rows and columns. Table headers stay
 visible at the top of the preview until the table scrolls out of view. Undoing or redoing table edits
-restores the corresponding cell selection and keeps the table rendered. Pasted clipboard images
-default to the Markdown file’s `images/` folder and use relative links, with numbered names to avoid
-overwriting existing images.
+restores the corresponding cell selection and keeps the table rendered. In Settings → Keyboard Shortcuts,
+search for “Markdown Table” to customize inserting rows or columns and deleting rows, columns, or tables.
+Pasted clipboard images default to the Markdown file’s `images/` folder and use relative links,
+with numbered names to avoid overwriting existing images.
 
 ## Overview
 
