@@ -2,8 +2,8 @@
 //! 当前文档的符号树。
 //!
 //! 标题行与提交视图的储藏一组相同：小一号的次要色字，箭头随展开的比例旋转。行的样式与文件树
-//! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头，后面是表示种类的
-//! 线条图标和符号名；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
+//! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头。标题直接显示级别和
+//! 名字，代码符号保留种类图标；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
 //! 底色。可点击的位置在绘制时记入 `OutlineState::hits`。
 
 use std::borrow::Cow;
@@ -28,6 +28,8 @@ const TITLE: f32 = ARROW + 10.0;
 const INDENT: f32 = 14.0;
 /// 第一级符号名离列表左边的距离（逻辑像素），与文件树的名字同一列。
 const LABEL: f32 = 48.0;
+/// 标题不显示种类图标，文字紧接箭头后的留白，收回图标一列。
+const HEADING_LABEL: f32 = INDENT + 14.0;
 
 /// 绘制文件视图底部的大纲；不在文件视图时不绘制。
 pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
@@ -199,10 +201,14 @@ fn draw_rows(
             let arrow = Rect::new(x - 4.0, band.y, 16.0, band.h).intersect(band);
             hits.push((arrow, OutlineTarget::Arrow(i)));
         }
-        let (glyph, color) = symbol_look(p, symbol.kind);
-        icons::symbol(frame, (x + 14.0 + 1.5, cy - 7.5), glyph, color, clip);
+        let heading = symbol.kind == SymbolKind::Heading;
+        if !heading {
+            let (glyph, color) = symbol_look(p, symbol.kind);
+            icons::symbol(frame, (x + 14.0 + 1.5, cy - 7.5), glyph, color, clip);
+        }
 
-        let label_x = row.x + LABEL + symbol.depth as f32 * TREE_INDENT;
+        let label_offset = if heading { HEADING_LABEL } else { LABEL };
+        let label_x = row.x + label_offset + symbol.depth as f32 * TREE_INDENT;
         let mut right = row.right() - 12.0;
         // PDF 的书签在行尾用小一号的次要色写出页码（从 1 起），名字让出这一段。
         if pages && symbol.line != usize::MAX {
@@ -213,12 +219,11 @@ fn draw_rows(
             right = x - 8.0;
         }
         let room = (right - label_x).max(0.0);
-        // Markdown 标题照原文写出 `#`，一眼看出级别。
-        let marks = "#".repeat(usize::from(symbol.heading));
-        let label = if marks.is_empty() {
+        // Markdown 用固定两个字符的 h1～h6 表示级别，避免深层标题的标记挤占名字空间。
+        let label = if symbol.heading == 0 {
             Cow::Borrowed(symbol.name.as_str())
         } else {
-            Cow::Owned(format!("{marks} {}", symbol.name))
+            Cow::Owned(format!("h{} {}", symbol.heading, symbol.name))
         };
         let name = ellipsize(frame, &label, app.fonts.ui, room);
         ui_text(frame, app, label_x, row, &name, p.text, clip);
