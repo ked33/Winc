@@ -52,6 +52,12 @@ fn active_name(app: &App) -> String {
 fn go_to_definition_tries_this_file_then_the_project() {
     let dir = navigation_folder("definition");
     let mut app = app_with(&dir, false);
+    // 显式项目固定跨目录查找范围，跳到定义后仍能查到上层文件里的用法。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("main.py"));
 
     // 定义在当前文件中的局部变量：跳转到其上方的定义处。
@@ -677,6 +683,12 @@ fn shortcuts_come_from_the_keymap() {
 
     let dir = navigation_folder("keymap");
     let mut app = app_with(&dir, false);
+    // 显式项目固定文件树，单独验证快捷键在编辑区与文件树中的语义。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("main.py"));
 
     // 两段组合键：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
@@ -1088,9 +1100,16 @@ fn places_popup_scrolls_by_whole_rows() {
     )
     .unwrap();
     let mut app = app_with(&dir, false);
+    // 显式项目包含上层 many.py，滚动测试始终有足够的用法行。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("lib/util.py"));
     app.select(5, 5);
     app.go_to_definition();
+    assert!(app.overlays.picker.open && app.overlays.picker.places.is_some());
     paint(&mut app);
     let card = app.layout.picker;
     app.on_mouse_move(card.x + 100.0, card.y + card.h / 2.0);

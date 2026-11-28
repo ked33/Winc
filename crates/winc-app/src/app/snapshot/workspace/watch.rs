@@ -168,6 +168,12 @@ fn files_made_here_reach_quick_open_without_walking_again() {
     let dir = sample_folder("watch-made-here");
     let dir = winc_config::files::canonicalize(&dir).unwrap();
     let mut app = app_with(&dir, false);
+    // 显式项目固定索引范围，单独验证新建文件后的增量更新。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_picker();
     app.close_picker();
     let before = app.overlays.picker.index.len();

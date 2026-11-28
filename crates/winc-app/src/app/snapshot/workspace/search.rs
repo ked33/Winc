@@ -870,7 +870,12 @@ fn right_clicking_a_search_result_offers_its_menu() {
         cargo
     );
 
-    // 在文件树中显示：切回文件树，选中这个文件。
+    // 在文件树中显示：结果在当前 src 目录之外，切换浏览目录并选中 Cargo.toml，保留编辑状态。
+    let active = app.editor.active().unwrap().id;
+    let selection = app.editor.active().unwrap().selection;
+    let documents: Vec<_> = app.editor.documents.iter().map(|doc| doc.id).collect();
+    let src = root.join("src");
+    assert_eq!(app.editor.root(), Some(src.as_path()));
     let file = row_of(&app, ResultRow::File(0)).unwrap();
     click_row(&mut app, file);
     app.run_menu_command(RevealInTree);
@@ -879,6 +884,40 @@ fn right_clicking_a_search_result_offers_its_menu() {
     assert_eq!(
         ws.selected_entry().map(|e| e.path.clone()),
         Some(root.join("Cargo.toml"))
+    );
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .map(|doc| doc.id)
+            .collect::<Vec<_>>(),
+        documents
+    );
+
+    // 再次激活原文本标签时，仍然跟随它的父目录。
+    app.activate_tab(app.editor.index_of(active).unwrap());
+    assert_eq!(app.editor.root(), Some(src.as_path()));
+
+    // 显式项目不会因为定位项目外的搜索结果而改变根目录。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(src.join("project.winc")));
+    app.run_search_result_command(RevealInTree, root.join("Cargo.toml"), None);
+    assert_eq!(app.editor.root(), Some(src.as_path()));
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert_eq!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .selected_entry()
+            .map(|entry| entry.path.clone()),
+        Some(main)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

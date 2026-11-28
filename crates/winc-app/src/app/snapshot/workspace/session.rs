@@ -435,10 +435,18 @@ fn switching_folders_keeps_each_folders_tabs() {
         })
         .collect();
     let b_index = app.state.recent.iter().position(|p| *p == root_b).unwrap();
+    // 自动跟随期间浏览过的 src 同样保留在最近目录中。
+    let src_index = app
+        .state
+        .recent
+        .iter()
+        .position(|p| *p == root_a.join("src"))
+        .unwrap();
     assert_eq!(
         commands,
         [
             MenuCommand::OpenRecent(b_index),
+            MenuCommand::OpenRecent(src_index),
             MenuCommand::NewWindow,
             MenuCommand::OpenFolder,
             MenuCommand::OpenProject,
@@ -467,7 +475,7 @@ fn switching_folders_keeps_each_folders_tabs() {
     assert_eq!(folder.pixels[(h - 2) * w + w / 2], solid);
     assert_eq!(folder.pixels[(h * 2 / 3) * w + w / 2] >> 24, 0);
     assert_eq!(folder.pixels[w - 1] >> 24, 0);
-    // 没有系统菜单时窗口内的菜单同样带图标，只有最近的目录一项有，画出来是目录的颜色。
+    // 没有系统菜单时窗口内的菜单同样带图标，两项最近目录都有，画出来是目录的颜色。
     paint(&mut app);
     let popup = app.popup().expect("窗口内的菜单").levels[0].clone();
     let icons: Vec<_> = (popup.rows.iter())
@@ -479,7 +487,16 @@ fn switching_folders_keeps_each_folders_tabs() {
     let folder_icon = crate::app::input::context_menu::MenuIcon::Folder;
     assert_eq!(
         icons,
-        [Some(folder_icon), None, None, None, None, None, None]
+        [
+            Some(folder_icon),
+            Some(folder_icon),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None
+        ]
     );
     let row = popup.row_rects[0];
     let image = app.frame.renderer.as_ref().unwrap().image().unwrap();

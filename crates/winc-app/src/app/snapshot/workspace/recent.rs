@@ -222,28 +222,37 @@ fn recent_files_follow_the_folders_in_the_panel() {
     app.open_files(&[target]);
     app.open_path(&alpha.join("src/main.rs"));
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));
+    // 自动跟随把当前父目录记入最近目录；面板排除当前目录，文件仍在其他目录之后。
+    assert_eq!(
+        app.state.recent,
+        [
+            canonical(&alpha.join("src")),
+            canonical(&bravo),
+            canonical(&alpha)
+        ]
+    );
 
     app.run_action(Action::OpenRecent);
-    assert_eq!(app.overlays.picker.hits, [1, 2]);
+    assert_eq!(app.overlays.picker.hits, [1, 2, 3]);
     paint(&mut app);
     app.overlays.picker.input.set_text("short");
     app.picker_refresh();
-    assert_eq!(app.overlays.picker.hits, [2]);
+    assert_eq!(app.overlays.picker.hits, [3]);
     assert_eq!(app.folder_matched(0).0, [0, 1, 2, 3, 4]);
     app.picker_accept();
     let active = app.editor.active().and_then(|d| d.path.clone());
     assert_eq!(active.as_deref(), Some(outside.as_path()));
-    assert_eq!(app.editor.root(), Some(canonical(&alpha).as_path()));
+    assert_eq!(app.editor.root(), Some(canonical(&bravo).as_path()));
 
     app.run_action(Action::OpenRecent);
-    app.forget_picker_folder(1);
+    app.forget_picker_folder(2);
     assert!(app.state.recent_files.is_empty());
     app.close_picker();
 
     let gone = std::env::temp_dir().join("winc-recent-file-missing-zzz.rs");
     app.state.remember_file(&gone);
     app.run_action(Action::OpenRecent);
-    app.overlays.picker.selected = 1;
+    app.overlays.picker.selected = 2;
     app.picker_accept();
     assert!(app.state.recent_files.is_empty());
     assert_eq!(app.notice.kind, crate::app::NoticeKind::Warning);

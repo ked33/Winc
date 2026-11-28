@@ -60,9 +60,16 @@ fn places_popup_slides_in_and_fades_out() {
     let dir = super::editor::navigation::navigation_folder("places-fade");
     // 深色主题下浮窗底色与编辑区底色差得多，淡入淡出时的像素容易区分。
     let mut app = app_with(&dir, true);
+    // 显式项目包含 main.py 的用法，确保浮窗已打开后再验证动画。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("lib/util.py"));
     app.select(5, 5);
     app.go_to_definition();
+    assert!(app.overlays.picker.open && app.overlays.picker.places.is_some());
     paint(&mut app);
     let card = app.layout.picker;
     let (popup_bg, editor_bg) = (app.palette.popup_bg, app.palette.editor_bg);

@@ -129,15 +129,7 @@ impl App {
     /// 读好后进行，不恢复父目录的旧标签、终端或目录组；临时打开、测量、远端文件、新文件和
     /// 特殊预览保持原来的方式。读取期间切走时，等切回这个标签再加载目录。
     pub(crate) fn open_active_file_parent(&mut self) {
-        if self.one_off.enabled || self.frame.bench.silent() || self.disk.solo {
-            return;
-        }
-        if self
-            .editor
-            .workspace
-            .as_ref()
-            .is_some_and(|ws| ws.project().is_some() || !ws.extra_folders().is_empty())
-        {
+        if !self.follows_file_parents() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -165,18 +157,45 @@ impl App {
             return;
         }
         let parent = parent.to_path_buf();
+        if self.browse_local_folder(&parent) {
+            self.auto_reveal_active();
+        }
+    }
+
+    /// 普通本机工作区可以随文件切换浏览目录；显式项目、目录组和临时模式保持根目录。
+    fn follows_file_parents(&self) -> bool {
+        !self.one_off.enabled
+            && !self.frame.bench.silent()
+            && !self.disk.solo
+            && !self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.project().is_some() || !ws.extra_folders().is_empty())
+    }
+
+    /// 切换普通本机工作区的浏览目录，保留标签、选择和搜索；返回是否成功切换。
+    ///
+    /// 由活动文件跟随和搜索结果的「在文件树中显示」共用，不恢复新目录的旧标签或切换当前文档。
+    pub(super) fn browse_local_folder(&mut self, parent: &Path) -> bool {
+        if !self.follows_file_parents()
+            || winc_backend::is_remote(parent)
+            || self.editor.root() == Some(parent)
+        {
+            return false;
+        }
         let switching = self.editor.workspace.is_some();
         if switching {
             self.remember_session();
         }
         // 与显式打开目录一样，真实窗口在后台读目录，避免慢磁盘阻塞界面。
         let opened = match self.link.proxy {
-            Some(_) => self.editor.open_folder_later(&parent),
-            None => self.editor.open_folder(&parent),
+            Some(_) => self.editor.open_folder_later(parent),
+            None => self.editor.open_folder(parent),
         };
         if opened.is_err() {
-            // 文件已经打开；父目录不可列出时仍保留可读的文件。
-            return;
+            // 浏览目录不可列出时，保留当前文档与原目录。
+            return false;
         }
         // 原目录仍在后台恢复的现场已过时，晚到的结果不能把标签、终端换回去。
         self.disk.restoring = None;
@@ -205,9 +224,9 @@ impl App {
             });
         }
         self.animate_sidebar(visible);
-        self.auto_reveal_active();
         self.relayout();
         self.request_redraw();
+        true
     }
 
     /// 启动时没有读取的当前标签交给后台读取；`jumps` 中的文档读好以后跳到（行，列）。

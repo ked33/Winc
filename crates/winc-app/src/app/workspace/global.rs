@@ -1403,6 +1403,16 @@ impl App {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);
             }
             MenuCommand::RevealInTree => {
+                // 浏览结果时目录可能已跟随另一个文件；定位根目录外的结果前先切换浏览范围。
+                if self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .is_none_or(|workspace| workspace.folder_of(&path).is_none())
+                    && let Some(parent) = path.parent()
+                {
+                    self.browse_local_folder(parent);
+                }
                 self.show_files();
                 self.reveal_path(&path);
             }
