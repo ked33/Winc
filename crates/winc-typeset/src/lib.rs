@@ -604,7 +604,7 @@ pub struct Colors {
     table_head: Color,
     /// 表格外框的颜色：比分隔线（`border`）淡，表格不显得沉重。
     table_frame: Color,
-    /// 表格行之间横线的颜色：比外框更淡。
+    /// 表格行列分隔线的颜色：比外框更淡。
     table_line: Color,
 }
 
