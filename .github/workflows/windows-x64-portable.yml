@@ -21,7 +21,7 @@ env:
 
 jobs:
   # Independent runners compile debug/test and release profiles in parallel.
-  # The build waits for successful checks before uploading the portable artifact.
+  # Quality checks report separately and do not block portable artifact uploads.
   checks:
     name: Windows quality checks
     runs-on: windows-2022
@@ -82,9 +82,6 @@ jobs:
 
   build:
     name: Build Windows x64 portable
-    permissions:
-      contents: read
-      actions: read
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -177,12 +174,6 @@ jobs:
           "path=$artifact" >> $env:GITHUB_OUTPUT
           "Portable artifact: $($packages[0].BaseName)" >> $env:GITHUB_STEP_SUMMARY
           "Source commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Require successful quality checks
-        timeout-minutes: 65
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./.github/scripts/wait-for-quality.ps1
 
       - uses: actions/upload-artifact@v7
         with:

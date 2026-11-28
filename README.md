@@ -74,7 +74,7 @@ double-click to fit the window again.
 | --- | --- | --- |
 | Windows | Windows 10 1809 or later, x86_64 | Portable ZIP |
 
-1. Open [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) and select a successful run for the `dev` branch.
+1. Open [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) and select a `dev` run whose **Build Windows x64 portable** job succeeded.
 2. Download the `Winc-<version>-windows-x64-portable` artifact.
 3. Extract the downloaded ZIP into a folder and run `winc.exe`; there is no nested archive.
 
@@ -102,9 +102,8 @@ source review and static checks. The [workflow](https://github.com/ked33/Winc/ac
 `dev` or `main`, pull requests to those branches, or **Run workflow**. It uses the Rust version in
 `rust-toolchain.toml`. Quality checks and the release build run in parallel on separate Windows
 runners, each with its own dependency cache. Formatting, Clippy, workspace tests, documentation,
-and bundled console-host tests remain required. The portable artifact is uploaded only after quality
-checks pass for the same commit; a failed check blocks the upload.
-When retrying a run, choose **Re-run all jobs** so the artifact gate checks the current attempt.
+and bundled console-host tests run independently. The portable artifact is uploaded as soon as the
+build and packaging succeed; pending or failed quality checks do not block the upload.
 
 The ZIP includes cross-compiled SSH servers and a WSL file watcher needed by the Windows app.
 These helpers are bundled dependencies; the workflow does not produce Linux or macOS distributions.

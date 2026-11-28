@@ -72,7 +72,7 @@ Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠
 | --- | --- | --- |
 | Windows | Windows 10 1809 及以上，x86_64 | 便携 ZIP |
 
-1. 打开 [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml)，选择 `dev` 分支一次成功的构建。
+1. 打开 [Windows x64 portable](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml)，选择 `dev` 分支中 **Build Windows x64 portable** 任务成功的运行。
 2. 下载 `Winc-<版本>-windows-x64-portable` artifact。
 3. 将下载的 ZIP 解压到一个目录，直接运行 `winc.exe`，无需再次解压。
 
@@ -96,8 +96,7 @@ cargo build 2>&1 | winc -   # 读取标准输入
 [构建工作流](https://github.com/ked33/Winc/actions/workflows/windows-x64-portable.yml) 在推送到 `dev` 或 `main`、向这两个分支提交 PR，以及手动点击
 **Run workflow** 时运行。工作流使用 `rust-toolchain.toml` 指定的 Rust 版本，在 Windows x64 runner 上
 并行执行质量检查和 Release 构建，两项任务各自缓存依赖。质量检查保留格式、Clippy、workspace 测试、
-文档检查及内置控制台宿主测试。便携产物必须等待同一提交的质量检查通过后才上传，检查失败则阻止上传。
-重试时选择 **Re-run all jobs**（重新运行所有任务），确保上传前验证的是本次运行的检查结果。
+文档检查及内置控制台宿主测试。便携版编译和打包成功后立即上传，质量检查独立报告结果，不阻塞上传。
 
 ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构建时会交叉编译这些辅助程序，
 但不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，
