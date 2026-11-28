@@ -117,8 +117,9 @@ impl Cx<'_, '_> {
                 cell_x += w;
             }
             let row_h = row_h.max(base * 1.5) + pad_y * 2.0;
-            // 表头铺底色（上方两角与外框同为圆角），与正文各行区分；正文各行之间只有横线。
-            if head && r == 0 {
+            let header_row = head && r == 0;
+            // 表头铺底色（上方两角与外框同为圆角），与正文各行区分。
+            if header_row {
                 out.insert(
                     start,
                     Item::Corners {
@@ -127,12 +128,30 @@ impl Cx<'_, '_> {
                         radii: [TABLE_RADIUS, TABLE_RADIUS, 0.0, 0.0],
                     },
                 );
-                header = Some(start as u32..out.len() as u32);
             }
-            top += row_h;
+            let bottom = top + row_h;
+            // 竖线与横线同色同宽；每行顶部跳过 1 像素，避免交点重复叠加半透明颜色。
+            let verticals = |from: f32, to: f32, out: &mut Vec<Item>| {
+                let mut line_x = x;
+                for w in widths.iter().take(cols - 1) {
+                    line_x += w;
+                    out.push(Item::Fill {
+                        rect: Rect::new(line_x, from, 1.0, to - from),
+                        color: self.colors.table_line,
+                        radius: 0.0,
+                    });
+                }
+            };
+            verticals(top + 1.0, bottom - if header_row { 1.0 } else { 0.0 }, out);
+            if header_row {
+                header = Some(start as u32..out.len() as u32);
+                // 吸顶表头已有底边；末尾 1 像素只在自然表格补齐，不纳入吸顶复制范围。
+                verticals(bottom - 1.0, bottom, out);
+            }
+            top = bottom;
             lines.push(top);
         }
-        // 边框：圆角的外框，行之间一道横线；列之间不画竖线，按单元格的内边距区分各列。
+        // 圆角外框与行间横线；横线填满交点，竖线的各段与它们相邻而不重叠。
         for &line_y in &lines[1..lines.len() - 1] {
             out.push(Item::Fill {
                 rect: Rect::new(x + 1.0, line_y, total - 2.0, 1.0),

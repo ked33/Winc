@@ -139,6 +139,89 @@ fn tables_report_their_columns_and_rows() {
     assert!(cols.iter().sum::<f32>() <= rect.w + 1.0);
     assert!(rect.w <= 600.0);
     assert!(laid[0].0.scrolls.is_empty());
+    assert_table_grid(&laid[0].0);
+}
+
+/// 表头复制范围包含列线；无表头和单列的表格同样保持完整且不重复叠色的网格。
+#[test]
+fn table_grid_handles_headerless_and_single_column_tables() {
+    for markdown in [
+        "<table><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></table>",
+        "| a |\n|---|\n| 1 |\n",
+    ] {
+        let laid = lay(markdown, 600.0);
+        assert_table_grid(&laid[0].0);
+    }
+}
+
+/// 检查实际网格项的列边界、完整长度、吸顶范围和滚动范围，且交点没有重复绘制。
+fn assert_table_grid(out: &Out) {
+    let (rect, cols, rows, head) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table {
+                rect,
+                cols,
+                rows,
+                head,
+                ..
+            } => Some((rect, cols, rows, head)),
+            _ => None,
+        })
+        .expect("表格排出一个 `Item::Table`");
+    let line = Colors::new(TEXT, Color::hex(0x808080), Color::hex(0x3574f0), false).table_line;
+    let grid: Vec<_> = out
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| match item {
+            Item::Fill {
+                rect,
+                color,
+                radius: 0.0,
+            } if *color == line => Some((i as u32, *rect)),
+            _ => None,
+        })
+        .collect();
+    let horizontal = grid.iter().filter(|(_, r)| r.w > 1.0).count();
+    assert_eq!(horizontal, rows.len() - 1);
+    let mut boundaries = Vec::new();
+    let mut x = rect.x;
+    for width in cols.iter().take(cols.len() - 1) {
+        x += width;
+        boundaries.push(x);
+        let segments: Vec<_> = grid
+            .iter()
+            .filter(|(_, r)| r.w == 1.0 && (r.x - x).abs() < 0.01)
+            .collect();
+        let length: f32 = segments.iter().map(|(_, r)| r.h).sum();
+        assert!((length - (rect.h - 2.0 - horizontal as f32)).abs() < 0.01);
+        if let Some(head) = head {
+            let pinned: Vec<_> = segments.iter().filter(|(i, _)| head.contains(i)).collect();
+            let length: f32 = pinned.iter().map(|(_, r)| r.h).sum();
+            assert!((length - (rows[0] - 2.0)).abs() < 0.01);
+            assert!(
+                pinned
+                    .iter()
+                    .all(|(_, r)| r.bottom() <= rect.y + rows[0] - 1.0)
+            );
+        }
+    }
+    for (n, (i, line)) in grid.iter().enumerate() {
+        assert!(line.y >= rect.y + 1.0 && line.bottom() <= rect.bottom() - 1.0);
+        assert!(
+            (line.w == 1.0 && boundaries.iter().any(|x| (line.x - x).abs() < 0.01))
+                || (line.h == 1.0 && line.x == rect.x + 1.0 && line.w == rect.w - 2.0)
+        );
+        for (_, other) in &grid[n + 1..] {
+            let overlap = line.intersect(*other);
+            assert!(overlap.w == 0.0 || overlap.h == 0.0, "网格交点重复叠色");
+        }
+        if let Some(scroll) = out.scrolls.first() {
+            assert!(scroll.items.contains(i), "列线应随单元格一起横向滚动");
+        }
+    }
 }
 
 /// 窄表格按内容收缩并换行，不能只隐藏滚动条或裁掉单元格尾部。
@@ -323,6 +406,7 @@ fn tables_wider_than_the_text_scroll_sideways() {
     let laid = lay(&format!("{row}{rule}{row}"), 300.0);
     assert_eq!(laid[0].0.scrolls.len(), 1);
     assert!(laid[0].0.scrolls[0].max() > 0.0);
+    assert_table_grid(&laid[0].0);
 }
 
 /// 返回各块中表格的外框（块里的坐标）。
