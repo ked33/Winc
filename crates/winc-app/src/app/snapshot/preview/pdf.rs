@@ -61,7 +61,10 @@ fn clicking_table_cells_once_keeps_the_page_still() {
 
 #[test]
 fn table_edits_do_not_scroll_the_page() {
-    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    use crate::app::snapshot::editor::navigation::press;
+    use crate::keymap::KeyCode;
+
+    use_vscode_keys();
     let filler = "前文\n\n".repeat(60);
     let (mut app, dir) = live_doc(
         "md-table-still",
@@ -77,19 +80,16 @@ fn table_edits_do_not_scroll_the_page() {
     let scroll = app.preview.markdown.scroll();
     assert!(scroll > view, "表格在第一屏以下");
     // 插入行、删除行、删除表格都是文字修改：上方内容不移动，页面不滚动。
-    let key = |app: &mut App, mods: ModifiersState, key: NamedKey| {
-        app.pointer.modifiers = mods;
-        assert!(app.markdown_key(&Key::Named(key), true));
-        app.pointer.modifiers = ModifiersState::empty();
+    let key = |app: &mut App, mods: &[&str], key: KeyCode| {
+        assert!(press(app, mods, key));
         // 先绘制一帧（解析结果尚未返回），再等待解析完成。
         paint(app);
         settle(app);
     };
-    key(&mut app, command_modifiers(), NamedKey::Enter);
+    key(&mut app, &["cmd"], KeyCode::Enter);
     assert!(doc_text(&app).contains("|  |  |"));
     assert_eq!(app.preview.markdown.scroll(), scroll, "加行");
-    let shift = command_modifiers() | ModifiersState::SHIFT;
-    key(&mut app, shift, NamedKey::Backspace);
+    key(&mut app, &["cmd", "shift"], KeyCode::Backspace);
     assert_eq!(app.preview.markdown.scroll(), scroll, "删行");
     assert!(app.live_table_tool("delete"));
     paint(&mut app);

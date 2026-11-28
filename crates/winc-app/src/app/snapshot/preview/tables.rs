@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod shortcuts;
+
 /// 改变离屏窗口尺寸，重新排版并限制滚动位置。
 fn resize_table_view(app: &mut App, size: (f32, f32)) {
     app.frame.renderer = Some(
@@ -594,7 +596,10 @@ fn table_alignment_undo_keeps_the_original_cell_selection() {
 
 #[test]
 fn the_table_toolbar_adds_aligns_and_deletes() {
-    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    use crate::app::snapshot::editor::navigation::press;
+    use crate::keymap::KeyCode;
+
+    use_vscode_keys();
     let (mut app, dir) = live_doc(
         "md-table-tools",
         "前文\n\n| a | b |\n|---|---|\n| c | d |\n\n后文\n",
@@ -629,17 +634,13 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
         "前文\n\n| a | b |\n|---|---|\n| c | |d |\n\n后文\n"
     );
     // ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行；一次撤销即可恢复。
-    app.pointer.modifiers = command_modifiers();
-    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), true));
-    app.pointer.modifiers = ModifiersState::empty();
+    assert!(press(&mut app, &["cmd"], KeyCode::Enter));
     settle(&mut app);
     assert_eq!(
         with_caret(&app),
         "前文\n\n| a | b |\n|---|---|\n| c | d |\n|  | | |\n\n后文\n"
     );
-    app.pointer.modifiers = command_modifiers() | ModifiersState::SHIFT;
-    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), true));
-    app.pointer.modifiers = ModifiersState::empty();
+    assert!(press(&mut app, &["cmd", "shift"], KeyCode::Backspace));
     settle(&mut app);
     assert_eq!(
         with_caret(&app),
