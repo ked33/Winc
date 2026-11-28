@@ -193,6 +193,7 @@ impl App {
         }
         let mut target = self.live_visible(target, right);
         // 隐藏的闭标记可能刚把目标推进段后空行，再按同一规则到下一个可见块。
+        // 叶子的末尾包含换行时，也可能直接到下一非空行；其块前缀和行内开标记仍需归一化。
         if right && target != next {
             let mut line = rope.char_to_line(target.min(chars));
             if blank(line) {
@@ -200,9 +201,10 @@ impl App {
                     line += 1;
                 }
                 if line < rope.len_lines() {
-                    target = self.live_visible(rope.line_to_char(line), true);
+                    target = rope.line_to_char(line);
                 }
             }
+            target = self.live_visible(target, true);
         }
         if target == next {
             return false;

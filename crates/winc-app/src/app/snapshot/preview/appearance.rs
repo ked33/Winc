@@ -143,24 +143,41 @@ fn home_end_and_arrows_cross_hidden_edges_without_extra_stops() {
         // 文首前面的开标记不需要逐个经过，光标留在第一个可见字之前。
         app.press_editor_key(NamedKey::ArrowLeft);
         settle(&mut app);
-        assert_eq!(app.editor.active().unwrap().selection.head, start);
-        for _ in 0..2 {
+        assert_eq!(
+            app.editor.active().unwrap().selection.head,
+            start,
+            "文首左移：{source:?}"
+        );
+        for pass in 0..2 {
             app.press_editor_key(NamedKey::End);
             settle(&mut app);
-            assert_eq!(app.editor.active().unwrap().selection.head, end);
+            assert_eq!(
+                app.editor.active().unwrap().selection.head,
+                end,
+                "End pass={pass}: {source:?}"
+            );
             app.press_editor_key(NamedKey::ArrowRight);
             settle(&mut app);
             assert_eq!(
                 app.editor.active().unwrap().selection.head,
-                source[..source.find("下一段").unwrap()].chars().count()
+                source[..source.find("下一段").unwrap()].chars().count(),
+                "ArrowRight pass={pass}: {source:?}"
             );
             assert!(app.ime.cursor.is_some());
             app.press_editor_key(NamedKey::ArrowLeft);
             settle(&mut app);
-            assert_eq!(app.editor.active().unwrap().selection.head, end);
+            assert_eq!(
+                app.editor.active().unwrap().selection.head,
+                end,
+                "ArrowLeft pass={pass}: {source:?}"
+            );
             app.press_editor_key(NamedKey::Home);
             settle(&mut app);
-            assert_eq!(app.editor.active().unwrap().selection.head, start);
+            assert_eq!(
+                app.editor.active().unwrap().selection.head,
+                start,
+                "Home pass={pass}: {source:?}"
+            );
             assert!(app.ime.cursor.is_some());
         }
         assert_eq!(doc_text(&app), source);
