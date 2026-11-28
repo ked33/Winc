@@ -222,13 +222,13 @@ impl App {
         inserted: String,
         after: winc_core::Selection,
     ) -> bool {
-        let lines_before = self.line_count();
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
         if !doc.edits_text() {
             return false;
         }
+        let lines_before = doc.text().line_count();
         let revision = doc.revision;
         let Some(rope) = doc.text().rope() else {
             return false;
@@ -255,8 +255,9 @@ impl App {
         doc.collapse_selections();
         doc.goal_cell = None;
         doc.apply(transaction);
+        let lines_changed = doc.text().line_count() != lines_before;
         // 沿用普通编辑的收尾：行数变化时刷新行号和外层有序列表，解析仍走正常版本检查。
-        if self.line_count() != lines_before {
+        if lines_changed {
             self.relayout();
             self.renumber_markdown_lists(revision);
         }
