@@ -226,7 +226,7 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
                 assert_eq!(own[0].when, When::Markdown);
                 assert_eq!(own[0].keys.len(), usize::from(expected.is_some()));
                 assert!(row_matches(own[0], "Markdown Table", os, false));
-                assert!(row_matches(own[0], &action.title(), os, false));
+                assert!(row_matches(own[0], action.title(), os, false));
             }
         }
     }
