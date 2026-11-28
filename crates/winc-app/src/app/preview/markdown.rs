@@ -44,7 +44,6 @@ mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 mod targets;
-pub(crate) mod toolbar;
 mod viewer;
 mod writing;
 pub(crate) use viewer::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
@@ -316,8 +315,6 @@ pub(crate) struct MarkdownPreview {
     /// 最近一次单击放下的光标（原文字节偏移）：因此重新排版时不为保持光标不动而滚动（见
     /// `laid::old_caret`）。
     pub(crate) clicked: Option<usize>,
-    /// 鼠标选中文字后显示的格式工具栏，见 [`toolbar::SelectionToolbar`]。
-    pub(crate) toolbar: Option<toolbar::SelectionToolbar>,
     /// 正文链接的检查结果。
     pub(crate) links: links::LinkChecks,
     /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
@@ -460,7 +457,6 @@ impl Default for MarkdownPreview {
             receiver,
             suggest: Default::default(),
             links: Default::default(),
-            toolbar: None,
             menu_picture: None,
             menu_image: None,
             resizing: None,
@@ -1132,7 +1128,7 @@ impl App {
         self.place_caret_at_source(source);
     }
 
-    /// 处理预览上不在链接上的右键点击，返回是否点在预览上。
+    /// 处理预览上的右键点击；可编辑预览中已选中的链接文字也使用选区菜单。
     ///
     /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
     /// （点在文档的选区内时不移动）。
@@ -1140,9 +1136,22 @@ impl App {
         let pictures = &self.hits.markdown_pictures;
         let picture = (pictures.iter().rev()).find(|(r, _)| r.contains(x, y));
         self.preview.markdown.menu_picture = picture.map(|(_, path)| path.clone());
-        // 链接上的右键点击不在此处理，包在链接中的图片除外。
+        // 已选中的链接文字需要格式菜单；其他链接保留原有处理，包在链接中的图片除外。
         let on_link = self.markdown_link_at(x, y).is_some() && picture.is_none();
-        if !self.preview.markdown.area.contains(x, y) || on_link {
+        let selected_link = on_link
+            && self.markdown_live()
+            && (|| {
+                let source = crate::app::preview::markdown::laid::source_at(self, x, y)?;
+                let doc = self.editor.active()?;
+                let rope = doc.text().rope()?;
+                let pos = rope.byte_to_char(source.min(rope.len_bytes()));
+                Some(
+                    !doc.selection.is_empty()
+                        && (doc.selection.from()..=doc.selection.to()).contains(&pos),
+                )
+            })()
+            .unwrap_or(false);
+        if !self.preview.markdown.area.contains(x, y) || (on_link && !selected_link) {
             return false;
         }
         self.focus = crate::app::Focus::Editor;

@@ -113,6 +113,13 @@ pub struct State {
     pub recent_languages: Vec<String>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
+    /// 用户最近选择的侧栏显隐；没有目录现场时沿用，`None` 表示尚未选择。
+    /// 自动打开、关闭目录引起的布局变化不改动此偏好。
+    pub sidebar_visible: Option<bool>,
+    /// 文件树下方的大纲是否展开；所有窗口共用，下次启动沿用。
+    pub outline_open: bool,
+    /// 大纲展开时列表的高度（逻辑像素）；`None` 表示没有调整过。
+    pub outline_height: Option<f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -658,7 +665,15 @@ impl State {
         state.panel_width = root
             .get("panelWidth")
             .and_then(Json::as_number)
-            .map(|width| width as f32);
+            .map(|width| width as f32)
+            .filter(|width| width.is_finite() && *width > 0.0);
+        state.sidebar_visible = root.get("sidebarVisible").and_then(Json::as_bool);
+        state.outline_open = root.get("outlineOpen").and_then(Json::as_bool) == Some(true);
+        state.outline_height = root
+            .get("outlineHeight")
+            .and_then(Json::as_number)
+            .map(|height| height as f32)
+            .filter(|height| height.is_finite() && *height > 0.0);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -825,6 +840,15 @@ impl State {
         }
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));
+        }
+        if let Some(visible) = self.sidebar_visible {
+            fields.push(("sidebarVisible", Json::Bool(visible)));
+        }
+        if self.outline_open {
+            fields.push(("outlineOpen", Json::Bool(true)));
+        }
+        if let Some(height) = self.outline_height {
+            fields.push(("outlineHeight", Json::Number(f64::from(height))));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

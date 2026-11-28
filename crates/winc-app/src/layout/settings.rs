@@ -156,8 +156,6 @@ pub enum Setting {
     MarkdownFocus,
     /// 编辑 Markdown 时光标所在的行停在中间（`markdown.typewriterMode`）。
     MarkdownTypewriter,
-    /// 选中文字后显示格式工具栏（`markdown.selectionToolbar`）。
-    MarkdownSelectionToolbar,
     /// 编译 LaTeX 的程序（`latex.path`）。
     LatexPath,
     /// 定时检查更新。
@@ -374,7 +372,7 @@ impl Setting {
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
                 SettingsPage::Markdown
             }
-            S::MarkdownSelectionToolbar | S::LatexPath => SettingsPage::Markdown,
+            S::LatexPath => SettingsPage::Markdown,
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }
@@ -485,7 +483,6 @@ impl Setting {
             S::MarkdownShortcuts => "markdown.shortcuts",
             S::MarkdownFocus => "markdown.focusMode",
             S::MarkdownTypewriter => "markdown.typewriterMode",
-            S::MarkdownSelectionToolbar => "markdown.selectionToolbar",
             S::LatexPath => "latex.path",
             S::CheckUpdates => "update.autoCheck",
             S::SystemProxy => "network.systemProxy",
@@ -602,7 +599,6 @@ impl Setting {
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
-            Setting::MarkdownSelectionToolbar => t!("settings-markdown-selection-toolbar"),
             Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
@@ -738,9 +734,6 @@ impl Setting {
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
             Setting::MarkdownTypewriter => Some(t!("settings-markdown-typewriter-desc")),
-            Setting::MarkdownSelectionToolbar => {
-                Some(t!("settings-markdown-selection-toolbar-desc"))
-            }
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
@@ -850,7 +843,6 @@ impl Setting {
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
-            | Setting::MarkdownSelectionToolbar
             | Setting::CheckUpdates
             | Setting::FormatOnSave
             | Setting::FixOnSave

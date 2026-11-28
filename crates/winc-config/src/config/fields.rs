@@ -425,7 +425,6 @@ const MARKDOWN: &[Field] = &[
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),
     bool_field!("typewriterMode", markdown_typewriter),
-    bool_field!("selectionToolbar", markdown_selection_toolbar),
     string_field!("imageFolder", markdown_image_folder),
     string_field!("imageName", markdown_image_name),
     Field {
@@ -1141,6 +1140,10 @@ pub(super) fn read_section(
         return;
     };
     for (key, value) in values {
+        // 选区浮动工具栏已移入右键菜单：旧开关不再生效，也不作为未知设置反复提示。
+        if name == "markdown" && key == "selectionToolbar" {
+            continue;
+        }
         match find(fields, key).or_else(|| moved_to(name, key)) {
             Some(field) => (field.read)(config, value, &format!("{name}.{key}"), problems),
             None => problems.push(t!("config-unknown-key", key = format!("{name}.{key}"))),

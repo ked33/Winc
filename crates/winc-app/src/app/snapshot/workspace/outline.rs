@@ -99,6 +99,75 @@ fn the_outline_opens_below_the_file_tree_and_resizes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 面板开关即时写入状态；高度在拖动松开时保存，重新启动恢复时不播放动画。
+#[test]
+fn the_outline_open_state_and_height_survive_restarts() {
+    let dir = sample_folder("outline-layout-state");
+    let file = dir.join("tool.py");
+    std::fs::write(&file, PYTHON).unwrap();
+    let state_path = dir.join("state.json");
+    let mut app = app_with(&file, false);
+    app.store.state_path = Some(state_path.clone());
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert!(State::load_from(&state_path).outline_open);
+
+    let divider = app.outline_divider();
+    let start = (divider.x + 40.0, divider.y + divider.h / 2.0);
+    app.on_mouse_move(start.0, start.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(start.0, start.1 - 48.0);
+    assert_eq!(State::load_from(&state_path).outline_height, None);
+    app.on_mouse_up(MouseButton::Left);
+    let height = app.panels.outline.height;
+    assert_eq!(height, 12.0 * TREE_ROW);
+    let state = State::load_from(&state_path);
+    assert_eq!(state.outline_height, Some(height));
+
+    let mut again = blank_app(false);
+    again.state = state;
+    again.store.state_path = Some(state_path.clone());
+    again.restore_outline_layout();
+    again.open_path(&dir);
+    again.open_path(&file);
+    paint(&mut again);
+    assert!(again.panels.outline.open);
+    assert!(again.panels.outline.motion.is_none());
+    assert_eq!(again.outline_list().h, height);
+
+    // 窗口变矮时只夹取实际布局，不覆盖用户上次拖出的高度；放大后恢复原高度。
+    let small = Renderer::offscreen(SIZE.0, 320.0, SCALE, again.palette.frame_bg, None, None);
+    again.frame.renderer = Some(small.unwrap());
+    again.measure_fonts();
+    paint(&mut again);
+    assert!(again.outline_list().h < height);
+    assert_eq!(again.panels.outline.height, height);
+    assert_eq!(State::load_from(&state_path).outline_height, Some(height));
+    let normal = Renderer::offscreen(SIZE.0, SIZE.1, SCALE, again.palette.frame_bg, None, None);
+    again.frame.renderer = Some(normal.unwrap());
+    again.measure_fonts();
+    paint(&mut again);
+    assert_eq!(again.outline_list().h, height);
+
+    again.toggle_outline_section();
+    let state = State::load_from(&state_path);
+    assert!(!state.outline_open);
+    assert_eq!(state.outline_height, Some(height));
+    let mut closed = blank_app(false);
+    closed.state = state;
+    closed.restore_outline_layout();
+    closed.open_path(&dir);
+    closed.open_path(&file);
+    paint(&mut closed);
+    assert!(!closed.panels.outline.open);
+    assert_eq!(closed.panels.outline.height, height);
+    assert_eq!(closed.layout.outline.h, OUTLINE_HEADER);
+    closed.show_outline();
+    paint(&mut closed);
+    assert_eq!(closed.outline_list().h, height);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 设置里关掉大纲：文件视图底部不再有标题行，文件树占满；`⌘7` 只在状态栏说明，不切换焦点。
 #[test]
 fn the_outline_can_be_turned_off_in_settings() {
@@ -197,6 +266,120 @@ fn clicking_the_outline_jumps_and_folds() {
     assert_eq!(row_names(&app).len(), 5);
     app.press_outline(OutlineTarget::FoldAll);
     assert_eq!(row_names(&app), ["Path", "load_config", "main"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Markdown 标题文字单击仍跳转，双击收起或展开子标题；叶子标题和代码符号不改变折叠状态。
+#[test]
+fn double_clicking_a_markdown_heading_toggles_its_children() {
+    let dir = sample_folder("outline-heading-double-click");
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "# Title\n\n## Usage\n\n## Build\n\n# Other\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    let point = |app: &App, target| {
+        let rect = app
+            .hits
+            .outline
+            .iter()
+            .find(|(_, t)| *t == target)
+            .unwrap()
+            .0;
+        (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    };
+    let title = point(&app, OutlineTarget::Row(0));
+    app.pointer.last_click = None;
+    click(&mut app, title);
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(row_names(&app), ["Title", "Usage", "Build", "Other"]);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 0);
+    paint(&mut app);
+    app.pointer.last_click.as_mut().unwrap().at = Instant::now();
+    click(&mut app, title);
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Outline);
+    assert_eq!(row_names(&app), ["Title", "Other"]);
+
+    // 双击操作沿用已有现场中的折叠记录。
+    app.remember_session();
+    let root = app.editor.root().unwrap();
+    let session = app.state.session_for(root).unwrap();
+    assert_eq!(session.outline, [(file.clone(), vec!["Title".to_owned()])]);
+
+    app.pointer.last_click = None;
+    click(&mut app, title);
+    click(&mut app, title);
+    paint(&mut app);
+    assert_eq!(row_names(&app), ["Title", "Usage", "Build", "Other"]);
+
+    let leaf = point(&app, OutlineTarget::Row(1));
+    app.pointer.last_click = None;
+    click(&mut app, leaf);
+    click(&mut app, leaf);
+    paint(&mut app);
+    assert_eq!(row_names(&app), ["Title", "Usage", "Build", "Other"]);
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(!app.outline_collapsed(1));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 2);
+
+    // 箭头仍是单击折叠，不依赖连击计数。
+    let arrow = point(&app, OutlineTarget::Arrow(0));
+    click(&mut app, arrow);
+    paint(&mut app);
+    assert_eq!(row_names(&app), ["Title", "Other"]);
+
+    let python = dir.join("tool.py");
+    std::fs::write(&python, PYTHON).unwrap();
+    app.open_path(&python);
+    paint(&mut app);
+    let class = point(&app, OutlineTarget::Row(0));
+    app.pointer.last_click = None;
+    click(&mut app, class);
+    click(&mut app, class);
+    assert_eq!(row_names(&app).len(), 5);
+    assert!(!app.outline_collapsed(0));
+    assert_eq!(app.focus, Focus::Editor);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 滚动让另一个标题来到原坐标时，第二次单击不应被当作对新标题的双击。
+#[test]
+fn scrolling_between_outline_clicks_does_not_fold_another_heading() {
+    let dir = sample_folder("outline-heading-scroll-click");
+    let file = dir.join("notes.md");
+    let markdown: String = (0..12)
+        .map(|i| format!("# Heading {i}\n\n## Child {i}\n\n"))
+        .collect();
+    std::fs::write(&file, markdown).unwrap();
+    let mut app = app_with(&file, false);
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    let rect = app
+        .hits
+        .outline
+        .iter()
+        .find(|(_, target)| *target == OutlineTarget::Row(0))
+        .unwrap()
+        .0;
+    let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    click(&mut app, point);
+    paint(&mut app);
+    app.panels.outline.scroll = TREE_ROW * 2.0;
+    paint(&mut app);
+    assert!(app.hits.outline.iter().any(|(rect, target)| {
+        *target == OutlineTarget::Row(2) && rect.contains(point.0, point.1)
+    }));
+    // 消除离屏绘制耗时对系统双击时间阈值的影响，仍走真实鼠标命中路径。
+    app.pointer.last_click.as_mut().unwrap().at = Instant::now();
+    click(&mut app, point);
+    assert!(!app.outline_collapsed(0));
+    assert!(!app.outline_collapsed(2));
+    assert_eq!(app.focus, Focus::Editor);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 4);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -46,29 +46,29 @@ fn no_history_starts_on_the_start_page() {
 }
 
 #[test]
-fn a_file_dropped_on_the_start_page_opens_without_its_folder() {
+fn a_file_dropped_on_the_start_page_opens_its_parent_folder() {
     let dir = search_folder("drop-file");
     let other = sample_folder("drop-file-other");
     let mut app = blank_app(false);
     paint(&mut app);
 
-    // 拖进一个文件：只打开该文件，不把它所在的目录当作项目打开，侧栏仍然收起。
+    // 拖进一个文件：同时载入它的父目录，侧栏显示文件树，编辑焦点仍留在该文件。
     let file = dir.join("src/main.rs");
     app.open_path(&file);
-    assert!(app.editor.workspace.is_none());
+    let root = winc_config::files::canonicalize(dir.join("src")).unwrap();
+    assert_eq!(app.editor.root(), Some(root.as_path()));
     assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(file.as_path())
+    );
     assert_eq!(app.focus, Focus::Editor);
     paint(&mut app);
     assert!(app.hits.start.is_empty());
-    assert!(app.layout.sidebar.right() <= 0.0);
+    assert!(app.panels.sidebar.visible);
+    assert!(app.layout.sidebar.right() > 0.0);
 
-    // 拖进目录才打开目录，刚才的文件留在标签里。
-    app.open_path(&dir);
-    let root = winc_config::files::canonicalize(&dir).unwrap();
-    assert_eq!(app.editor.root(), Some(root.as_path()));
-    assert_eq!(app.editor.documents.len(), 1);
-
-    // 打开了目录以后，拖进目录之外的文件也只开一个标签，不换目录。
+    // 已有目录时再拖进目录之外的文件只增加标签，保留当前文件树的上下文。
     app.open_path(&other.join("a.txt"));
     assert_eq!(app.editor.root(), Some(root.as_path()));
     assert_eq!(app.editor.documents.len(), 2);
@@ -317,7 +317,9 @@ fn a_file_opened_at_launch_stays_active_after_unsaved_tabs_return() {
     let (edited, opened) = (dir.join("a.txt"), dir.join("Cargo.toml"));
     let mut app = blank_app(false);
     app.backup.root = Some(root.clone());
-    app.open_path(&edited);
+    // 模拟旧版本留下的无目录窗口备份，避免新打开流程自动挂载文件的父目录。
+    app.editor.open(&edited);
+    assert!(app.editor.workspace.is_none());
     app.run(Command::Insert("未保存 ".into()));
     app.new_file();
     app.run(Command::Insert("草稿".into()));
@@ -1161,7 +1163,7 @@ fn files_given_with_a_line_open_there() {
     let doc = editor.active().unwrap();
     let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
     assert_eq!((line, col), (2, 4));
-    // 命令行只给出文件时：不打开其所在的目录。
+    // 命令行解析阶段尚未加载父目录；窗口初始化后才登记自动加载。
     assert!(editor.workspace.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1211,6 +1213,167 @@ fn the_sidebar_state_is_remembered_per_folder() {
 
     std::fs::remove_dir_all(&first).unwrap();
     std::fs::remove_dir_all(&second).unwrap();
+}
+
+/// 没有目录的窗口也保存手动开关；无需退出或另存目录现场，重新启动直接恢复且没有动画。
+#[test]
+fn sidebar_choices_without_a_folder_survive_restarts() {
+    let dir = sample_folder("sidebar-empty-state");
+    let state_path = dir.join("state.json");
+    let mut app = blank_app(false);
+    app.store.state_path = Some(state_path.clone());
+    assert_eq!(app.state.sidebar_visible, None);
+    assert!(!app.panels.sidebar.visible);
+
+    app.toggle_sidebar();
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(true));
+    assert!(state.sessions.is_empty());
+
+    let mut shown = blank_app(false);
+    shown.state = state;
+    shown.store.state_path = Some(state_path.clone());
+    shown.restore_sidebar_for_window();
+    assert!(shown.panels.sidebar.visible);
+    assert!(shown.panels.sidebar.motion.is_none());
+    assert!(shown.editor.workspace.is_none());
+
+    shown.toggle_sidebar();
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(false));
+    let mut hidden = blank_app(false);
+    hidden.set_sidebar(true);
+    hidden.state = state;
+    hidden.restore_sidebar_for_window();
+    assert!(!hidden.panels.sidebar.visible);
+    assert!(hidden.panels.sidebar.motion.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 目录的开关即时保存；标签还在恢复时只更新开关，不能用未恢复的标签覆盖原现场。
+#[test]
+fn toggling_the_sidebar_preserves_the_saved_session_while_restoring() {
+    let dir = sample_folder("sidebar-immediate-state");
+    let state_path = dir.join("state.json");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.open_path(&dir.join("a.txt"));
+    app.remember_session();
+    let root = app.session_key().unwrap();
+    let mut expected = app.state.session_for(&root).unwrap().clone();
+    assert_eq!(expected.tabs.len(), 2);
+    app.state.save_to(&state_path).unwrap();
+    app.store.state_path = Some(state_path.clone());
+    app.disk.restoring = Some(root.clone());
+
+    app.toggle_sidebar();
+    expected.sidebar_hidden = true;
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(false));
+    assert_eq!(state.session_for(&root), Some(&expected));
+
+    // 当前目录记下的收起状态优先于其他窗口最后选的展开。
+    let mut restored = app_with(&dir, false);
+    restored.state = state;
+    restored.state.sidebar_visible = Some(true);
+    restored.restore_sidebar_for_window();
+    assert!(!restored.panels.sidebar.visible);
+    assert!(restored.panels.sidebar.motion.is_none());
+
+    app.toggle_sidebar();
+    expected.sidebar_hidden = false;
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(true));
+    assert_eq!(state.session_for(&root), Some(&expected));
+    app.disk.restoring = None;
+
+    // 目录记下的展开也必须显式恢复，不能被无目录窗口的收起选择覆盖。
+    restored.state = state;
+    restored.state.sidebar_visible = Some(false);
+    restored.restore_sidebar_for_window();
+    assert!(restored.panels.sidebar.visible);
+    assert!(restored.panels.sidebar.motion.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 拖到阈值以下时先收起，松开才保存；重新启动后再展开仍使用拖动前的宽度。
+#[test]
+fn dragging_the_sidebar_closed_saves_visibility_and_the_original_width() {
+    let dir = sample_folder("sidebar-drag-state");
+    let state_path = dir.join("state.json");
+    let mut app = app_with(&dir, false);
+    app.state.save_to(&state_path).unwrap();
+    app.store.state_path = Some(state_path.clone());
+    let width = 420.0;
+    app.panels.sidebar.width = width;
+    app.focus = Focus::Tree;
+    paint(&mut app);
+    let (x, y) = (app.layout.splitter.x + 1.0, 300.0);
+
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x - (width - MIN_PANEL_WIDTH / 2.0) - 1.0, y);
+    assert!(!app.panels.sidebar.visible);
+    assert_eq!(app.panels.sidebar.width, width);
+    assert_eq!(app.focus, Focus::Editor);
+    let during_drag = State::load_from(&state_path);
+    assert_eq!(during_drag.sidebar_visible, None);
+    assert_eq!(during_drag.panel_width, None);
+
+    app.on_mouse_up(MouseButton::Left);
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(false));
+    assert_eq!(state.panel_width, Some(width));
+    let root = app.session_key().unwrap();
+    assert!(state.session_for(&root).unwrap().sidebar_hidden);
+
+    let mut restored = app_with(&dir, false);
+    restored.state = state;
+    restored.restore_panel_width();
+    restored.restore_sidebar_for_window();
+    paint(&mut restored);
+    assert!(!restored.panels.sidebar.visible);
+    assert!(restored.panels.sidebar.motion.is_none());
+    assert_eq!(restored.panels.sidebar.width, width);
+    assert!(restored.layout.sidebar.right() <= 0.0);
+
+    restored.toggle_sidebar();
+    paint(&mut restored);
+    assert!(restored.panels.sidebar.visible);
+    assert_eq!(restored.panels.sidebar.width, width);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 新目录照常显示文件树；打开、关闭目录时的自动显隐不覆盖用户手动选择。
+#[test]
+fn automatic_folder_sidebar_changes_preserve_the_manual_choice() {
+    let dir = sample_folder("sidebar-automatic-state");
+    let state_path = dir.join("state.json");
+    let mut app = blank_app(false);
+    app.store.state_path = Some(state_path.clone());
+    app.toggle_sidebar();
+    app.toggle_sidebar();
+    assert_eq!(State::load_from(&state_path).sidebar_visible, Some(false));
+
+    app.open_folder_now(&dir);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(State::load_from(&state_path).sidebar_visible, Some(false));
+    app.toggle_sidebar();
+    app.toggle_sidebar();
+    assert_eq!(State::load_from(&state_path).sidebar_visible, Some(true));
+    let root = app.session_key().unwrap();
+    app.close_folder();
+    assert!(!app.panels.sidebar.visible);
+    assert!(app.editor.workspace.is_none());
+    let state = State::load_from(&state_path);
+    assert_eq!(state.sidebar_visible, Some(true));
+    assert!(!state.session_for(&root).unwrap().sidebar_hidden);
+
+    let mut restored = blank_app(false);
+    restored.state = state;
+    restored.restore_sidebar_for_window();
+    assert!(restored.panels.sidebar.visible);
+    assert!(restored.panels.sidebar.motion.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

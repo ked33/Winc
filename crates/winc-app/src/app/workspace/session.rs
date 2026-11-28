@@ -233,10 +233,11 @@ impl App {
             self.update_state(move |state| state.rename_folder(&real, &root));
         }
         self.folder_opened();
-        self.focus = match self.panels.sidebar.view {
-            SidebarView::Files => Focus::Tree,
-            SidebarView::Search => Focus::GlobalQuery,
-            SidebarView::Commit => self.commit_view_focus(),
+        self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
+            (false, _) => Focus::Editor,
+            (true, SidebarView::Files) => Focus::Tree,
+            (true, SidebarView::Search) => Focus::GlobalQuery,
+            (true, SidebarView::Commit) => self.commit_view_focus(),
         };
 
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
@@ -312,15 +313,6 @@ impl App {
         let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared);
         self.reveal_restored();
         self.adopt_restored(restored);
-        if session
-            .as_ref()
-            .is_some_and(|session| session.sidebar_hidden)
-        {
-            self.set_sidebar(false);
-            if self.focus_in_sidebar() {
-                self.focus = Focus::Editor;
-            }
-        }
         // 当前标签在后台读取：上次的当前标签可能是很大的文件或在很慢的磁盘上。
         self.load_active_in_background();
         if self.editor.active.is_some() {
@@ -338,14 +330,20 @@ impl App {
 
     /// 在工作区换成新打开的目录之后，完成界面切换。
     ///
-    /// 清除与上一个目录相关的状态，展开侧栏，把窗口标题改为目录名，并记入最近列表。不恢复标签。
+    /// 清除与上一个目录相关的状态，恢复侧栏显隐，把窗口标题改为目录名，并记入最近列表。不恢复标签。
     ///
     /// 侧栏停在原来的视图上（在「搜索」里换目录还在「搜索」，查的内容不变、在新目录里重新搜），
     /// 不跳回文件树；新目录不是 Git 仓库时「提交」视图没有了，由 `git_folder_changed` 回到文件树。
     pub(super) fn folder_opened(&mut self) {
         self.reset_folder_views();
         self.watch_folder();
-        self.set_sidebar(true);
+        let visible = !self
+            .current_session()
+            .is_some_and(|session| session.sidebar_hidden);
+        self.animate_sidebar(visible);
+        if !visible && self.focus_in_sidebar() {
+            self.focus = Focus::Editor;
+        }
         if self.panels.sidebar.view == SidebarView::Search
             && !self.panels.global.query.text().is_empty()
         {
@@ -373,7 +371,7 @@ impl App {
         self.release_folder_lock();
         self.reset_folder_views();
         self.watch_folder();
-        self.set_sidebar(false);
+        self.animate_sidebar(false);
         self.focus = Focus::Editor;
         self.set_window_title(crate::layout::PRODUCT_NAME);
         self.relayout();

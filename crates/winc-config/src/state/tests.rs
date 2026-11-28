@@ -201,6 +201,9 @@ fn sample() -> State {
         vim_keys_noticed: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
+        sidebar_visible: Some(false),
+        outline_open: true,
+        outline_height: Some(288.0),
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),
@@ -244,6 +247,30 @@ fn round_trips_through_json() {
     let state = sample();
     assert_eq!(State::parse(&state.to_json()), state);
     assert_eq!(State::parse(&State::default().to_json()), State::default());
+}
+
+/// 布局沿用旧版本默认值；无效尺寸不能进入排版，显式显示与隐藏均可往返。
+#[test]
+fn sidebar_layout_defaults_and_invalid_sizes_are_tolerated() {
+    let old = State::parse("{}");
+    assert_eq!(old.sidebar_visible, None);
+    assert!(!old.outline_open);
+    assert_eq!(old.outline_height, None);
+    for value in ["null", "false", "\"wide\"", "0", "-12", "1e100"] {
+        let json = format!("{{\"panelWidth\":{value},\"outlineHeight\":{value}}}");
+        let state = State::parse(&json);
+        assert_eq!(state.panel_width, None, "{json}");
+        assert_eq!(state.outline_height, None, "{json}");
+    }
+    for visible in [false, true] {
+        let state = State {
+            sidebar_visible: Some(visible),
+            outline_open: visible,
+            outline_height: Some(300.5),
+            ..State::default()
+        };
+        assert_eq!(State::parse(&state.to_json()), state);
+    }
 }
 
 #[test]

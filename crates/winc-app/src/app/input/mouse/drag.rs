@@ -142,7 +142,7 @@ impl App {
                 if width < MIN_PANEL_WIDTH / 2.0 {
                     if self.panels.sidebar.visible {
                         self.panels.sidebar.width = start_width;
-                        self.set_sidebar(false);
+                        self.animate_sidebar(false);
                         if self.focus_in_sidebar() {
                             self.focus = Focus::Editor;
                         }
@@ -155,7 +155,7 @@ impl App {
                     self.relayout();
                     self.request_redraw();
                 } else {
-                    self.set_sidebar(true);
+                    self.animate_sidebar(true);
                 }
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),

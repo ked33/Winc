@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use crate::keymap::Action;
 use winc_preview::markdown::paragraph::{self, Kind};
 
 use super::*;
@@ -35,6 +36,97 @@ impl App {
     pub(crate) fn markdown_keys(&self) -> bool {
         self.markdown_live()
             || (self.config.markdown_shortcuts != Some(false) && self.markdown_writing())
+    }
+
+    /// 右键格式菜单可用于编辑 Markdown；不受写作快捷键开关影响。
+    pub(in crate::app) fn markdown_format_available(&self, action: Action) -> bool {
+        if !self.markdown_writing()
+            || !matches!(
+                action,
+                Action::MarkdownBold
+                    | Action::MarkdownItalic
+                    | Action::MarkdownStrikethrough
+                    | Action::MarkdownHighlight
+                    | Action::MarkdownCode
+                    | Action::MarkdownLink
+            )
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let from = doc.selection.from().min(rope.len_chars());
+        let to = doc.selection.to().min(rope.len_chars());
+        if rope.char_to_line(from) != rope.char_to_line(to) {
+            return false;
+        }
+        if self.markdown_live()
+            && self
+                .live_leaf()
+                .is_some_and(|leaf| !leaf.prose && (action == Action::MarkdownLink || !leaf.table))
+        {
+            return false;
+        }
+        true
+    }
+
+    /// 格式菜单复用写作命令的修改实现，执行前再次检查选区和只读状态。
+    pub(in crate::app) fn run_markdown_format(&mut self, action: Action) {
+        if !self.markdown_format_available(action) {
+            return;
+        }
+        match action {
+            Action::MarkdownBold => self.live_format("**"),
+            Action::MarkdownItalic => self.live_format("*"),
+            Action::MarkdownStrikethrough => self.live_format("~~"),
+            Action::MarkdownHighlight => self.live_format("=="),
+            Action::MarkdownCode => self.live_format("`"),
+            Action::MarkdownLink => self.markdown_link(false),
+            _ => {}
+        }
+    }
+
+    /// 选区已应用的行内格式，用于源代码和可编辑预览的菜单勾选。
+    pub(in crate::app) fn markdown_format_active(&self, action: Action) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let from = doc.selection.from().min(rope.len_chars());
+        let to = doc.selection.to().min(rope.len_chars());
+        let line = rope.char_to_line(from);
+        if rope.char_to_line(to) != line {
+            return false;
+        }
+        let text = rope.line(line).to_string();
+        let text = text.trim_end_matches(['\n', '\r']);
+        let start = rope.line_to_byte(line);
+        let from = (rope.char_to_byte(from) - start).min(text.len());
+        let to = (rope.char_to_byte(to) - start).min(text.len());
+        let mark = match action {
+            Action::MarkdownBold => "**",
+            Action::MarkdownItalic => "*",
+            Action::MarkdownStrikethrough => "~~",
+            Action::MarkdownHighlight => "==",
+            Action::MarkdownCode => "`",
+            Action::MarkdownLink => {
+                return text[..from].ends_with('[') && text[to..].starts_with("](");
+            }
+            _ => return false,
+        };
+        winc_preview::markdown::format::active(text, from..to, mark)
     }
 
     /// 可编辑的预览中光标在代码块、公式、表格等按原文显示的块里，写作命令不改动它。

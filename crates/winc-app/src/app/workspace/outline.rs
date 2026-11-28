@@ -143,6 +143,8 @@ pub struct OutlineState {
     pub scroll: f32,
     /// 键盘选中的符号（[`OutlineState::items`] 的下标）；为 `None` 时选中光标所在的符号。
     pub selected: Option<usize>,
+    /// 上次点击的符号：滚动或重排后另一项来到同一坐标时，不把它误认为双击。
+    last_row: Option<usize>,
     /// 上次滚动到可见的光标所在符号：光标移到另一个符号时才再次滚动，用户滚动列表后不被拉回。
     revealed: Option<usize>,
 }
@@ -167,6 +169,7 @@ impl Default for OutlineState {
             shown_doc: None,
             scroll: 0.0,
             selected: None,
+            last_row: None,
             revealed: None,
             kind: OutlineKind::Symbols,
             anchor_tops: std::cell::RefCell::new(None),
@@ -252,6 +255,27 @@ pub(crate) fn has_children(items: &[Symbol], i: usize) -> bool {
 }
 
 impl App {
+    /// 启动时恢复大纲开关和上次调整的高度，不播放展开动画。
+    pub(in crate::app) fn restore_outline_layout(&mut self) {
+        let outline = &mut self.panels.outline;
+        outline.open = self.state.outline_open;
+        outline.height = self
+            .state
+            .outline_height
+            .filter(|height| height.is_finite() && *height > 0.0)
+            .unwrap_or(OUTLINE_HEIGHT)
+            .max(OUTLINE_MIN);
+        outline.motion = None;
+    }
+
+    /// 拖动大纲分隔线结束时保存实际高度；拖动中只重排，避免每次移动都写状态文件。
+    pub(in crate::app) fn remember_outline_height(&mut self) {
+        let height = self.panels.outline.height;
+        if height.is_finite() && height > 0.0 {
+            self.update_state(move |state| state.outline_height = Some(height));
+        }
+    }
+
     /// 符号列表是否正在显示：侧栏可见、在文件视图，且大纲展开着（含展开、收起的途中）。
     pub(crate) fn outline_shown(&self) -> bool {
         self.layout.sidebar.right() > 0.0 && self.layout.outline.h > OUTLINE_HEADER
@@ -312,6 +336,8 @@ impl App {
         let from = self.outline_list().h;
         self.panels.outline.open = !self.panels.outline.open;
         self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
+        let open = self.panels.outline.open;
+        self.update_state(move |state| state.outline_open = open);
         if !self.panels.outline.open && self.focus == Focus::Outline {
             self.focus = Focus::Tree;
         }
@@ -542,6 +568,7 @@ impl App {
         o.empty = empty.or_else(|| items.is_empty().then_some(OutlineEmpty::NoSymbols));
         o.paths = symbol_paths(&items);
         o.items = items;
+        o.last_row = None;
         o.shown = id;
         if switched {
             o.fold = None;
@@ -814,8 +841,30 @@ impl App {
 
     /// 点击了大纲里的 `target`。
     pub(in crate::app) fn press_outline(&mut self, target: OutlineTarget) {
+        let row = match target {
+            OutlineTarget::Row(i) => Some(i),
+            _ => None,
+        };
+        if row.is_none() || row != self.panels.outline.last_row {
+            self.pointer.last_click = None;
+        }
+        self.panels.outline.last_row = row;
         match target {
-            OutlineTarget::Row(i) => self.jump_to_outline(i),
+            OutlineTarget::Row(i) => {
+                let (x, y) = self.pointer.mouse;
+                let double = self.click_count(x, y) == 2;
+                let items = &self.panels.outline.items;
+                let heading = matches!(self.panels.outline.kind, OutlineKind::Symbols)
+                    && items.get(i).is_some_and(|symbol| symbol.heading > 0)
+                    && has_children(items, i);
+                if double && heading {
+                    self.focus = Focus::Outline;
+                    self.panels.outline.selected = Some(i);
+                    self.toggle_outline(i);
+                } else {
+                    self.jump_to_outline(i);
+                }
+            }
             OutlineTarget::Arrow(i) => {
                 self.focus = Focus::Outline;
                 self.panels.outline.selected = Some(i);

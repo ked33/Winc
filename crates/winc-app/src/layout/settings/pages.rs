@@ -227,7 +227,6 @@ impl SettingsPage {
                         S::MarkdownShortcuts,
                         S::MarkdownFocus,
                         S::MarkdownTypewriter,
-                        S::MarkdownSelectionToolbar,
                     ],
                 ),
                 group(t!("settings-group-latex"), vec![S::LatexPath]),

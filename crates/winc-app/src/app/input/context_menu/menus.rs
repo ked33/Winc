@@ -5,6 +5,24 @@ use winc_i18n::t;
 
 use super::*;
 
+/// Markdown 的六种行内格式；菜单只描述动作，可用性由当前编辑上下文决定。
+pub(super) fn markdown_format_menu(available: impl Fn(Action) -> bool) -> Vec<MenuEntry> {
+    use Action::*;
+    use MenuEntry::{Item, Separator};
+
+    let item = |action| Item(MenuCommand::MarkdownFormat(action), available(action));
+    vec![
+        item(MarkdownBold),
+        item(MarkdownItalic),
+        item(MarkdownStrikethrough),
+        item(MarkdownHighlight),
+        Separator,
+        item(MarkdownCode),
+        Separator,
+        item(MarkdownLink),
+    ]
+}
+
 /// 返回状态栏缩进菜单的菜单项：使用空格还是 Tab、宽度（子菜单，`size_title` 为其标题）、
 /// 转换已有的缩进、从内容中重新检测。
 ///

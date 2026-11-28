@@ -340,7 +340,7 @@ impl App {
         {
             return;
         }
-        let entries = match &target {
+        let mut entries = match &target {
             &MenuTarget::AddLanguage(task) => {
                 let listed = match task {
                     Task::Format => &self.settings.listed.format,
@@ -884,6 +884,30 @@ impl App {
             }
         };
 
+        // 源代码和预览共用格式动作。分栏右侧、只读预览只展示灰显项，不操作左侧保留的选区。
+        let markdown_doc = match &target {
+            MenuTarget::Editor(id) => self.editor.document(*id),
+            MenuTarget::Markdown => self.editor.active(),
+            _ => None,
+        };
+        if markdown_doc.is_some_and(|doc| {
+            doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
+                && doc.hex.is_none()
+                && doc.unsupported.is_none()
+                && doc.reading.is_none()
+                && doc.text().rope().is_some()
+        }) {
+            let editable_view = !matches!(target, MenuTarget::Markdown) || self.markdown_live();
+            let format = markdown_format_menu(|action| {
+                editable_view && self.markdown_format_available(action)
+            });
+            entries.insert(0, MenuEntry::Separator);
+            entries.insert(
+                0,
+                MenuEntry::Submenu(t!("menu-markdown-format").into(), format),
+            );
+        }
+
         // 菜单所指的文件在远端主机上：不列出只能在本机执行的项。
         let place = match &target {
             MenuTarget::Tree(path) => path.as_deref().or(self.editor.root()),
@@ -1110,6 +1134,11 @@ impl App {
                 }
                 _ => false,
             };
+        }
+        if let MenuCommand::MarkdownFormat(action) = command {
+            let source_selection =
+                !matches!(target, Some(MenuTarget::Markdown)) || self.markdown_live();
+            return source_selection && self.markdown_format_active(action);
         }
         if let MenuCommand::ShowTab(i) = command {
             return self.editor.active == Some(i);

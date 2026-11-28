@@ -121,6 +121,9 @@ impl App {
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Markdown => match command {
+                MenuCommand::MarkdownFormat(action) if self.markdown_live() => {
+                    self.run_markdown_format(action);
+                }
                 MenuCommand::Cut => self.copy(true),
                 MenuCommand::Copy => self.copy(false),
                 MenuCommand::Paste => self.paste(),
@@ -650,6 +653,7 @@ impl App {
         }
         match command {
             MenuCommand::ToggleBlame => self.toggle_blame(),
+            MenuCommand::MarkdownFormat(action) => self.run_markdown_format(action),
             MenuCommand::GitAction(action) => {
                 self.run_action(action);
             }

@@ -179,8 +179,8 @@ impl App {
 
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
     ///
-    /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；只打开该文件，还没有打开目录时
-    /// 不把它所在的目录当作项目打开（那可能是「下载」或主目录）。目录见 [`Self::open_folder`]。
+    /// 文件总会打开一个标签，无法打开的在编辑区中说明原因；没有打开目录时，本机文本文件
+    /// 读好后自动加载其父目录，已有目录则保留。目录见 [`Self::open_folder`]。
     /// 文件在预览标签中时，该标签成为普通标签。
     pub(in crate::app) fn open_path(&mut self, path: &Path) {
         self.open_file(path, false, false);
@@ -340,6 +340,7 @@ impl App {
             self.preview_tab = Some(id);
         }
         self.load_active_in_background();
+        self.open_active_file_parent();
 
         self.make_room_for_editor();
         self.focus = Focus::Editor;

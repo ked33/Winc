@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// 旧选区工具栏开关不影响格式菜单，也不在读取旧配置时报告未知设置。
+#[test]
+fn the_retired_markdown_selection_toolbar_setting_is_ignored() {
+    for enabled in [false, true] {
+        let text = format!(r#"{{"markdown":{{"selectionToolbar":{enabled}}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty());
+        assert_eq!(config, Config::default());
+        assert!(!config.to_json().contains("selectionToolbar"));
+    }
+}
+
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
 #[test]
 fn auto_save_reads_its_values_and_the_old_switch() {
@@ -373,7 +385,6 @@ fn round_trips_through_json() {
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
         markdown_typewriter: Some(true),
-        markdown_selection_toolbar: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
         latex_path: Some("/Library/TeX/texbin/latexmk".to_string()),

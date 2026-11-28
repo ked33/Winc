@@ -1,4 +1,4 @@
-//! Markdown 写作命令的图标：格式工具栏与 `/` 命令列表使用，线条风格同其他图标，约 12×12，
+//! Markdown `/` 写作命令列表的图标，线条风格同其他图标，约 12×12，
 //! 以中心点定位。
 
 use super::*;
@@ -6,11 +6,6 @@ use super::*;
 /// Markdown 写作命令的图形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritingGlyph {
-    Bold,
-    Italic,
-    Strike,
-    Code,
-    Highlight,
     Link,
     /// 标题，带级别（1–3）。
     Heading(u8),
@@ -45,33 +40,7 @@ pub fn writing(
         frame.rect_clipped(r, color, 1.0, clip);
     };
     let shapes: Vec<Stroke> = match glyph {
-        WritingGlyph::Bold => {
-            // 竖笔加上下两个半圆，下面的稍宽。
-            let (x, top, mid, bottom) = (-3.5, -5.5, -0.5, 5.5);
-            let (r1, r2) = ((mid - top) / 2.0, (bottom - mid) / 2.0);
-            vec![
-                l(x, top, x, bottom),
-                l(x, top, 0.0, top),
-                Stroke::Arc(cx, cy + top + r1, r1, -FRAC_PI_2, FRAC_PI_2),
-                l(x, mid, 0.5, mid),
-                Stroke::Arc(cx + 0.5, cy + mid + r2, r2, -FRAC_PI_2, FRAC_PI_2),
-                l(x, bottom, 0.5, bottom),
-            ]
-        }
-        WritingGlyph::Italic => vec![
-            l(-1.0, -5.5, 4.0, -5.5),
-            l(-4.0, 5.5, 1.0, 5.5),
-            l(1.5, -5.5, -1.5, 5.5),
-        ],
-        WritingGlyph::Strike => {
-            let r = 2.75;
-            vec![
-                Stroke::Arc(cx, cy - r, r, FRAC_PI_2, PI * 1.8),
-                Stroke::Arc(cx, cy + r, r, -FRAC_PI_2, PI * 0.8),
-                l(-6.0, 0.0, 6.0, 0.0),
-            ]
-        }
-        WritingGlyph::Code | WritingGlyph::CodeBlock => vec![
+        WritingGlyph::CodeBlock => vec![
             l(-2.5, -4.0, -6.0, 0.0),
             l(-6.0, 0.0, -2.5, 4.0),
             l(2.5, -4.0, 6.0, 0.0),
@@ -85,13 +54,6 @@ pub fn writing(
             frame.rect_clipped(Rect::new(cx - 0.75, cy - 3.5, 1.5, 1.5), color, 0.75, clip);
             shapes
         }
-        WritingGlyph::Highlight => vec![
-            // 字母 A 下面一道横线。
-            l(-4.0, 2.5, 0.0, -6.0),
-            l(0.0, -6.0, 4.0, 2.5),
-            l(-2.25, -1.25, 2.25, -1.25),
-            l(-6.0, 5.75, 6.0, 5.75),
-        ],
         WritingGlyph::Link => {
             let mut shapes = capsule(cx - 2.25, cy + 2.25, 3.5, 2.5);
             shapes.extend(capsule(cx + 2.25, cy - 2.25, 3.5, 2.5));

@@ -29,6 +29,12 @@ and wrap cell text to fit the available space; tables with too many columns reta
 On Windows, missing characters fall back to installed system fonts through DirectWrite after the
 selected fonts have been tried. This adds glyph coverage; it does not replace the text shaping engine.
 
+Sidebar visibility, outline expansion, and divider positions survive restarts. In the Markdown outline,
+click a heading to navigate and double-click to expand or collapse its children. Opening a text file
+without an open project loads its parent directory and reveals the file; an existing project stays open.
+Markdown formatting commands are available in the context menu’s Format submenu, without a floating
+selection toolbar.
+
 ## Overview
 
 winc is a desktop editor built with Rust and its own rendering engine. It starts in about a tenth

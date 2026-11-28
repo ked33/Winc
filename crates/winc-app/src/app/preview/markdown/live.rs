@@ -1023,7 +1023,7 @@ impl App {
     /// 块中时不修改。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
         self.parse_markdown_inline();
-        if self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
+        if self.markdown_live() && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
             return;
         }
         let Some(doc) = self.editor.active() else {

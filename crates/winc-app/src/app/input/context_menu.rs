@@ -237,6 +237,8 @@ pub enum MenuCommand {
     ListBookmarks,
     Format,
     FormatSelection,
+    /// Markdown 的行内格式，复用写作命令及其快捷键。
+    MarkdownFormat(Action),
     Fix,
     /// 编辑区菜单「比较」中的一项：把整篇文档与剪贴板中的文字比较。
     CompareWithClipboard,
@@ -906,6 +908,15 @@ impl MenuCommand {
             MenuCommand::AddBookmark => t!("menu-add-bookmark"),
             MenuCommand::RemoveBookmark => t!("menu-remove-bookmark"),
             MenuCommand::ListBookmarks => t!("cmd-list-bookmarks"),
+            MenuCommand::MarkdownFormat(action) => match action {
+                Action::MarkdownBold => t!("preview-tool-bold"),
+                Action::MarkdownItalic => t!("preview-tool-italic"),
+                Action::MarkdownStrikethrough => t!("preview-tool-strike"),
+                Action::MarkdownHighlight => t!("preview-tool-highlight"),
+                Action::MarkdownCode => t!("preview-tool-code"),
+                Action::MarkdownLink => t!("preview-tool-link"),
+                _ => action.title(),
+            },
             MenuCommand::Format => t!("cmd-format"),
             MenuCommand::CompareWithClipboard => t!("menu-compare-with-clipboard"),
             MenuCommand::CompareSelectionWithClipboard => {
@@ -1001,6 +1012,7 @@ impl MenuCommand {
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::AddBookmark | MenuCommand::RemoveBookmark => Action::ToggleBookmark,
             MenuCommand::ListBookmarks => Action::ListBookmarks,
+            MenuCommand::MarkdownFormat(action) => action,
             MenuCommand::Format => Action::Format,
             MenuCommand::FormatSelection => Action::FormatSelection,
             MenuCommand::Fix => Action::Fix,

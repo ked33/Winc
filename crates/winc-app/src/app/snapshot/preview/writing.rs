@@ -41,12 +41,83 @@ fn select(app: &mut App, needle: &str) {
     doc.selection = winc_core::Selection::new(a, b);
 }
 
-/// 在可编辑的预览中选中第一处 `needle`，显示格式工具栏并重绘。
-fn select_with_toolbar(app: &mut App, needle: &str) {
+/// 选中文字并等待当前模式的布局稳定。
+fn select_for_format(app: &mut App, needle: &str) {
     select(app, needle);
-    app.start_live_editing();
-    app.offer_selection_toolbar();
+    if app.markdown_live() {
+        app.start_live_editing();
+    }
+    settle(app);
+}
+
+/// 在实际选区内右键并悬停「格式」，验证选区不因打开菜单而丢失。
+fn open_format_menu(app: &mut App, preview: bool) {
+    use crate::app::PopupRow;
+
+    let selection = app.editor.active().unwrap().selection;
+    let desired = (selection.from() + 1).min(selection.to());
+    let area = if preview {
+        app.preview.markdown.area
+    } else {
+        app.layout.text
+    };
+    let mut found = None;
+    let mut y = area.y + 2.0;
+    'rows: while y < area.bottom() {
+        let mut x = area.x + 2.0;
+        while x < area.right() {
+            let pos = if preview {
+                crate::app::preview::markdown::laid::source_at(app, x, y).map(|byte| {
+                    let rope = app.editor.active().unwrap().text().rope().unwrap();
+                    rope.byte_to_char(byte.min(rope.len_bytes()))
+                })
+            } else {
+                app.pos_at(x, y)
+            };
+            if pos == Some(desired) {
+                found = Some((x, y));
+                break 'rows;
+            }
+            x += 2.0;
+        }
+        y += 4.0;
+    }
+    right_click(app, found.expect("选区内的可见文字"));
+    assert_eq!(app.editor.active().unwrap().selection, selection);
     paint(app);
+    let top = &app.popup().expect("右键菜单").levels[0];
+    let index = top.rows.iter().position(|row| {
+        matches!(row, PopupRow::Submenu { label, .. } if label.title == winc_i18n::t!("menu-markdown-format"))
+    }).expect("格式父菜单");
+    let rect = top.row_rects[index];
+    app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    paint(app);
+    let popup = app.popup().unwrap();
+    assert_eq!(popup.levels.len(), 2, "悬停展开格式子菜单");
+    assert_eq!(
+        popup.levels[1]
+            .rows
+            .iter()
+            .filter(|row| matches!(row, PopupRow::Item { .. }))
+            .count(),
+        6
+    );
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+}
+
+/// 点击已展开的格式子菜单项，走真实鼠标命中和菜单分发路径。
+fn click_format(app: &mut App, action: Action) {
+    use crate::app::PopupRow;
+
+    let command = MenuCommand::MarkdownFormat(action);
+    let sub = &app.popup().unwrap().levels[1];
+    let index = sub.rows.iter().position(|row| {
+        matches!(row, PopupRow::Item { label, enabled: true, .. } if label.title == command.label())
+    }).expect("可用的格式命令");
+    let rect = sub.row_rects[index];
+    super::click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(app.overlays.context_menu.is_none());
+    settle(app);
 }
 
 #[test]
@@ -861,75 +932,159 @@ fn right_clicks_on_the_slash_list_reach_no_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 可编辑的预览中选中文字后显示格式工具栏，按钮执行写作命令；选区改变或关闭设置后不显示。
+/// 源代码与预览保留右键选区，六种格式都从悬停子菜单执行；已有格式勾选，修改可撤销。
 #[test]
-fn selecting_text_shows_the_format_toolbar() {
-    use crate::app::preview::markdown::toolbar::Tool;
-    let (mut app, dir) = live_doc("md-toolbar", "前文\n\n这是一段要强调的文字。\n");
-    select_with_toolbar(&mut app, "强调");
-    assert!(app.hits.selection_card.is_some());
-    shoot(&mut app, "md-toolbar");
-    let bold = (app.hits.selection_tools.iter())
-        .find(|(_, t)| *t == Tool::Bold)
-        .map(|(r, _)| *r)
-        .unwrap();
-    super::click(&mut app, (bold.x + bold.w / 2.0, bold.y + bold.h / 2.0));
-    paint(&mut app);
-    assert!(
-        doc_text(&app).contains("要**强调**的"),
-        "{}",
-        doc_text(&app)
-    );
-    assert!(app.hits.selection_card.is_some());
-    assert_eq!(app.active_tools(), [Tool::Bold]);
-    // 选区改变后不再显示。
-    put_caret(&mut app, "文字", true);
-    paint(&mut app);
-    assert!(app.hits.selection_card.is_none());
-    // 关闭设置后不显示。
-    app.config.markdown_selection_toolbar = Some(false);
-    select_with_toolbar(&mut app, "前文");
-    assert!(app.hits.selection_card.is_none());
+fn markdown_format_submenus_edit_the_selected_text() {
+    let text = "前文\n\n这是一段要强调的文字。\n";
+    for preview in [false, true] {
+        let (mut app, dir) = if preview {
+            live_doc("md-format-menu-live", text)
+        } else {
+            source_doc("md-format-menu-source", text)
+        };
+        for (action, formatted) in [
+            (Action::MarkdownBold, "**强调**"),
+            (Action::MarkdownItalic, "*强调*"),
+            (Action::MarkdownStrikethrough, "~~强调~~"),
+            (Action::MarkdownHighlight, "==强调=="),
+            (Action::MarkdownCode, "`强调`"),
+            (Action::MarkdownLink, "[强调](https://winc.si)"),
+        ] {
+            app.clipboard.copied = Some("https://winc.si".into());
+            select_for_format(&mut app, "强调");
+            open_format_menu(&mut app, preview);
+            assert_eq!(
+                menu_commands(&app)
+                    .iter()
+                    .filter(|(c, enabled)| {
+                        matches!(c, MenuCommand::MarkdownFormat(_)) && *enabled
+                    })
+                    .count(),
+                6
+            );
+            click_format(&mut app, action);
+            assert_eq!(
+                doc_text(&app),
+                text.replace("强调", formatted),
+                "{action:?}"
+            );
+            select_for_format(&mut app, "强调");
+            open_format_menu(&mut app, preview);
+            assert!(
+                app.menu_checked(MenuCommand::MarkdownFormat(action)),
+                "{action:?}"
+            );
+            app.overlays.context_menu = None;
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), text, "一次撤销 {action:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 关闭写作快捷键只影响键盘，不影响右键菜单；重复选择粗体可取消标记。
+#[test]
+fn markdown_format_menu_works_with_writing_shortcuts_disabled() {
+    let (mut app, dir) = source_doc("md-format-menu-no-keys", "要强调的文字\n");
+    app.config.markdown_shortcuts = Some(false);
+    assert!(!app.action_available(Action::MarkdownBold));
+    select_for_format(&mut app, "强调");
+    open_format_menu(&mut app, false);
+    click_format(&mut app, Action::MarkdownBold);
+    assert_eq!(doc_text(&app), "要**强调**的文字\n");
+    select_for_format(&mut app, "强调");
+    open_format_menu(&mut app, false);
+    click_format(&mut app, Action::MarkdownBold);
+    assert_eq!(doc_text(&app), "要强调的文字\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 回归：连续点击格式工具栏的按钮时，选区随标记的增删和字形的变化改变宽度，工具栏跟着选区的
-/// 中点左右移动。
+/// 源代码和分栏左侧都可显式修改围栏块内的原文，不受右侧预览解析状态影响。
 #[test]
-fn the_format_toolbar_stays_put_while_its_buttons_are_clicked() {
-    use crate::app::preview::markdown::toolbar::Tool;
-    let (mut app, dir) = live_doc("md-toolbar-steady", "前文\n\n这是一段要强调的文字。\n");
-    select_with_toolbar(&mut app, "强调");
-    let card = app.hits.selection_card.unwrap();
-    let tools = [
-        Tool::Bold,
-        Tool::Bold,
-        Tool::Code,
-        Tool::Highlight,
-        Tool::Bold,
-    ];
-    for tool in tools {
-        let (button, _) = *(app.hits.selection_tools.iter())
-            .find(|(_, t)| *t == tool)
-            .unwrap();
-        super::click(
-            &mut app,
-            (button.x + button.w / 2.0, button.y + button.h / 2.0),
-        );
-        paint(&mut app);
-        let now = app.hits.selection_card.expect("点击后仍显示工具栏");
-        assert_eq!(
-            now.x,
-            card.x,
-            "点击 {tool:?} 后工具栏移动：{}",
-            doc_text(&app)
-        );
+fn markdown_format_menu_edits_fenced_source_in_both_source_views() {
+    for mode in [PreviewMode::Source, PreviewMode::Split] {
+        let (mut app, dir) = source_doc("md-format-menu-fenced-source", "```rust\ncode\n```\n");
+        app.set_preview_mode(mode);
+        select_for_format(&mut app, "code");
+        open_format_menu(&mut app, false);
+        click_format(&mut app, Action::MarkdownBold);
+        assert_eq!(doc_text(&app), "```rust\n**code**\n```\n");
+        app.run(winc_editor::Command::Undo);
+        assert_eq!(doc_text(&app), "```rust\ncode\n```\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
-    // 重新选中文字后不再沿用固定的位置，按新的选区放置。
-    select_with_toolbar(&mut app, "前文");
-    assert!(app.hits.selection_card.is_some());
-    let toolbar = app.preview.markdown.toolbar.unwrap();
-    assert_eq!(toolbar.left, None);
+}
+
+/// 只读、分栏阅读侧、跨行选区和原始代码块都不能通过菜单误改文档。
+#[test]
+fn markdown_format_menu_disables_unsupported_editing_contexts() {
+    let text = "前文\n\n要强调的文字\n下一行\n";
+    let assert_disabled = |app: &mut App| {
+        let formats: Vec<_> = menu_commands(app)
+            .into_iter()
+            .filter(|(c, _)| matches!(c, MenuCommand::MarkdownFormat(_)))
+            .collect();
+        assert_eq!(formats.len(), 6);
+        assert!(formats.iter().all(|(_, enabled)| !enabled));
+        let before = doc_text(app);
+        app.run_menu_command(MenuCommand::MarkdownFormat(Action::MarkdownBold));
+        assert_eq!(doc_text(app), before);
+    };
+    for preview in [false, true] {
+        let (mut app, dir) = if preview {
+            live_doc("md-format-menu-readonly-live", text)
+        } else {
+            source_doc("md-format-menu-readonly-source", text)
+        };
+        select_for_format(&mut app, "强调");
+        app.editor.active_mut().unwrap().set_locked(true);
+        settle(&mut app);
+        open_format_menu(&mut app, preview);
+        assert_disabled(&mut app);
+        app.editor.active_mut().unwrap().set_locked(false);
+        select_for_format(&mut app, "强调的文字\n下一行");
+        open_format_menu(&mut app, preview);
+        assert_disabled(&mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let (mut app, dir) = source_doc("md-format-menu-split", text);
+    app.set_preview_mode(PreviewMode::Split);
+    select_for_format(&mut app, "强调");
+    open_format_menu(&mut app, true);
+    assert_disabled(&mut app);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app, dir) = live_doc("md-format-menu-code", "```rust\ncode\n```\n");
+    select_for_format(&mut app, "code");
+    open_format_menu(&mut app, true);
+    assert_disabled(&mut app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 预览中的链接已被选中时右键仍可格式化；非 Markdown 文档不出现格式子菜单。
+#[test]
+fn selected_markdown_links_use_the_format_context_menu() {
+    let text = "前文\n\n[强调](https://winc.si)\n";
+    let (mut app, dir) = live_doc("md-format-menu-selected-link", text);
+    // 不进入实时编辑，保留排版后的链接命中区域。
+    select(&mut app, "强调");
+    paint(&mut app);
+    assert!(!app.hits.markdown_links.is_empty());
+    open_format_menu(&mut app, true);
+    click_format(&mut app, Action::MarkdownBold);
+    assert_eq!(doc_text(&app), "前文\n\n[**强调**](https://winc.si)\n");
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    app.open_path(&dir.join("short.rs"));
+    paint(&mut app);
+    let at = (app.layout.text.x + 20.0, app.layout.text.y + 10.0);
+    right_click(&mut app, at);
+    assert!(
+        menu_commands(&app)
+            .iter()
+            .all(|(c, _)| !matches!(c, MenuCommand::MarkdownFormat(_)))
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

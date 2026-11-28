@@ -14,7 +14,7 @@ fn at(app: &App) -> ((usize, usize), f64) {
     (caret, doc.scroll_line)
 }
 
-/// 另一个实例沿用 `app` 的状态，不打开目录，只打开文件 `path`。
+/// 另一个实例沿用 `app` 的状态，打开文件 `path` 时自动载入父目录。
 fn reopened(app: &App, path: &Path) -> App {
     let mut next = blank_app(false);
     next.state = app.state.clone();
@@ -49,13 +49,13 @@ fn a_text_file_reopens_where_it_was_left() {
     assert_eq!(at(&app).0, left.0);
     assert!((at(&app).1 - left.1).abs() < 1.0, "{:?}", at(&app));
 
-    // 保存现场时记下打开着的各文件；重新启动后不打开目录、只打开这个文件，同样回到原处。
+    // 保存现场时记下打开着的各文件；重新启动后只指定这个文件，同样回到原处。
     app.jump_to(200, 0, 0);
     app.scroll.glide = None;
     paint(&mut app);
     app.remember_session();
     let next = reopened(&app, &path);
-    assert!(next.editor.root().is_none());
+    assert_eq!(next.editor.root(), Some(dir.as_path()));
     assert_eq!(at(&next).0, (200, 0));
     assert!(at(&next).1 > 0.0);
 

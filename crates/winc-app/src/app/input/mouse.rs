@@ -90,12 +90,13 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_panel_width();
+            self.remember_sidebar_visibility();
+        }
+        if matches!(self.pointer.drag, Drag::OutlineDivider { .. }) {
+            self.remember_outline_height();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
-        }
-        if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
-            self.offer_selection_toolbar();
         }
         // 拖动文字时放下的位置按拖动状态计算，在结束拖动之前取得。
         let (text_drag, dropped) = (self.pointer.drag, self.text_drop());

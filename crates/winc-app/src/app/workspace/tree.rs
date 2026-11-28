@@ -153,8 +153,14 @@ impl App {
 
     /// 带动画地显示或隐藏侧栏。
     ///
-    /// 动画中途反向时从当前位置继续。
+    /// 记录用户选择；目录切换和拖动过程使用 `animate_sidebar`，避免自动布局覆盖偏好。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
+        self.animate_sidebar(visible);
+        self.remember_sidebar_visibility();
+    }
+
+    /// 只改变显示状态；动画中途反向时从当前位置继续。
+    pub(in crate::app) fn animate_sidebar(&mut self, visible: bool) {
         if visible == self.panels.sidebar.visible {
             return;
         }
@@ -168,15 +174,40 @@ impl App {
         self.request_redraw();
     }
 
-    /// 窗口建好时按现场恢复侧栏的开关：启动时恢复的目录在窗口创建之前打开。
+    /// 只修改显隐字段，保留目录尚在后台恢复的标签和其他现场内容。
+    pub(in crate::app) fn remember_sidebar_visibility(&mut self) {
+        let visible = self.panels.sidebar.visible;
+        let root = self.session_key();
+        self.update_state(move |state| {
+            state.sidebar_visible = Some(visible);
+            if let Some(root) = root {
+                let mut session =
+                    state
+                        .session_for(&root)
+                        .cloned()
+                        .unwrap_or_else(|| winc_config::Session {
+                            folder: root,
+                            ..Default::default()
+                        });
+                session.sidebar_hidden = !visible;
+                state.set_session(session);
+            }
+        });
+    }
+
+    /// 窗口建好时恢复侧栏及大纲；目录现场优先，无目录窗口沿用最近选择。
     ///
-    /// 侧栏直接到位，没有收起动画。
+    /// 布局直接到位，没有展开或收起动画；首次打开的目录默认显示文件树。
     pub(in crate::app) fn restore_sidebar_for_window(&mut self) {
-        let session = self.current_session();
-        if session.is_some_and(|session| session.sidebar_hidden) {
-            self.panels.sidebar.visible = false;
-            self.panels.sidebar.motion = None;
+        self.panels.sidebar.visible = self.current_session().map_or_else(
+            || self.editor.workspace.is_some() || self.state.sidebar_visible.unwrap_or(false),
+            |session| !session.sidebar_hidden,
+        );
+        self.panels.sidebar.motion = None;
+        if !self.panels.sidebar.visible && self.focus_in_sidebar() {
+            self.focus = Focus::Editor;
         }
+        self.restore_outline_layout();
     }
 
     /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。
@@ -184,6 +215,7 @@ impl App {
         matches!(
             self.focus,
             Focus::Tree
+                | Focus::Outline
                 | Focus::GlobalQuery
                 | Focus::GlobalReplace
                 | Focus::GlobalInclude

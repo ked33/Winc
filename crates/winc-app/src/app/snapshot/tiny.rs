@@ -136,12 +136,12 @@ fn floating_bars_stay_inside_their_preview() {
     }
 }
 
-/// Markdown 选区工具栏的卡片与阴影留在预览内。
+/// Markdown 选中文字后的绘制留在预览内。
 #[test]
-fn markdown_selection_tools_stay_inside_the_preview() {
+fn markdown_selections_stay_inside_the_preview() {
     use winc_editor::PreviewMode;
 
-    let dir = sample_folder("tiny-markdown-toolbar");
+    let dir = sample_folder("tiny-markdown-selection");
     let path = dir.join("README.md");
     std::fs::write(&path, "Intro\n\nselected words\n").unwrap();
     for dark in [false, true] {
@@ -155,14 +155,9 @@ fn markdown_selection_tools_stay_inside_the_preview() {
             }
             app.editor.active_mut().unwrap().selection = winc_core::Selection::new(7, 15);
             app.start_live_editing();
-            app.offer_selection_toolbar();
             paint(&mut app);
-            assert!(app.hits.selection_card.is_some());
             let area = app.layout.editor;
             assert_contained(&mut app, area, 1.25, view::tests::draw_editor);
-            for (rect, _) in &app.hits.selection_tools {
-                assert_eq!(*rect, rect.intersect(area));
-            }
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

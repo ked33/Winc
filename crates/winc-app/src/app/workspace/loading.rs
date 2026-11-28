@@ -7,7 +7,7 @@
 //! 因为多数文件在两帧以内读完，界面上没有可见的停顿。之后要执行的动作先记下来，读好后由
 //! [`App::when_loaded`] 执行。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -90,6 +90,88 @@ impl Default for Loads {
 }
 
 impl App {
+    /// 为启动时显式指定的本机文件登记父目录加载；每个文件在成为当前标签并读好后执行。
+    ///
+    /// 已读好的文件同样留到首次绘制前处理：窗口初始化仍没有目录，不会按父目录的旧现场恢复
+    /// 终端。只登记给出的文件，恢复的备份或内部标签不触发；首个目标不是文本时，切到后面的
+    /// 文本文件同样可加载其目录。
+    pub(crate) fn open_file_parents_at_launch(&mut self, targets: &[crate::cli::Target]) {
+        if self.editor.workspace.is_some() || self.one_off.enabled || self.frame.bench.silent() {
+            return;
+        }
+        let paths: HashSet<_> = targets
+            .iter()
+            .filter(|target| !winc_backend::is_remote(&target.path))
+            .map(|target| self.editor.document_path(&target.path))
+            .collect();
+        for doc in &self.editor.documents {
+            if doc.path.as_ref().is_some_and(|path| paths.contains(path)) {
+                self.disk
+                    .loads
+                    .then
+                    .push((doc.id, Box::new(Self::open_active_file_parent)));
+            }
+        }
+    }
+
+    /// 显式打开本机文本文件时，为没有目录的窗口加载其父目录，保留当前全部标签。
+    ///
+    /// 只在文件读好后进行，不恢复父目录的旧标签、终端或目录组。临时打开、测量、远端文件、
+    /// 新文件和特殊预览保持原来的打开方式；读取期间切走时，等切回这个标签再加载目录。
+    pub(crate) fn open_active_file_parent(&mut self) {
+        if self.editor.workspace.is_some() || self.one_off.enabled || self.frame.bench.silent() {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.is_pending() {
+            self.when_loaded(Self::open_active_file_parent);
+            return;
+        }
+        let Some(path) = doc.path.as_ref().filter(|path| {
+            doc.holds_file_text() && !doc.is_new_file() && !winc_backend::is_remote(path)
+        }) else {
+            return;
+        };
+        let path = path.clone();
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        // 与显式打开目录一样，真实窗口在后台读目录，避免慢磁盘阻塞界面。
+        let opened = match self.link.proxy {
+            Some(_) => self.editor.open_folder_later(parent),
+            None => self.editor.open_folder(parent),
+        };
+        if opened.is_err() {
+            // 文件已经打开；父目录不可列出时仍保留可读的文件。
+            return;
+        }
+        let visible = self.current_session().map_or_else(
+            || self.state.sidebar_visible.unwrap_or(true),
+            |session| !session.sidebar_hidden,
+        );
+        self.apply_compact_folders();
+        self.watch_folder();
+        self.switch_run_configs(None);
+        self.update_window_title();
+        self.remember_workspace();
+        // 新现场记下继承的显隐，防止建窗口时的恢复逻辑把用户隐藏的侧栏重新展开。
+        // 自动加载目录不改变全局显隐偏好，也不覆盖父目录原有的标签现场。
+        if let Some(root) = self.session_key() {
+            self.update_state(move |state| {
+                if let Some(mut session) = state.session_for(&root).cloned() {
+                    session.sidebar_hidden = !visible;
+                    state.set_session(session);
+                }
+            });
+        }
+        self.animate_sidebar(visible);
+        self.auto_reveal_active();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 启动时没有读取的当前标签交给后台读取；`jumps` 中的文档读好以后跳到（行，列）。
     pub(crate) fn load_at_launch(&mut self, jumps: Vec<(DocumentId, usize, usize)>) {
         for (id, line, col) in jumps {

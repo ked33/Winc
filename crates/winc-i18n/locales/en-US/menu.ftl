@@ -107,6 +107,7 @@ menu-tree-collapse-all = Collapse All Folders
 menu-tree-locate = Reveal Active File
 menu-reveal-source = Show in Source
 menu-filter-no-match = No matches
+menu-markdown-format = Format
 menu-text-width = Text Width
 menu-markdown-line-numbers = Show Line Numbers
 menu-add-bookmark = Add Bookmark

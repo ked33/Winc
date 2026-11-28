@@ -42,6 +42,219 @@ fn numbered(lines: usize) -> String {
     (0..lines).map(|i| format!("line {i}\n")).collect()
 }
 
+/// 没有目录的窗口；这些流程断言只检查应用状态，不需要离屏渲染器。
+fn unscoped_app(editor: Editor) -> App {
+    App::new(editor, None, Bench::off(), Config::default())
+}
+
+#[test]
+fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
+    let dir = sample_folder("loading-parent-launch");
+    let first = dir.join("src/main.rs");
+    let second = dir.join("a.txt");
+    let root = first.parent().unwrap().to_path_buf();
+    let old_tabs = vec![winc_config::Tab::File(root.join("previous.txt"))];
+    let args = crate::cli::parse([
+        format!("{}:2:3", first.display()).into(),
+        second.clone().into_os_string(),
+    ])
+    .unwrap();
+    let mut editor = Editor::default();
+    let opened = crate::open_targets(&mut editor, &args);
+    assert!(opened.problems.is_empty());
+    let ids: Vec<_> = editor.documents.iter().map(|doc| doc.id).collect();
+    let mut app = unscoped_app(editor);
+    app.config.terminal_enabled = Some(true);
+    app.state.set_session(winc_config::Session {
+        folder: root.clone(),
+        tabs: old_tabs.clone(),
+        active: Some(0),
+        terminal: Some(winc_config::TerminalSession {
+            tabs: vec![root.clone()],
+            open: true,
+            ..Default::default()
+        }),
+        run: Some("old selection".into()),
+        ..Default::default()
+    });
+
+    app.open_file_parents_at_launch(&args.targets);
+    assert!(app.editor.workspace.is_none());
+    // 模拟建窗口时的恢复顺序：显式打开的文件不带回父目录旧终端与运行配置选择。
+    app.load_run_configs_for_window();
+    app.restore_terminal_for_window();
+    assert!(!app.terminal.open && app.terminal.want.is_empty());
+    app.run_when_loaded();
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .map(|doc| doc.id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(app.editor.active, Some(0));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 2));
+    assert_eq!(app.state.session_for(&root).unwrap().tabs, old_tabs);
+    assert!(!app.restoring_tabs());
+    assert!(!app.terminal.open && app.terminal.want.is_empty());
+    assert!(app.run.selected.is_none());
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(ws.selected_entry().unwrap().path, first);
+
+    // 已有目录时打开其他目录下的文件，保留原来的项目和标签顺序。
+    app.open_from_outside(&second);
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .map(|doc| doc.id)
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert_eq!(app.editor.active, Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opening_a_file_from_outside_preserves_existing_untitled_edits() {
+    let dir = sample_folder("loading-parent-outside");
+    std::fs::create_dir_all(dir.join(".winc")).unwrap();
+    std::fs::write(
+        dir.join(".winc/run.json"),
+        r#"{"configurations":[{"name":"check","command":"cargo check"}]}"#,
+    )
+    .unwrap();
+    let mut app = unscoped_app(Editor::default());
+    app.config.terminal_enabled = Some(true);
+    let index = app.editor.new_untitled();
+    let id = app.editor.documents[index].id;
+    app.run(Command::Insert("unsaved note".into()));
+    app.open_from_outside(&dir.join("a.txt"));
+
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.editor.documents[0].id, id);
+    assert!(app.editor.documents[0].is_dirty());
+    assert_eq!(app.editor.active, Some(1));
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.panels.sidebar.visible);
+    assert!(!app.restoring_tabs());
+    assert_eq!(app.run.list.len(), 1);
+    assert_eq!(app.run.list[0].name, "check");
+    assert!(app.run.selected.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_text_target_after_a_binary_target_can_load_its_parent_when_selected() {
+    let dir = sample_folder("loading-parent-mixed-launch");
+    let args = crate::cli::parse([
+        dir.join("data.bin").into_os_string(),
+        dir.join("src/main.rs").into_os_string(),
+    ])
+    .unwrap();
+    let mut editor = Editor::default();
+    let opened = crate::open_targets(&mut editor, &args);
+    assert!(opened.problems.is_empty());
+    let mut app = unscoped_app(editor);
+    app.open_file_parents_at_launch(&args.targets);
+    app.run_when_loaded();
+    assert!(app.editor.workspace.is_none());
+
+    app.activate_tab(1);
+    app.run_when_loaded();
+    assert_eq!(app.editor.root(), Some(dir.join("src").as_path()));
+    assert_eq!(app.editor.active, Some(1));
+    assert_eq!(app.editor.documents.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_pending_file_loads_its_parent_when_its_tab_becomes_active_again() {
+    let dir = sample_folder("loading-parent-pending");
+    let mut app = unscoped_app(Editor::default());
+    let load = open_unloaded(&mut app, &dir.join("a.txt"));
+    let id = load.0;
+    app.open_active_file_parent();
+    assert!(app.editor.workspace.is_none());
+
+    app.editor.new_untitled();
+    deliver(&mut app, load);
+    assert!(app.editor.workspace.is_none());
+    let index = app.editor.index_of(id).unwrap();
+    app.activate_tab(index);
+    app.run_when_loaded();
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert_eq!(app.editor.active().unwrap().id, id);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn loading_a_file_parent_preserves_saved_sidebar_visibility() {
+    let dir = sample_folder("loading-parent-sidebar");
+    for (global, hidden, visible) in [
+        (None, None, true),
+        (Some(false), None, false),
+        (Some(true), Some(true), false),
+        (Some(false), Some(false), true),
+    ] {
+        let mut app = unscoped_app(Editor::default());
+        app.state.sidebar_visible = global;
+        if let Some(hidden) = hidden {
+            app.state.set_session(winc_config::Session {
+                folder: dir.clone(),
+                sidebar_hidden: hidden,
+                ..Default::default()
+            });
+        }
+        app.open_path(&dir.join("a.txt"));
+        assert_eq!(app.panels.sidebar.visible, visible);
+        app.restore_sidebar_for_window();
+        assert_eq!(app.panels.sidebar.visible, visible);
+        assert_eq!(app.state.sidebar_visible, global);
+        assert_eq!(app.current_session().unwrap().sidebar_hidden, !visible);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unsupported_new_and_temporary_files_do_not_load_a_parent() {
+    let dir = sample_folder("loading-parent-special");
+    let mut app = unscoped_app(Editor::default());
+    for path in [dir.join("data.bin"), dir.join("missing.txt")] {
+        app.open_path(&path);
+        assert!(app.editor.workspace.is_none());
+    }
+    app.open_path_or_new(&dir.join("new.txt"));
+    assert!(app.editor.active().unwrap().is_new_file());
+    assert!(app.editor.workspace.is_none());
+
+    app.editor.show_output("output", "text");
+    app.open_active_file_parent();
+    assert!(app.editor.workspace.is_none());
+    for args in [
+        crate::cli::Args {
+            wait: true,
+            ..Default::default()
+        },
+        crate::cli::Args {
+            stdin: true,
+            ..Default::default()
+        },
+    ] {
+        let mut app = unscoped_app(Editor::default());
+        // 模拟 start_one_off 保存的启动模式；标准输入不在测试中读取真实进程 stdin。
+        app.one_off.enabled = args.one_off();
+        app.open_from_outside(&dir.join("a.txt"));
+        assert!(app.editor.workspace.is_none());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn jumps_wait_until_the_file_is_read() {
     let dir = sample_folder("loading-jump");

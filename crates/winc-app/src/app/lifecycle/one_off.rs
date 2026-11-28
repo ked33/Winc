@@ -27,6 +27,8 @@ const STDIN_LIMIT: usize = 256 << 20;
 /// 临时打开模式的状态。
 #[derive(Default)]
 pub struct OneOff {
+    /// 此窗口以临时模式启动；读取标准输入或等待标签结束后仍保留该模式。
+    pub(in crate::app) enabled: bool,
     /// `--wait` 等待的标签；标签全部关闭后退出。
     pub waiting: Option<HashSet<DocumentId>>,
     /// 等待的标签已全部关闭、退出尚未开始：处理完当前事件后退出（见 [`App::finish_waiting`]）。
@@ -47,6 +49,7 @@ enum Piece {
 impl App {
     /// 在启动时初始化临时打开模式：为 `--wait` 记录要等待的标签，为 `-` 开始读取标准输入。
     pub(crate) fn start_one_off(&mut self, args: &Args) {
+        self.one_off.enabled = args.one_off();
         if args.stdin {
             let index = self.editor.show_output(stdin_title(), "");
             let id = self.editor.documents[index].id;

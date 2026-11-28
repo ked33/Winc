@@ -315,6 +315,9 @@ pub fn run() {
         {
             app.open_folder_now(file);
         }
+        if !args.targets.is_empty() && opened.project.is_none() {
+            app.open_file_parents_at_launch(&args.targets);
+        }
         // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
         if app.store.state_path.is_some() {
             app.note_version();
@@ -364,7 +367,8 @@ pub(crate) struct Opened {
 
 /// 按命令行参数打开目录和文件。
 ///
-/// 只给出文件时不打开其所在的目录；`文件:行` 形式的目标会跳到对应行（行号和列号从 0 起）。
+/// 此处只打开显式给出的目录；只给出文件时，窗口初始化后由 [`App::open_file_parents_at_launch`]
+/// 加载父目录。`文件:行` 形式的目标会跳到对应行（行号和列号从 0 起）。
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
 /// 大文件只开标签不读取，留给窗口在后台读取（见 [`App::load_at_launch`]）。临时打开（`--wait`、
 /// `-`）时不接受目录。远端的目标（`ssh://`）跳过：连接之后才能打开，见 [`cli::remote_open`]。
