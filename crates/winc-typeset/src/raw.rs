@@ -295,8 +295,14 @@ impl Cx<'_, '_> {
         let pad = self.base;
         let size = self.base * 0.85;
         let m = self.frame.metrics(FontKind::Mono, size);
+        let numbered = self.line_numbers && fenced && !matches!(lang, "mermaid" | "latex");
+        let gutter = if numbered {
+            (fenced_code(text).split('\n').count().to_string().len() + 1) as f32 * m.cell
+        } else {
+            0.0
+        };
         let row = Row {
-            room: (width - pad * 2.0).max(size),
+            room: (width - pad * 2.0 - gutter).max(size),
             size,
             line_h: (size * 1.45).round(),
             ascent: m.ascent,
@@ -310,6 +316,7 @@ impl Cx<'_, '_> {
         let mut start = leaf.start;
         let count = text.split('\n').count();
         let caret = raw.caret;
+        let mut code_line = 0;
         for (i, line) in text.split('\n').enumerate() {
             let source = u32::try_from(start).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
@@ -325,9 +332,23 @@ impl Cx<'_, '_> {
             } else {
                 self.code_piece(line, source, lang, language, &mut state, row)
             };
-            first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
+            let baseline = top + piece.first_baseline.unwrap_or(0.0);
+            first_baseline.get_or_insert(baseline);
+            if !fence {
+                code_line += 1;
+                if numbered {
+                    self.code_number(
+                        code_line,
+                        x + pad + gutter - m.cell,
+                        baseline,
+                        size,
+                        m.cell,
+                        out,
+                    );
+                }
+            }
             let at = out.len();
-            self.paste(&piece, x + pad, top, source, out);
+            self.paste(&piece, x + pad + gutter, top, source, out);
             if fence {
                 // 围栏只是标记，以较淡的颜色绘制。
                 let muted = self.colors.muted;

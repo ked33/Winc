@@ -113,24 +113,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let left = (area.x + (area.w - width) / 2.0).round();
     // 有标题列表时正文左侧为指示条留出位置，留白不足时正文右移并变窄。钉住的列表占一列，
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
-    let numbers = number_room(app, frame);
     let narrowed = |to: f32| (area.right() - pad - to).floor();
     let outline = has_outline(&parsed);
-    let bars = area.x + TOC_ROOM + numbers;
-    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN + numbers;
+    let bars = area.x + TOC_ROOM;
+    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
     let pinned = app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
     let (left, width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
-    // 比正文宽的表格占用两侧留白，左侧让出行号和钉住的标题列表；标题指示条浮在表格之上。
+    // 比正文宽的表格占用两侧留白，左侧让出钉住的标题列表；标题指示条浮在表格之上。
     let bleed = match has_tables(&parsed) {
         true => {
-            let floor = match (numbers > 0.0, pinned) {
-                (true, _) => left,
-                (false, true) => pushed.min(left),
-                (false, false) => area.x + pad,
+            let floor = if pinned {
+                pushed.min(left)
+            } else {
+                area.x + pad
             };
             let right = area.right() - pad - (left + width);
             ((left - floor).max(0.0), right.max(0.0))
@@ -153,8 +152,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         text: p.text,
         background: p.editor_bg,
         images: app.preview.markdown.images_version,
-        // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
-        numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        // 代码块内部行号在可编辑、分栏和只读预览中使用同一设置。
+        numbers: app.markdown_line_numbers_on(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
     };
@@ -747,7 +746,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
-    let (arrows, covered) = draw_heading_folds(app, frame, area, caret_bar);
+    let covered = draw_heading_folds(app, frame, area, caret_bar);
     if let Some(bar) = caret_bar.filter(|bar| {
         !covered
             && sticky.as_ref().is_none_or(|head| {
@@ -770,7 +769,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
         frame.rect_clipped(bar, p.caret, 1.0, clip);
     }
-    draw_source_numbers(app, frame, area, &arrows);
     draw_broken_links(app, frame, area);
     draw_toc(app, frame, area, pad);
 
@@ -791,51 +789,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
 
-/// 原文行号的右边离正文左边的距离（逻辑像素）：与编辑区行号栏和文字之间的间距相近。
-const NUMBER_GAP: f32 = 12.0;
-
-/// 在可编辑预览的左侧留白里写原文行号（见 `laid::source_lines`），光标所在的行颜色深一些。
-///
-/// 关闭行号设置时、只读的预览中不写；留白放不下最大的行号时也不写。
-///
-/// `skip` 是画了折叠箭头的行，不再写行号。
-fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect, skip: &[usize]) {
-    if !app.markdown_line_numbers_on() || !app.markdown_live() {
-        return;
-    }
-    let (Some(laid), Some(doc)) = (app.preview.markdown.layout.as_ref(), app.editor.active())
-    else {
-        return;
-    };
-    let Some(rope) = doc.text().rope() else {
-        return;
-    };
-    let p = app.palette;
-    let size = app.fonts.code;
-    let cell = frame.measure(FontKind::Mono, size, "0");
-    let right = laid.left - NUMBER_GAP;
-    if laid.left - number_room(app, frame) < area.x + 4.0 {
-        return;
-    }
-    let lit = selected_rows(laid, rope, &doc.selection);
-    let top = drawn_scroll(app.preview.markdown.scroll()) - laid.pad;
-    let lines = crate::app::preview::markdown::laid::source_lines(laid, rope, top..top + area.h);
-    for (line, y) in lines {
-        if skip.contains(&line) {
-            continue;
-        }
-        let number = (line + 1).to_string();
-        let x = right - number.len() as f32 * cell;
-        // 行号只作定位参考，比正文的次要色更淡；光标或选区所在显示行的行号用次要色。
-        let color = match lit.contains(line, y) {
-            true => p.text_muted,
-            false => p.text_dim,
-        };
-        let baseline = area.y + y - top;
-        frame.text(FontKind::Mono, size, x, baseline, &number, color, area);
-    }
-}
-
 /// 分栏时标出编辑区光标所在行的竖条（窗口坐标）：宽 2 逻辑像素，在内容左边的留白正中。
 ///
 /// `(y, h)` 是光标的上边缘（内容坐标，含上边距）和高度，`top` 是内容坐标原点的窗口纵坐标。所在
@@ -848,28 +801,18 @@ pub(crate) fn caret_bar(laid: &Laid, (y, h): (f32, f32), top: f32) -> Rect {
 /// 在标题左边画收起、展开下面一节的箭头：鼠标在标题上时显示，收起的标题一直显示，朝右；
 /// 点击的范围记成链接（[`FOLD`]）。
 ///
-/// 有行号时箭头画在这一行的行号上；没有行号时画在留白正中，与分栏时标出光标所在行的竖条
-/// `bar` 同一列，竖条落在画了箭头的标题上时箭头改用强调色、不再画竖条。返回画了箭头的行，
-/// 以及竖条是否被箭头代替。
-fn draw_heading_folds(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    bar: Option<Rect>,
-) -> (Vec<usize>, bool) {
-    let (mut lines, mut covered) = (Vec::new(), false);
+/// 箭头画在留白正中，与分栏时标出光标所在行的竖条 `bar` 同一列；竖条落在画了箭头的
+/// 标题上时箭头改用强调色、不再画竖条。返回竖条是否被箭头代替。
+fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Option<Rect>) -> bool {
+    let mut covered = false;
     let Some(laid) = app.preview.markdown.layout.as_ref() else {
-        return (lines, covered);
+        return covered;
     };
     let folds = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let scroll = drawn_scroll(app.preview.markdown.scroll());
     let (mx, my) = app.mouse();
     let p = app.palette;
-    let numbers = app.markdown_line_numbers_on() && app.markdown_live();
-    let x = match numbers {
-        true => laid.left - NUMBER_GAP - ARROW / 2.0,
-        false => laid.left - laid.pad / 2.0,
-    };
+    let x = laid.left - laid.pad / 2.0;
     let view = scroll - laid.pad;
     for i in laid.blocks_in(view, view + area.h) {
         let Some(section) = laid.sections.get(i).and_then(Option::as_ref) else {
@@ -905,11 +848,8 @@ fn draw_heading_folds(
         let hit = Rect::new(x - ARROW - 2.0, cy - 10.0, 2.0 * ARROW + 4.0, 20.0);
         let url = format!("{FOLD}{}", section.key);
         app.hits.markdown_links.push((hit, url));
-        if let Some(&line) = laid.lines.get(i) {
-            lines.push(line);
-        }
     }
-    (lines, covered)
+    covered
 }
 
 /// 返回第 `i` 块的上沿到下一块上沿的距离（逻辑像素）。
@@ -927,58 +867,6 @@ const TALL_MIN: f32 = 320.0;
 
 /// 标题折叠箭头的大小（逻辑像素）。
 const ARROW: f32 = 8.0;
-
-/// 光标或选区占据的范围，决定哪些行号显示为当前行（见 [`draw_source_numbers`]）。
-enum Lit {
-    /// 显示行的上下范围（相对内容顶部，与 `laid::source_lines` 的基线同一量法）。
-    Rows(f32, f32),
-    /// 光标或选区的一端落在没有显示文字的位置（空行、分隔线）：按原文行号的范围判断。
-    Lines(usize, usize),
-}
-
-impl Lit {
-    /// 写在基线 `y` 处的原文第 `line` 行的行号是否在光标或选区所在的显示行上。
-    fn contains(&self, line: usize, y: f32) -> bool {
-        match *self {
-            Lit::Rows(top, bottom) => (top..=bottom).contains(&y),
-            Lit::Lines(first, last) => (first..=last).contains(&line),
-        }
-    }
-}
-
-/// 选区 `selection` 在排版结果 `laid` 中占据的显示行；一行原文可能折成几个显示行，几行原文也
-/// 可能排在同一显示行，因此按显示行判断，不按原文行号判断。
-fn selected_rows(
-    laid: &crate::app::preview::markdown::laid::Laid,
-    rope: &ropey::Rope,
-    selection: &winc_core::Selection,
-) -> Lit {
-    use crate::app::preview::markdown::laid::point_of;
-    let (from, to) = (
-        selection.anchor.min(selection.head),
-        selection.anchor.max(selection.head),
-    );
-    let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
-    match (point_of(laid, byte(from)), point_of(laid, byte(to))) {
-        (Some((_, a, _)), Some((_, b, h))) => Lit::Rows(a - laid.pad, b + h - laid.pad),
-        _ => {
-            let line = |c: usize| rope.char_to_line(c.min(rope.len_chars()));
-            Lit::Lines(line(from), line(to))
-        }
-    }
-}
-
-/// 原文行号在正文左侧占用的宽度（逻辑像素）：最大行号的宽度加上与正文的间距；不写行号时为 0。
-fn number_room(app: &App, frame: &mut Frame<'_>) -> f32 {
-    if !app.markdown_line_numbers_on() || !app.markdown_live() {
-        return 0.0;
-    }
-    let Some(rope) = app.editor.active().and_then(|d| d.text().rope()) else {
-        return 0.0;
-    };
-    let cell = frame.measure(FontKind::Mono, app.fonts.code, "0");
-    rope.len_lines().to_string().len() as f32 * cell + NUMBER_GAP
-}
 
 /// 标题指示条左边离预览区域左边至少的距离（逻辑像素）。
 const TOC_X: f32 = 10.0;
@@ -1020,7 +908,7 @@ const TOC_WIDTHS: (f32, f32) = (180.0, 320.0);
 /// 正文为钉住的标题列表让出的列宽（逻辑像素），等于列表的最小宽度。取固定值，
 /// 使正文的位置不随标题长短变化；留白更宽时列表可以更宽，至多为 [`TOC_WIDTHS`] 的上限。
 const TOC_PINNED_COLUMN: f32 = TOC_WIDTHS.0;
-/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧距正文或行号 8，与
+/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧距正文 8，与
 /// [`draw_toc`] 的布局一致。
 const TOC_PINNED_EDGE: f32 = 12.0;
 /// 让出一列后正文的最小宽度（逻辑像素），等于区域宽 600 逻辑像素、使用窄留白时的正文宽度；
@@ -1083,9 +971,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     ) else {
         return;
     };
-    // 可编辑的预览在正文左侧显示原文行号，指示条位于行号左侧。
-    let numbers = number_room(app, frame);
-    if laid.left - numbers - area.x < TOC_ROOM {
+    if laid.left - area.x < TOC_ROOM {
         return;
     }
     // 各标题：（级别，文字，所在顶层块的上边缘，块高）。
@@ -1135,7 +1021,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let room = (area.h - pad * 2.0).max(0.0);
     let step = (room / headings.len() as f32).clamp(TOC_BAR + 2.0, TOC_STEP);
     let shown = ((room / step).floor() as usize).min(headings.len());
-    let x0 = (laid.left - numbers - TOC_GAP - TOC_CURRENT).max(area.x + TOC_X);
+    let x0 = (laid.left - TOC_GAP - TOC_CURRENT).max(area.x + TOC_X);
     let y0 = area.y + pad;
     let left = laid.left;
     let width = laid.key.width;
@@ -1176,11 +1062,11 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         .map(|w| (w + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1));
     // 钉住的列表靠着正文放在左侧留白里，右边与正文之间留 8，留白不够时变窄（标题省略）；窄于
     // [`TOC_PINNED_MIN`] 时收成指示条，不遮住正文。鼠标停留展开时卡片在指示条处展开、遮住指示条，
-    // 不超出预览的左边。可编辑的预览在正文左侧写原文行号：钉住的列表放在行号左边，不遮住行号。
-    let edge = left - numbers - 8.0;
+    // 不超出预览的左边，钉住的列表与正文始终保留间距。
+    let edge = left - 8.0;
     let room = (edge - (area.x + 4.0)).max(0.0);
     // 正文过渡期间按过渡结束后的位置判断能否容纳列表；取消钉住时按过渡开始前的位置。
-    let fits_at = |left: f32| left - numbers - 8.0 - (area.x + 4.0) >= TOC_PINNED_MIN;
+    let fits_at = |left: f32| left - 8.0 - (area.x + 4.0) >= TOC_PINNED_MIN;
     let fits = fits_at(app.preview.markdown.toc_left);
     let fitted = app.preview.markdown.toc_slide.is_some_and(fits_at);
     let stays = pinned && fits;

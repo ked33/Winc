@@ -1,9 +1,7 @@
-//! 可编辑预览中光标所在段落或标题的排版：按样式显示（比例字体、粗体、链接），只显示光标
-//! 接触到的元素的 Markdown 标记（`**`、`[文字](网址)` 的括号和网址、`` ` ``、`#`），标记以次要
-//! 色排版。单击或移动光标时段落外观保持不变，阅读不受干扰；光标进入粗体后，两侧的 `**` 才显示。
+//! 可编辑预览中光标所在段落或标题的排版：保留样式、原文位置和输入法组字，
+//! 常规格式标记始终隐藏，点击和移动光标不改变文字外观；公式保留源码编辑能力。
 //!
-//! 按当前原文解析该段落，不等待后台解析，输入快于解析时结果仍然正确。显示的文字逐字对应原文，
-//! 标记同样有原文位置，光标、选区和删除都作用于原文。
+//! 按当前原文解析，不等待后台解析；标记隐藏后文字仍逐字对应原文，编辑作用于源文档。
 
 use std::ops::Range;
 
@@ -14,7 +12,7 @@ use super::{Block, Inline, Run, SourceMap, Style, options, parse};
 /// 返回光标所在的段落或标题按原文 `text` 生成的块。
 ///
 /// `text` 是叶子块的原文，续行带有引用的 `>` 和列表的缩进；`caret` 是光标相对 `text` 的
-/// 字节偏移，为 `None` 时不显示标记；`insert` 是输入法组字，排在光标处并加下划线，每个字都对应
+/// 字节偏移，用于定位输入空格和组字；`insert` 是输入法组字，排在光标处并加下划线，每个字都对应
 /// 光标的原文位置。
 /// 对照以 `text` 的开头为准（`Inline::source` 为 0）；原文已不是段落时逐字显示，不带样式。
 pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
@@ -66,19 +64,8 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
     // 已写入的文字和已处理的原文（相对 `plain`）的末尾位置。
     let (mut t, mut s) = (0, 0);
     let emit = |out: &mut Out, gap: Range<usize>, made: Range<usize>| {
-        let generated = &inline.text[made.clone()];
-        // 由原文生成的文字（emoji、脚注编号）之前的标记单独成为一处：光标接触时显示原文，
-        // 不显示生成的文字。
-        let own = !generated.trim().is_empty();
-        let shown = out.gap(plain, gap, &elements, caret, own, &lines);
-        let image = generated.contains(super::IMAGE_MARK);
-        if shown && image && !out.text.ends_with('\n') {
-            // 显示图片的原文时，图片另起一行排在原文下方，使原文与图片都完整可见。
-            out.push('\n', Style::default(), None);
-        }
-        if !(shown && own) || image {
-            out.copy(inline, made, None, &elements, caret);
-        }
+        out.gap(plain, gap, &elements, caret, &lines);
+        out.copy(inline, made, None, &elements, caret);
     };
     for a in anchors {
         let (at, src, len) = (a.text as usize, base + a.source as usize, a.len as usize);
@@ -89,6 +76,13 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
             out.copy(inline, at..at + len, Some((src, &lines)), &elements, caret);
             t = at + len;
             s = s.max(src + len);
+        } else {
+            // emoji、HTML 实体、图片等生成文字由对应点定位；隐藏标记后仍必须保留该点。
+            let source = lines.to_text(src);
+            if out.insert.as_ref().is_some_and(|(at, _)| source >= *at) {
+                out.flush();
+            }
+            out.map.push(out.text.len(), source, 0);
         }
     }
     emit(&mut out, s..plain.len(), t..inline.text.len());
@@ -284,7 +278,7 @@ impl Out {
 
     /// 写入原有的文字 `range`（样式不变）；`source` 是 `range` 在 `plain` 中的起点及对照。
     ///
-    /// 由原文生成的文字没有起点；光标接触到的公式显示 LaTeX 原文。
+    /// 由原文生成的文字没有起点；公式接触光标时仍允许编辑 LaTeX 原文。
     fn copy(
         &mut self,
         inline: &Inline,
@@ -303,10 +297,9 @@ impl Out {
                 run = runs.next();
             }
             let mut style = run.as_ref().map_or(Style::default(), |(_, s)| *s);
-            let plain = source.map(|(s, _)| s + i);
             if style.has(Style::MATH)
-                && plain
-                    .and_then(|p| innermost(elements, p))
+                && source
+                    .and_then(|(s, _)| innermost(elements, s + i))
                     .is_some_and(|e| touches(e, caret))
             {
                 style.flags = (style.flags & !Style::MATH) | Style::CODE;
@@ -315,70 +308,54 @@ impl Out {
         }
     }
 
-    /// 处理原文中未显示为文字的一段 `gap`（相对 `plain`），返回其中是否显示了内容。
-    ///
-    /// 光标接触的元素显示其标记，其余标记和换行不显示（软换行已在文字中）。`own` 为真时，
-    /// 不属于任何元素的标记单独成为一处（emoji 短码）；否则按行拆分，每段单独成为一处
-    /// （标题的 `#`、转义的 `\`）。
+    /// 常规标记不显示；保留公式编辑与光标处段首、行尾的输入空白。
     fn gap(
         &mut self,
         plain: &str,
         gap: Range<usize>,
         elements: &[Range<usize>],
         caret: Option<usize>,
-        own: bool,
         lines: &Lines,
-    ) -> bool {
-        let mut shown = false;
-        let text = &plain[gap.clone()];
-        // 不属于任何元素的一段，截止到换行或相邻元素的边界。
-        let piece = |i: usize| {
-            if own {
-                return 0..text.len();
-            }
-            let line_start = text[..i].rfind('\n').map_or(0, |n| n + 1);
-            let from = text[line_start..i]
-                .char_indices()
-                .rev()
-                .find_map(|(off, ch)| {
-                    innermost(elements, gap.start + line_start + off)
-                        .map(|_| line_start + off + ch.len_utf8())
-                })
-                .unwrap_or(line_start);
-            let line_end = text[i..].find('\n').map_or(text.len(), |n| i + n);
-            let to = text[i..line_end]
-                .char_indices()
-                .find_map(|(off, _)| innermost(elements, gap.start + i + off).map(|_| i + off))
-                .unwrap_or(line_end);
-            from..to
-        };
-        for (i, c) in text.char_indices() {
-            if matches!(c, '\n' | '\r') {
+    ) {
+        let mut chars = plain[gap.clone()].char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            let at = gap.start + i;
+            if let Some(element) = innermost(elements, at) {
+                // 公式仍可切入 LaTeX 原文编辑；常见行内样式与标题标记始终隐藏。
+                if plain[element.clone()].starts_with('$') && touches(element, caret) {
+                    self.push(
+                        c,
+                        Style {
+                            flags: Style::SYNTAX,
+                            link: 0,
+                        },
+                        Some(lines.to_text(at)),
+                    );
+                }
                 continue;
             }
-            let at = gap.start + i;
-            let show = match innermost(elements, at) {
-                Some(e) => touches(e, caret),
-                None => {
-                    let p = piece(i);
-                    let p = gap.start + p.start..gap.start + p.end;
-                    // 空白只在段首或行尾且光标接触时显示：输入的空格使光标前进，续行的缩进不显示。
-                    let blank = plain[p.clone()].trim().is_empty();
-                    let edge =
-                        p.start == 0 || p.end == plain.len() || plain[p.end..].starts_with('\n');
-                    (!blank || edge) && touches(&p, caret)
+            if !matches!(c, ' ' | '\t') {
+                continue;
+            }
+            let from = plain[..at].trim_end_matches([' ', '\t']).len();
+            let to = at + plain[at..].len() - plain[at..].trim_start_matches([' ', '\t']).len();
+            let edge = from == 0 || to == plain.len() || plain[to..].starts_with(['\n', '\r']);
+            let visible = edge && touches(&(from..to), caret);
+            let mut push = |i: usize, c: char| {
+                let at = gap.start + i;
+                if visible && innermost(elements, at).is_none() {
+                    self.push(c, Style::default(), Some(lines.to_text(at)));
                 }
             };
-            if show {
-                let style = Style {
-                    flags: Style::SYNTAX,
-                    link: 0,
-                };
-                self.push(c, style, Some(lines.to_text(at)));
-                shown = true;
+            push(i, c);
+            while let Some(&(i, c)) = chars.peek() {
+                if !matches!(c, ' ' | '\t') {
+                    break;
+                }
+                chars.next();
+                push(i, c);
             }
         }
-        shown
     }
 }
 

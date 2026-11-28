@@ -4,7 +4,7 @@ use winc_editor::PreviewMode;
 
 use crate::app::input::context_menu::MenuCommand;
 use crate::app::preview::markdown::TocTarget;
-use crate::app::preview::markdown::laid::{MAX_WIDTH, WIDE_WIDTH, full_text, source_lines};
+use crate::app::preview::markdown::laid::{MAX_WIDTH, WIDE_WIDTH, full_text};
 use crate::layout::Setting;
 
 use super::*;
@@ -48,7 +48,7 @@ fn the_text_width_has_three_levels() {
     };
     choose(&mut app, 1);
     assert_eq!(app.config.markdown_text_width, Some(TextWidth::Wide));
-    // 文档有标题列表：正文左侧为标题指示条和原文行号留出位置，右侧留白仍为 32 逻辑像素。
+    // 文档有标题列表：正文左侧为标题指示条留出位置，右侧留白仍为 32 逻辑像素。
     let room = |app: &App| {
         let left = app.preview.markdown.layout.as_ref().unwrap().left;
         (area.right() - 32.0 - left).floor()
@@ -124,21 +124,95 @@ fn the_heading_list_can_be_pinned_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 可编辑的预览按原文编行号：从原文一行的开头排起的显示行写该行的行号，空行和代码块的围栏
-/// 没有。代码块里不再另编行号。
+/// 移除整文行号后正文不再为其让宽；代码块行号设置不影响正文、标题列表和表格的横向位置。
 #[test]
-fn the_editable_preview_numbers_source_lines() {
-    let (app, dir) = notes("md-numbers", PreviewMode::Preview);
-    assert!(app.markdown_live());
-    let lines = || {
+fn preview_body_width_does_not_reserve_a_source_number_gutter() {
+    let (mut app, dir) = notes("md-no-source-gutter", PreviewMode::Preview);
+    app.toggle_sidebar();
+    app.set_text_width(winc_config::TextWidth::Full);
+    settle(&mut app);
+    let area = app.preview.markdown.area;
+    let geometry = |app: &App| {
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        let rope = app.editor.active().unwrap().text().rope().unwrap();
-        let found = source_lines(laid, rope, 0.0..laid.height);
-        found.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+        (laid.left, laid.key.width, laid.key.bleed)
     };
-    assert_eq!(lines(), [0, 2, 4, 5, 8, 9, 10, 13, 15]);
-    // 可编辑的预览在左侧编行号，代码块里不再另编。
-    assert!(!app.preview.markdown.layout.as_ref().unwrap().key.numbers);
+    let with_code_numbers = geometry(&app);
+    // 只有标题指示条需要 44 像素，右侧仍保留正文的 32 像素留白。
+    assert_eq!(with_code_numbers.0, area.x + 44.0);
+    assert_eq!(with_code_numbers.1, (area.w - 44.0 - 32.0).floor());
+    app.config.markdown_line_numbers = Some(false);
+    settle(&mut app);
+    assert_eq!(geometry(&app), with_code_numbers);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app, dir) = live_doc("md-no-source-number-ink", "第一段\n\n第二段\n\n第三段\n");
+    put_caret(&mut app, "第二段", true);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let area = app.preview.markdown.area;
+    let background = pixel(&app, (area.x + 2.0, area.y + laid.pad));
+    for y in
+        (area.y as i32 + laid.pad as i32)..(area.y as i32 + laid.pad as i32 + laid.height as i32)
+    {
+        for x in (laid.left as i32 - 40)..(laid.left as i32 - 4) {
+            assert_eq!(
+                pixel(&app, (x as f32, y as f32)),
+                background,
+                "左侧不应绘制整文行号"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 代码块内的行号在点击编辑前后都保持位置；不属于正文，关闭设置后完全移除。
+#[test]
+fn editable_code_blocks_keep_their_own_line_numbers_when_clicked() {
+    let (mut app, dir) = live_doc(
+        "md-live-code-numbers",
+        "前文\n\n```rust\nfn a() {}\nlet b = 1;\nlet c = 2;\n```\n\n后文\n",
+    );
+    let numbers = |app: &App| {
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| block.items.iter())
+            .filter_map(|item| match item {
+                winc_typeset::Item::Text {
+                    text, span: None, ..
+                } if text.parse::<usize>().is_ok() => Some(text.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let source = doc_text(&app).find("let b").unwrap();
+    let point = |app: &App| {
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(source)
+            .unwrap()
+    };
+    let before = point(&app);
+    assert_eq!(numbers(&app), ["1", "2", "3"]);
+    let shown = full_text(&app).unwrap();
+    let at = shown[..shown.find("let b").unwrap()].chars().count();
+    let click_at = point_of(&app, at);
+    click(&mut app, click_at);
+    settle(&mut app);
+    assert_eq!(numbers(&app), ["1", "2", "3"]);
+    assert_eq!(point(&app), before);
+    assert_eq!(full_text(&app).unwrap(), shown);
+    app.config.markdown_line_numbers = Some(false);
+    settle(&mut app);
+    assert!(numbers(&app).is_empty());
+    assert!(point(&app).0 < before.0);
+    assert_eq!(full_text(&app).unwrap(), shown);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -169,7 +243,7 @@ fn code_blocks_are_numbered_in_the_read_only_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 截图：可编辑预览的原文行号与钉住的标题列表；分栏右侧代码块的行号；正文铺满。
+/// 截图：钉住的标题列表、代码块的行号与正文铺满。
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_preview_options() {

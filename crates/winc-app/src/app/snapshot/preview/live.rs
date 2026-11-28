@@ -42,7 +42,7 @@ fn the_full_preview_edits_the_document() {
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     assert!(!shown.contains("**Rust**"));
     // 点击「启动快」：光标移到原文中对应的位置，被点击的文字位置不变。该段落仍按排版显示，
-    // 只显示光标接触到的标记，即「启动快」两侧的 `*`；未接触的 `**Rust**` 不显示标记。
+    // 所有语法标记保持隐藏，光标进入格式文字也不改变宽度。
     let at = shown[..shown.find("启动快").unwrap()].chars().count();
     let (x, y) = point_of(&app, at);
     super::click(&mut app, (x, y));
@@ -51,7 +51,9 @@ fn the_full_preview_edits_the_document() {
     paint(&mut app);
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     assert!(
-        shown.contains("一个用 Rust 写的") && shown.contains("*启动快*"),
+        shown.contains("一个用 Rust 写的")
+            && shown.contains("启动快")
+            && !shown.contains("*启动快*"),
         "{shown}"
     );
     assert!(!shown.contains("# winc"));
@@ -186,19 +188,13 @@ fn the_caret_paragraph_keeps_its_look() {
     // 光标未接触标记时保持排版后的外观，不显示原文。
     put_caret(&mut app, "第一段", true);
     assert_eq!(full_text(&app).unwrap(), laid);
-    // 只显示光标所接触元素的标记。
+    // 光标接触粗体、链接时仍保持完全相同的排版文字。
     put_caret(&mut app, "粗", false);
     let shown = full_text(&app).unwrap();
-    assert!(
-        shown.contains("**粗**") && !shown.contains("](https"),
-        "{shown}"
-    );
+    assert_eq!(shown, laid);
     put_caret(&mut app, "链接", true);
     let shown = full_text(&app).unwrap();
-    assert!(
-        shown.contains("[链接](https://a.dev)") && !shown.contains("**"),
-        "{shown}"
-    );
+    assert_eq!(shown, laid);
     // 段落末尾回车：光标落在下方单独的一行上。
     put_caret(&mut app, "第二段", true);
     let line = caret_screen_y(&app);
@@ -210,7 +206,7 @@ fn the_caret_paragraph_keeps_its_look() {
     app.ime.preedit = "中文".into();
     paint(&mut app);
     let shown = full_text(&app).unwrap();
-    assert!(shown.contains("粗中文** 和"), "{shown}");
+    assert!(shown.contains("粗中文 和"), "{shown}");
     // 焦点移到终端后组字文字属于终端：预览不再显示，也不绘制光标、不占用候选窗的位置。
     app.focus = Focus::Terminal;
     app.ime.cursor = None;
@@ -220,7 +216,7 @@ fn the_caret_paragraph_keeps_its_look() {
     assert!(app.ime.cursor.is_none());
     app.focus = Focus::Editor;
     paint(&mut app);
-    assert!(full_text(&app).unwrap().contains("粗中文** 和"));
+    assert!(full_text(&app).unwrap().contains("粗中文 和"));
     assert!(app.ime.cursor.is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -400,20 +396,23 @@ fn code_fences_show_only_with_the_caret_on_them() {
 }
 
 #[test]
-fn edits_slide_the_blocks_below_and_fade_in_markers() {
+fn edits_slide_blocks_but_caret_moves_do_not_reveal_markers() {
     let half = crate::app::animation::MARKDOWN_MOTION / 2;
     let (mut app, dir) = live_doc(
         "md-motion",
         "正文 **粗** 字\n\n| a |\n|---|\n| b |\n| c |\n\n后文\n",
     );
     app.preview.markdown.frozen = Some(half);
-    // 光标移入粗体（未修改文字）：两侧的 `**` 淡入，块高度不变，不滑动。
+    // 光标移入粗体（未修改文字）：不显示标记，不产生淡入或位移。
     put_caret(&mut app, "字", false);
     put_caret(&mut app, "粗", false);
-    let motion = app.preview.markdown.motion.as_ref().expect("标记淡入");
-    assert!(!motion.moving());
-    assert_eq!(motion.fading.len(), 1);
-    assert_eq!(motion.fading[0].1.len(), 2);
+    assert!(
+        app.preview
+            .markdown
+            .motion
+            .as_ref()
+            .is_none_or(|motion| !motion.moving() && motion.fading.is_empty())
+    );
     // 输入文字时不淡入。
     app.run(winc_editor::Command::Insert("很".into()));
     settle(&mut app);

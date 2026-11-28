@@ -391,7 +391,7 @@ fn every_table_cell_takes_one_click_from_anywhere() {
                     click(&mut app, (x, y));
                     let got = cell_of(&app);
                     let moved = app.preview.markdown.scroll() - scroll;
-                    // 新显示的标记正常淡入；块不应滑动。
+                    // 点击单元格不显示标记，块不应滑动。
                     let motion = app
                         .preview
                         .markdown
@@ -421,9 +421,9 @@ fn tables_are_edited_cell_by_cell() {
     put_caret(&mut app, "粗", false);
     app.run(winc_editor::Command::Insert("很".into()));
     paint(&mut app);
-    // 只有光标所在的那一格显示原文，表格仍按排版显示。
+    // 光标所在单元格实时更新文字，语法标记和表格分隔符仍然隐藏。
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains("**很粗**"), "{shown}");
+    assert!(shown.contains("很粗") && !shown.contains("**"), "{shown}");
     assert!(
         !shown.contains("|---|") && !shown.contains("| a |"),
         "{shown}"

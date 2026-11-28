@@ -1193,55 +1193,6 @@ fn hit_natural(app: &App, x: f32, y: f32) -> Option<Hit> {
     best.map(|(_, hit)| hit)
 }
 
-/// 可编辑的预览左侧写行号的各显示行：原文行号（从 0 起）和显示行的基线（相对内容顶部）。
-///
-/// 只看上下范围与 `view`（相对内容顶部）相交的顶层块。显示行从原文一行的开头排起（之前只有
-/// `#`、`>`、列表记号、`|` 这类标记）时才写行号：段落里几行原文连成一段文字，折行和连上的
-/// 各行不对应显示行，只写段落第一行的行号。`rope` 是排版所依据的原文。
-pub(crate) fn source_lines(
-    laid: &Laid,
-    rope: &ropey::Rope,
-    view: std::ops::Range<f32>,
-) -> Vec<(usize, f32)> {
-    let first = laid
-        .tops
-        .partition_point(|&t| t <= view.start)
-        .saturating_sub(1);
-    let last = laid.tops.partition_point(|&t| t < view.end);
-    // 每个显示行最左边的一段：（基线，横坐标，在原文中的位置）。
-    let mut rows: Vec<(f32, f32, usize)> = Vec::new();
-    for (top, _, x, baseline, _, span, block, _) in laid.spans(first..last) {
-        let (Some(start), Some(range)) = (span.source, laid.ranges.get(block)) else {
-            continue;
-        };
-        let y = top + baseline;
-        if (view.start..=view.end).contains(&y) {
-            rows.push((y, x, (range.start + start as usize).min(rope.len_bytes())));
-        }
-    }
-    rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    rows.dedup_by(|b, a| (a.0 - b.0).abs() < 0.5);
-    rows.into_iter()
-        .filter_map(|(y, _, from)| {
-            // 解析之后又输入了文字时，记下的位置可能落在多字节字符中间：先对齐到字符边界。
-            let from = rope.char_to_byte(rope.byte_to_char(from));
-            let line = rope.byte_to_line(from);
-            let prefix = rope.byte_slice(rope.line_to_byte(line)..from);
-            prefix.chars().all(is_markup).then_some((line, y))
-        })
-        .collect()
-}
-
-/// `c` 是否可以出现在一行原文开头、正文之前的标记中：缩进、标题的 `#`、引用的 `>`、列表的
-/// 记号和序号、任务框、表格的 `|`。
-fn is_markup(c: char) -> bool {
-    c.is_ascii_digit()
-        || matches!(
-            c,
-            ' ' | '\t' | '#' | '>' | '-' | '*' | '+' | '.' | ')' | '|' | '[' | ']' | 'x' | 'X'
-        )
-}
-
 /// 原文第 `source` 个字节在预览上的位置：左边缘（相对内容左边）、所在那一行铺底色的上边缘
 /// （和滚动位置同一个量法）和高度；落在没有文字的块（分隔线、图）里时为 `None`。
 ///
@@ -1274,8 +1225,14 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         .spans(block..block + 1)
         .filter(|(.., span, _, _)| span.source.is_some_and(|s| s as usize <= source))
         .max_by_key(|(.., span, _, _)| span.source)
+        // 标题、行首粗体等的开标记隐藏后，光标落在标记内时仍定位到首个可见字之前。
+        .or_else(|| {
+            laid.spans(block..block + 1)
+                .filter(|(.., span, _, _)| span.source.is_some())
+                .min_by_key(|(.., span, _, _)| span.source)
+        })
         .map(|(top, _, x, baseline, size, span, _, text)| (top, x, baseline, size, span, text))?;
-    let k = span.char_at_source(text, source)?;
+    let k = span.char_at_source(text, source).unwrap_or(0);
     let x = x + span.advances[..k].iter().sum::<f32>();
     let (y, h) = line_box(top + baseline, size);
     Some((x, laid.pad + y, h))

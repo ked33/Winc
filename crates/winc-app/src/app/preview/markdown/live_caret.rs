@@ -191,7 +191,19 @@ impl App {
                 }
             }
         }
-        let target = self.live_visible(target, right);
+        let mut target = self.live_visible(target, right);
+        // 隐藏的闭标记可能刚把目标推进段后空行，再按同一规则到下一个可见块。
+        if right && target != next {
+            let mut line = rope.char_to_line(target.min(chars));
+            if blank(line) {
+                while line < rope.len_lines() && blank(line) {
+                    line += 1;
+                }
+                if line < rope.len_lines() {
+                    target = self.live_visible(rope.line_to_char(line), true);
+                }
+            }
+        }
         if target == next {
             return false;
         }
@@ -295,13 +307,91 @@ impl App {
         let start = rope.line_to_char(line);
         let hidden = self.live_hidden_prefix(line);
         if pos - start >= hidden {
-            return pos;
+            return self.live_inline_visible(pos, forward).unwrap_or(pos);
         }
         let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
         match (0..line).rev().find(|&l| !blank(l)) {
             Some(above) if !forward => line_end(rope, above),
             _ => start + hidden,
         }
+    }
+
+    /// 在已排版的正文或表格中跳过隐藏的行内标记，避免方向键停留在不可见的 `**`、反引号中。
+    /// 只使用当前版本的排版；输入后尚未重排时仍按原文移动，空白和代码块不受影响。
+    fn live_inline_visible(&self, pos: usize, forward: bool) -> Option<usize> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let byte = rope.char_to_byte(pos.min(rope.len_chars()));
+        let md = &self.preview.markdown;
+        let parsed = md.parsed.as_ref()?;
+        let laid = md.layout.as_ref()?;
+        if md.checked != Some(doc.revision)
+            || laid.source != md.parse_serial
+            || laid.live.as_ref().is_some_and(|key| key.2 != doc.revision)
+        {
+            return None;
+        }
+        let leaf = parsed.leaves.iter().find(|leaf| {
+            (leaf.prose || leaf.table) && leaf.range.start <= byte && byte <= leaf.range.end
+        })?;
+        let block = laid
+            .ranges
+            .iter()
+            .rposition(|range| range.start <= byte && byte <= range.end)?;
+        let base = laid.ranges[block].start;
+        let mut nearest = None;
+        let mut first = None;
+        for (.., span, _, text) in laid.spans(block..block + 1) {
+            let k = span
+                .char_at_source(text, byte.saturating_sub(base))
+                .unwrap_or(0);
+            let start = span.source_of(text, k).map(|source| base + source);
+            let end = start
+                .zip(text.chars().nth(k))
+                .map(|(start, ch)| start + ch.len_utf8());
+            let next = (k < span.advances.len())
+                .then(|| span.source_of(text, k + 1))
+                .flatten()
+                .map(|source| base + source);
+            for boundary in [start, end, next].into_iter().flatten() {
+                if !leaf.range.contains(&boundary) && boundary != leaf.range.end {
+                    continue;
+                }
+                first = Some(first.map_or(boundary, |old: usize| old.min(boundary)));
+                if boundary == byte {
+                    return Some(pos);
+                }
+                if forward && boundary > byte {
+                    nearest = Some(nearest.map_or(boundary, |old: usize| old.min(boundary)));
+                } else if !forward && boundary < byte {
+                    nearest = Some(nearest.map_or(boundary, |old: usize| old.max(boundary)));
+                }
+            }
+        }
+        let target = nearest.or_else(|| {
+            if forward {
+                return Some(leaf.range.end);
+            }
+            // 从段首隐藏前缀向左仍按已有规则到上一非空行；文首停在首个可见字之前。
+            let line = rope.byte_to_line(leaf.range.start);
+            if leaf.prose
+                && let Some(above) = (0..line)
+                    .rev()
+                    .find(|&line| !rope.line(line).chars().all(char::is_whitespace))
+            {
+                return Some(rope.char_to_byte(line_end(rope, above)));
+            }
+            first
+        })?;
+        // 正在输入的段首/行尾空白保留原文位置；只跳过含语法符号的隐藏片段。
+        if rope
+            .byte_slice(byte.min(target)..byte.max(target))
+            .chars()
+            .all(char::is_whitespace)
+        {
+            return None;
+        }
+        Some(rope.byte_to_char(target.min(rope.len_bytes())))
     }
 
     /// 编辑区的命令移动光标之后调用：光标落在不显示的块标记中时移到可见位置。

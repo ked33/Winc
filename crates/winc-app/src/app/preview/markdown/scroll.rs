@@ -153,7 +153,10 @@ impl App {
         if target == TocTarget::Pin {
             self.update_state(move |state| state.markdown_toc_pinned = !state.markdown_toc_pinned);
             let pinned = self.state.markdown_toc_pinned;
-            let clock = self.clock(crate::app::animation::TOC_PIN);
+            let clock = self.motion_clock(
+                crate::app::animation::Kind::Preview,
+                crate::app::animation::TOC_PIN,
+            );
             self.preview.markdown.toc_pin = clock.map(|clock| (pinned, clock));
             // 钉住状态变化使正文左边缘移动时，从当前位置过渡到新位置。
             let left = self.preview.markdown.layout.as_ref().map(|laid| laid.left);
@@ -178,7 +181,10 @@ impl App {
         };
         self.glide_pane_to(ScrollTarget::Markdown, top);
         self.preview.markdown.toc_picked = Some((i, self.preview.markdown.scroll()));
-        let clock = self.clock(crate::app::animation::TOC_FLASH);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Preview,
+            crate::app::animation::TOC_FLASH,
+        );
         self.preview.markdown.toc_flash = clock.map(|clock| (i, clock));
     }
 
@@ -210,7 +216,10 @@ impl App {
             ScrollTarget::Markdown,
             top - self.preview.markdown.area.h / 3.0,
         );
-        let clock = self.clock(crate::app::animation::TOC_FLASH);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Preview,
+            crate::app::animation::TOC_FLASH,
+        );
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
 

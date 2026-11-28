@@ -5,6 +5,7 @@ use winc_editor::PreviewMode;
 
 use super::*;
 
+mod appearance;
 mod blank_lines;
 mod epub;
 mod images;
@@ -127,18 +128,17 @@ fn caret_screen_y(app: &App) -> f32 {
 }
 
 #[test]
-fn clicking_where_markers_appear_does_not_select() {
+fn clicking_formatted_text_keeps_markers_hidden_and_does_not_select() {
     let (mut app, dir) = live_doc(
         "md-reveal-click",
         "# winc 模块设计\n\n正文 **粗** 字\n\n| 名 |\n|---|\n| **甲** |\n\n```rust\nfn main() {}\n```\n",
     );
-    // 点击标题开头、粗体、表格、代码块：按下时不显示标记（文字不移动），松开后才显示，
-    // 因此单击不会选中一段文字。
+    // 点击标题开头、粗体、表格、代码块：按下和松开都不显示标记，文字位置和宽度不变。
     for (needle, marker) in [
         ("winc", "# winc"),
         ("粗", "**粗**"),
         ("甲", "**甲**"),
-        ("main", "fn main() {}"),
+        ("main", "```rust"),
     ] {
         let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
         let at = shown[..shown.find(needle).unwrap()].chars().count();
@@ -152,7 +152,7 @@ fn clicking_where_markers_appear_does_not_select() {
         assert!(app.editor.active().unwrap().selection.is_empty());
         assert!(after_caret(&app, 1) == needle[..needle.chars().next().unwrap().len_utf8()]);
         let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-        assert!(shown.contains(marker), "{shown}");
+        assert!(!shown.contains(marker), "{shown}");
     }
 
     let _ = std::fs::remove_dir_all(&dir);

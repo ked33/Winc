@@ -3,6 +3,29 @@
 use super::*;
 
 impl Cx<'_, '_> {
+    /// 代码块内的行号右对齐，不属于可选择、复制的正文；静态和编辑中的代码框共用。
+    pub(super) fn code_number(
+        &self,
+        number: usize,
+        right: f32,
+        baseline: f32,
+        size: f32,
+        cell: f32,
+        out: &mut Vec<Item>,
+    ) {
+        let number = number.to_string();
+        out.push(Item::Text {
+            x: right - number.len() as f32 * cell,
+            baseline,
+            text: number.into(),
+            font: FontKind::Mono,
+            faux: Faux::default(),
+            size,
+            color: self.colors.muted.alpha(self.colors.muted.a * 0.6),
+            span: None,
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn code(
         &mut self,
@@ -46,21 +69,14 @@ impl Cx<'_, '_> {
             let baseline = top + piece.first_baseline.unwrap_or(0.0);
             first_baseline.get_or_insert(baseline);
             if self.line_numbers {
-                // 行号右对齐，不属于块文字：不能选中，也不随复制带出。
-                let number = (n + 1).to_string();
-                let w = number.len() as f32 * m.cell;
-                out.push(Item::Text {
-                    x: x + pad + gutter - m.cell - w,
+                self.code_number(
+                    n + 1,
+                    x + pad + gutter - m.cell,
                     baseline,
-                    text: number.into(),
-                    font: FontKind::Mono,
-                    faux: Faux::default(),
                     size,
-                    // 行号只作定位参考：不透明度取次要色的 60%（取自调参：浅色、深色主题下都能
-                    // 看清，又明显淡于代码）。
-                    color: self.colors.muted.alpha(self.colors.muted.a * 0.6),
-                    span: None,
-                });
+                    m.cell,
+                    out,
+                );
             }
             self.paste(&piece, x + pad + gutter, top, source, out);
             top += piece.height;

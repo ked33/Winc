@@ -977,7 +977,7 @@ impl App {
         })
     }
 
-    /// Markdown 预览是否显示行号（`markdown.lineNumbers`，默认为是）。
+    /// Markdown 预览中的代码块是否显示行号（`markdown.lineNumbers`，默认为是）。
     pub(crate) fn markdown_line_numbers_on(&self) -> bool {
         self.config.markdown_line_numbers != Some(false)
     }
@@ -1022,7 +1022,10 @@ impl App {
             return;
         }
         self.preview.markdown.motion = self
-            .clock(crate::app::animation::MARKDOWN_MOTION)
+            .motion_clock(
+                crate::app::animation::Kind::Preview,
+                crate::app::animation::MARKDOWN_MOTION,
+            )
             .map(motion);
     }
 

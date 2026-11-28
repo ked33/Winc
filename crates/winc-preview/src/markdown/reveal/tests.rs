@@ -1,4 +1,4 @@
-//! `reveal` 的测试：只显示光标所在元素的标记，续行去掉容器的标记。
+//! 可编辑预览始终隐藏语法标记，保留样式、源位置、输入空白和组字。
 
 use super::*;
 
@@ -23,22 +23,22 @@ fn shown(text: &str) -> String {
 }
 
 #[test]
-fn only_the_touched_element_shows_its_markers() {
+fn touching_elements_keeps_their_markers_hidden() {
     // 未接触任何元素时，显示结果即排版后的文字。
     assert_eq!(shown("|默认 **关** 和 `x`"), "默认 关 和 x");
-    assert_eq!(shown("默认 **关|** 和 `x`"), "默认 ‹**›关‹**› 和 x");
-    assert_eq!(shown("默认 **关** 和 |`x`"), "默认 关 和 ‹`›x‹`›");
-    assert_eq!(shown("见 [文档|](a.md)。"), "见 ‹[›文档‹](a.md)›。");
-    // 嵌套元素只显示被接触的各层。
-    assert_eq!(shown("**粗 *斜|* 粗**"), "‹**›粗 ‹*›斜‹*› 粗‹**›");
-    // 标题的 `#` 在光标接触时显示。
+    assert_eq!(shown("默认 **关|** 和 `x`"), "默认 关 和 x");
+    assert_eq!(shown("默认 **关** 和 |`x`"), "默认 关 和 x");
+    assert_eq!(shown("见 [文档|](a.md)。"), "见 文档。");
+    // 嵌套元素的各层标记始终隐藏。
+    assert_eq!(shown("**粗 *斜|* 粗**"), "粗 斜 粗");
+    // 标题的 `#` 在光标接触时同样隐藏。
     assert_eq!(shown("## 标|题"), "标题");
-    assert_eq!(shown("|## 标题"), "‹## ›标题");
-    // 光标接触到的公式显示 LaTeX 原文。
+    assert_eq!(shown("|## 标题"), "标题");
+    // 行内公式仍可切入原文编辑，不改变已有的数学编辑行为。
     assert_eq!(shown("设 $x|^2$。"), "设 ‹$›x^2‹$›。");
-    // 光标接触到的图片显示原文，图片另起一行排在下方。
+    // 图片保持排版，不插入网址或额外一行。
     let mark = super::super::IMAGE_MARK;
-    assert_eq!(shown("|![图](a.png)"), format!("‹![图](a.png)›\n{mark}"));
+    assert_eq!(shown("|![图](a.png)"), mark.to_string());
     assert_eq!(shown("见 ![图](a.png) |尾"), format!("见 {mark} 尾"));
 }
 
@@ -70,11 +70,11 @@ fn continuation_lines_drop_container_markers() {
 }
 
 #[test]
-fn highlight_markers_show_when_touched() {
-    // 光标在高亮里：两个 `==` 显示出来。
-    assert_eq!(shown("前面 ==高|亮== 后面"), "前面 ‹==›高亮‹==› 后面");
-    assert_eq!(shown("前面 =|=高亮== 后面"), "前面 ‹==›高亮‹==› 后面");
-    assert_eq!(shown("前面 ==高亮==| 后面"), "前面 ‹==›高亮‹==› 后面");
+fn highlight_markers_stay_hidden_when_touched() {
+    // 光标在高亮里或标记中：两个 `==` 都保持隐藏。
+    assert_eq!(shown("前面 ==高|亮== 后面"), "前面 高亮 后面");
+    assert_eq!(shown("前面 =|=高亮== 后面"), "前面 高亮 后面");
+    assert_eq!(shown("前面 ==高亮==| 后面"), "前面 高亮 后面");
     // 光标在别处：标记不显示。
     assert_eq!(shown("前面| ==高亮== 后面"), "前面 高亮 后面");
     // 不成对的 `==` 是文字。
@@ -85,14 +85,91 @@ fn highlight_markers_show_when_touched() {
 
 #[test]
 fn trailing_spaces_show_at_the_caret() {
-    assert_eq!(shown("风格 |"), "风格‹ ›");
-    assert_eq!(shown("风格|  "), "风格‹  ›");
+    assert_eq!(shown("风格 |"), "风格 ");
+    assert_eq!(shown("风格|  "), "风格  ");
     assert_eq!(shown("|风格 "), "风格");
-    assert_eq!(shown("甲 |\n乙"), "甲‹ ›\n乙");
+    assert_eq!(shown("甲 |\n乙"), "甲 \n乙");
     assert_eq!(shown("|甲 \n乙"), "甲\n乙");
     // 段首的空格和紧贴行内标记的行尾空格在光标接触时同样显示；续行的缩进不显示。
-    assert_eq!(shown(" |风格"), "‹ ›风格");
-    assert_eq!(shown("风格 **粗**| "), "风格 ‹**›粗‹** ›");
-    assert_eq!(shown("风格 **粗|** "), "风格 ‹**›粗‹**›");
+    assert_eq!(shown(" |风格"), " 风格");
+    assert_eq!(shown("风格 **粗**| "), "风格 粗 ");
+    assert_eq!(shown("风格 **粗|** "), "风格 粗");
     assert_eq!(shown("甲\n  |乙"), "甲\n乙");
+}
+
+/// 隐藏标记后字节映射与样式仍对应源文档；在格式边缘组字也不会带出标记。
+#[test]
+fn hidden_markers_preserve_source_positions_styles_and_preedit() {
+    let text = "## **粗体** 和 `code` 与 [链接](https://a.dev)";
+    for caret in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+        let Block::Heading(2, inline) = reveal(text, Some(caret), None) else {
+            panic!("标题应保留样式");
+        };
+        assert_eq!(inline.text, "粗体 和 code 与 链接");
+        assert!(!inline.runs().any(|(_, style)| style.has(Style::SYNTAX)));
+        for word in ["粗体", "code", "链接"] {
+            assert_eq!(
+                inline.source_of(inline.text.find(word).unwrap()),
+                text.find(word)
+            );
+        }
+        assert!(inline.runs().any(|(_, style)| style.has(Style::STRONG)));
+        assert!(inline.runs().any(|(_, style)| style.has(Style::CODE)));
+    }
+    for (text, at, expected) in [
+        ("**甲乙**", 5, "甲中乙"),
+        ("`甲乙`", 4, "甲中乙"),
+        ("## 标题", 3, "中标题"),
+    ] {
+        let (Block::Paragraph(inline) | Block::Heading(_, inline)) =
+            reveal(text, Some(at), Some("中"))
+        else {
+            panic!();
+        };
+        assert_eq!(inline.text, expected);
+        let inserted = inline.text.find('中').unwrap();
+        assert_eq!(inline.char_source_of(inserted), Some(at));
+        assert!(
+            inline
+                .runs()
+                .any(|(range, style)| range.contains(&inserted) && style.has(Style::UNDERLINE))
+        );
+    }
+}
+
+#[test]
+fn long_trailing_whitespace_is_preserved_only_at_the_caret() {
+    let text = format!("正文{}", " ".repeat(16_384));
+    let Block::Paragraph(inline) = reveal(&text, Some(text.len()), None) else {
+        panic!()
+    };
+    assert_eq!(inline.text, text);
+    let Block::Paragraph(inline) = reveal(&text, Some(0), None) else {
+        panic!()
+    };
+    assert_eq!(inline.text, "正文");
+}
+
+#[test]
+fn generated_text_keeps_its_source_anchor_without_showing_markup() {
+    for (text, shown) in [
+        (":tada:", "🎉"),
+        ("&amp;", "&"),
+        ("![图](a.png)", "\u{FFFC}"),
+    ] {
+        for caret in [0, text.len()] {
+            let Block::Paragraph(inline) = reveal(text, Some(caret), None) else {
+                panic!()
+            };
+            assert_eq!(inline.text, shown);
+            assert_eq!(inline.char_source_of(0), Some(0), "{text}");
+            assert!(!inline.map.is_empty());
+        }
+        let Block::Paragraph(inline) = reveal(text, Some(0), Some("中")) else {
+            panic!()
+        };
+        assert_eq!(inline.text, format!("中{shown}"));
+        assert_eq!(inline.char_source_of(0), Some(0));
+        assert_eq!(inline.char_source_of("中".len()), Some(0));
+    }
 }
