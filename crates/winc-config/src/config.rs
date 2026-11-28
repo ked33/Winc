@@ -168,7 +168,7 @@ pub struct Config {
     /// 编译 LaTeX 的程序：完整路径或 `PATH` 里的程序名；未设置时自动查找。
     pub latex_path: Option<String>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
-    /// 时为文档所在的目录。
+    /// 时为文档所在目录下的 `images` 文件夹。
     pub markdown_image_folder: Option<String>,
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。

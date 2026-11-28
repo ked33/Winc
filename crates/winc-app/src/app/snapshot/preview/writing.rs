@@ -266,18 +266,58 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
 fn pasted_images_follow_the_folder_and_name_settings() {
     let (mut app, dir) = source_doc("md-paste-image", "");
     app.paste_image(b"one");
-    assert_eq!(marked(&app), "![[image]](image.png)");
-    assert!(dir.join("image.png").is_file());
+    assert_eq!(marked(&app), "![[image]](images/image.png)");
+    assert!(dir.join("images/image.png").is_file());
 
     app.config.markdown_image_folder = Some("${filename}.assets".into());
     app.config.markdown_image_name = Some("${filename}-shot".into());
     put_caret(&mut app, "png)", true);
     app.run(winc_editor::Command::Insert("\n".into()));
     app.paste_image(b"two");
-    let pasted = "![image](image.png)\n![[NOTES-shot]](NOTES.assets/NOTES-shot.png)";
+    let pasted = "![image](images/image.png)\n![[NOTES-shot]](NOTES.assets/NOTES-shot.png)";
     assert_eq!(marked(&app), pasted);
     let saved = dir.join("NOTES.assets/NOTES-shot.png");
     assert_eq!(std::fs::read(saved).unwrap(), b"two");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 普通粘贴命令在源码、分栏和可编辑预览中都能保存剪贴板图片，空文本格式不截断图片。
+#[test]
+fn clipboard_images_paste_in_every_markdown_mode() {
+    let png = winc_editor::paste::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
+    for (name, mode) in [
+        ("source", PreviewMode::Source),
+        ("split", PreviewMode::Split),
+        ("preview", PreviewMode::Preview),
+    ] {
+        let (mut app, dir) = source_doc(&format!("md-clipboard-image-{name}"), "");
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        app.clipboard.copied = Some(String::new());
+        app.clipboard.copied_image = Some(png.clone());
+        app.paste();
+        assert_eq!(doc_text(&app), "![image](images/image.png)");
+        assert_eq!(std::fs::read(dir.join("images/image.png")).unwrap(), png);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), "![image](images/image.png)");
+
+        // 撤销只移除链接，已保存的图片保留，避免破坏其他引用。
+        app.run(winc_editor::Command::Undo);
+        assert_eq!(doc_text(&app), "");
+        assert!(dir.join("images/image.png").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 没有位图、纯文本为空的 HTML 仍在预览中转换，不因图片回退而丢失网页内容。
+#[test]
+fn empty_clipboard_text_keeps_html_paste_when_there_is_no_bitmap() {
+    let (mut app, dir) = live_doc("md-paste-html-empty-text", "");
+    app.clipboard.copied = Some(String::new());
+    app.clipboard.copied_html = Some("<h2>标题</h2>".into());
+    app.paste();
+    assert!(doc_text(&app).contains("## 标题"));
+    assert!(!dir.join("images").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -165,7 +165,7 @@ impl Clipboard {
     /// 返回剪贴板中的图片，还没有编码时不编码（见 [`ClipImage`]）；没有时返回 `None`。
     ///
     /// macOS 上直接取出剪贴板中的 PNG（只有 TIFF 时由系统转换）；其他平台上 arboard 给出 RGBA
-    /// 像素。
+    /// 像素；Windows 的 PNG/DIBV5 读不出时再由系统转换传统位图。
     pub(in crate::app) fn image(&mut self) -> Option<ClipImage> {
         #[cfg(test)]
         {
@@ -177,18 +177,29 @@ impl Clipboard {
         }
         #[cfg(all(not(test), not(target_os = "macos")))]
         {
-            let image = self.system()?.get_image().ok()?;
-            Some(ClipImage::Rgba {
-                width: image.width,
-                height: image.height,
-                bytes: image.bytes.into_owned(),
-            })
+            let image = self.system().and_then(|system| system.get_image().ok());
+            if let Some(image) = image {
+                return Some(ClipImage::Rgba {
+                    width: image.width,
+                    height: image.height,
+                    bytes: image.bytes.into_owned(),
+                });
+            }
+            #[cfg(windows)]
+            if let Some((width, height, bytes)) = crate::windows::clipboard_bitmap() {
+                return Some(ClipImage::Rgba {
+                    width,
+                    height,
+                    bytes,
+                });
+            }
+            None
         }
     }
 
     /// 剪贴板中是否有图片。
     ///
-    /// macOS 上不取出数据；其他平台上需要解码一次。
+    /// macOS 和 Windows 上只查询格式，不取出数据；其他平台上需要解码一次。
     pub(in crate::app) fn has_image(&mut self) -> bool {
         #[cfg(test)]
         {
@@ -198,7 +209,11 @@ impl Clipboard {
         {
             crate::macos::pasteboard_has_image()
         }
-        #[cfg(all(not(test), not(target_os = "macos")))]
+        #[cfg(all(not(test), windows))]
+        {
+            crate::windows::clipboard_has_image()
+        }
+        #[cfg(all(not(test), not(any(target_os = "macos", windows))))]
         {
             self.system()
                 .is_some_and(|system| system.get_image().is_ok())

@@ -45,12 +45,13 @@ fn saved_images_never_overwrite() {
 #[test]
 fn image_folder_and_name_follow_the_settings() {
     let doc = Path::new("/p/docs/notes.md");
-    assert_eq!(image_folder(doc, None), Path::new("/p/docs"));
-    assert_eq!(image_folder(doc, Some(" ")), Path::new("/p/docs"));
+    assert_eq!(image_folder(doc, None), Path::new("/p/docs/images"));
+    assert_eq!(image_folder(doc, Some(" ")), Path::new("/p/docs/images"));
     assert_eq!(
         image_folder(doc, Some("assets")),
         Path::new("/p/docs/assets")
     );
+    assert_eq!(image_folder(doc, Some(".")), Path::new("/p/docs/."));
     let typora = image_folder(doc, Some("${filename}.assets"));
     assert_eq!(typora, Path::new("/p/docs/notes.assets"));
     assert_eq!(

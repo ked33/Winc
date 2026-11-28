@@ -33,7 +33,7 @@ fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
     let mut app = app_with(&dir, false);
     open_markdown(&mut app, &dir, "看这里：");
 
-    // 项目之外的图片复制到文档旁边再引用；项目里的文件按相对路径引用，多项之间用空格隔开。
+    // 项目之外的图片复制到文档旁的 images 目录；项目里的文件按相对路径引用，多项之间用空格隔开。
     let outside = std::env::temp_dir().join(format!("winc-paste-{}.png", std::process::id()));
     std::fs::write(&outside, b"png").unwrap();
     app.clipboard.copied_files = vec![dir.join("a.txt"), outside.clone()];
@@ -42,10 +42,10 @@ fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
     let stem = photo.trim_end_matches(".png");
     assert_eq!(
         text(&app),
-        format!("看这里：[a.txt](../a.txt) ![{stem}]({photo})")
+        format!("看这里：[a.txt](../a.txt) ![{stem}](images/{photo})")
     );
     assert_eq!(
-        std::fs::read(dir.join("docs").join(&photo)).unwrap(),
+        std::fs::read(dir.join("docs/images").join(&photo)).unwrap(),
         b"png"
     );
 
@@ -60,23 +60,36 @@ fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
 }
 
 #[test]
-fn an_image_pasted_into_markdown_is_saved_beside_the_document() {
+fn an_image_pasted_into_markdown_is_saved_in_its_images_folder() {
     let dir = search_folder("paste-image");
     let mut app = app_with(&dir, false);
     open_markdown(&mut app, &dir, "");
 
     app.clipboard.copied_image = Some(b"first".to_vec());
     app.paste();
-    assert_eq!(text(&app), "![image](image.png)");
+    assert_eq!(text(&app), "![image](images/image.png)");
     assert_eq!(selected(&app), "image");
-    assert_eq!(std::fs::read(dir.join("docs/image.png")).unwrap(), b"first");
+    assert_eq!(
+        std::fs::read(dir.join("docs/images/image.png")).unwrap(),
+        b"first"
+    );
+    assert!(!dir.join("images").exists(), "图片目录以文档而非项目为基准");
 
     // 再粘贴一张：不覆盖已有的图片。
-    app.select(19, 19);
+    let end = text(&app).chars().count();
+    app.select(end, end);
+    // 同时提供空文本的截图仍须按图片粘贴。
+    app.clipboard.copied = Some(String::new());
+    app.clipboard.copied_image = Some(b"second".to_vec());
     app.paste();
-    assert!(text(&app).ends_with("![image-1](image-1.png)"));
+    assert!(text(&app).ends_with("![image-1](images/image-1.png)"));
     assert_eq!(
-        std::fs::read(dir.join("docs/image-1.png")).unwrap(),
+        std::fs::read(dir.join("docs/images/image-1.png")).unwrap(),
+        b"second"
+    );
+
+    assert_eq!(
+        std::fs::read(dir.join("docs/images/image.png")).unwrap(),
         b"first"
     );
 
@@ -86,8 +99,40 @@ fn an_image_pasted_into_markdown_is_saved_beside_the_document() {
     app.clipboard.copied = Some("单元格".into());
     app.paste();
     assert!(text(&app).ends_with("单元格"));
-    assert!(!dir.join("docs/image-2.png").exists());
+    assert!(!dir.join("docs/images/image-2.png").exists());
+    // 有意复制的空白也是非空文本，不能被同时携带的位图替换。
+    app.clipboard.copied = Some(" ".into());
+    app.paste();
+    assert!(text(&app).ends_with("单元格 "));
+    assert!(!dir.join("docs/images/image-2.png").exists());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 只读和未保存文档都不能为了粘贴图片先在磁盘上写文件。
+#[test]
+fn image_paste_requires_an_editable_saved_markdown_document() {
+    let dir = search_folder("paste-image-blocked");
+    let mut app = app_with(&dir, false);
+    open_markdown(&mut app, &dir, "保留原文");
+    app.editor.active_mut().unwrap().set_locked(true);
+    app.clipboard.copied_image = Some(b"png".to_vec());
+    app.paste();
+    assert_eq!(text(&app), "保留原文");
+    assert!(!dir.join("docs/images").exists());
+    assert!(app.status.message.is_some());
+
+    app.new_file();
+    app.use_language(winc_syntax::detect("untitled.md"));
+    assert!(app.editor.active().unwrap().path.is_none());
+    app.paste();
+    assert_eq!(text(&app), "");
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(winc_i18n::t!("editor-paste-image-save-first"))
+    );
+    assert!(!dir.join("images").exists());
+    assert!(!dir.join("docs/images").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -120,7 +165,7 @@ fn other_documents_get_paths_and_refuse_images() {
             .as_deref()
             .is_some_and(|m| m.contains("Markdown"))
     );
-    assert!(!dir.join("src/image.png").exists());
+    assert!(!dir.join("src/images").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

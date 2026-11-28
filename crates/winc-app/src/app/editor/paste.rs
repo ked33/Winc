@@ -1,9 +1,9 @@
 //! 粘贴文件、文本和图片，以及在文件树中复制文件；剪贴板中的内容依次取文件、文本、图片。
-//! 同时有文本和图片时取文本：从文档、表格中复制的内容常常同时带着一张图片。
+//! 同时有非空文本和图片时取文本：从文档、表格中复制的内容常常同时带着一张图片。
 //!
 //! 编辑区：粘贴到 Markdown 文档时文件写成链接、图片写成 `![…](…)`，剪贴板中的图片先存到
-//! 文档所在的目录；其他文档中文件写成路径。文件树：文件复制到选中的目录，文本和图片粘贴为
-//! 新文件，先在文件树中给出建议的名字，按 `↩` 确认。
+//! 文档旁的图片目录（默认 `images/`）；其他文档中文件写成路径。文件树：文件复制到选中的目录，
+//! 文本和图片粘贴为新文件，先在文件树中给出建议的名字，按 `↩` 确认。
 
 use winc_editor::paste::{self, CopyError, Snippet};
 use winc_editor::{Workspace, display_name};
@@ -122,7 +122,8 @@ impl App {
         let files = self.clipboard_files();
         if !files.is_empty() {
             self.paste_files(&files);
-        } else if let Some(text) = self.clipboard_text() {
+        } else if let Some(text) = self.clipboard_text().filter(|text| !text.is_empty()) {
+            // 截图工具可能同时提供空文本和位图；空文本不能截断图片粘贴。
             // 网址和表格单元格的改写（`markdown_paste`）优先于可编辑的预览中 HTML 的转换。
             let markdown = match self.markdown_paste(&text) {
                 Some(markdown) => Some(markdown),
@@ -134,6 +135,9 @@ impl App {
             }
         } else if let Some(png) = self.clipboard_png() {
             self.paste_image(&png);
+        } else if let Some(markdown) = self.markdown_html_paste("") {
+            // 没有位图、只有 HTML 的内容仍可转换（其纯文本替代项可能为空）。
+            self.run(Command::Insert(markdown));
         }
     }
 

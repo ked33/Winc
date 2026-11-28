@@ -2,6 +2,8 @@
 //! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，以及文件拖进拖出时的鼠标位置、鼠标下的
 //! 窗口和系统拖放。
 
+#[cfg_attr(test, allow(dead_code))]
+mod clipboard;
 mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
@@ -12,6 +14,8 @@ mod pointer;
 mod reveal;
 mod touch;
 
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use clipboard::{clipboard_bitmap, clipboard_has_image};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;

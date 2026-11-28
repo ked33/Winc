@@ -102,12 +102,12 @@ fn free_path(dir: &Path, name: &OsStr, is_dir: bool, naming: Naming) -> PathBuf 
 
 /// 按设置 `folder`（`markdown.imageFolder`）返回文档 `doc` 的图片目录。
 ///
-/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名；未设置时为文档所在的目录。
+/// 相对路径以文档所在的目录为基准，`${filename}` 替换为文档主名；未设置时为其 `images` 子目录。
 pub fn image_folder(doc: &Path, folder: Option<&str>) -> PathBuf {
     let dir = doc.parent().unwrap_or(Path::new(""));
     match folder.map(str::trim).filter(|f| !f.is_empty()) {
         Some(folder) => dir.join(folder.replace(FILENAME, &doc_stem(doc))),
-        None => dir.to_path_buf(),
+        None => dir.join("images"),
     }
 }
 
