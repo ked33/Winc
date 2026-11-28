@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// 改变离屏窗口尺寸，重新排版并限制滚动位置。
+fn resize_table_view(app: &mut App, size: (f32, f32)) {
+    app.frame.renderer = Some(
+        winc_render::Renderer::offscreen(size.0, size.1, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    app.clamp_scroll();
+}
+
 /// 表格在内容中的范围（含顶部留白）、表头高度及块内身份。
 fn table_boxes(app: &App) -> Vec<(usize, usize, Rect, f32)> {
     let laid = app.preview.markdown.layout.as_ref().unwrap();
@@ -134,7 +144,7 @@ fn pinned_headers_follow_horizontal_scroll_and_readonly_selection() {
     let body = format!("| {} |\n", vec!["value"; labels.len()].join(" | "));
     let text = format!("Before\n\n{row}{delimiter}{}", body.repeat(35));
     let (mut app, dir) = live_doc("sticky-table-horizontal", &text);
-    resize(&mut app, (640.0, 480.0));
+    resize_table_view(&mut app, (640.0, 480.0));
     app.editor.active_mut().unwrap().set_locked(true);
     settle(&mut app);
     let (_, _, rect, height) = table_boxes(&app)[0];
@@ -172,7 +182,7 @@ fn headerless_html_and_headers_taller_than_the_view_scroll_naturally() {
         "| body | value |\n".repeat(20)
     );
     let (mut app, dir) = live_doc("sticky-table-tall-header", &text);
-    resize(&mut app, (500.0, 300.0));
+    resize_table_view(&mut app, (500.0, 300.0));
     settle(&mut app);
     let (_, _, rect, height) = table_boxes(&app)[0];
     assert!(height >= app.preview.markdown.area.h);

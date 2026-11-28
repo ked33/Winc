@@ -146,7 +146,7 @@ unsafe fn bitmap_rgba(bitmap: HBITMAP) -> Option<(usize, usize, Vec<u8>)> {
     if rows != height as i32 {
         return None;
     }
-    for pixel in bytes.chunks_exact_mut(4) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
