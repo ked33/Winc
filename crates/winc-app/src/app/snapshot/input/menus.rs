@@ -7,6 +7,8 @@ use super::*;
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     let dir = search_folder("closing");
     let mut app = app_with(&dir, false);
+    // 本测试反复关闭所有标签后继续打开；最后标签退出由独立用例覆盖。
+    app.config.quit_on_last_tab_close = Some(false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     let main = root.join("src/main.rs");
     let original = std::fs::read_to_string(&main).unwrap();
@@ -156,7 +158,11 @@ fn tree_context_menu_targets_the_clicked_row() {
 #[test]
 fn rename_in_the_tree_moves_open_documents() {
     let dir = search_folder("ctx-rename");
-    let mut app = app_with(&dir, false);
+    // 显式项目保留根目录，用来验证项目范围内的操作。
+    let project = dir.join("fixture.winc-project");
+    std::fs::write(&project, r#"{"folders":[{"path":"."}]}"#).unwrap();
+    let mut app = blank_app(false);
+    app.open_project_file(&project);
     app.open_path(&dir.join("src/main.rs"));
     paint(&mut app);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();

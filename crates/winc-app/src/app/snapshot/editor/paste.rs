@@ -30,8 +30,13 @@ fn selected(app: &App) -> String {
 #[test]
 fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
     let dir = search_folder("paste-files");
-    let mut app = app_with(&dir, false);
+    // 显式项目保留根目录，用来验证项目范围内的操作。
+    let project = dir.join("fixture.winc-project");
+    std::fs::write(&project, r#"{"folders":[{"path":"."}]}"#).unwrap();
+    let mut app = blank_app(false);
+    app.open_project_file(&project);
     open_markdown(&mut app, &dir, "看这里：");
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
 
     // 项目之外的图片复制到文档旁的 images 目录；项目里的文件按相对路径引用，多项之间用空格隔开。
     let outside = std::env::temp_dir().join(format!("winc-paste-{}.png", std::process::id()));
@@ -56,6 +61,33 @@ fn files_pasted_into_markdown_become_links_and_outside_images_are_copied() {
     assert!(text(&app).ends_with("[main.rs](../src/main.rs)"));
 
     let _ = std::fs::remove_file(&outside);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn following_the_document_folder_keeps_image_links_portable() {
+    let dir = search_folder("paste-followed-folder");
+    let mut app = app_with(&dir, false);
+    let markdown = open_markdown(&mut app, &dir, "");
+    let docs = markdown.parent().unwrap();
+    assert_eq!(app.editor.root(), Some(docs));
+    let local = docs.join("diagram.png");
+    let outside = dir.join("outside.png");
+    std::fs::write(&local, b"local").unwrap();
+    std::fs::write(&outside, b"copied").unwrap();
+    app.clipboard.copied_files = vec![local.clone(), outside.clone()];
+    app.paste();
+    assert_eq!(
+        text(&app),
+        "![diagram](diagram.png) ![outside](images/outside.png)"
+    );
+    assert_eq!(std::fs::read(&local).unwrap(), b"local");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"copied");
+    assert_eq!(
+        std::fs::read(docs.join("images/outside.png")).unwrap(),
+        b"copied"
+    );
+    assert!(!docs.join("images/diagram.png").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

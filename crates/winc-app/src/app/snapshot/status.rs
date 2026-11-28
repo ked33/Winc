@@ -382,7 +382,11 @@ fn the_folder_menu_is_drawn_in_the_window_without_a_system_menu() {
     let dir = search_folder("breadcrumb-popup");
     std::fs::create_dir_all(dir.join("src/nested")).unwrap();
     std::fs::write(dir.join("src/nested/deep.rs"), "fn deep() {}\n").unwrap();
-    let mut app = app_with(&dir, false);
+    // 显式项目保留根目录，验证多级面包屑与目录菜单。
+    let project = dir.join("fixture.winc-project");
+    std::fs::write(&project, r#"{"folders":[{"path":"."}]}"#).unwrap();
+    let mut app = blank_app(false);
+    app.open_project_file(&project);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     let main = root.join("src/main.rs");
     app.open_path(&main);
@@ -540,7 +544,11 @@ fn long_crumbs_fold_to_keep_the_message() {
     std::fs::create_dir_all(dir.join(&deep)).unwrap();
     let file = dir.join(&deep).join("settings.rs");
     std::fs::write(&file, "fn main() {}\n").unwrap();
-    let mut app = app_with(&dir, false);
+    // 显式项目保留根目录，验证多级面包屑与目录菜单。
+    let project = dir.join("fixture.winc-project");
+    std::fs::write(&project, r#"{"folders":[{"path":"."}]}"#).unwrap();
+    let mut app = blank_app(false);
+    app.open_project_file(&project);
     let narrow = Renderer::offscreen(800.0, 420.0, SCALE, app.palette.frame_bg, None, None);
     app.frame.renderer = Some(narrow.unwrap());
     app.measure_fonts();
