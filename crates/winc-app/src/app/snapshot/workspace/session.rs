@@ -68,9 +68,9 @@ fn a_file_dropped_on_the_start_page_opens_its_parent_folder() {
     assert!(app.panels.sidebar.visible);
     assert!(app.layout.sidebar.right() > 0.0);
 
-    // 已有目录时再拖进目录之外的文件只增加标签，保留当前文件树的上下文。
+    // 再拖进其他目录的文本文件：保留已有标签，文件树跟随新文件的父目录。
     app.open_path(&other.join("a.txt"));
-    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert_eq!(app.editor.root(), Some(other.as_path()));
     assert_eq!(app.editor.documents.len(), 2);
 
     let _ = std::fs::remove_dir_all(&dir);

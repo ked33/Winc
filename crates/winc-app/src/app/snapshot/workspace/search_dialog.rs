@@ -207,6 +207,12 @@ fn the_search_dialog_filters_by_mask_and_directory() {
     use crate::app::workspace::search_dialog::DialogPart;
     let dir = search_folder("search-dialog-scope");
     let mut app = app_with(&dir, false);
+    // 显式项目保留上层目录，才能区分项目范围与当前文件所在目录。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("src/main.rs"));
     paint(&mut app);
     let files = |app: &mut App| {

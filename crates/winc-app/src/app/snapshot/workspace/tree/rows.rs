@@ -352,6 +352,7 @@ fn another_input_taking_focus_finishes_the_name_being_typed() {
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     app.open_path(&root.join("src/main.rs"));
+    let root = app.editor.root().unwrap().to_path_buf();
 
     // 输入名称后再按 ⌃G：名称先提交，跳转条使用自己的输入框，输入不会进入名称。
     app.editor.workspace.as_mut().unwrap().selected = None;

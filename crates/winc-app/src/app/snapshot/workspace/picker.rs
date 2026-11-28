@@ -147,6 +147,12 @@ fn picker_lists_recent_files_first_and_jumps_to_a_line() {
     let dir = search_folder("picker-recent");
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    // 显式项目固定搜索范围，以验证跨目录的最近文件排序和跳转。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(root.join("project.winc")));
     app.open_path(&root.join("src/config.rs"));
     app.open_path(&root.join("Cargo.toml"));
     app.open_path(&root.join("src/main.rs"));

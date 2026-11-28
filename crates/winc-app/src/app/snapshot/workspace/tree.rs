@@ -681,6 +681,12 @@ fn the_tree_follows_the_current_file_only_when_set_to() {
     let dir = search_folder("tree-auto-reveal");
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    // 显式项目固定根目录，单独验证自动定位和目录外文件提示。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(root.join("project.winc")));
     let (main, note) = (root.join("src/main.rs"), root.join("a.txt"));
     let src_expanded = |app: &App| {
         let ws = app.editor.workspace.as_ref().unwrap();

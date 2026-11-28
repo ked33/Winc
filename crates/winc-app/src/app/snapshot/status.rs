@@ -51,6 +51,12 @@ fn every_crumb_opens_the_folder_it_names() {
     std::fs::create_dir_all(dir.join("empty")).unwrap();
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    // 显式项目固定根目录，以验证三级面包屑的各段交互。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(root.join("project.winc")));
     let main = root.join("src/main.rs");
     app.open_path(&main);
     paint(&mut app);
