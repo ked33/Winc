@@ -21,7 +21,7 @@ env:
 
 jobs:
   # Independent runners compile debug/test and release profiles in parallel.
-  # A run is successful only when both jobs pass; download artifacts from green runs.
+  # The build waits for successful checks before uploading the portable artifact.
   checks:
     name: Windows quality checks
     runs-on: windows-2022
@@ -82,6 +82,9 @@ jobs:
 
   build:
     name: Build Windows x64 portable
+    permissions:
+      contents: read
+      actions: read
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -175,9 +178,16 @@ jobs:
           "Portable artifact: $($packages[0].BaseName)" >> $env:GITHUB_STEP_SUMMARY
           "Source commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
 
+      - name: Require successful quality checks
+        timeout-minutes: 65
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/wait-for-quality.ps1
+
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.portable.outputs.name }}
           path: ${{ steps.portable.outputs.path }}
           compression-level: 6
           if-no-files-found: error
+          overwrite: true

@@ -102,7 +102,9 @@ source review and static checks. The [workflow](https://github.com/ked33/Winc/ac
 `dev` or `main`, pull requests to those branches, or **Run workflow**. It uses the Rust version in
 `rust-toolchain.toml`. Quality checks and the release build run in parallel on separate Windows
 runners, each with its own dependency cache. Formatting, Clippy, workspace tests, documentation,
-and bundled console-host tests remain required; only download artifacts from runs where both jobs pass.
+and bundled console-host tests remain required. The portable artifact is uploaded only after quality
+checks pass for the same commit; a failed check blocks the upload.
+When retrying a run, choose **Re-run all jobs** so the artifact gate checks the current attempt.
 
 The ZIP includes cross-compiled SSH servers and a WSL file watcher needed by the Windows app.
 These helpers are bundled dependencies; the workflow does not produce Linux or macOS distributions.
