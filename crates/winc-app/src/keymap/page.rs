@@ -51,11 +51,16 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                 if mine.is_empty() {
                     mine.push(Row {
                         action,
-                        when: When::Global,
+                        when: if action.markdown_table_op().is_some() {
+                            When::Markdown
+                        } else {
+                            When::Global
+                        },
                         keys: Vec::new(),
                     });
                 }
-                if mine.len() == 1 && group.implies_scope() {
+                if mine.len() == 1 && group.implies_scope() && action.markdown_table_op().is_none()
+                {
                     mine[0].when = When::Global;
                 }
                 rows.extend(mine);

@@ -160,6 +160,133 @@ fn shortcuts_are_edited_in_place() {
     );
 }
 
+/// 五项表格操作都能搜索、修改、保存和移除；右键菜单显示当前的快捷键。
+#[test]
+fn markdown_table_shortcuts_are_editable_and_restorable() {
+    let mut app = keys_page();
+    let actions = [
+        (Action::MarkdownTableInsertRow, "row"),
+        (Action::MarkdownTableInsertColumn, "column"),
+        (Action::MarkdownTableDeleteRow, "delete-row"),
+        (Action::MarkdownTableDeleteColumn, "delete-column"),
+        (Action::MarkdownTableDelete, "delete"),
+    ];
+    app.settings.keys_query.set_text("Markdown Table");
+    paint(&mut app);
+    let listed: Vec<_> = app
+        .keys_layout()
+        .rows()
+        .map(|(_, row)| row.action)
+        .collect();
+    assert_eq!(listed, actions.map(|(action, _)| action));
+    let defaults = actions.map(|(action, _)| app.current_keys(action));
+
+    for (index, (action, op)) in actions.into_iter().enumerate() {
+        let stroke = key(
+            KeyCode::F(index as u8 + 8),
+            command() | Mods::ALT | Mods::SHIFT,
+        );
+        show_row(&mut app, action);
+        click_part(&mut app, SettingsPart::KeyRow(action));
+        for _ in &defaults[index] {
+            paint(&mut app);
+            click_part(&mut app, SettingsPart::KeyRemove(0));
+        }
+        app.key_edit_stroke(stroke);
+        paint(&mut app);
+        click_part(&mut app, SettingsPart::KeySave);
+        assert!(app.shortcut_customized(action));
+        assert_eq!(app.current_keys(action), [(stroke, None)]);
+        assert_eq!(
+            app.config.shortcuts.get(&action.id()),
+            Some(&vec![crate::keymap::binding_spec(
+                stroke,
+                None,
+                Os::CURRENT
+            )])
+        );
+        assert_eq!(
+            MenuCommand::Table(op).shortcut(Context::Markdown),
+            Some(stroke)
+        );
+        assert_eq!(MenuCommand::Table(op).shortcut(Context::Editor), None);
+    }
+
+    // 从已保存的内存配置重装：五项绑定和 Markdown 范围都保留。
+    crate::keymap::install(Preset::Idea, &Custom::default());
+    assert!(crate::keymap::install_from(&app.config).is_empty());
+    for (index, (action, op)) in actions.into_iter().enumerate() {
+        let stroke = key(
+            KeyCode::F(index as u8 + 8),
+            command() | Mods::ALT | Mods::SHIFT,
+        );
+        assert_eq!(
+            crate::keymap::lookup(&crate::keymap::current(), stroke, None, Context::Markdown),
+            Lookup::Run(vec![action])
+        );
+        assert_eq!(
+            MenuCommand::Table(op).shortcut(Context::Markdown),
+            Some(stroke)
+        );
+
+        show_row(&mut app, action);
+        click_part(&mut app, SettingsPart::KeyRow(action));
+        paint(&mut app);
+        click_part(&mut app, SettingsPart::KeyRemove(0));
+        app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
+        assert!(app.current_keys(action).is_empty());
+        assert_eq!(app.config.shortcuts.get(&action.id()), Some(&Vec::new()));
+        assert_eq!(MenuCommand::Table(op).shortcut(Context::Markdown), None);
+
+        show_row(&mut app, action);
+        click_part(&mut app, SettingsPart::KeyReset(action));
+        assert!(!app.shortcut_customized(action));
+        assert_eq!(app.current_keys(action), defaults[index]);
+        assert_eq!(
+            MenuCommand::Table(op).shortcut(Context::Markdown),
+            defaults[index].first().map(|&(stroke, _)| stroke)
+        );
+    }
+    assert!(app.config.shortcuts.is_empty());
+}
+
+/// 未绑定的表格操作不能误报跨区域冲突，保存时也不能移除搜索面板中已自定义的同键。
+#[test]
+fn unbound_table_shortcuts_preserve_other_scopes() {
+    let mut app = keys_page();
+    let stroke = key(KeyCode::F(12), command() | Mods::ALT | Mods::SHIFT);
+    app.change_shortcuts(|custom| custom.set(Action::ReplaceAllInFiles, vec![(stroke, None)]));
+    let panel_keys = app.config.shortcuts[&Action::ReplaceAllInFiles.id()].clone();
+    for action in [
+        Action::MarkdownTableInsertRow,
+        Action::MarkdownTableInsertColumn,
+        Action::MarkdownTableDeleteRow,
+        Action::MarkdownTableDeleteColumn,
+        Action::MarkdownTableDelete,
+    ] {
+        // 同时覆盖没有默认键的命令，以及用户已经移除了默认键的命令。
+        app.remove_shortcuts(action);
+        app.start_key_edit(action, true);
+        app.key_edit_stroke(stroke);
+        assert!(app.key_edit_conflicts().is_empty());
+        app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
+        assert_eq!(app.current_keys(action), [(stroke, None)]);
+        assert_eq!(
+            app.config.shortcuts.get(&Action::ReplaceAllInFiles.id()),
+            Some(&panel_keys)
+        );
+        assert_eq!(
+            crate::keymap::lookup(&crate::keymap::current(), stroke, None, Context::Panel),
+            Lookup::Run(vec![Action::ReplaceAllInFiles])
+        );
+        assert_eq!(
+            crate::keymap::lookup(&crate::keymap::current(), stroke, None, Context::Markdown),
+            Lookup::Run(vec![action])
+        );
+        app.remove_shortcuts(action);
+    }
+}
+
 /// 保存时与新键冲突的改过的命令在配置中让出该键；不带修饰键的新键提醒会取代文字输入；展开
 /// 列表底部的一行时列表滚动到整行可见。
 #[test]

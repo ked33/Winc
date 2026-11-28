@@ -128,6 +128,16 @@ pub enum Action {
     MarkdownMathBlock,
     /// Markdown 中插入两列的表格。
     MarkdownTable,
+    /// Markdown 预览中在当前表格行下方插入一行。
+    MarkdownTableInsertRow,
+    /// Markdown 预览中在当前表格列右侧插入一列。
+    MarkdownTableInsertColumn,
+    /// Markdown 预览中删除当前表格行（表头除外）。
+    MarkdownTableDeleteRow,
+    /// Markdown 预览中删除当前表格列（保留至少一列）。
+    MarkdownTableDeleteColumn,
+    /// Markdown 预览中删除当前表格。
+    MarkdownTableDelete,
     /// Markdown 中把选中的文字做成链接；剪贴板里是网址时作为地址。
     MarkdownLink,
     /// Markdown 中插入图片；选中的文字作为替代文字。
@@ -573,6 +583,11 @@ impl Action {
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),
+            MarkdownTableInsertRow => t!("cmd-markdown-table-insert-row"),
+            MarkdownTableInsertColumn => t!("cmd-markdown-table-insert-column"),
+            MarkdownTableDeleteRow => t!("cmd-markdown-table-delete-row"),
+            MarkdownTableDeleteColumn => t!("cmd-markdown-table-delete-column"),
+            MarkdownTableDelete => t!("cmd-markdown-table-delete"),
             MarkdownLink => t!("cmd-markdown-link"),
             MarkdownImage => t!("cmd-markdown-image"),
             MarkdownFocusMode => t!("cmd-markdown-focus-mode"),
@@ -865,6 +880,11 @@ impl Action {
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
+            | MarkdownTableInsertRow
+            | MarkdownTableInsertColumn
+            | MarkdownTableDeleteRow
+            | MarkdownTableDeleteColumn
+            | MarkdownTableDelete
             | MarkdownLink
             | MarkdownImage
             | MarkdownFocusMode
@@ -1112,12 +1132,29 @@ impl Action {
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
+                | MarkdownTableInsertRow
+                | MarkdownTableInsertColumn
+                | MarkdownTableDeleteRow
+                | MarkdownTableDeleteColumn
+                | MarkdownTableDelete
                 | MarkdownLink
                 | MarkdownImage
                 | MarkdownFocusMode
                 | MarkdownTypewriterMode
                 | MarkdownPastePlain
         )
+    }
+
+    /// Markdown 预览表格的结构操作；返回现有表格工具使用的操作标识。
+    pub fn markdown_table_op(self) -> Option<&'static str> {
+        match self {
+            Action::MarkdownTableInsertRow => Some("row"),
+            Action::MarkdownTableInsertColumn => Some("column"),
+            Action::MarkdownTableDeleteRow => Some("delete-row"),
+            Action::MarkdownTableDeleteColumn => Some("delete-column"),
+            Action::MarkdownTableDelete => Some("delete"),
+            _ => None,
+        }
     }
 
     /// 光标在差异标签右侧时，是否把命令交给右侧对应的源文档执行。
@@ -1184,6 +1221,11 @@ impl Action {
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
+            | MarkdownTableInsertRow
+            | MarkdownTableInsertColumn
+            | MarkdownTableDeleteRow
+            | MarkdownTableDeleteColumn
+            | MarkdownTableDelete
             | MarkdownLink
             | MarkdownImage
             | MarkdownFocusMode

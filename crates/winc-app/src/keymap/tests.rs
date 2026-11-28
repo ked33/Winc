@@ -167,6 +167,149 @@ fn filtered_bindings_do_not_reserve_a_chord_prefix() {
 
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
+/// 表格结构操作共享的动作与工具标识；新建整张表格不属于这五项。
+const TABLE_ACTIONS: [(Action, &str); 5] = [
+    (Action::MarkdownTableInsertRow, "row"),
+    (Action::MarkdownTableInsertColumn, "column"),
+    (Action::MarkdownTableDeleteRow, "delete-row"),
+    (Action::MarkdownTableDeleteColumn, "delete-column"),
+    (Action::MarkdownTableDelete, "delete"),
+];
+
+/// 两套方案保留原有的插入行、删除行默认键；其余三项在设置中可见但没有默认键。
+#[test]
+fn markdown_table_defaults_and_settings_rows_are_scoped() {
+    for os in ALL_OS {
+        let command = if os == Os::Mac {
+            Mods::META
+        } else {
+            Mods::CTRL
+        };
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            let rows = page::rows(&table, os);
+            for (action, op) in TABLE_ACTIONS {
+                assert_eq!(action.markdown_table_op(), Some(op));
+                assert_eq!(action.group(), Group::Edit);
+                assert!(action.markdown_only());
+                assert!(!action.edits_in_diff());
+                let expected = match action {
+                    Action::MarkdownTableInsertRow => Some(Stroke {
+                        key: KeyCode::Enter,
+                        mods: command,
+                    }),
+                    Action::MarkdownTableDeleteRow => Some(Stroke {
+                        key: KeyCode::Backspace,
+                        mods: command | Mods::SHIFT,
+                    }),
+                    _ => None,
+                };
+                let own: Vec<_> = table.iter().filter(|b| b.action == action).collect();
+                assert_eq!(own.len(), usize::from(expected.is_some()));
+                if let Some(stroke) = expected {
+                    assert_eq!(own[0].first, stroke);
+                    assert_eq!(own[0].second, None);
+                    assert_eq!(own[0].when, When::Markdown);
+                    let found = lookup(&table, stroke, None, Context::Markdown);
+                    assert!(matches!(found, Lookup::Run(ref a) if a.first() == Some(&action)));
+                    for context in [Context::Editor, Context::Other, Context::Replace] {
+                        let found = lookup(&table, stroke, None, context);
+                        assert!(!matches!(found, Lookup::Run(ref a) if a.contains(&action)));
+                    }
+                }
+                let own: Vec<_> = rows
+                    .iter()
+                    .flat_map(|(_, rows)| rows)
+                    .filter(|row| row.action == action)
+                    .collect();
+                assert_eq!(own.len(), 1);
+                assert_eq!(own[0].when, When::Markdown);
+                assert_eq!(own[0].keys.len(), usize::from(expected.is_some()));
+                assert!(row_matches(own[0], "Markdown Table", os, false));
+                assert!(row_matches(own[0], &action.title(), os, false));
+            }
+        }
+    }
+    assert_eq!(Action::MarkdownTable.markdown_table_op(), None);
+}
+
+/// 没有默认键的表格操作也只绑定到 Markdown；配置读写和移除默认键后保持这个范围。
+#[test]
+fn markdown_table_custom_keys_round_trip_and_unbind() {
+    for os in ALL_OS {
+        for preset in Preset::ALL {
+            let mut custom = Custom::default();
+            for (index, (action, _)) in TABLE_ACTIONS.into_iter().enumerate() {
+                let stroke = Stroke {
+                    key: KeyCode::F(index as u8 + 8),
+                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+                };
+                custom.set(action, vec![(stroke, None)]);
+            }
+            let config = custom.to_config(os);
+            let (restored, problems) = Custom::from_config(&config);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(restored, custom);
+            let table = restored.apply(preset, os);
+            for (index, (action, _)) in TABLE_ACTIONS.into_iter().enumerate() {
+                let stroke = Stroke {
+                    key: KeyCode::F(index as u8 + 8),
+                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+                };
+                assert_eq!(
+                    lookup(&table, stroke, None, Context::Markdown),
+                    Lookup::Run(vec![action])
+                );
+                assert!(
+                    table
+                        .iter()
+                        .filter(|b| b.action == action)
+                        .all(|b| b.when == When::Markdown)
+                );
+                for context in [
+                    Context::Editor,
+                    Context::Other,
+                    Context::Replace,
+                    Context::Terminal,
+                ] {
+                    let found = lookup(&table, stroke, None, context);
+                    assert!(!matches!(found, Lookup::Run(ref a) if a.contains(&action)));
+                }
+                custom.set(action, Vec::new());
+            }
+            let (removed, problems) = Custom::from_config(&custom.to_config(os));
+            assert!(problems.is_empty(), "{problems:?}");
+            let table = removed.apply(preset, os);
+            assert!(!table.iter().any(|b| b.action.markdown_table_op().is_some()));
+        }
+    }
+}
+
+/// 新绑定不能误认为全局绑定而抢走不相交区域的同键：macOS 替换框仍使用 ⌘Enter。
+#[test]
+fn unbound_markdown_table_actions_preserve_replace_shortcuts() {
+    let keys = parse_spec("cmd+enter").unwrap();
+    for action in [
+        Action::MarkdownTableInsertColumn,
+        Action::MarkdownTableDeleteColumn,
+        Action::MarkdownTableDelete,
+    ] {
+        for preset in Preset::ALL {
+            let mut custom = Custom::default();
+            custom.set(action, vec![keys]);
+            let table = custom.apply(preset, Os::Mac);
+            assert_eq!(
+                lookup(&table, keys.0, None, Context::Markdown),
+                Lookup::Run(vec![action])
+            );
+            assert_eq!(
+                lookup(&table, keys.0, None, Context::Replace),
+                Lookup::Run(vec![Action::ReplaceAll])
+            );
+        }
+    }
+}
+
 /// VS Code 方案在 `os` 上的绑定表；下面逐键检查的测试都针对这套方案。
 fn bindings(os: Os) -> Vec<Binding> {
     Preset::VsCode.bindings(os)

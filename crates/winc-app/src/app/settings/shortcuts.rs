@@ -386,7 +386,8 @@ impl App {
     }
 }
 
-/// 返回命令 `action` 在键位表 `table` 中的生效范围；没有键时为所有区域。
+/// 返回命令 `action` 在键位表 `table` 中的生效范围；没有键时表格结构操作为 Markdown，
+/// 其余为所有区域。
 fn action_scopes(table: &[keymap::Binding], action: Action) -> Vec<keymap::When> {
     let mut scopes: Vec<keymap::When> = Vec::new();
     for b in table.iter().filter(|b| b.action == action) {
@@ -395,7 +396,11 @@ fn action_scopes(table: &[keymap::Binding], action: Action) -> Vec<keymap::When>
         }
     }
     if scopes.is_empty() {
-        scopes.push(keymap::When::Global);
+        scopes.push(if action.markdown_table_op().is_some() {
+            keymap::When::Markdown
+        } else {
+            keymap::When::Global
+        });
     }
     scopes
 }

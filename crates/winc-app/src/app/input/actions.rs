@@ -21,6 +21,10 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        // 表格结构可刚被编辑过：先同步局部解析，再判断光标是否仍在可编辑表格中。
+        if action.markdown_table_op().is_some() && self.markdown_live() {
+            self.parse_markdown_inline();
+        }
         if !self.action_available(action) {
             return false;
         }
@@ -276,6 +280,16 @@ impl App {
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
+            MarkdownTableInsertRow
+            | MarkdownTableInsertColumn
+            | MarkdownTableDeleteRow
+            | MarkdownTableDeleteColumn
+            | MarkdownTableDelete => {
+                if let Some(op) = action.markdown_table_op() {
+                    // 表头不能删除、最后一列不能删除；仍消费按键，避免落回普通文本删除。
+                    self.live_table_tool(op);
+                }
+            }
             MarkdownLink => self.markdown_link(false),
             MarkdownImage => self.markdown_link(true),
             MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
@@ -696,6 +710,11 @@ impl App {
             // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode | Action::MarkdownTypewriterMode => {
                 if !self.markdown_writing() {
+                    return false;
+                }
+            }
+            action if action.markdown_table_op().is_some() => {
+                if !self.markdown_live() || !self.live_leaf().is_some_and(|leaf| leaf.table) {
                     return false;
                 }
             }

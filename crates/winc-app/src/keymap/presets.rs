@@ -213,6 +213,18 @@ pub(super) const COMMON: &[PresetRow] = &[
     row(MarkdownParagraph, Markdown, &["cmd+0"], &["ctrl+0"]),
     row(MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+t"]),
     row(
+        MarkdownTableInsertRow,
+        Markdown,
+        &["cmd+enter"],
+        &["ctrl+enter"],
+    ),
+    row(
+        MarkdownTableDeleteRow,
+        Markdown,
+        &["shift+cmd+backspace"],
+        &["ctrl+shift+backspace"],
+    ),
+    row(
         MarkdownCodeBlock,
         Markdown,
         &["alt+cmd+c"],
