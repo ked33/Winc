@@ -36,7 +36,9 @@ Markdown formatting commands are available in the context menu’s Format submen
 selection toolbar.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
-through column sizing and text wrapping.
+through column sizing and text wrapping. Table headers stay visible at the top of the preview until
+the table scrolls out of view. Pasted clipboard images default to the Markdown file’s `images/` folder
+and use relative links, with numbered names to avoid overwriting existing images.
 
 ## Overview
 
