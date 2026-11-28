@@ -3309,6 +3309,8 @@ dependencies = [
  "softbuffer",
  "swash",
  "winc-emoji",
+ "windows",
+ "windows-core",
  "windows-sys 0.59.0",
  "winit",
  "yeslogic-fontconfig-sys",

@@ -1,4 +1,4 @@
-//! 字体加载的测试：字形表的选择、可变字体的命名实例、斜体候选，以及注释的 ASCII 快速路径。
+//! 字体加载的测试：字形表、命名实例、斜体、ASCII 快速路径，以及 Windows 系统缺字后备。
 
 use super::*;
 
@@ -312,6 +312,161 @@ fn italic_comments_fall_back_to_the_regular_face() {
         assert!(slot >= FALLBACK || slot == UI);
         assert_ne!(glyph, 0);
     }
+}
+
+#[cfg(windows)]
+fn windows_font(name: &str) -> FontSpec {
+    FontSpec::Path(crate::text::font_path::windows_fonts().join(name))
+}
+
+/// Consolas 不覆盖这些文字，平台内置的中文、符号和 emoji 候选也不覆盖；缺字时须询问系统。
+#[cfg(windows)]
+#[test]
+fn windows_system_fallback_covers_scripts_outside_the_builtin_fonts() {
+    let primary = [windows_font("consola.ttf")];
+    let mut fonts = Fonts::load(&primary, &primary, &[], 400).unwrap();
+    fonts.set_prose(&primary);
+    let initial_slots = fonts.slots.len();
+    assert!(fonts.system_fallback.get().is_none());
+    let probes = [
+        ("malgun.ttf", '한'),
+        ("LeelawUI.ttf", 'ก'),
+        ("Nirmala.ttf", 'क'),
+        ("Nirmala.ttf", 'ক'),
+        ("Nirmala.ttf", 'க'),
+        ("ebrima.ttf", 'አ'),
+        ("gadugi.ttf", 'Ꭰ'),
+    ];
+    let mut checked = 0;
+    for (name, c) in probes {
+        let path = crate::text::font_path::windows_fonts().join(name);
+        if !path.is_file() {
+            continue; // 精简系统可能未安装某些语言的字体，但不能把所有样例都跳过。
+        }
+        let installed = Face::open(&FontFile::first(path)).unwrap();
+        assert_ne!(installed.font().charmap().map(c), 0, "{name}: {c}");
+        assert_eq!(fonts.face(MONO).unwrap().font().charmap().map(c), 0);
+        for kind in [
+            FontKind::Mono,
+            FontKind::MonoItalic,
+            FontKind::Ui,
+            FontKind::Prose,
+            FontKind::Terminal,
+            FontKind::TerminalItalic,
+        ] {
+            let found = fonts.resolve(kind, c);
+            assert_ne!(found.1, 0, "系统已安装 {name}，{kind:?} 仍缺字：{c}");
+            assert!(usize::from(found.0) >= initial_slots, "{kind:?}: {c}");
+            assert_eq!(
+                fonts.face(found.0).unwrap().font().charmap().map(c),
+                found.1
+            );
+            let slots = fonts.slots.len();
+            for _ in 0..8 {
+                assert_eq!(fonts.resolve(kind, c), found);
+            }
+            assert_eq!(fonts.slots.len(), slots);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 3, "至少需验证三种脚本，实际仅验证 {checked} 种");
+    assert!(fonts.system_fallback.get().is_some());
+}
+
+/// 显式后备优先于系统查询，重新加载配置后不能沿用上一组字体的字符缓存。
+#[cfg(windows)]
+#[test]
+fn windows_explicit_fallbacks_precede_system_fonts_and_reload_cleanly() {
+    let primary = windows_font("consola.ttf");
+    let fallback = windows_font("Nirmala.ttf");
+    let list = [primary.clone(), fallback.clone()];
+    let mut fonts = Fonts::load(&list, std::slice::from_ref(&primary), &[], 400).unwrap();
+    fonts.set_prose(&list);
+    let found = fonts.resolve(FontKind::Mono, 'क');
+    assert_ne!(found.1, 0, "Nirmala UI 是 Windows 的印度文字界面字体");
+    assert!(fonts.listed[0].contains(&found.0));
+    assert_eq!(fonts.resolve(FontKind::Terminal, 'क'), found);
+    let prose = fonts.resolve(FontKind::Prose, 'क');
+    assert!(fonts.prose_listed.contains(&prose.0));
+    assert!(fonts.system_fallback.get().is_none());
+
+    let mut loaded = Fonts::load(std::slice::from_ref(&primary), &[], &[], 400).unwrap();
+    let old = loaded.resolve(FontKind::Mono, 'क');
+    assert_ne!(old.1, 0);
+    assert_ne!(old.0, MONO);
+    // Renderer 修改字体配置时重建 Fonts，不在同一实例反复调用 set_prose。
+    let mut reloaded = Fonts::load(&[fallback], &[], &[], 400).unwrap();
+    let new = reloaded.resolve(FontKind::Mono, 'क');
+    assert_eq!(new.0, MONO);
+    assert_ne!(new.1, 0);
+    assert!(reloaded.system_fallback.get().is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_system_fallback_keeps_each_areas_weight_and_reuses_faces() {
+    let primary = [windows_font("consola.ttf")];
+    let mut fonts = Fonts::load_with(&primary, &primary, &primary, weights(400, 600, 700)).unwrap();
+    let mut slots = Vec::new();
+    for (kind, shift) in [
+        (FontKind::Ui, 0),
+        (FontKind::Mono, 200),
+        (FontKind::Terminal, 300),
+    ] {
+        let (slot, glyph) = fonts.resolve(kind, 'क');
+        assert_ne!(glyph, 0, "{kind:?}");
+        let Slot::Ready(loaded) = &fonts.slots[usize::from(slot)] else {
+            panic!("解析后的字形必须有已加载的字体");
+        };
+        assert_eq!(loaded.origin.as_ref().unwrap().1, shift);
+        assert!(loaded.face.gained > 0.0 || loaded.face.embolden > 0.0 || shift == 0);
+        assert!(!slots.contains(&slot), "不同字重不能共用同一个字体槽位");
+        slots.push(slot);
+        let count = fonts.slots.len();
+        let next = fonts.resolve(kind, 'ख');
+        assert_ne!(next.1, 0);
+        assert_eq!(next.0, slot, "同一字体的其他字不应重复加载");
+        assert_eq!(fonts.slots.len(), count);
+    }
+    let emoji = fonts.resolve(FontKind::Mono, '😀');
+    assert_eq!(emoji.0, fonts.emoji);
+    assert_ne!(emoji.1, 0);
+    assert_eq!(fonts.resolve(FontKind::Terminal, '😀'), emoji);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_missing_glyphs_are_cached_without_adding_font_slots() {
+    let primary = [windows_font("consola.ttf")];
+    let mut fonts = Fonts::load(&primary, &primary, &[], 400).unwrap();
+    let count = fonts.slots.len();
+    let missing = fonts.resolve(FontKind::Mono, '\u{10ffff}');
+    assert_eq!(missing, (MONO, 0));
+    assert_eq!(
+        fonts.resolved.get(&(FontKind::Mono, '\u{10ffff}')),
+        Some(&missing)
+    );
+    for _ in 0..32 {
+        assert_eq!(fonts.resolve(FontKind::Mono, '\u{10ffff}'), missing);
+    }
+    assert_eq!(fonts.slots.len(), count);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_system_fallback_does_not_overflow_font_slot_ids() {
+    let primary = [windows_font("consola.ttf")];
+    let mut fonts = Fonts::load(&primary, &primary, &[], 400).unwrap();
+    let known = fonts.resolve(FontKind::Mono, 'क');
+    assert_ne!(known.1, 0);
+    let ascii = fonts.resolve(FontKind::Mono, 'A');
+    fonts.slots.resize_with(256, || Slot::Missing);
+    fonts.resolved.clear();
+    assert_eq!(fonts.resolve(FontKind::Mono, 'क'), known);
+    assert_eq!(fonts.resolve(FontKind::Mono, 'ก'), (MONO, 0));
+    assert_eq!(fonts.slots.len(), 256);
+    assert_eq!(fonts.resolve(FontKind::Mono, 'A'), ascii);
+    assert_eq!(fonts.face(MONO).unwrap().font().charmap().map('A'), ascii.1);
 }
 
 /// 回归：用户目录里的字体读进内存，使用中被截断时不会让整个程序收到 SIGBUS 退出。

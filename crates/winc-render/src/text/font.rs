@@ -624,6 +624,9 @@ pub(crate) struct Fonts {
     terminal_shift: i16,
     /// 字符解析结果缓存：（字体种类，字符）→（槽位，字形 id）。
     resolved: FastMap<(FontKind, char), (u8, u16)>,
+    /// 只有全部已配置的字体都缺字时才初始化；换字体时随本实例重建，包括初始化失败的结果。
+    #[cfg(windows)]
+    system_fallback: std::sync::OnceLock<Option<super::system_fallback::SystemFallback>>,
     /// 粗体字符的解析结果缓存：（字体种类，字符）→（槽位，字形 id，是否加宽笔画模拟粗体）。
     resolved_bold: FastMap<(FontKind, char), (u8, u16, bool)>,
     /// ASCII 的快速路径：`[字体种类][码点]` →（槽位，字形 id），字体里没有该字符时为 `None`。
@@ -840,6 +843,8 @@ impl Fonts {
             mono_shift,
             terminal_shift,
             resolved: FastMap::default(),
+            #[cfg(windows)]
+            system_fallback: std::sync::OnceLock::new(),
             resolved_bold: FastMap::default(),
             ascii: [[None; 128]; FontKind::COUNT],
             ascii_bold: [[None; 128]; FontKind::COUNT],
@@ -1002,7 +1007,8 @@ impl Fonts {
     /// 返回能显示字符 `c` 的（槽位，字形 id）。
     ///
     /// 依次尝试 `kind` 对应的主字体、另一种主字体和各后备字体，必要时才映射文件；另一种主字体
-    /// 来自用户配置时不尝试。所有字体都没有该字符时返回（主槽位，0），即该字体的 `.notdef` 字形。
+    /// 来自用户配置时不尝试。Windows 上再向系统查询后备字体；仍找不到时返回（主槽位，0），
+    /// 即该字体的 `.notdef` 字形。
     pub(crate) fn resolve(&mut self, kind: FontKind, c: char) -> (u8, u16) {
         let kind = self.effective(kind);
         if kind.italic() {
@@ -1111,8 +1117,60 @@ impl Fonts {
             }
         }
 
+        #[cfg(windows)]
+        if result.1 == 0
+            && let Some(found) = self.resolve_system(kind, c)
+        {
+            result = found;
+        }
         self.resolved.insert((kind, c), result);
         result
+    }
+
+    /// 系统后备只填补既有字体链的缺字，不改变用户的字体优先级。字形编号仍由 swash 验证。
+    #[cfg(windows)]
+    fn resolve_system(&mut self, kind: FontKind, c: char) -> Option<(u8, u16)> {
+        let primary = self.primary(kind);
+        let family = self.face(primary).and_then(|face| {
+            let font = face.font();
+            let strings = font.localized_strings();
+            strings
+                .find_by_id(StringId::TypographicFamily, None)
+                .or_else(|| strings.find_by_id(StringId::Family, None))
+                .map(|name| name.to_string())
+        });
+        let language = candidates::app_language();
+        let fallback = self
+            .system_fallback
+            .get_or_init(super::system_fallback::SystemFallback::new)
+            .as_ref()?;
+        let file = fallback.find(c, family.as_deref(), language.as_deref())?;
+        let shift = match kind {
+            FontKind::Mono | FontKind::MonoItalic => self.mono_shift,
+            FontKind::Terminal | FontKind::TerminalItalic => self.terminal_shift,
+            _ => self.shift,
+        };
+        // 同一个字体的多个字符共用槽位；必须同时比较集合下标和字重。
+        for (slot, entry) in self.slots.iter().enumerate() {
+            if let Slot::Ready(loaded) = entry
+                && loaded
+                    .origin
+                    .as_ref()
+                    .is_some_and(|(known, weight)| known == &file && *weight == shift)
+            {
+                let glyph = loaded.face.font().charmap().map(c);
+                return (glyph != 0).then_some((slot as u8, glyph));
+            }
+        }
+        // 粗体与系统后备共享 u8 槽位。只追加，绝不替换已被字形/排版缓存引用的槽位。
+        let slot = u8::try_from(self.slots.len()).ok()?;
+        let face = Face::open_at(&file, shift)?;
+        let glyph = face.font().charmap().map(c);
+        if glyph == 0 {
+            return None;
+        }
+        self.slots.push(Slot::opened(face, file, shift));
+        Some((slot, glyph))
     }
 
     /// 槽位 `slot` 仍是 `Pending` 时，尝试映射其候选文件，并把槽位更新为 `Ready` 或 `Missing`。

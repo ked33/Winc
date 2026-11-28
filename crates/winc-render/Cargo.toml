@@ -24,6 +24,9 @@ softbuffer = "0.4"
 # Windows：呈现后调用 `GdiFlush`，等窗口缓冲复制到窗口。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi"] }
+# 缺字时向 DirectWrite 查询系统后备字体；仍由 swash 绘制。COM 回调的 implement 宏需要 windows-core。
+windows = { version = "0.62", default-features = false, features = ["std", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_DirectWrite"] }
+windows-core = { version = "0.62", default-features = false }
 
 # Linux：用 libfontconfig 的配置、匹配和字体列表查询字体，不运行 `fc-*` 命令。`dlopen` 在运行时
 # 加载该库：缺少它的系统仍能启动，改为扫描常见字体目录，构建时也不需要它的开发文件。

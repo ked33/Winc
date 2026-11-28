@@ -236,7 +236,7 @@ pub fn set_cjk_language(language: Option<&str>) -> bool {
 }
 
 /// 返回应用指定的、选日韩文字体用的语言；没有指定时返回 `None`。
-fn app_language() -> Option<String> {
+pub(super) fn app_language() -> Option<String> {
     CJK_LANGUAGE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

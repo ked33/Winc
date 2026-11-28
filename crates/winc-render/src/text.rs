@@ -53,4 +53,6 @@ pub(crate) mod fontconfig {
 }
 pub(crate) mod glyphs;
 pub(crate) mod outline;
+#[cfg(windows)]
+pub(crate) mod system_fallback;
 pub(crate) mod system_outline;
