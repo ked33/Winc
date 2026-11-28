@@ -544,6 +544,8 @@ fn files_cut_in_one_window_move_into_another_windows_folder() {
 #[test]
 fn a_window_busy_with_another_question_is_asked_again_after_it() {
     let (mut winc, a, b, dir) = two_windows("windows-quit-busy");
+    // 本用例验证已有退出请求等待独立的关标签确认，关闭自动退出以保留该窗口。
+    winc.app(b).config.quit_on_last_tab_close = Some(false);
     winc.app(b).config.hot_exit = Some(false);
     winc.app(b).new_file();
     winc.app(b).run(Command::Insert("x".into()));
