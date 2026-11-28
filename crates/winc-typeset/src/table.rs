@@ -63,6 +63,7 @@ impl Cx<'_, '_> {
         let mut top = y;
         let mut first_baseline = None;
         let mut lines = vec![top];
+        let mut header = None;
         for (r, row) in rows.iter().enumerate() {
             let start = out.len();
             let mut cell_x = x;
@@ -126,6 +127,7 @@ impl Cx<'_, '_> {
                         radii: [TABLE_RADIUS, TABLE_RADIUS, 0.0, 0.0],
                     },
                 );
+                header = Some(start as u32..out.len() as u32);
             }
             top += row_h;
             lines.push(top);
@@ -150,6 +152,7 @@ impl Cx<'_, '_> {
                 .map(|(_, c, ..)| aligns.get(*c).copied().unwrap_or_default()),
             cols: widths.into(),
             rows: lines.windows(2).map(|w| w[1] - w[0]).collect(),
+            head: header,
         });
         let mut height = top - y + 1.0;
         // 比显示区域宽：记下表格的各项，绘制时横向平移；下方留出滚动条的位置。

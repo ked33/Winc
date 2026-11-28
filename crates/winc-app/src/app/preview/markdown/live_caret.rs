@@ -356,7 +356,8 @@ impl App {
             laid.left - self.preview.markdown.area.w
         };
         let sy = self.preview.markdown.area.y - self.preview.markdown.scroll() + y + h / 2.0;
-        let Some(found) = crate::app::preview::markdown::laid::source_at(self, x, sy) else {
+        let Some(found) = crate::app::preview::markdown::laid::source_at_natural(self, x, sy)
+        else {
             return false;
         };
         // 折行处的位置按下一行的开头定位：纵坐标与当前行不同时，光标应画在本行的末尾。
@@ -397,7 +398,17 @@ impl App {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
             return false;
         };
-        let y = y - (self.preview.markdown.area.y - self.preview.markdown.scroll());
+        let md = &self.preview.markdown;
+        let origin = md.area.y - md.scroll();
+        let shift = laid
+            .sticky_header(md.area, md.scroll(), md.motion.as_ref())
+            .filter(|head| (head.rect.y..head.rect.bottom()).contains(&y))
+            .and_then(|head| {
+                laid.caret_point(source)
+                    .map(|point| head.caret_shift(point, laid.left, origin))
+            })
+            .unwrap_or(0.0);
+        let y = y - shift - origin;
         let far = |p: Option<(f32, f32, f32)>| p.map(|(_, top, h)| (top + h / 2.0 - y).abs());
         laid.set_upstream(None);
         let below = laid.caret_point(source);
@@ -457,7 +468,7 @@ impl App {
         let mut upstream = false;
         while (0.0..=height).contains(&target) {
             let (sx, sy) = screen(laid, target);
-            let found = crate::app::preview::markdown::laid::source_at(self, sx, sy);
+            let found = crate::app::preview::markdown::laid::source_at_natural(self, sx, sy);
             moved = found.filter(|&s| {
                 upstream = self.live_row_affinity(s, sy);
                 let point = self
@@ -659,9 +670,21 @@ impl App {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
             return;
         };
-        let Some((_, y, h)) = laid.caret_point(source) else {
+        let Some(point @ (_, y, h)) = laid.caret_point(source) else {
             return;
         };
+        // 点击或编辑吸顶表头时，光标已在可见的副本中，不跳回表格的自然起点。
+        let md = &self.preview.markdown;
+        let origin = md.area.y - md.scroll();
+        if let Some(head) = laid.sticky_header(md.area, md.scroll(), md.motion.as_ref()) {
+            let shift = head.caret_shift(point, laid.left, origin);
+            if shift > 0.0
+                && origin + y + shift >= head.rect.y
+                && origin + y + h + shift <= head.rect.bottom()
+            {
+                return;
+            }
+        }
         if self.markdown_typewriter() && self.scroll.keyed {
             // 打字机模式：平滑地滚到光标所在的行停在中间。
             let view = self.preview.markdown.area.h;
@@ -677,11 +700,14 @@ impl App {
         }
         // 用键盘移动时离边缘留一行，点击时只在被挡住时滚动。
         let keyed = self.scroll.keyed;
+        let covered = laid
+            .sticky_header(md.area, md.scroll(), md.motion.as_ref())
+            .map_or(0.0, |head| head.rect.bottom() - md.area.y);
         let md = &mut self.preview.markdown;
         let (scroll, view) = (md.scroll(), md.area.h);
         let margin = if keyed { h.min(view / 4.0) } else { 0.0 };
-        if y - margin < scroll {
-            md.scroll_to(y - margin);
+        if y - margin < scroll + covered {
+            md.scroll_to(y - margin - covered);
         } else if y + h + margin > scroll + view {
             md.scroll_to(y + h + margin - view);
         }

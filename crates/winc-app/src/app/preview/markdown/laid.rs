@@ -77,6 +77,31 @@ pub(crate) struct Laid {
     pub(crate) sections: Vec<Option<winc_preview::markdown::Section>>,
 }
 
+/// 当前吸顶的表头；原位置和显示位置均为窗口坐标，内容与原表格共用。
+#[derive(Debug, Clone)]
+pub(crate) struct StickyHeader {
+    pub(crate) block: usize,
+    pub(crate) item: usize,
+    pub(crate) items: std::ops::Range<u32>,
+    /// 已裁剪到预览和表格横向显示范围的吸顶区域。
+    pub(crate) rect: Rect,
+    /// 表头未吸顶时的完整范围，已应用横向滚动。
+    pub(crate) source: Rect,
+    /// 从自然位置到吸顶位置的纵向偏移（含块动画）。
+    pub(crate) delta: f32,
+}
+
+impl StickyHeader {
+    /// 自然排版中的光标是否属于表头；返回其显示时应加的纵向偏移。
+    pub(crate) fn caret_shift(&self, (x, y, h): Point, left: f32, origin: f32) -> f32 {
+        if self.source.contains(left + x, origin + y + h / 2.0) {
+            self.delta
+        } else {
+            0.0
+        }
+    }
+}
+
 /// 分帧排版的依据：排版条件变化而文字未变时，视口内的块立即重排，其余的块在超过时限后沿用
 /// 旧结果，由之后的各帧继续重排。
 pub(crate) struct Later<'a> {
@@ -355,6 +380,14 @@ pub(crate) fn old_caret(
         .then(|| app.live_caret_source())
         .flatten()?;
     if clicked == Some(source) && !app.scroll.keyed {
+        return None;
+    }
+    let md = &app.preview.markdown;
+    if let Some(head) = old.sticky_header(md.area, md.scroll(), md.motion.as_ref())
+        && old
+            .caret_point(source)
+            .is_some_and(|point| head.caret_shift(point, old.left, md.area.y - md.scroll()) > 0.0)
+    {
         return None;
     }
     old.caret_point(source)
@@ -689,6 +722,73 @@ impl Laid {
             })
     }
 
+    /// 视口上边缘穿过表格时返回其表头；表格底部把表头推出视口，不改变自然排版。
+    pub(crate) fn sticky_header(
+        &self,
+        area: Rect,
+        scroll: f32,
+        motion: Option<&super::BlockMotion>,
+    ) -> Option<StickyHeader> {
+        let origin = area.y + self.pad - scroll;
+        let first = self
+            .tops
+            .partition_point(|&top| origin + top <= area.y)
+            .saturating_sub(1);
+        let mut found = None;
+        for (i, (_, block)) in self.blocks.iter().enumerate().skip(first.saturating_sub(1)) {
+            let shift = motion.map_or(0.0, |m| m.offset(i));
+            let top = origin + self.tops[i];
+            if top + shift > area.bottom() {
+                break;
+            }
+            if top + shift + block.height <= area.y {
+                continue;
+            }
+            for &k in &block.tables {
+                let k = k as usize;
+                let Item::Table {
+                    rect,
+                    rows,
+                    head: Some(items),
+                    ..
+                } = &block.items[k]
+                else {
+                    continue;
+                };
+                let height = rows.first().copied().unwrap_or(0.0);
+                // 过高的表头保持自然滚动，避免窄小视口被整个表头占满。
+                if height <= 0.0 || height >= area.h {
+                    continue;
+                }
+                let inner = motion
+                    .and_then(|m| m.inner(i))
+                    .filter(|(first, _)| k >= *first)
+                    .map_or(0.0, |(_, dy)| dy);
+                let natural = top + rect.y;
+                let bottom = top + rect.bottom() + shift + inner;
+                if natural + shift + inner >= area.y || bottom <= area.y {
+                    continue;
+                }
+                let y = area.y.min(bottom - height);
+                let (off, strip) = self.shift(i, k);
+                let strip = strip.unwrap_or(*rect);
+                let shown = Rect::new(self.left + strip.x, y, strip.w, height).intersect(area);
+                if shown.w <= 0.0 || shown.h <= 0.0 {
+                    continue;
+                }
+                found = Some(StickyHeader {
+                    block: i,
+                    item: k,
+                    items: items.clone(),
+                    rect: shown,
+                    source: Rect::new(self.left + rect.x - off, natural, rect.w, height),
+                    delta: y - natural,
+                });
+            }
+        }
+        found
+    }
+
     /// 第 `block` 块第 `item` 项的横向滚动位置（逻辑像素）和所在表格的显示区域（块里的坐标）；
     /// 不在可横向滚动的表格中时为 `(0.0, None)`。
     pub(crate) fn shift(&self, block: usize, item: usize) -> (f32, Option<Rect>) {
@@ -908,6 +1008,12 @@ pub(crate) fn offset_at(app: &App, x: f32, y: f32) -> Option<usize> {
 pub(crate) fn in_content(app: &App, x: f32, y: f32) -> bool {
     let (area, scroll) = (app.preview.markdown.area, app.preview.markdown.scroll());
     app.preview.markdown.layout.as_ref().is_none_or(|laid| {
+        if laid
+            .sticky_header(area, scroll, app.preview.markdown.motion.as_ref())
+            .is_some_and(|head| head.rect.contains(x, y))
+        {
+            return true;
+        }
         let left = laid.left - CONTENT_SLACK;
         let right = laid.left + laid.key.width + CONTENT_SLACK;
         let (cx, cy) = (x - laid.left, y - (area.y + laid.pad - scroll));
@@ -929,9 +1035,17 @@ pub(crate) fn source_at(app: &App, x: f32, y: f32) -> Option<usize> {
     Some(start + hit.source.unwrap_or(0))
 }
 
+/// 键盘按自然排版寻找相邻字，不把被吸顶层遮住的正文行映射到表头。
+pub(super) fn source_at_natural(app: &App, x: f32, y: f32) -> Option<usize> {
+    let hit = hit_natural(app, x, y)?;
+    let laid = app.preview.markdown.layout.as_ref()?;
+    Some(laid.ranges.get(hit.block)?.start + hit.source.unwrap_or(0))
+}
+
 /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`（逻辑像素，向右滚动为负），返回是否
 /// 滚动了；该处没有可滚动的表格时返回 `false`，由调用方按竖直方向滚动预览。
 pub(crate) fn scroll_table(app: &mut App, x: f32, y: f32, dx: f32) -> bool {
+    let y = natural_y(app, x, y);
     let (area, scroll) = (app.preview.markdown.area, app.preview.markdown.scroll());
     let Some(laid) = app.preview.markdown.layout.as_mut() else {
         return false;
@@ -995,7 +1109,21 @@ pub(crate) fn table_cell(
     None
 }
 
+/// 吸顶表头上的点还原到自然表头位置，供选字、右键和横向滚动共用。
+pub(crate) fn natural_y(app: &App, x: f32, y: f32) -> f32 {
+    let md = &app.preview.markdown;
+    md.layout
+        .as_ref()
+        .and_then(|laid| laid.sticky_header(md.area, md.scroll(), md.motion.as_ref()))
+        .filter(|head| head.rect.contains(x, y))
+        .map_or(y, |head| y - head.delta)
+}
+
 pub(crate) fn hit(app: &App, x: f32, y: f32) -> Option<Hit> {
+    hit_natural(app, x, natural_y(app, x, y))
+}
+
+fn hit_natural(app: &App, x: f32, y: f32) -> Option<Hit> {
     let laid = app.preview.markdown.layout.as_ref()?;
     let origin = app.preview.markdown.area.y + laid.pad - app.preview.markdown.scroll();
     let (x, y) = (x - laid.left, y - origin);

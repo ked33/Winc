@@ -57,6 +57,8 @@ pub struct LaidBlock {
     pub height: f32,
     /// 要画的项，按绘制先后排列。
     pub items: Vec<Item>,
+    /// 表格描述项的序号；滚动时无需遍历表格内全部文字即可定位吸顶表头。
+    pub tables: Vec<u32>,
     /// 标题的锚点（小写、空格换成 `-`、去掉标点）和所在高度，`[跳转](#标题)` 用。
     pub anchors: Vec<(String, f32)>,
     /// 块里能选中的文字连起来：段落、单元格、代码行之间是换行，折行处不加。
@@ -160,9 +162,15 @@ impl LaidBlock {
             }
         }
         short.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let tables = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| matches!(item, Item::Table { .. }).then_some(i as u32))
+            .collect();
         LaidBlock {
             height,
             items,
+            tables,
             anchors,
             text,
             chars,
@@ -484,6 +492,8 @@ pub enum Item {
         cols: Arc<[f32]>,
         /// 各行的高度。
         rows: Arc<[f32]>,
+        /// 真正表头的绘制项（块内序号），包括底色和单元格内容；无表头的 HTML 表格为 `None`。
+        head: Option<std::ops::Range<u32>>,
     },
     /// 一组线（公式的根号、括号，图的边框、连线），`rect` 是外框。
     Path {

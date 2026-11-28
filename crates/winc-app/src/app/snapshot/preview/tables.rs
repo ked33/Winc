@@ -2,6 +2,185 @@
 
 use super::*;
 
+/// 表格在内容中的范围（含顶部留白）、表头高度及块内身份。
+fn table_boxes(app: &App) -> Vec<(usize, usize, Rect, f32)> {
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    laid.blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (_, block))| {
+            block.tables.iter().map(move |&k| {
+                let k = k as usize;
+                let winc_typeset::Item::Table { rect, rows, .. } = &block.items[k] else {
+                    unreachable!()
+                };
+                (
+                    i,
+                    k,
+                    Rect::new(
+                        laid.left + rect.x,
+                        laid.pad + laid.tops[i] + rect.y,
+                        rect.w,
+                        rect.h,
+                    ),
+                    rows[0],
+                )
+            })
+        })
+        .collect()
+}
+
+fn pinned_header(app: &App) -> Option<crate::app::preview::markdown::laid::StickyHeader> {
+    let md = &app.preview.markdown;
+    md.layout
+        .as_ref()
+        .unwrap()
+        .sticky_header(md.area, md.scroll(), md.motion.as_ref())
+}
+
+fn table_scroll_to(app: &mut App, y: f32) {
+    app.preview.markdown.motion = None;
+    // 分栏测试手动滚右侧，左侧保持不动。
+    if let (Some(doc), Some(laid)) = (app.editor.active(), app.preview.markdown.layout.as_ref()) {
+        app.preview.markdown.synced = Some((
+            doc.id,
+            doc.scroll_line,
+            laid.height() - app.preview.markdown.area.h,
+        ));
+    }
+    app.preview.markdown.scroll_to(y);
+    paint(app);
+}
+
+#[test]
+fn table_headers_pin_push_out_and_switch_between_nested_tables() {
+    let rows = "| cell | value |\n".repeat(30);
+    let first = format!("| First | Value |\n|---|---|\n{rows}");
+    let second = format!("| Second | Value |\n|---|---|\n{rows}");
+    let nested = first
+        .lines()
+        .map(|line| format!("> {line}\n"))
+        .collect::<String>();
+    let text = format!(
+        "Before\n\n{nested}\nBetween\n\n{second}\n{}",
+        "After\n\n".repeat(35)
+    );
+    for mode in [PreviewMode::Preview, PreviewMode::Split] {
+        let (mut app, dir) = live_doc("sticky-table-lifetime", &text);
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        let tables = table_boxes(&app);
+        assert_eq!(tables.len(), 2);
+        assert!(pinned_header(&app).is_none());
+        for (block, item, rect, height) in tables {
+            table_scroll_to(&mut app, rect.y + height + 20.0);
+            let head = pinned_header(&app).expect("正文滚过表头后吸顶");
+            assert_eq!((head.block, head.item), (block, item));
+            assert!((head.rect.y - app.preview.markdown.area.y).abs() < 0.1);
+            assert!((head.rect.h - height).abs() < 0.1);
+            table_scroll_to(&mut app, rect.bottom() - height / 2.0);
+            let head = pinned_header(&app).expect("表格底部推出表头");
+            assert!((head.rect.h - height / 2.0).abs() < 0.1);
+            table_scroll_to(&mut app, rect.bottom() + 1.0);
+            assert!(pinned_header(&app).is_none(), "表格离开后不留下表头");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn pinned_table_headers_map_clicks_and_edit_without_jumping() {
+    use crate::app::preview::markdown::laid;
+    let text = format!(
+        "Before\n\n| Header | Other |\n|---|---|\n{}\nAfter\n",
+        "| body | value |\n".repeat(40)
+    );
+    let (mut app, dir) = live_doc("sticky-table-edit", &text);
+    let (_, _, rect, height) = table_boxes(&app)[0];
+    table_scroll_to(&mut app, rect.y + height + 80.0);
+    let head = pinned_header(&app).unwrap();
+    let source = text.find("Header").unwrap() + 2;
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(source).unwrap();
+    let point = (
+        laid.left + x,
+        app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.0 + head.delta,
+    );
+    assert_eq!(laid::source_at(&app, point.0, point.1), Some(source));
+    let scroll = app.preview.markdown.scroll();
+    super::click(&mut app, point);
+    settle(&mut app);
+    assert_eq!(app.live_caret_source(), Some(source));
+    assert!((app.preview.markdown.scroll() - scroll).abs() < 0.5);
+    assert!(pinned_header(&app).is_some());
+    app.run(winc_editor::Command::Insert("X".into()));
+    settle(&mut app);
+    assert!(doc_text(&app).contains("HeXader"));
+    assert!((app.preview.markdown.scroll() - scroll).abs() < 0.5);
+    let caret = app.ime.cursor.expect("吸顶表头中的编辑光标");
+    let head = pinned_header(&app).unwrap();
+    assert!(head.rect.contains(caret.x, caret.y + caret.h / 2.0));
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pinned_headers_follow_horizontal_scroll_and_readonly_selection() {
+    use crate::app::preview::markdown::laid;
+    let labels: Vec<_> = (0..14).map(|i| format!("Header{i}")).collect();
+    let row = format!("| {} |\n", labels.join(" | "));
+    let delimiter = format!("| {} |\n", vec!["---"; labels.len()].join(" | "));
+    let body = format!("| {} |\n", vec!["value"; labels.len()].join(" | "));
+    let text = format!("Before\n\n{row}{delimiter}{}", body.repeat(35));
+    let (mut app, dir) = live_doc("sticky-table-horizontal", &text);
+    resize(&mut app, (640.0, 480.0));
+    app.editor.active_mut().unwrap().set_locked(true);
+    settle(&mut app);
+    let (_, _, rect, height) = table_boxes(&app)[0];
+    table_scroll_to(&mut app, rect.y + height + 30.0);
+    let head = pinned_header(&app).unwrap();
+    let point = (head.rect.x + 20.0, head.rect.y + head.rect.h / 2.0);
+    let first = laid::source_at(&app, point.0, point.1).unwrap();
+    assert!(laid::scroll_table(&mut app, point.0, point.1, -160.0));
+    paint(&mut app);
+    let second = laid::source_at(&app, point.0, point.1).unwrap();
+    assert!(second > first, "表头和正文使用同一横向滚动量");
+    assert!(second < text.find('\n').unwrap() + 2 + row.len());
+    let before = laid::offset_at(&app, point.0, point.1).unwrap();
+    super::click(&mut app, point);
+    assert_eq!(app.preview.markdown.selection, Some((before, before)));
+    assert_eq!(doc_text(&app), text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn headerless_html_and_headers_taller_than_the_view_scroll_naturally() {
+    let html = format!(
+        "<table><tr><td>first</td><td>other</td></tr>{}</table>\n\nAfter\n",
+        "<tr><td>body</td><td>value</td></tr>".repeat(30)
+    );
+    let (mut app, dir) = live_doc("sticky-table-no-header", &html);
+    let (_, _, rect, height) = table_boxes(&app)[0];
+    table_scroll_to(&mut app, rect.y + height + 20.0);
+    assert!(pinned_header(&app).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let text = format!(
+        "| {} | B |\n|---|---|\n{}",
+        "多行表头".repeat(300),
+        "| body | value |\n".repeat(20)
+    );
+    let (mut app, dir) = live_doc("sticky-table-tall-header", &text);
+    resize(&mut app, (500.0, 300.0));
+    settle(&mut app);
+    let (_, _, rect, height) = table_boxes(&app)[0];
+    assert!(height >= app.preview.markdown.area.h);
+    table_scroll_to(&mut app, rect.y + height + 10.0);
+    assert!(pinned_header(&app).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn clicking_an_empty_table_cell_puts_the_caret_in_it() {
     let (mut app, dir) = live_doc(

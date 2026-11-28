@@ -9,7 +9,7 @@ use winc_i18n::t;
 use winc_render::{Color, FontKind, Frame, Rect, Stroke};
 
 use crate::app::Hover;
-use crate::app::preview::markdown::resize::ImageAt;
+use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
@@ -259,6 +259,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
+    let sticky = laid.sticky_header(area, scroll, motion.as_ref());
     let live_selection = live_caret
         .and_then(|_| {
             let doc = app.editor.active()?;
@@ -313,24 +314,34 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .checked_sub(1)?;
         (source <= laid.ranges[i].end).then_some(i)
     });
+    // 正常内容先画，表头最后复用相同的绘制与命中路径，包含选区、查找标记、链接和图片。
+    let mut passes = Vec::new();
     for (i, (_, block)) in laid.blocks.iter().enumerate().skip(first) {
+        let top = origin_y + laid.tops[i] + motion.as_ref().map_or(0.0, |m| m.offset(i));
+        if top > area.bottom() {
+            break;
+        }
+        if top + block.height >= area.y {
+            passes.push((i, None));
+        }
+    }
+    if let Some(head) = sticky.as_ref() {
+        passes.push((head.block, Some(head)));
+    }
+    for (i, overlay) in passes {
+        let block = &laid.blocks[i].1;
         let opacity = match focused {
             Some(b) if b != i => crate::theme::FOCUS_DIM,
             _ => 1.0,
         };
         let offset = |i: usize| motion.as_ref().map_or(0.0, |m| m.offset(i));
-        let top = origin_y + laid.tops[i] + offset(i);
-        if top > area.bottom() {
-            break;
-        }
-        if top + block.height < area.y {
-            continue;
-        }
+        let top = origin_y + laid.tops[i] + overlay.map_or_else(|| offset(i), |head| head.delta);
         let whole = area;
         // 滑动过程中每块只绘制到下一块（同样在滑动）的上边缘：变高的块逐渐显露，
         // 变矮的块不与下方滑上来的块重叠。
-        let area = match &motion {
-            Some(m) if m.moving() => {
+        let area = match (overlay, &motion) {
+            (Some(head), _) => head.rect,
+            (None, Some(m)) if m.moving() => {
                 let next = laid
                     .tops
                     .get(i + 1)
@@ -344,14 +355,29 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let fade = motion.as_ref().map_or(1.0, |m| m.clock.progress());
         let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
         // 刚显示原文的块：渲染结果另有偏移，原文裁剪到渲染结果的上边缘。
-        let inner = motion.as_ref().and_then(|m| m.inner(i));
+        let inner = overlay
+            .is_none()
+            .then(|| motion.as_ref().and_then(|m| m.inner(i)))
+            .flatten();
         let reach = inner.map_or(0.0, |(_, d)| d.abs());
-        block.visible(
-            area.y - top - reach,
-            area.bottom() - top + reach,
-            &mut shown,
-        );
-        if let Some(leaving) = motion.as_ref().and_then(|m| m.leaving(i)) {
+        if let Some(head) = overlay {
+            shown.clear();
+            shown.extend(head.items.clone());
+            table::cover_header_hits(&mut app.hits, head.rect);
+            // 表头底色本身半透明；先铺实色，避免透出下方正文。
+            frame.rect(head.rect, p.editor_bg);
+        } else {
+            block.visible(
+                area.y - top - reach,
+                area.bottom() - top + reach,
+                &mut shown,
+            );
+        }
+        if let Some(leaving) = motion
+            .as_ref()
+            .and_then(|m| m.leaving(i))
+            .filter(|_| overlay.is_none())
+        {
             let at = origin_y + laid.tops[i] + leaving.offset * (1.0 - fade);
             let clip = Rect::new(whole.x, whole.y, whole.w, (top - whole.y).max(0.0));
             let alpha = 1.0 - motion.as_ref().map_or(1.0, |m| m.clock.linear());
@@ -473,7 +499,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         // 可编辑的预览中，原文可以改写的图片可调整大小。
-                        if spot.is_some() && resizable {
+                        let visible = r.intersect(area);
+                        let resize_fits = overlay.is_none() || {
+                            let image = ImageAt {
+                                rect: r,
+                                block: i,
+                                item: k,
+                            };
+                            r.inset(-OUTLINE_GAP, -OUTLINE_GAP).intersect(area)
+                                == r.inset(-OUTLINE_GAP, -OUTLINE_GAP)
+                                && image
+                                    .handle()
+                                    .is_none_or(|handle| handle.intersect(area) == handle)
+                        };
+                        if spot.is_some() && resizable && resize_fits {
                             let image = ImageAt {
                                 rect: r,
                                 block: i,
@@ -497,8 +536,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。
-                        if md.urls.get(path).is_none_or(|u| !u.contains("://")) {
-                            app.hits.markdown_pictures.push((r, path.clone()));
+                        if visible.w > 0.0
+                            && visible.h > 0.0
+                            && md.urls.get(path).is_none_or(|u| !u.contains("://"))
+                        {
+                            app.hits.markdown_pictures.push((visible, path.clone()));
                         }
                     }
                     Item::Link { rect, url } => {
@@ -574,8 +616,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 }
             }
         });
-        for (s, scroller) in block.scrolls.iter().enumerate() {
-            bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
+        if let Some(head) = overlay {
+            let line = Rect::new(head.rect.x, head.rect.bottom() - 1.0, head.rect.w, 1.0);
+            frame.rect_clipped(line, p.border, 0.0, head.rect);
+            if let Some(s) = block.scroller_of(head.item) {
+                let scroller = &block.scrolls[s];
+                let strip = Rect::new(
+                    head.rect.x,
+                    head.rect.y,
+                    head.rect.w,
+                    head.rect.h + winc_typeset::SCROLL_BAR_ROOM,
+                );
+                draw_table_fades(frame, p, scroller, strip, laid.hscroll_of(i, s), head.rect);
+            }
+        } else {
+            for (s, scroller) in block.scrolls.iter().enumerate() {
+                bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
+            }
         }
     }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
@@ -608,18 +665,30 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         );
     }
     if let Some((table, align)) = toolbar {
+        let tool_area = sticky.as_ref().map_or(area, |head| {
+            let y = head.rect.bottom() + 4.0;
+            Rect::new(area.x, y, area.w, (area.bottom() - y).max(0.0))
+        });
         table_toolbar(
             frame,
             p,
             table,
             align,
-            area,
+            tool_area,
             mouse,
             &mut app.hits.markdown_links,
         );
     }
     // 画在标题的折叠箭头之后（见 `draw_heading_folds`）。
-    let caret_bar = caret.map(|(_, y, h)| caret_bar(&laid, (y, h), area.y - scroll));
+    let displayed = |point: Point| {
+        let shift = sticky
+            .as_ref()
+            .map_or(0.0, |head| head.caret_shift(point, left, area.y - scroll));
+        (point.0, point.1 + shift, point.2)
+    };
+    let caret_bar = caret
+        .map(displayed)
+        .map(|(_, y, h)| caret_bar(&laid, (y, h), area.y - scroll));
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
     let inline = laid.blocks.iter().any(|(_, b)| b.preedit);
     let composing = composing.filter(|_| inline);
@@ -647,7 +716,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
             m.offset(b) + inner.map_or(0.0, |(_, d)| d)
         });
-        let point = (x, y + shift, h);
+        let pinned = sticky.as_ref().map_or(0.0, |head| {
+            head.caret_shift((x, y, h), left, area.y - scroll)
+        });
+        let point = (x, y + if pinned != 0.0 { pinned } else { shift }, h);
         // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
         let body = (winc_render::FontKind::Prose, Default::default(), key.base);
         let font = match blank {
@@ -658,15 +730,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             true => Composing::Inline(in_preedit.is_some()),
             false => Composing::Over(font),
         };
-        (point, shape)
+        (point, shape, pinned != 0.0)
     });
     md.layout = Some(laid);
     md.motion = motion;
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
-    if let Some(((x, y, h), shape)) = live_point.filter(|_| app.focus == Focus::Editor) {
+    if let Some(((x, y, h), shape, pinned)) = live_point.filter(|_| app.focus == Focus::Editor) {
         let (x, y) = (left + x, area.y - scroll + y);
-        app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), shape, area));
+        let clip = table::caret_clip(area, sticky.as_ref(), x, pinned);
+        app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), shape, clip));
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {
@@ -675,18 +748,27 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
     let (arrows, covered) = draw_heading_folds(app, frame, area, caret_bar);
-    if let Some(bar) = caret_bar.filter(|_| !covered) {
+    if let Some(bar) = caret_bar.filter(|bar| {
+        !covered
+            && sticky.as_ref().is_none_or(|head| {
+                let cut = bar.intersect(head.rect);
+                cut.w <= 0.0 || cut.h <= 0.0
+            })
+    }) {
         frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
     }
     // 分栏时在预览的文字中同一位置画出编辑区的光标，与编辑区的光标一同闪烁。
-    if let Some((x, y, h)) = mirrored.filter(|_| app.blink.visible) {
+    if let Some(point) = mirrored.filter(|_| app.blink.visible) {
+        let (x, y, h) = displayed(point);
+        let pinned = y != point.1;
         let bar = Rect::new(
             (left + x).round() - 1.0,
             area.y - scroll + y + 1.0,
             2.0,
             h - 2.0,
         );
-        frame.rect_clipped(bar, p.caret, 1.0, area);
+        let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
+        frame.rect_clipped(bar, p.caret, 1.0, clip);
     }
     draw_source_numbers(app, frame, area, &arrows);
     draw_broken_links(app, frame, area);

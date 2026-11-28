@@ -201,11 +201,13 @@ impl Item {
                 align,
                 cols,
                 rows,
+                head,
             } => Item::Table {
                 rect: rect(r),
                 align: *align,
                 cols: Arc::clone(cols),
                 rows: Arc::clone(rows),
+                head: head.clone(),
             },
             Item::Code {
                 rect: r,
@@ -278,6 +280,7 @@ impl Cx<'_, '_> {
     ) {
         let dc = self.chars;
         let ds = i64::from(source) - i64::from(piece.source);
+        let item_base = u32::try_from(out.len()).unwrap_or(u32::MAX);
         out.extend(piece.items.iter().map(|item| {
             let mut item = item.moved(x, y, dc);
             let shifted = |s: u32| u32::try_from(i64::from(s) + ds).unwrap_or(0);
@@ -286,6 +289,12 @@ impl Cx<'_, '_> {
                     span: Some(span), ..
                 } if ds != 0 => span.source = span.source.map(shifted),
                 Item::Image { at: Some(at), .. } if ds != 0 => at.1 = shifted(at.1),
+                Item::Table {
+                    head: Some(head), ..
+                } => {
+                    head.start = head.start.saturating_add(item_base);
+                    head.end = head.end.saturating_add(item_base);
+                }
                 _ => {}
             }
             item

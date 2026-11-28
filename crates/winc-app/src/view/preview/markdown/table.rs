@@ -2,6 +2,61 @@
 
 use super::*;
 
+/// 正文光标不能透到吸顶表头上；表头自己的光标裁剪在吸顶区域内。
+pub(super) fn caret_clip(area: Rect, head: Option<&StickyHeader>, x: f32, pinned: bool) -> Rect {
+    let Some(head) = head else {
+        return area;
+    };
+    if pinned {
+        return area.intersect(head.rect);
+    }
+    if (head.rect.x..=head.rect.right()).contains(&x) {
+        return Rect::new(
+            area.x,
+            head.rect.bottom(),
+            area.w,
+            (area.bottom() - head.rect.bottom()).max(0.0),
+        );
+    }
+    area
+}
+
+/// 吸顶表头遮住的正文控件不再响应鼠标；跨越遮挡边缘的链接保留其余可见区域。
+pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) {
+    fn uncovered(rect: Rect, cover: Rect) -> Vec<Rect> {
+        let cut = rect.intersect(cover);
+        if cut.w <= 0.0 || cut.h <= 0.0 {
+            return vec![rect];
+        }
+        [
+            Rect::new(rect.x, rect.y, rect.w, cut.y - rect.y),
+            Rect::new(rect.x, cut.bottom(), rect.w, rect.bottom() - cut.bottom()),
+            Rect::new(rect.x, cut.y, cut.x - rect.x, cut.h),
+            Rect::new(cut.right(), cut.y, rect.right() - cut.right(), cut.h),
+        ]
+        .into_iter()
+        .filter(|r| r.w > 0.0 && r.h > 0.0)
+        .collect()
+    }
+    fn clip<T: Clone>(items: &mut Vec<(Rect, T)>, cover: Rect) {
+        *items = items
+            .drain(..)
+            .flat_map(|(rect, value)| {
+                uncovered(rect, cover)
+                    .into_iter()
+                    .map(move |r| (r, value.clone()))
+            })
+            .collect();
+    }
+    clip(&mut hits.markdown_links, cover);
+    clip(&mut hits.markdown_pictures, cover);
+    // 缩放把手依赖图片的完整范围；被盖住的图片本帧不提供把手。
+    hits.markdown_images.retain(|image| {
+        let cut = image.rect.intersect(cover);
+        cut.w <= 0.0 || cut.h <= 0.0
+    });
+}
+
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
 pub(super) fn draw_table_fades(
