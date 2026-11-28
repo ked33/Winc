@@ -33,6 +33,10 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::Animations => self.animations_on(),
+            Setting::LayoutAnimations => self.config.ui_layout_animations != Some(false),
+            Setting::PopupAnimations => self.config.ui_popup_animations != Some(false),
+            Setting::PreviewAnimations => self.config.ui_preview_animations != Some(false),
+            Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close != Some(false),
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::AutoReveal => self.auto_reveal(),
@@ -123,6 +127,10 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::Animations => self.config.ui_animations = Some(on),
+            Setting::LayoutAnimations => self.config.ui_layout_animations = Some(on),
+            Setting::PopupAnimations => self.config.ui_popup_animations = Some(on),
+            Setting::PreviewAnimations => self.config.ui_preview_animations = Some(on),
+            Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
@@ -173,11 +181,24 @@ impl App {
             Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
             _ => return,
         }
+        if matches!(
+            setting,
+            Setting::Animations
+                | Setting::LayoutAnimations
+                | Setting::PopupAnimations
+                | Setting::PreviewAnimations
+        ) {
+            self.settle_animations();
+            self.relayout();
+        }
         // 由命令切换（如 ⌥Z 自动换行）时看不到开关，不必播放动画；开关在设置浮层和「首次设置」
         // 中可见。
         let visible = self.settings.open || self.setup_shown();
         self.settings.switch_slide = self
-            .clock(super::animation::SWITCH_SLIDE)
+            .motion_clock(
+                crate::app::animation::Kind::Popup,
+                super::animation::SWITCH_SLIDE,
+            )
             .filter(|_| visible)
             .map(|clock| (setting, clock));
         if setting == Setting::WordWrap {

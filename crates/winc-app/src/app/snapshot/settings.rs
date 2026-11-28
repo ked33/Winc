@@ -5,6 +5,7 @@ mod appearance;
 mod editor;
 #[cfg(unix)]
 mod format;
+mod motion;
 mod search;
 mod shortcuts;
 mod terminal;

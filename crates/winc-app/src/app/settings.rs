@@ -209,7 +209,10 @@ impl App {
 
         self.settings.open = true;
         self.settings.motion = self
-            .clock(super::animation::DIALOG_IN)
+            .motion_clock(
+                crate::app::animation::Kind::Popup,
+                super::animation::DIALOG_IN,
+            )
             .map(|clock| (true, clock));
         self.settings.cache = None;
         self.settings.scroll = 0.0;
@@ -258,7 +261,10 @@ impl App {
         }
         self.settings.open = false;
         self.settings.motion = self
-            .clock(super::animation::DIALOG_OUT)
+            .motion_clock(
+                crate::app::animation::Kind::Popup,
+                super::animation::DIALOG_OUT,
+            )
             .map(|clock| (false, clock));
         self.settings.cache = None;
         self.settings.scroll_base = None;
@@ -372,7 +378,9 @@ impl App {
             };
             let total = wait + crate::app::setup::LOGO_BUILD;
             let delay = wait.as_secs_f32() / total.as_secs_f32();
-            self.motion.about_logo = self.clock(total).map(|clock| (clock, delay));
+            self.motion.about_logo = self
+                .motion_clock(crate::app::animation::Kind::Popup, total)
+                .map(|clock| (clock, delay));
         }
     }
 
@@ -1200,7 +1208,10 @@ impl App {
     pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         if choice != self.theme_choice {
             self.settings.mode_slide = self
-                .clock(super::animation::VIEW_SLIDE)
+                .motion_clock(
+                    crate::app::animation::Kind::Popup,
+                    super::animation::VIEW_SLIDE,
+                )
                 .map(|clock| (self.theme_choice, clock));
         }
         self.config.theme = Some(choice);

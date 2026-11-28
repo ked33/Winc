@@ -96,7 +96,12 @@ impl SettingsPage {
         match self {
             SettingsPage::General => {
                 // 「关闭窗口后退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
-                let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose];
+                let mut saving = vec![
+                    S::AutoSave,
+                    S::HotExit,
+                    S::ConfirmClose,
+                    S::QuitOnLastTabClose,
+                ];
                 if cfg!(target_os = "macos") {
                     saving.push(S::QuitOnLastWindowClose);
                 }
@@ -129,7 +134,7 @@ impl SettingsPage {
             SettingsPage::Appearance => {
                 // 平滑滚动只在 macOS 上列出：其他平台上滚轮原本就一格一格立即滚动。系统标题栏只在
                 // 其他平台列出：macOS 上标题栏总是和内容融为一体。
-                let mut interface = vec![S::Zoom, S::StatusBar, S::Animations];
+                let mut interface = vec![S::Zoom, S::StatusBar];
                 if cfg!(target_os = "macos") {
                     interface.push(S::SmoothScrolling);
                 } else {
@@ -144,6 +149,15 @@ impl SettingsPage {
                         vec![S::UiFont, S::UiSize, S::FontWeight],
                     ),
                     group(t!("settings-group-interface"), interface),
+                    group(
+                        t!("settings-group-animations"),
+                        vec![
+                            S::Animations,
+                            S::LayoutAnimations,
+                            S::PopupAnimations,
+                            S::PreviewAnimations,
+                        ],
+                    ),
                     group(
                         t!("settings-group-background"),
                         vec![S::BackgroundImage, S::BackgroundFit, S::BackgroundOpacity],

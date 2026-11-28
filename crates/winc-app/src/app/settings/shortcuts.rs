@@ -213,7 +213,10 @@ impl App {
 
     /// 开始一行展开、收起的过渡，同时收起的是命令 `closing` 的一行。
     fn slide_key_rows(&mut self, closing: Option<Action>) {
-        let clock = self.clock(super::super::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Popup,
+            super::super::animation::TREE_ANIMATION,
+        );
         self.settings.key_slide = clock.map(|clock| (closing, clock));
     }
 

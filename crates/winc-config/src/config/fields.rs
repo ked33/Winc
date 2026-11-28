@@ -203,6 +203,7 @@ const EDITOR: &[Field] = &[
     bool_field!("hotExit", hot_exit),
     bool_field!("confirmClose", confirm_close),
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
+    bool_field!("quitOnLastTabClose", quit_on_last_tab_close),
     bool_field!("restoreFolder", restore_folder),
     bool_field!("newFileOnStartup", new_file_on_startup),
     string_field!("defaultLanguage", default_language),
@@ -331,6 +332,9 @@ const EDITOR: &[Field] = &[
 const UI: &[Field] = &[
     string_field!("font", ui_font),
     bool_field!("animations", ui_animations),
+    bool_field!("layoutAnimations", ui_layout_animations),
+    bool_field!("popupAnimations", ui_popup_animations),
+    bool_field!("previewAnimations", ui_preview_animations),
     Field {
         key: "size",
         read: |config, value, name, problems| {

@@ -62,6 +62,12 @@ pub struct Config {
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
     pub ui_animations: Option<bool>,
+    /// 布局、标签、列表与折叠的动画，默认为开，受动态效果总开关控制。
+    pub ui_layout_animations: Option<bool>,
+    /// 弹出层、提示与设置的动画，默认为开，受动态效果总开关控制。
+    pub ui_popup_animations: Option<bool>,
+    /// 文档预览重排、目录与缩放的动画，默认为开，受动态效果总开关控制。
+    pub ui_preview_animations: Option<bool>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -77,6 +83,8 @@ pub struct Config {
     /// macOS 上关闭最后一个窗口时是否退出应用，默认为否（应用留在程序坞中）；其他平台上关闭
     /// 最后一个窗口总是退出。
     pub quit_on_last_window_close: Option<bool>,
+    /// 关闭最后一个标签后退出，默认为开；未保存内容仍沿用正常关闭流程。
+    pub quit_on_last_tab_close: Option<bool>,
     /// 启动时打开上次退出时打开的目录和标签，默认为开。
     ///
     /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
@@ -155,8 +163,7 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub markdown_size: Option<f32>,
-    /// Markdown 预览是否显示行号，默认为是：可编辑的预览在左侧写原文行号，其余预览在代码块中
-    /// 写从 1 起的行号。
+    /// Markdown 预览是否在代码块内显示从 1 起的行号，默认为是。
     pub markdown_line_numbers: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。

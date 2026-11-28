@@ -235,8 +235,7 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
         Clock::new(STATUS_SLIDE)
     }
 
-    /// 立即结束所有过渡，测试里用来进入下一步。
-    #[cfg(test)]
+    /// 立即结束所有过渡，保留本帧记录与各行目标内容。
     pub(crate) fn finish(&mut self) {
         for row in self.rows.get_mut().values_mut() {
             row.motion = None;
@@ -256,15 +255,22 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
 impl App {
     /// 文件树名字本帧是否播放过渡；没有窗口、动态效果关闭时为假。
     pub(crate) fn animate_tree_labels(&mut self) -> bool {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return false;
+        }
         #[cfg(test)]
         if self.panels.tree.labels.animate_without_window {
             return true;
         }
-        self.clock(STATUS_SLIDE).is_some()
+        self.motion_clock(crate::app::animation::Kind::Layout, STATUS_SLIDE)
+            .is_some()
     }
 
     /// 改动列表名字的过渡条件同 [`App::animate_tree_labels`]；拖动或侧栏开合时直接采用当前布局。
     pub(crate) fn animate_commit_names(&mut self) -> bool {
+        if !self.animation_on(crate::app::animation::Kind::Layout) {
+            return false;
+        }
         if !self.idle_pointer() {
             return false;
         }
@@ -272,7 +278,8 @@ impl App {
         if self.git.commit.names.animate_without_window {
             return true;
         }
-        self.clock(STATUS_SLIDE).is_some()
+        self.motion_clock(crate::app::animation::Kind::Layout, STATUS_SLIDE)
+            .is_some()
     }
 }
 

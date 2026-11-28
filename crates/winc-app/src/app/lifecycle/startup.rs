@@ -126,6 +126,7 @@ impl App {
                 split_share: None,
             },
             motion: crate::app::animation::Motions {
+                disabled_animations: [false; 4],
                 setup_intro: None,
                 setup_outro: None,
                 setup_page: None,

@@ -10,6 +10,17 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+/// 可独立关闭的过渡动画；平滑滚动与光标沿用各自设置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// 面板、标签、列表与折叠。
+    Layout,
+    /// 弹出层、提示及设置。
+    Popup,
+    /// 文档预览重排、目录与缩放。
+    Preview,
+}
+
 /// 侧栏展开、收起的动画时长（取自调参）。
 pub(super) const SIDEBAR_ANIMATION: Duration = Duration::from_millis(200);
 /// 目录展开、收起的动画时长（取自调参）。
@@ -116,6 +127,15 @@ impl CardFx {
         match (self.motion, &self.shot) {
             (Some((false, clock)), Some((rect, shot))) if !self.shown => Some((clock, *rect, shot)),
             _ => None,
+        }
+    }
+
+    fn finish(&mut self) {
+        self.motion = None;
+        self.base = None;
+        self.turning = None;
+        if !self.shown {
+            self.shot = None;
         }
     }
 
@@ -296,7 +316,9 @@ impl App {
         let shown = self.card_fx(card).shown;
         if shown != open {
             let duration = if open { DIALOG_IN } else { DIALOG_OUT };
-            let motion = self.clock(duration).map(|clock| (open, clock));
+            let motion = self
+                .motion_clock(Kind::Popup, duration)
+                .map(|clock| (open, clock));
             let fx = self.card_fx(card);
             fx.shown = open;
             fx.motion = motion;
@@ -310,7 +332,10 @@ impl App {
     ///
     /// 卡片没有开着，或系统要求减弱动态效果时什么都不做。
     pub(crate) fn turn_card(&mut self, card: Card) {
-        let (leave, enter) = (self.clock(DIALOG_OUT), self.clock(DIALOG_IN));
+        let (leave, enter) = (
+            self.motion_clock(Kind::Popup, DIALOG_OUT),
+            self.motion_clock(Kind::Popup, DIALOG_IN),
+        );
         let fx = self.card_fx(card);
         let (Some(leave), Some(enter), true) = (leave, enter, fx.shown) else {
             return;
@@ -347,6 +372,24 @@ impl App {
         Some(Clock::new(duration))
     }
 
+    /// 创建指定类别的动画；关闭时调用方直接采用目标状态。
+    pub(crate) fn motion_clock(&mut self, kind: Kind, duration: Duration) -> Option<Clock> {
+        if !self.animation_on(kind) {
+            return None;
+        }
+        self.clock(duration)
+    }
+
+    /// 类别开关只限制这一类动画，总开关和系统减弱动态效果仍优先。
+    pub(crate) fn animation_on(&self, kind: Kind) -> bool {
+        self.animations_on()
+            && match kind {
+                Kind::Layout => self.config.ui_layout_animations != Some(false),
+                Kind::Popup => self.config.ui_popup_animations != Some(false),
+                Kind::Preview => self.config.ui_preview_animations != Some(false),
+            }
+    }
+
     /// 是否播放过渡动画：以设置（`ui.animations`）为准，没有设置时跟随系统的「减弱动态效果」。
     ///
     /// 系统的设置只在 macOS 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
@@ -355,10 +398,148 @@ impl App {
         self.config.ui_animations.unwrap_or(!reduced)
     }
 
+    /// 开关关闭后立刻采用已保存的目标状态，释放淡出快照，停止为旧动画安排帧。
+    /// 每帧比较有效开关状态，配置重载同样生效；只在关闭时清理一次，避免重复扫描缓存。
+    fn finish_disabled_animations(&mut self) {
+        let master = self.animations_on();
+        let disabled = [
+            !master,
+            !master || self.config.ui_layout_animations == Some(false),
+            !master || self.config.ui_popup_animations == Some(false),
+            !master || self.config.ui_preview_animations == Some(false),
+        ];
+        let changed: [bool; 4] =
+            std::array::from_fn(|i| disabled[i] && !self.motion.disabled_animations[i]);
+        self.motion.disabled_animations = disabled;
+        let [master, layout, popup, preview] = changed;
+        if layout {
+            self.panes.motion = None;
+            self.panels.sidebar.motion = None;
+            self.panels.sidebar.view_slide = None;
+            self.panels.tree.motion = None;
+            self.panels.tree.labels.finish();
+            self.git.commit.names.finish();
+            self.panels.global.names.finish();
+            self.git.log.details_names.finish();
+            self.git.log.panel_names.finish();
+            self.git.log.branch_names.finish();
+            self.git.log.pills.finish_animations();
+            self.git.commit.shift = None;
+            self.git.commit.actions_slide = None;
+            self.git.context_row.motion = None;
+            self.git.commit.motion = None;
+            self.git.log.branches_motion = None;
+            self.git.log.branch_fold = None;
+            self.git.log.details_fold = None;
+            self.git.log.panel_fold = None;
+            self.git.log.files_motion = None;
+            self.git.commit.fold_motion = None;
+            self.git.commit.message_motion = None;
+            self.git.commit.button_motion = None;
+            self.git.commit.stashes.motion = None;
+            self.git.commit.worktrees.motion = None;
+            self.git.commit.history.drawer.motion = None;
+            self.git.commit.history.card_slide = None;
+            self.git.panel.motion = None;
+            self.panels.outline.motion = None;
+            self.panels.outline.fold = None;
+            self.panels.global.field_motion = None;
+            self.panels.global.motion = None;
+            self.panels.global.replace_fx.finish();
+            self.panels.global.details_fx.finish();
+            self.motion.fold_motion = None;
+            self.finish_diff_fold(true);
+            self.finish_combined_fold(true);
+            self.diff.fade = None;
+            self.diff.pulse = None;
+            self.git.log.fade = None;
+            self.tabs.slides.clear();
+            self.tabs.closing.clear();
+            self.tabs.opening.clear();
+            self.terminal.strip.finish_animations();
+            self.terminal.motion = None;
+            self.terminal.grow = None;
+            self.motion.module_fx.finish();
+            self.motion.tool_fold.settle();
+            self.status.motion.finish_animations();
+            self.scroll.bars.finish_animations();
+            self.http.finished = None;
+            if let Some(bar) = &mut self.disk.loads.bar {
+                bar.clock = None;
+            }
+        }
+        if popup {
+            self.overlays.picker.motion = None;
+            self.overlays.picker.fold = None;
+            self.overlays.picker.places_in = None;
+            self.overlays.picker.places_out = None;
+            self.notice.entering = None;
+            self.notice.leaving = None;
+            self.git.commit.card.motion = None;
+            self.git.commit.undo.motion = None;
+            self.settings.motion = None;
+            self.settings.cache = None;
+            self.settings.scroll_base = None;
+            self.settings.mode_slide = None;
+            self.settings.switch_slide = None;
+            self.settings.key_slide = None;
+            self.motion.setup_intro = None;
+            self.motion.setup_outro = None;
+            self.motion.setup_page = None;
+            self.motion.about_logo = None;
+            self.overlays.tooltip.leaving = None;
+            for card in [
+                Card::Picker,
+                Card::Bar,
+                Card::Dialog,
+                Card::Alert,
+                Card::Search,
+            ] {
+                self.card_fx(card).finish();
+            }
+            if let Some(hint) = &mut self.jumps.name_hint {
+                hint.fade_in = None;
+                if hint.fade_out.is_some() {
+                    self.jumps.name_hint = None;
+                }
+            }
+        }
+        if preview {
+            self.preview.markdown.motion = None;
+            self.preview.markdown.toc_fade = None;
+            self.preview.markdown.toc_close = None;
+            self.preview.markdown.toc_glow = None;
+            self.preview.markdown.toc_pin = None;
+            self.preview.markdown.toc_flash = None;
+            self.preview.markdown.anchor_flash = None;
+            self.preview.pdf.zoom_motion = None;
+            self.preview.picture_view.zoom_motion = None;
+            self.preview.pdf.strip_motion = None;
+            self.preview.latex.status_motion = None;
+            self.preview.pdf.tools.motion = None;
+        }
+        if master {
+            self.motion.caret_motion = None;
+            self.scroll.glide = None;
+            self.scroll.pane_glides.clear();
+            if let Some(glide) = &mut self.scroll.wheel.glide {
+                glide.clock.start = Instant::now()
+                    .checked_sub(glide.clock.duration)
+                    .unwrap_or_else(Instant::now);
+                #[cfg(test)]
+                {
+                    glide.clock.frozen = Some(glide.clock.duration);
+                }
+            }
+            self.advance_wheel_glide();
+        }
+    }
+
     /// 清除已经结束的动画。
     ///
     /// 每帧绘制之前调用，使动画的最后一帧按终点状态绘制。
     pub(super) fn settle_animations(&mut self) {
+        self.finish_disabled_animations();
         fn settle<T>(slot: &mut Option<T>, clock: impl Fn(&T) -> Clock) {
             if slot.as_ref().is_some_and(|m| clock(m).done()) {
                 *slot = None;
@@ -648,7 +829,12 @@ impl App {
     /// 悬停提示此刻的不透明度：停留满 `TOOLTIP_DELAY` 之后在 [`TOOLTIP_FADE`] 内淡入；关闭了
     /// 动画效果时直接显示。
     pub(crate) fn tooltip_opacity(&self) -> f32 {
-        let Some(since) = self.overlays.tooltip.since.filter(|_| self.animations_on()) else {
+        let Some(since) = self
+            .overlays
+            .tooltip
+            .since
+            .filter(|_| self.animation_on(Kind::Popup))
+        else {
             return 1.0;
         };
         let shown = since.elapsed().saturating_sub(crate::theme::TOOLTIP_DELAY);
@@ -664,7 +850,7 @@ impl App {
     pub(super) fn leave_tooltip(&mut self) {
         let last = self.overlays.tooltip.last.take();
         if let (true, Some((rect, label, place))) = (self.overlays.tooltip.shown, last) {
-            let clock = self.clock(TOOLTIP_FADE);
+            let clock = self.motion_clock(Kind::Popup, TOOLTIP_FADE);
             self.overlays.tooltip.leaving = clock.map(|c| (rect, label, place, c));
         }
     }
@@ -701,6 +887,8 @@ fn system_reduces_motion() -> bool {
 
 /// 界面各处出现、消失与折叠的过渡动画。
 pub(crate) struct Motions {
+    /// 上次清理时总开关、布局、弹层、预览是否关闭；用来检测配置重载与设置变更。
+    pub(crate) disabled_animations: [bool; 4],
     /// 首次设置开场动画的时钟；没有在播放时为 `None`。
     pub(crate) setup_intro: Option<animation::Clock>,
     /// 点击「完成」之后从「首次设置」换到开始页的过渡动画的时钟；没有在播放时为 `None`。

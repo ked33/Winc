@@ -69,6 +69,8 @@ pub enum Setting {
     ConfirmClose,
     /// macOS 上关闭最后一个窗口时退出应用（`editor.quitOnLastWindowClose`）。
     QuitOnLastWindowClose,
+    /// 关闭最后一个标签后退出（`editor.quitOnLastTabClose`）。
+    QuitOnLastTabClose,
     /// 启动时打开上次退出时打开的目录和标签。
     RestoreFolder,
     /// 启动时没有可恢复的内容时新建文件（`editor.newFileOnStartup`）。
@@ -126,6 +128,12 @@ pub enum Setting {
     RestoreWindow,
     /// 播放界面的过渡动画。
     Animations,
+    /// 布局、标签、列表与折叠的动画。
+    LayoutAnimations,
+    /// 弹出层、提示与设置的动画。
+    PopupAnimations,
+    /// 文档预览重排、目录与缩放的动画。
+    PreviewAnimations,
     /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
     SmoothScrolling,
     /// 窗口的背景图片（`ui.backgroundImage`）。
@@ -333,16 +341,23 @@ impl Setting {
             S::Language | S::RestoreFolder | S::NewFileOnStartup | S::RestoreWindow => {
                 SettingsPage::General
             }
-            S::AutoSave | S::HotExit | S::ConfirmClose | S::QuitOnLastWindowClose => {
-                SettingsPage::General
-            }
+            S::AutoSave
+            | S::HotExit
+            | S::ConfirmClose
+            | S::QuitOnLastWindowClose
+            | S::QuitOnLastTabClose => SettingsPage::General,
             S::CheckUpdates | S::SystemProxy => SettingsPage::General,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }
-            S::Zoom | S::StatusBar | S::Animations | S::SmoothScrolling | S::SystemTitleBar => {
-                SettingsPage::Appearance
-            }
+            S::Zoom
+            | S::StatusBar
+            | S::Animations
+            | S::LayoutAnimations
+            | S::PopupAnimations
+            | S::PreviewAnimations
+            | S::SmoothScrolling
+            | S::SystemTitleBar => SettingsPage::Appearance,
             S::BackgroundImage | S::BackgroundFit | S::BackgroundOpacity => {
                 SettingsPage::Appearance
             }
@@ -468,6 +483,10 @@ impl Setting {
             S::FontWeight => "ui.fontWeight",
             S::Zoom => "ui.zoom",
             S::Animations => "ui.animations",
+            S::LayoutAnimations => "ui.layoutAnimations",
+            S::PopupAnimations => "ui.popupAnimations",
+            S::PreviewAnimations => "ui.previewAnimations",
+            S::QuitOnLastTabClose => "editor.quitOnLastTabClose",
             S::SystemTitleBar => "ui.titleBarStyle",
             S::BackgroundImage => "ui.backgroundImage",
             S::BackgroundFit => "ui.backgroundFit",
@@ -583,6 +602,10 @@ impl Setting {
             Setting::FullTabNames => t!("settings-full-tab-names"),
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::Animations => t!("settings-animations"),
+            Setting::LayoutAnimations => t!("settings-layout-animations"),
+            Setting::PopupAnimations => t!("settings-popup-animations"),
+            Setting::PreviewAnimations => t!("settings-preview-animations"),
+            Setting::QuitOnLastTabClose => t!("settings-quit-on-last-tab-close"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
             Setting::BackgroundImage => t!("settings-background-image"),
             Setting::BackgroundFit => t!("settings-background-fit"),
@@ -722,6 +745,10 @@ impl Setting {
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
+            Setting::LayoutAnimations => Some(t!("settings-layout-animations-desc")),
+            Setting::PopupAnimations => Some(t!("settings-popup-animations-desc")),
+            Setting::PreviewAnimations => Some(t!("settings-preview-animations-desc")),
+            Setting::QuitOnLastTabClose => Some(t!("settings-quit-on-last-tab-close-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
@@ -837,6 +864,10 @@ impl Setting {
             | Setting::FullTabNames
             | Setting::RestoreWindow
             | Setting::Animations
+            | Setting::LayoutAnimations
+            | Setting::PopupAnimations
+            | Setting::PreviewAnimations
+            | Setting::QuitOnLastTabClose
             | Setting::SmoothScrolling
             | Setting::RemoteImages
             | Setting::MarkdownLineNumbers

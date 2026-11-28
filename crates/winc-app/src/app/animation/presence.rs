@@ -28,6 +28,12 @@ pub struct Presence {
 }
 
 impl Presence {
+    /// 立即采用目标显示状态，释放过渡时钟。
+    pub(crate) fn finish(&mut self) {
+        self.motion = None;
+        self.fade = None;
+    }
+
     /// 返回宽度的显示比例：0 表示不显示，1 表示完全显示。
     ///
     /// 不在动画中时取 `present`，即本帧是否应显示；启动后第一帧、测试中尚未与上一帧比较时
@@ -103,6 +109,22 @@ pub struct ModuleFx {
 }
 
 impl ModuleFx {
+    /// 结束模块元素的过渡，不改变它们的目标显示状态。
+    pub(crate) fn finish(&mut self) {
+        for presence in [
+            &mut self.commit_tab,
+            &mut self.terminal,
+            &mut self.remote,
+            &mut self.git_panel,
+            &mut self.git,
+            &mut self.branch,
+            &mut self.preview,
+            &mut self.browser,
+        ] {
+            presence.finish();
+        }
+    }
+
     /// 是否有东西正在出现或消失。
     pub fn moving(&self) -> bool {
         self.commit_tab.moving()
@@ -140,7 +162,7 @@ impl App {
         // 同一帧变了的几样（开关 Git 模块时「提交」一段和分支名）共用一个时钟。
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
-            self.clock(MODULE_FADE)
+            self.motion_clock(Kind::Layout, MODULE_FADE)
         } else {
             None
         };
