@@ -20,12 +20,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     let active = app.markdown_minimap_active();
     let color = if active { p.selected_inactive } else { p.hover };
     frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
-    frame.rect_clipped(
-        Rect::new(map.slider.x, map.slider.y, 2.0, map.slider.h),
-        p.accent.alpha(p.accent.a * 0.65),
-        0.0,
-        area,
-    );
 
     let scale_x = map
         .scale
