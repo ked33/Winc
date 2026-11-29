@@ -2,7 +2,7 @@
 //! 的控件（复制代码、开合折叠块、收起标题、勾选任务）。
 
 use super::*;
-use winc_preview::markdown::syntax::WIKI;
+use winc_preview::markdown::syntax::{CONTENTS, WIKI};
 
 /// 正文链接无法打开的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,11 +98,11 @@ impl App {
     }
 
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制按钮、图的全屏按钮、折叠块的标题、
-    /// 勾选框），而非正文中的链接。
+    /// 勾选框、自动生成的文档目录），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, FOLD, TABLE, TASK};
         self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
-            [COPY, DETAILS, EXPAND, FOLD, TABLE, TASK]
+            [COPY, DETAILS, EXPAND, FOLD, TABLE, TASK, CONTENTS]
                 .iter()
                 .any(|prefix| url.starts_with(prefix))
         })
@@ -113,6 +113,10 @@ impl App {
         let Some((_, url)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
+        if let Some(anchor) = url.strip_prefix(CONTENTS) {
+            self.jump_to_anchor(anchor);
+            return;
+        }
         if url == crate::app::preview::markdown::laid::EXPAND {
             self.open_diagram_view();
             return;

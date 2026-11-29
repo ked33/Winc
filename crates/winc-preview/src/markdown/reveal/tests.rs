@@ -218,22 +218,34 @@ fn list_leaf_ranges_keep_opening_inline_html_styles_when_revealed() {
 }
 
 #[test]
-fn empty_inline_html_tags_do_not_add_visible_list_paragraphs() {
+fn empty_inline_html_tags_keep_the_existing_empty_item_fallback() {
     for source in ["- <u></u>\n- 后文\n", "- <a id=\"anchor\"></a>\n- 后文\n"] {
         let parsed = parse(source);
         let [Block::List(_, items)] = parsed.blocks.as_slice() else {
             panic!();
         };
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].blocks.len(), 1, "空列表项保留一个光标锚点");
+        assert_eq!(items[0].blocks.len(), 1, "不因建立行内 HTML 叶子而多出段落");
         let Block::Paragraph(inline) = &items[0].blocks[0] else {
             panic!();
         };
-        assert!(inline.text.is_empty());
+        // 标签没有生成可见文字：沿用 empty_item 的原文回退，不是只有 `- ` 的空列表项。
+        // 回退原文保留可编辑位置，不能误断言为空或为修复下划线而更改此行为。
+        assert_eq!(inline.text, source.lines().next().unwrap(), "{source}");
+        assert!(items[0].bare);
         let Block::Paragraph(inline) = &items[1].blocks[0] else {
             panic!();
         };
         assert_eq!(inline.text, "后文");
         assert!(!inline.runs().any(|(_, style)| style.has(Style::UNDERLINE)));
     }
+    let parsed = parse("- \n- 后文\n");
+    let [Block::List(_, items)] = parsed.blocks.as_slice() else {
+        panic!();
+    };
+    let [Block::Paragraph(inline)] = items[0].blocks.as_slice() else {
+        panic!();
+    };
+    assert!(inline.text.is_empty());
+    assert!(!items[0].bare);
 }

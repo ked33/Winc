@@ -53,7 +53,7 @@ fn select_for_format(app: &mut App, needle: &str) {
 }
 
 /// 在实际选区内右键并悬停「格式」，验证选区不因打开菜单而丢失。
-fn open_format_menu(app: &mut App, preview: bool) {
+pub(super) fn open_format_menu(app: &mut App, preview: bool) {
     use crate::app::PopupRow;
 
     let selection = app.editor.active().unwrap().selection;
@@ -108,7 +108,7 @@ fn open_format_menu(app: &mut App, preview: bool) {
 }
 
 /// 点击已展开的格式子菜单项，走真实鼠标命中和菜单分发路径。
-fn click_format(app: &mut App, action: Action) {
+pub(super) fn click_format(app: &mut App, action: Action) {
     use crate::app::PopupRow;
 
     let command = MenuCommand::MarkdownFormat(action);

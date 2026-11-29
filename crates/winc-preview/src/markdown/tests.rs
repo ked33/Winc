@@ -569,17 +569,20 @@ fn toc_marker_becomes_a_nested_list_of_heading_links() {
     // 「概述」一项，其下是「安装 winc」（含「下载」）和「使用」。
     assert_eq!(items.len(), 1);
     let link = |item: &Item| paragraph(&item.blocks[0]).links.clone();
-    assert_eq!(link(&items[0]), ["#概述"]);
+    assert_eq!(link(&items[0]), [format!("{}概述", syntax::CONTENTS)]);
     let Block::List(None, children) = &items[0].blocks[1] else {
         panic!("没有子项");
     };
     assert_eq!(children.len(), 2);
-    assert_eq!(link(&children[0]), ["#安装-winc"]);
-    assert_eq!(link(&children[1]), ["#使用"]);
+    assert_eq!(
+        link(&children[0]),
+        [format!("{}安装-winc", syntax::CONTENTS)]
+    );
+    assert_eq!(link(&children[1]), [format!("{}使用", syntax::CONTENTS)]);
     let Block::List(None, grand) = &children[0].blocks[1] else {
         panic!("没有第三级");
     };
-    assert_eq!(link(&grand[0]), ["#下载"]);
+    assert_eq!(link(&grand[0]), [format!("{}下载", syntax::CONTENTS)]);
 
     // 没有标题时保留原文，不分大小写的 `[[toc]]` 同样识别。
     let none = parse("[TOC]\n\n正文\n");

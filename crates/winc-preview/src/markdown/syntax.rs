@@ -5,6 +5,9 @@ use pulldown_cmark::{LinkType, Options};
 /// 维基链接 `[[名字]]` 的地址前缀，其后是名字（可以带 `#标题`）：按文件名查找，不是路径。
 pub const WIKI: &str = "\u{1}wiki:";
 
+/// `[toc]` 生成目录的导航地址前缀，其后是标题锚点；区别于正文中可编辑的普通链接。
+pub const CONTENTS: &str = "\u{1}contents:";
+
 /// 解析时启用的扩展：GFM 的表格、删除线、任务列表、提示块，以及脚注、文首的 YAML、公式和
 /// 维基链接。
 pub(super) fn options() -> Options {

@@ -6,7 +6,8 @@ use crate::keymap::Action;
 fn execute(app: &mut App, action: Action, menu: bool) {
     if menu {
         assert!(app.markdown_format_available(action));
-        app.run_menu_command(MenuCommand::MarkdownFormat(action));
+        super::writing::open_format_menu(app, true);
+        super::writing::click_format(app, action);
     } else {
         assert!(app.run_action(action));
     }

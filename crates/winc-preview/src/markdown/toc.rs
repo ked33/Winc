@@ -51,7 +51,9 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
             .position(|(l, _)| l <= level)
             .map_or(headings.len(), |k| i + 1 + k);
         let mut inline = Inline::default();
-        inline.links.push(format!("#{}", slug(text)));
+        inline
+            .links
+            .push(format!("{}{}", syntax::CONTENTS, slug(text)));
         let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
         inline.push(
             text,

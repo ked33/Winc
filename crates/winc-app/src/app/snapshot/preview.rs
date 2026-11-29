@@ -29,6 +29,7 @@ mod table_boundaries;
 mod table_insert;
 mod tables;
 mod toc;
+mod toc_links;
 mod underline;
 mod writing;
 
