@@ -9,6 +9,7 @@ use winc_i18n::t;
 use winc_render::{Color, FontKind, Frame, Rect, Stroke};
 
 use crate::app::Hover;
+use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
@@ -97,10 +98,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = app.palette;
     frame.rect(area, p.editor_bg);
     app.preview.markdown.area = area;
+    // 分栏右侧只是映射出的光标，不能覆盖左侧源码编辑器的主光标动画。
+    let owns_caret = area == app.layout.editor && !app.panes.drawing_background;
     // 可编辑的预览在排版之前取得当前文字的解析结果，本帧即按最新的结构显示。
     app.parse_markdown_inline();
     // 第一次解析还没回来：先留空。
     let Some(parsed) = app.preview.markdown.parsed.clone() else {
+        if owns_caret {
+            app.caret_hidden();
+        }
         return;
     };
     let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
@@ -738,7 +744,46 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(((x, y, h), shape, pinned)) = live_point.filter(|_| app.focus == Focus::Editor) {
         let (x, y) = (left + x, area.y - scroll + y);
         let clip = table::caret_clip(area, sticky.as_ref(), x, pinned);
-        app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), shape, clip));
+        let target = Rect::new(x, y, 2.0, h);
+        let visible = target.intersect(clip);
+        let animated = (owns_caret
+            && app.animations_on()
+            && app.smooth_caret() != winc_config::SmoothCaret::Off
+            && app.preedit_at(Focus::Editor).is_empty()
+            && app.preview.markdown.motion.is_none()
+            && visible.w > 0.0
+            && visible.h > 0.0)
+            .then(|| app.editor.active())
+            .flatten()
+            .filter(|doc| doc.selection.is_empty() && doc.extra_selections().is_empty())
+            .map(|doc| {
+                CaretTarget::preview(
+                    doc.id,
+                    doc.selection.head,
+                    target,
+                    app.preview_caret_scrolls(),
+                )
+            });
+        let painted = match animated {
+            Some(target) => app.advance_caret(target),
+            None => {
+                if owns_caret {
+                    app.caret_hidden();
+                }
+                target
+            }
+        };
+        // 动画只改变竖线的绘制位置；候选框始终对齐当前输入位置，不追逐动画。
+        app.ime.cursor = Some(draw_live_caret(
+            app,
+            frame,
+            (x, y, h),
+            (painted.x, painted.y, painted.h),
+            shape,
+            clip,
+        ));
+    } else if owns_caret {
+        app.caret_hidden();
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {
@@ -1295,12 +1340,13 @@ fn draw_live_caret(
     app: &App,
     frame: &mut Frame<'_>,
     (x, y, h): Point,
+    painted: Point,
     shape: Composing,
     clip: Rect,
 ) -> Rect {
     let p = app.palette;
     let preedit = app.preedit_at(Focus::Editor);
-    let bar = |frame: &mut Frame<'_>, x: f32| {
+    let bar = |frame: &mut Frame<'_>, (x, y, h): Point| {
         if app.blink.visible {
             let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
             frame.rect_clipped(bar, p.caret, 1.0, clip);
@@ -1308,12 +1354,12 @@ fn draw_live_caret(
     };
     let font = match shape {
         _ if preedit.is_empty() => {
-            bar(frame, x);
+            bar(frame, painted);
             return Rect::new(x, y, 2.0, h);
         }
         Composing::Inline(caret) => {
             if caret {
-                bar(frame, x);
+                bar(frame, (x, y, h));
             }
             return Rect::new(x, y, 2.0, h);
         }
@@ -1339,7 +1385,7 @@ fn draw_live_caret(
         return Rect::new(x + width, y, 2.0, h);
     };
     let at = x + frame.measure_faux(font, faux, size, &preedit[..at]);
-    bar(frame, at);
+    bar(frame, (at, y, h));
     Rect::new(at, y, 2.0, h)
 }
 

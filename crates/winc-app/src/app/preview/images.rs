@@ -437,6 +437,8 @@ impl App {
 
     /// 当前标签换成 `mode` 显示（标签栏右端的三段切换）。
     pub(in crate::app) fn set_preview_mode(&mut self, mode: PreviewMode) {
+        // 源码与排版预览使用不同坐标系，切换时不从旧视图的光标位置滑入。
+        self.caret_hidden();
         // 换了显示方式，键盘先回到文字（只看预览时原本就对着预览）。
         self.preview.markdown.focused = false;
         self.preview.table_layout.focused = false;

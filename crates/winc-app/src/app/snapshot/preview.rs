@@ -12,6 +12,7 @@ mod images;
 mod latex;
 mod live;
 mod markdown;
+mod motion;
 mod navigation;
 mod options;
 mod pdf;
