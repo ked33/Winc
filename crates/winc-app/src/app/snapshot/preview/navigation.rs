@@ -436,7 +436,13 @@ fn finding_the_same_live_match_reveals_a_scrolled_table() {
     });
     settle(&mut app);
     let selected = app.editor.active().unwrap().selection;
-    let bar = app.hits.markdown_table_bar.expect("表格有滚动条");
+    // 键盘查找不激活悬停控件；先移到实际可见的匹配上，让表格登记它的滚动条。
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let at = shown[..shown.find("唯一结果").unwrap()].chars().count();
+    let cell = point_of(&app, at);
+    app.on_mouse_move(cell.0, cell.1);
+    paint(&mut app);
+    let bar = app.hits.markdown_table_bar.expect("悬停的表格有滚动条");
     assert!(app.markdown_table_scroll(bar.key) > 0.0);
     let md = &app.preview.markdown;
     let source = app
