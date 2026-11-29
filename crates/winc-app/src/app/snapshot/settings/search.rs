@@ -69,13 +69,14 @@ fn search_finds_settings_on_every_page() {
         ]
     );
     assert_eq!(titles, ["编辑器"]);
-    // 页名也参与匹配：搜到的是该页的全部设置项。
+    // 页名也参与匹配：搜到该页的全部设置项，以及说明中提到 Markdown 的平滑光标开关。
     search(&mut app, "markdown");
     let (rows, titles) = listed(&app);
     let page = SettingsPage::Markdown.sections(&Default::default());
-    let all: Vec<Setting> = page.into_iter().flat_map(|section| section.items).collect();
+    let mut all = vec![Setting::SmoothCaretEnabled];
+    all.extend(page.into_iter().flat_map(|section| section.items));
     assert_eq!(rows, all);
-    assert_eq!(titles, ["Markdown"]);
+    assert_eq!(titles, ["编辑器", "Markdown"]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");
