@@ -164,7 +164,7 @@ impl App {
             ScrollTarget::TerminalStrip
         } else if self.terminal_contains(x, y) {
             ScrollTarget::Terminal
-        } else if self.preview.markdown.area.contains(x, y) {
+        } else if self.preview.markdown.area.contains(x, y) || l.markdown_minimap.contains(x, y) {
             ScrollTarget::Markdown
         } else if self.preview.pdf.strip.contains(x, y) {
             ScrollTarget::PdfStrip

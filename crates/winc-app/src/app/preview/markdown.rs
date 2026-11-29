@@ -38,6 +38,7 @@ pub(crate) mod laid;
 pub(crate) mod links;
 mod live;
 mod live_caret;
+pub(crate) mod minimap;
 mod paste;
 pub(crate) mod resize;
 mod scroll;
@@ -181,6 +182,8 @@ pub(crate) struct MarkdownPreview {
     pub layout: Option<crate::app::preview::markdown::laid::Laid>,
     /// 排版缓存，见 `winc_typeset::Memo`。
     pub memo: crate::app::preview::markdown::laid::Memo,
+    /// 结构缩略图的有界缓存，仅启用并显示时生成。
+    pub(crate) minimap: minimap::Minimap,
     /// 用到的图片，键为解析后的本地路径。
     pub images: HashMap<PathBuf, ImageSlot>,
     /// 各图片在文件中写的地址，键同 `images`：解码后的图片释放之后据此重新读取。
@@ -406,6 +409,7 @@ impl Default for MarkdownPreview {
             layout: None,
             last_table: None,
             memo: Default::default(),
+            minimap: Default::default(),
             images: HashMap::new(),
             urls: HashMap::new(),
             embedded: HashMap::new(),
@@ -528,6 +532,7 @@ impl MarkdownPreview {
         self.pending = None;
         self.cost = None;
         self.layout = None;
+        self.minimap.clear();
         self.memo = Default::default();
         self.find_doc = None;
         self.motion = None;
@@ -619,12 +624,17 @@ pub(crate) fn shown_area(app: &App) -> Option<winc_render::Rect> {
     }
     match doc.preview_mode() {
         PreviewMode::Split if app.layout.split.w > 0.0 => Some(app.layout.split),
-        PreviewMode::Preview => Some(app.layout.editor),
+        PreviewMode::Preview => Some(app.layout.markdown_content()),
         _ => None,
     }
 }
 
 impl App {
+    /// 独立预览缩略图开关；默认关闭，不影响源码的缩略图。
+    pub(crate) fn markdown_minimap_on(&self) -> bool {
+        self.config.markdown_minimap == Some(true)
+    }
+
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。
     ///
     /// 不再显示预览时释放预览占用的内存，见 [`MarkdownPreview::reset`]。
@@ -921,7 +931,7 @@ impl App {
             }
             return false;
         }
-        let split = area != self.layout.editor;
+        let split = area != self.layout.markdown_content();
         let typing = matches!(
             key,
             Key::Character(c) if c != " "
@@ -969,7 +979,7 @@ impl App {
     /// （见 [`App::markdown_live`]）；只读文档仍然作用于预览。
     pub(crate) fn markdown_focused(&self) -> bool {
         shown_area(self).is_some_and(|a| {
-            if a == self.layout.editor {
+            if a == self.layout.markdown_content() {
                 !self.markdown_live()
             } else {
                 self.preview.markdown.focused
@@ -984,7 +994,7 @@ impl App {
 
     /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览）。
     pub(crate) fn markdown_live(&self) -> bool {
-        shown_area(self).is_some_and(|a| a == self.layout.editor)
+        shown_area(self).is_some_and(|a| a == self.layout.markdown_content())
             && self
                 .editor
                 .active()
@@ -1064,7 +1074,7 @@ impl App {
         // 预览时光标不可见，不移动。
         if count == 1
             && !shift
-            && shown_area(self).is_some_and(|a| a != self.layout.editor)
+            && shown_area(self).is_some_and(|a| a != self.layout.markdown_content())
             && let Some(source) = self.current_source_at(x, y)
         {
             self.place_caret_at_source(source);

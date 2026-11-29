@@ -220,6 +220,7 @@ impl App {
             self.target_at(x, y),
             Target::Scrollbar(..)
                 | Target::Minimap
+                | Target::MarkdownMinimap
                 | Target::Splitter
                 | Target::TerminalDivider
                 | Target::GitPanel(crate::app::git::panel::PanelHit::Divider)
@@ -247,6 +248,7 @@ impl App {
         // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
+            Drag::MarkdownMinimap { .. } => return Hover::MarkdownMinimap,
             _ if self.tree_dragging().is_some() || self.tab_dragging() => {
                 return Hover::None;
             }
@@ -275,6 +277,7 @@ impl App {
             Target::TreeMore => Hover::TreeMore,
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
+            Target::MarkdownMinimap => Hover::MarkdownMinimap,
             Target::Panel(hover) => hover,
             Target::Search => SearchParts::new(l.search)
                 .button_at(x, y)
@@ -540,6 +543,9 @@ impl App {
                 || over_toc && *bar == Scrollbar::MarkdownTable)
         }) {
             return Target::Scrollbar(bar, grab);
+        }
+        if l.markdown_minimap.contains(x, y) {
+            return Target::MarkdownMinimap;
         }
         if l.minimap.contains(x, y) {
             return Target::Minimap;
@@ -1095,7 +1101,10 @@ impl App {
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
             resize_cursor(direction)
-        } else if matches!(self.pointer.drag, Drag::Scrollbar { .. }) {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Scrollbar { .. } | Drag::MarkdownMinimap { .. }
+        ) {
             // 拖动滚动条期间鼠标经过文字和链接时保持箭头。
             CursorIcon::Default
         } else if matches!(self.pointer.drag, Drag::ImageResize)
@@ -1313,6 +1322,8 @@ pub(super) enum Target {
     TerminalGroupSplit(usize),
     /// 编辑区右侧的缩略图。
     Minimap,
+    /// Markdown 预览的结构缩略图。
+    MarkdownMinimap,
     /// 终端面板标签栏上的按钮。
     TerminalHeader(crate::app::terminal::HeaderHit),
     /// 「未提交的更改」标签上的段头、按钮。

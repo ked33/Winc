@@ -220,7 +220,8 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         if doc.preview_kind() == Some(winc_editor::PreviewKind::Latex) {
             super::preview::latex::draw(app, frame, area);
         } else {
-            super::preview::markdown::draw(app, frame, area);
+            let content = app.layout.markdown_content();
+            super::preview::markdown::draw(app, frame, content);
         }
         return None;
     }

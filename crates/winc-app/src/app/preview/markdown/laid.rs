@@ -450,6 +450,15 @@ pub(crate) fn lay_out(
     near: Option<Near>,
 ) -> Laid {
     let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
+    // 概览只在真正重排时合成；refresh_near 仅恢复同高度的绘制项，不碰此缓存。
+    let overview_on = app.layout.markdown_minimap.w > 0.0;
+    let mut overview = std::mem::take(&mut app.preview.markdown.minimap);
+    if overview_on {
+        overview.begin(key);
+    } else {
+        overview.clear();
+    }
+    let mut overview_blocks = Vec::new();
     // 光标所在顶层块现在的原文，和叶子块在其中的范围。
     let raw = live_raw(app, parsed, live);
     let sections = parsed.sections();
@@ -522,6 +531,11 @@ pub(crate) fn lay_out(
                 }
                 Arc::new(lay_block(cx, block, key.width, env, raw))
             });
+            // 在 shed 丢弃绘制项之前取得限额摘要；超出全局缓存上限时只记录结构色块。
+            let summary = overview_on.then(|| {
+                use super::minimap::Kind;
+                overview.summarize(hash, &laid, Kind::of(block))
+            });
             // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
             let far = near
                 .as_ref()
@@ -538,6 +552,9 @@ pub(crate) fn lay_out(
                 y += f32::max(below, margin_top);
             }
             tops.push(y);
+            if let Some(summary) = summary {
+                overview_blocks.push((y, summary));
+            }
             y += laid.height;
             below = Some(margin_bottom);
             blocks.push((hash, laid));
@@ -549,6 +566,10 @@ pub(crate) fn lay_out(
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);
     }
+    if overview_on {
+        overview.finish(overview_blocks, key.width, y);
+    }
+    app.preview.markdown.minimap = overview;
     Laid {
         key,
         source,

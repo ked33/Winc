@@ -76,6 +76,8 @@ pub struct Layout {
     pub text: Rect,
     /// 编辑区右侧的缩略图；没有显示时宽度为 0。
     pub minimap: Rect,
+    /// 完整 Markdown 预览右侧的独立结构缩略图；隐藏时为空。
+    pub markdown_minimap: Rect,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
     /// 快速打开面板（⌘P）：输入框加结果列表；关闭时尺寸为 0。
@@ -99,6 +101,20 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// 完整预览的正文视口，右侧结构缩略图独立占用一列。
+    pub(crate) fn markdown_content(&self) -> Rect {
+        if self.markdown_minimap.w > 0.0 {
+            Rect::new(
+                self.editor.x,
+                self.editor.y,
+                (self.markdown_minimap.x - self.editor.x).max(0.0),
+                self.editor.h,
+            )
+        } else {
+            self.editor
+        }
+    }
+
     /// 根据窗口大小和界面状态计算各区域的位置。
     ///
     /// - `width`、`height`：窗口的逻辑大小。
@@ -226,6 +242,7 @@ impl Layout {
             gutter,
             text,
             minimap: Rect::default(),
+            markdown_minimap: Rect::default(),
             search,
             picker,
             status,

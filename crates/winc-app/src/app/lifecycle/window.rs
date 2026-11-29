@@ -494,6 +494,24 @@ impl App {
         // 缩略图占的宽度（逻辑像素，取自调参），右边一段让给滚动条。
         const MINIMAP_W: f32 = 84.0;
         self.layout.minimap = Rect::default();
+        self.layout.markdown_minimap = Rect::default();
+        let markdown = self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
+                && doc.preview_mode() == winc_editor::PreviewMode::Preview
+                && doc.diff.is_none()
+                && doc.log.is_none()
+        });
+        if self.markdown_minimap_on()
+            && markdown
+            && self.layout.editor.w >= 640.0
+            && !self.combined_active()
+        {
+            let area = self.layout.editor;
+            self.layout.markdown_minimap =
+                Rect::new(area.right() - MINIMAP_W, area.y, MINIMAP_W, area.h);
+        } else {
+            self.preview.markdown.minimap.clear();
+        }
         let shows_code = self.editor.active().is_some_and(|doc| {
             doc.shows_text()
                 && doc.diff.is_none()

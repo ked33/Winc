@@ -17,6 +17,7 @@ use crate::icons;
 use crate::theme::Palette;
 
 mod layout;
+mod minimap;
 mod resize;
 mod table;
 mod viewer;
@@ -99,7 +100,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     frame.rect(area, p.editor_bg);
     app.preview.markdown.area = area;
     // 分栏右侧只是映射出的光标，不能覆盖左侧源码编辑器的主光标动画。
-    let owns_caret = area == app.layout.editor && !app.panes.drawing_background;
+    let owns_caret = area == app.layout.markdown_content() && !app.panes.drawing_background;
     // 可编辑的预览在排版之前取得当前文字的解析结果，本帧即按最新的结构显示。
     app.parse_markdown_inline();
     // 第一次解析还没回来：先留空。
@@ -206,6 +207,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             refold,
         },
     );
+    if app.layout.markdown_minimap.w > 0.0 {
+        app.preview.markdown.minimap.ensure(&laid, &parsed);
+    }
     laid.left = left;
     laid.pad = pad;
     laid.set_upstream(app.live_upstream());
@@ -218,7 +222,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.preview.markdown.layout = Some(laid);
     app.follow_live_caret();
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
-    if area != app.layout.editor {
+    if area != app.layout.markdown_content() {
         app.sync_markdown_scroll();
     } else {
         app.align_markdown_once();
@@ -244,7 +248,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (f32::NAN, f32::NAN)
     };
     // 分栏时编辑区光标在预览上的位置。
-    let mirrored = (area != app.layout.editor)
+    let mirrored = (area != app.layout.markdown_content())
         .then(|| app.markdown_caret_source())
         .flatten()
         .and_then(|source| laid.caret_point(source));
@@ -816,6 +820,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     draw_broken_links(app, frame, area);
     draw_toc(app, frame, area, pad);
+    minimap::draw(app, frame);
 
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);

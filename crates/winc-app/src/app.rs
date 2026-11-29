@@ -531,6 +531,8 @@ pub enum Hover {
     Outline(OutlineTarget),
     /// 编辑区右侧的缩略图。
     Minimap,
+    /// Markdown 预览结构缩略图。
+    MarkdownMinimap,
     /// 应用绘制的标题栏上的窗口按钮。
     WindowControl(WindowControl),
     /// 可以拖动改变窗口大小的边缘，参数是方向。
@@ -910,6 +912,10 @@ enum Drag {
     Minimap {
         from: f32,
         scroll: f64,
+    },
+    /// 预览结构缩略图，按下处到视口滑块顶边的距离。
+    MarkdownMinimap {
+        grab: f32,
     },
     /// 拖动滚动条。
     ///
