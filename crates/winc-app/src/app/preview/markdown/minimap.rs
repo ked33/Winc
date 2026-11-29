@@ -7,7 +7,7 @@ use winc_render::{Color, Frame, Rect};
 use winc_typeset::LaidBlock;
 
 use super::laid::Key;
-use crate::app::{App, Drag, ScrollTarget};
+use crate::app::{App, Drag, Hover, ScrollTarget};
 
 mod fallback;
 mod mapping;
@@ -252,6 +252,12 @@ impl<'a> Iterator for Visible<'a> {
 }
 
 impl App {
+    /// 鼠标悬停或正在拖动概览时保持视口指示高亮。
+    pub(crate) fn markdown_minimap_active(&self) -> bool {
+        self.pointer.hover == Hover::MarkdownMinimap
+            || matches!(self.pointer.drag, Drag::MarkdownMinimap { .. })
+    }
+
     pub(crate) fn markdown_minimap_mapping(&self) -> Option<Mapping> {
         let area = self.layout.markdown_minimap;
         let laid = self.preview.markdown.layout.as_ref()?;

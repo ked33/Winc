@@ -2,8 +2,8 @@
 
 use winc_render::{Frame, Rect};
 
+use crate::app::App;
 use crate::app::preview::markdown::minimap::Kind;
-use crate::app::{App, Drag, Hover};
 
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     let Some(map) = app.markdown_minimap_mapping() else {
@@ -17,8 +17,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     frame.rect(area, p.editor_bg);
     frame.rect(Rect::new(area.x, area.y, 1.0, area.h), p.separator);
     // 滑块先画，保留文字实际颜色及空隙；拖动离开地图时仍保持活动状态。
-    let active = app.pointer.hover == Hover::MarkdownMinimap
-        || matches!(app.pointer.drag, Drag::MarkdownMinimap { .. });
+    let active = app.markdown_minimap_active();
     let color = if active { p.selected_inactive } else { p.hover };
     frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
     frame.rect_clipped(
