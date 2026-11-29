@@ -1151,6 +1151,42 @@ fn smooth_scrolling_switches_off_on_its_own() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Markdown 预览缩略图的开关位于预览组，与源码缩略图分别保存和恢复。
+#[test]
+fn markdown_minimap_is_listed_and_toggles_independently() {
+    let mut app = blank_app(false);
+    let setting = Setting::MarkdownMinimap;
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(setting.key(), Some("markdown.minimap"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.switch_on(setting));
+    assert!(!app.switch_on(Setting::Minimap));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    app.settings_toggle(setting);
+    assert_eq!(app.config.markdown_minimap, Some(true));
+    assert!(app.switch_on(setting));
+    assert!(!app.switch_on(Setting::Minimap));
+    app.settings_toggle(Setting::Minimap);
+    app.settings_toggle(setting);
+    assert_eq!(app.config.markdown_minimap, Some(false));
+    assert!(!app.switch_on(setting));
+    assert!(app.switch_on(Setting::Minimap));
+
+    // 重载与重置预览配置不更改源码的缩略图偏好。
+    let mut config = app.config.clone();
+    config.markdown_minimap = Some(true);
+    app.adopt_config(config);
+    assert!(app.switch_on(setting));
+    assert!(app.switch_on(Setting::Minimap));
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_minimap, None);
+    assert!(!app.switch_on(setting));
+    assert!(app.switch_on(Setting::Minimap));
+}
+
 /// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
 #[test]
 fn smooth_caret_movement_lists_its_modes() {

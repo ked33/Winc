@@ -238,7 +238,12 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-preview"),
-                    vec![S::TextWidth, S::MarkdownLineNumbers, S::RemoteImages],
+                    vec![
+                        S::TextWidth,
+                        S::MarkdownLineNumbers,
+                        S::MarkdownMinimap,
+                        S::RemoteImages,
+                    ],
                 ),
                 group(
                     t!("settings-group-writing"),

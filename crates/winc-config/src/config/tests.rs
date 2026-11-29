@@ -100,6 +100,30 @@ fn smooth_caret_switch_preserves_legacy_preferences_and_round_trips() {
     assert!(!problems.is_empty());
 }
 
+/// 预览结构缩略图默认关闭，与源码缩略图独立，配置按布尔值校验并保持写回值。
+#[test]
+fn markdown_minimap_is_optional_and_independent_of_the_editor_minimap() {
+    let default = Config::default();
+    assert_eq!(default.markdown_minimap, None);
+    assert_eq!(default.minimap, None);
+    for enabled in [true, false] {
+        let source = format!(
+            r#"{{"markdown":{{"minimap":{enabled}}},"editor":{{"minimap":{editor}}}}}"#,
+            editor = !enabled
+        );
+        let (config, problems) = Config::parse(&source);
+        assert!(problems.is_empty());
+        assert_eq!(config.markdown_minimap, Some(enabled));
+        assert_eq!(config.minimap, Some(!enabled));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+    }
+    let (config, problems) = Config::parse(r#"{"markdown":{"minimap":"true"}}"#);
+    assert_eq!(config.markdown_minimap, None);
+    assert!(!problems.is_empty());
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -433,6 +457,7 @@ fn round_trips_through_json() {
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
+        markdown_minimap: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
         markdown_typewriter: Some(true),
