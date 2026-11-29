@@ -2,7 +2,7 @@
 //! 当前文档的符号树。
 //!
 //! 标题行与提交视图的储藏一组相同：小一号的次要色字，箭头随展开的比例旋转。行的样式与文件树
-//! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头。标题直接显示级别和
+//! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头。标题直接显示
 //! 名字，代码符号保留种类图标；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
 //! 底色。可点击的位置在绘制时记入 `OutlineState::hits`。
 
@@ -219,24 +219,8 @@ fn draw_rows(
         }
         let room = (right - label_x).max(0.0);
         let label_clip = Rect::new(label_x, row.y, room, row.h).intersect(clip);
-        let mut name_x = label_x;
-        // 级别标记单独绘制，与左侧缩进竖线共用主题颜色；标题名字保留正文颜色。
-        if symbol.heading > 0 {
-            let marker = format!("h{} ", symbol.heading);
-            name_x += frame.measure(FontKind::Ui, app.fonts.ui, &marker);
-            let marker = ellipsize(frame, &marker, app.fonts.ui, room);
-            ui_text(
-                frame,
-                app,
-                label_x,
-                row,
-                &marker,
-                p.indent_guide,
-                label_clip,
-            );
-        }
-        let name = ellipsize(frame, &symbol.name, app.fonts.ui, (right - name_x).max(0.0));
-        ui_text(frame, app, name_x, row, &name, p.text, label_clip);
+        let name = ellipsize(frame, &symbol.name, app.fonts.ui, room);
+        ui_text(frame, app, label_x, row, &name, p.text, label_clip);
         hits.push((band, OutlineTarget::Row(i)));
     }
     let scroll = app.panels.outline.scroll;

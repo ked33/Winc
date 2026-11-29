@@ -74,6 +74,9 @@ impl TocList {
 impl App {
     /// 拖动标题列表的滚动条：鼠标的纵坐标为 `y`，按下处距滑块上边 `grab`（逻辑像素）。
     pub(crate) fn drag_toc_scrollbar(&mut self, y: f32, grab: f32) {
+        if !self.markdown_toc_on() {
+            return;
+        }
         let list = &mut self.preview.markdown.toc_list;
         let Some((_, content)) = list.scrollbar() else {
             return;
@@ -92,6 +95,9 @@ impl App {
     ///
     /// 鼠标 (`x`, `y`) 不在列表上，或全部标题都已列出时不处理。
     pub(crate) fn scroll_toc(&mut self, (x, y): (f32, f32), dy: f32) -> bool {
+        if !self.markdown_toc_on() {
+            return false;
+        }
         let list = &mut self.preview.markdown.toc_list;
         if list.rows >= list.total || list.row <= 0.0 || !list.card.contains(x, y) {
             return false;
@@ -150,6 +156,9 @@ impl App {
     /// 滚动后将其记为当前所在的一节（见 `MarkdownPreview::toc_picked`），并在正文中为其添加
     /// 逐渐淡出的底色，标示跳转的目标。
     pub(in crate::app) fn press_toc(&mut self, target: TocTarget) {
+        if !self.markdown_toc_on() {
+            return;
+        }
         if target == TocTarget::Pin {
             self.update_state(move |state| state.markdown_toc_pinned = !state.markdown_toc_pinned);
             let pinned = self.state.markdown_toc_pinned;
@@ -221,6 +230,17 @@ impl App {
             crate::app::animation::TOC_FLASH,
         );
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
+    }
+
+    /// 大纲已把源码定位到标题行：预览独立对齐其实际顶部，并记下同步基准，避免下帧又按比例滚动。
+    pub(in crate::app) fn align_markdown_heading(&mut self, top: f32) {
+        self.settle_glide_of(ScrollTarget::Markdown);
+        let md = &mut self.preview.markdown;
+        md.scroll_to(top);
+        md.motion = None;
+        if let (Some(laid), Some(doc)) = (md.layout.as_ref(), self.editor.active()) {
+            md.synced = Some((doc.id, doc.scroll_line, laid.height() - md.area.h));
+        }
     }
 
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。

@@ -1187,6 +1187,40 @@ fn markdown_minimap_is_listed_and_toggles_independently() {
     assert!(app.switch_on(Setting::Minimap));
 }
 
+/// 浮动大纲默认关闭；设置页可独立切换，重新加载和恢复默认也不改变侧栏大纲。
+#[test]
+fn markdown_toc_is_listed_and_independent_of_the_sidebar_outline() {
+    let mut app = blank_app(false);
+    let setting = Setting::MarkdownToc;
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(setting.key(), Some("markdown.toc"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.switch_on(setting));
+    assert!(app.switch_on(Setting::Outline));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    app.settings_toggle(setting);
+    assert_eq!(app.config.markdown_toc, Some(true));
+    assert!(app.switch_on(setting));
+    assert!(app.switch_on(Setting::Outline));
+    app.settings_toggle(Setting::Outline);
+    app.settings_toggle(setting);
+    assert_eq!(app.config.markdown_toc, Some(false));
+    assert!(!app.switch_on(setting));
+    assert!(!app.switch_on(Setting::Outline));
+
+    let mut config = app.config.clone();
+    config.markdown_toc = Some(true);
+    app.adopt_config(config);
+    assert!(app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_toc, None);
+    assert!(!app.switch_on(setting));
+    assert!(!app.switch_on(Setting::Outline));
+}
+
 /// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
 #[test]
 fn smooth_caret_movement_lists_its_modes() {

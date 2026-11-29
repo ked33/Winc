@@ -12,6 +12,9 @@ use crate::app::{OutlineEmpty, OutlineTarget};
 use crate::keymap::Action;
 use crate::layout::SidebarView;
 
+mod labels;
+mod navigation;
+
 /// 一个类带两个方法，后面是两个顶层函数；方法的行号分别是 1、4，函数是 8、12。
 const PYTHON: &str = "class Path:
     def resolve(self):

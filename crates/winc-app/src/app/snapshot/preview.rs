@@ -21,6 +21,7 @@ mod pdf;
 mod pdf_places;
 mod reading;
 mod tables;
+mod toc;
 mod writing;
 
 /// 覆盖常用 Markdown 写法的 README 样本。

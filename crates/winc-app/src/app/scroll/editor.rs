@@ -75,12 +75,14 @@ impl TopRow {
 impl App {
     /// 返回 `scroll_line` 的最大值（显示行）：内容能完整显示时不滚动；否则滚动到底时，
     /// 最后一行下方留出四成屏高的空白（[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
+    /// 大纲定位到 Markdown 标题时，仅将上限补足到该标题能对齐顶部。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
         crate::layout::editor_max_scroll(
             self.row_count(),
             self.scroll_track().h,
             self.fonts.line_height,
         )
+        .max(self.outline_heading_row().unwrap_or(0.0))
     }
 
     /// 返回当前文档纵向滚动位置的上限（显示行）。

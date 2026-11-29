@@ -169,6 +169,8 @@ pub struct Config {
     pub markdown_line_numbers: Option<bool>,
     /// Markdown 预览右侧是否显示结构缩略图，默认为否；与编辑区缩略图独立。
     pub markdown_minimap: Option<bool>,
+    /// Markdown 预览左侧是否显示可悬停展开或固定的浮动大纲，默认为否；与侧栏大纲独立。
+    pub markdown_toc: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。
     pub markdown_shortcuts: Option<bool>,

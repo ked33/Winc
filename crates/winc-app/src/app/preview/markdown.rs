@@ -28,7 +28,7 @@ use targets::{download, is_remote, load_downloaded};
 pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{App, Focus, UserEvent};
+use crate::app::{App, Drag, Focus, Hover, UserEvent};
 use crate::system;
 
 mod book;
@@ -633,6 +633,46 @@ impl App {
     /// 独立预览缩略图开关；默认关闭，不影响源码的缩略图。
     pub(crate) fn markdown_minimap_on(&self) -> bool {
         self.config.markdown_minimap == Some(true)
+    }
+
+    /// 预览浮动大纲默认关闭，与侧栏大纲独立。
+    pub(crate) fn markdown_toc_on(&self) -> bool {
+        self.config.markdown_toc == Some(true)
+    }
+
+    /// 隐藏浮动大纲并清除悬停、拖动与动画；保留固定偏好，重新启用时恢复。
+    pub(crate) fn clear_markdown_toc(&mut self) {
+        if matches!(
+            self.pointer.hover,
+            Hover::MarkdownToc(_) | Hover::Scrollbar(crate::layout::Scrollbar::MarkdownToc)
+        ) {
+            self.set_hover(Hover::None);
+        }
+        if matches!(
+            self.pointer.drag,
+            Drag::Scrollbar {
+                bar: crate::layout::Scrollbar::MarkdownToc,
+                ..
+            }
+        ) {
+            self.pointer.drag = Drag::None;
+        }
+        self.hits.markdown_toc.clear();
+        self.hits.markdown_toc_tops.clear();
+        self.hits.markdown_toc_blocks.clear();
+        let md = &mut self.preview.markdown;
+        md.toc_fade = None;
+        md.toc_rest = None;
+        md.toc_shown = false;
+        md.toc_glow = None;
+        md.toc_slide = None;
+        md.toc_close = None;
+        md.toc_top = None;
+        md.toc_pin = None;
+        md.toc_picked = None;
+        md.toc_current = None;
+        md.toc_list = Default::default();
+        md.toc_flash = None;
     }
 
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。

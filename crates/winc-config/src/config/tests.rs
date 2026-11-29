@@ -124,6 +124,28 @@ fn markdown_minimap_is_optional_and_independent_of_the_editor_minimap() {
     assert!(!problems.is_empty());
 }
 
+/// 浮动大纲默认关闭，独立于侧栏大纲，并按布尔值保存和恢复。
+#[test]
+fn markdown_toc_is_optional_and_independent_of_the_sidebar_outline() {
+    assert_eq!(Config::default().markdown_toc, None);
+    for enabled in [true, false] {
+        let text = format!(
+            r#"{{"markdown":{{"toc":{enabled}}},"editor":{{"outline":{outline}}}}}"#,
+            outline = !enabled
+        );
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.markdown_toc, Some(enabled));
+        assert_eq!(config.outline, Some(!enabled));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+    }
+    let (config, problems) = Config::parse(r#"{"markdown":{"toc":"true"}}"#);
+    assert_eq!(config.markdown_toc, None);
+    assert!(!problems.is_empty());
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -458,6 +480,7 @@ fn round_trips_through_json() {
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
         markdown_minimap: Some(true),
+        markdown_toc: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
         markdown_typewriter: Some(true),

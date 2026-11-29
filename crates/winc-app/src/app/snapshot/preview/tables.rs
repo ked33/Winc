@@ -668,6 +668,8 @@ fn the_heading_list_stays_open_over_a_table_scrollbar() {
         "md-toc-table",
         &format!("# 标题\n\n{head}\n{rule}\n{row}\n\n{headings}"),
     );
+    app.config.markdown_toc = Some(true);
+    settle(&mut app);
     // 表格的滚动条在鼠标经过该表格后开始响应点击，鼠标经过另一个表格后不再响应。
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     let cell = point_of(&app, shown[..shown.find("单元格").unwrap()].chars().count());
@@ -719,6 +721,8 @@ fn the_text_cursor_leaves_the_table_scrollbar_and_heading_bars() {
         "md-cursor-bars",
         &format!("# 标题\n\n{head}\n{rule}\n{row}\n\n## 第二节\n\n正文\n"),
     );
+    app.config.markdown_toc = Some(true);
+    settle(&mut app);
     let cursor = |app: &mut App, (x, y): (f32, f32)| {
         app.on_mouse_move(x, y);
         paint(app);
@@ -742,10 +746,11 @@ fn the_text_cursor_leaves_the_table_scrollbar_and_heading_bars() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 正文宽度已经达到上限时，窗口只改变两侧留白也应重新分配列宽；换行后的文字仍可点击编辑。
+/// 表格只随正文宽度重排：两侧留白变化不改变列宽，正文变窄则优先换行；换行后仍能点击编辑。
 #[test]
-fn tables_reflow_when_only_the_available_margins_change() {
+fn tables_wrap_within_the_body_and_ignore_unused_margins() {
     use crate::view::preview::markdown::tests::table_cells;
+    use winc_config::TextWidth;
 
     let chinese = format!(
         "{}这里点击{}",
@@ -756,13 +761,8 @@ fn tables_reflow_when_only_the_available_margins_change() {
     let markdown =
         format!("| ID | 中文说明 | English |\n|---|---|---|\n| 1 | {chinese} | {english} |\n");
     let (mut app, dir) = live_doc("md-table-responsive", &markdown);
+    app.config.ui_animations = Some(false);
     app.config.markdown_line_numbers = Some(false);
-    let resize = |app: &mut App, width| {
-        let renderer = Renderer::offscreen(width, SIZE.1, SCALE, app.palette.frame_bg, None, None);
-        app.frame.renderer = Some(renderer.unwrap());
-        app.measure_fonts();
-        settle(app);
-    };
     let grid = |app: &App| {
         let laid = app.preview.markdown.layout.as_ref().unwrap();
         assert!(
@@ -772,18 +772,46 @@ fn tables_reflow_when_only_the_available_margins_change() {
         );
         let cells = table_cells(app);
         assert_eq!((cells.len(), cells[0].len()), (2, 3));
-        let area = app.preview.markdown.area;
-        assert!(cells[0][0].x >= area.x);
-        assert!(cells[0][2].right() <= area.right());
+        assert!((cells[0][0].x - laid.left).abs() < 1.0);
+        assert!(cells[0][2].right() <= laid.left + laid.key.width + 1.0);
+        assert!(cells[1][1].h > cells[0][1].h, "长文本应在单元格内换行");
         (laid.key.width, cells)
     };
-    resize(&mut app, 1800.0);
-    let (wide_body, wide) = grid(&app);
-    resize(&mut app, 1400.0);
-    let (narrow_body, narrow) = grid(&app);
-    assert_eq!(wide_body, narrow_body);
-    assert!(narrow[0][1].w < wide[0][1].w);
-    assert!(narrow[1][1].h > wide[1][1].h);
+    for mode in TextWidth::ALL {
+        app.config.markdown_text_width = Some(mode);
+        app.config.markdown_minimap = Some(false);
+        app.panels.sidebar.width = 220.0;
+        app.set_sidebar(true);
+        resize_table_view(&mut app, (1800.0, SIZE.1));
+        settle(&mut app);
+        let (wide_body, wide) = grid(&app);
+        resize_table_view(&mut app, (1400.0, SIZE.1));
+        settle(&mut app);
+        let (middle_body, middle) = grid(&app);
+        if mode == TextWidth::Standard {
+            assert_eq!(wide_body, middle_body, "只缩小正文两侧的留白");
+        }
+        if wide_body == middle_body {
+            // 居中位置可以移动；正文宽度未变时，列宽和行高应完全复用。
+            for (before, after) in wide.iter().flatten().zip(middle.iter().flatten()) {
+                assert_eq!((before.w, before.h), (after.w, after.h));
+            }
+        }
+        app.panels.sidebar.width = 360.0;
+        resize_table_view(&mut app, (1000.0, SIZE.1));
+        settle(&mut app);
+        let (narrow_body, narrow) = grid(&app);
+        assert!(narrow_body < wide_body, "{mode:?}");
+        assert!(narrow[0][1].w < wide[0][1].w, "{mode:?}");
+        assert!(narrow[1][1].h > wide[1][1].h, "{mode:?}");
+        app.settings_toggle(Setting::MarkdownMinimap);
+        settle(&mut app);
+        grid(&app);
+        app.set_sidebar(false);
+        settle(&mut app);
+        assert!(app.layout.markdown_minimap.w > 0.0);
+        grid(&app);
+    }
 
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     let at = shown[..shown.find("这里点击").unwrap()].chars().count();
@@ -930,15 +958,16 @@ fn relayouts_leave_a_wide_table_where_it_was_scrolled() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 比正文宽、但放得下的表格以正文为中心占用两侧留白，不横向滚动。代码块行号设置不影响
-/// 表格几何；留白中的单元格同样可以点击编辑，标题指示条仍浮在表格之上、响应悬停。
+/// 多列表格的横向滚动视口始终限制在正文内；正文宽度、侧栏和缩略图切换不改变此边界。
+/// 工具栏对齐可见表格的右边缘，横滚与表头吸顶时都不漂移。
 #[test]
-fn wide_tables_spread_into_the_margins() {
-    use crate::app::preview::markdown::TocTarget;
+fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
+    use crate::app::preview::markdown::{TocTarget, laid};
+    use winc_config::TextWidth;
     use winc_typeset::Item;
 
-    // 18 列宽于 880 像素正文，又能放入预览的两侧留白。
-    let columns = 18;
+    // 即使是全宽正文也放不下这些列，应保留可读列宽并使用表格自己的横向滚动条。
+    let columns = 32;
     let line = |cell: &str| {
         let cells: Vec<String> = (1..=columns).map(|n| format!("{cell}{n}")).collect();
         format!("| {} |", cells.join(" | "))
@@ -951,47 +980,68 @@ fn wide_tables_spread_into_the_margins() {
     let headings: String = (1..=3)
         .map(|i| format!("## 第 {i} 节\n\n正文\n\n"))
         .collect();
+    let rows = format!("{row}\n").repeat(20);
     let (mut app, dir) = live_doc(
-        "md-wide-table-margins",
-        &format!("# 标题\n\n{head}\n{rule}\n{row}\n\n{headings}"),
+        "md-wide-table-body",
+        &format!("# 标题\n\n{head}\n{rule}\n{rows}\n{headings}"),
     );
-    app.toggle_sidebar();
-    settle(&mut app);
-    // 表格（块里的坐标）、正文的左边缘和宽度。
+    app.config.ui_animations = Some(false);
+    app.config.markdown_toc = Some(true);
     let table = |app: &App| {
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        assert!(
-            laid.blocks
-                .iter()
-                .all(|(_, block)| block.scrolls.is_empty())
-        );
-        let rect = (laid.blocks.iter())
-            .flat_map(|(_, block)| &block.items)
+        let block = &laid
+            .blocks
+            .iter()
+            .find(|(_, block)| !block.tables.is_empty())
+            .unwrap()
+            .1;
+        let rect = block
+            .items
+            .iter()
             .find_map(|item| match item {
                 Item::Table { rect, .. } => Some(*rect),
                 _ => None,
             })
             .unwrap();
-        (rect, laid.left, laid.key.width)
+        assert_eq!(block.scrolls.len(), 1);
+        let scroll = &block.scrolls[0];
+        assert!(scroll.max() > 0.0);
+        assert!(rect.w > laid.key.width);
+        assert!(scroll.rect.x.abs() < 1.0);
+        assert!(laid.left + scroll.rect.right() <= laid.left + laid.key.width + 1.0);
+        (rect, scroll.rect, laid.left, laid.key.width)
     };
-    let area = app.preview.markdown.area;
+    for mode in TextWidth::ALL {
+        app.config.markdown_text_width = Some(mode);
+        for (window, sidebar, visible, minimap) in [
+            (1800.0, 220.0, true, false),
+            (1400.0, 360.0, true, true),
+            (1000.0, 360.0, false, true),
+        ] {
+            app.config.markdown_minimap = Some(minimap);
+            app.panels.sidebar.width = sidebar;
+            app.set_sidebar(visible);
+            resize_table_view(&mut app, (window, SIZE.1));
+            settle(&mut app);
+            assert_eq!(app.layout.markdown_minimap.w > 0.0, minimap);
+            table(&app);
+        }
+    }
+    app.config.markdown_text_width = Some(TextWidth::Standard);
+    app.config.markdown_minimap = Some(false);
+    resize_table_view(&mut app, (1400.0, SIZE.1));
+    settle(&mut app);
     let before = table(&app);
-    let (rect, left, width) = before;
-    let pad = app.preview.markdown.layout.as_ref().unwrap().pad;
-    assert!(rect.w > width, "{rect:?} {width}");
-    let spread = ((rect.w - width) / 2.0).round();
-    assert!((rect.x + spread).abs() <= 1.0, "{rect:?} {width}");
-    assert!(left + rect.x >= area.x + pad - 1.0, "{rect:?}");
-    assert!(left + rect.right() <= area.right() - pad + 1.0, "{rect:?}");
+    let (_, viewport, left, _) = before;
 
     app.config.markdown_line_numbers = Some(false);
     settle(&mut app);
     assert_eq!(table(&app), before, "代码块行号不改变表格的位置和宽度");
 
-    // 留白中的单元格：点击后光标进入该单元格。
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    // 正文内的单元格仍可直接点击编辑。
+    let shown = laid::full_text(&app).unwrap();
     let cell = point_of(&app, shown[..shown.find("数值1").unwrap()].chars().count());
-    assert!(cell.0 < left, "{cell:?} {left}");
+    assert!(cell.0 >= left && cell.0 < left + viewport.right());
     click(&mut app, (cell.0 + 4.0, cell.1));
     settle(&mut app);
     assert!(
@@ -1000,7 +1050,34 @@ fn wide_tables_spread_into_the_margins() {
         with_caret(&app)
     );
 
-    // 标题指示条仍可悬停展开。
+    let delete_button = |app: &App| {
+        let url = format!("{}delete", laid::TABLE);
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, u)| *u == url)
+            .unwrap()
+            .0
+    };
+    let button = delete_button(&app);
+    assert!((button.right() + 3.0 - (left + viewport.right())).abs() < 1.0);
+    assert!(laid::scroll_table(&mut app, cell.0, cell.1, -300.0));
+    paint(&mut app);
+    assert_eq!(delete_button(&app), button, "横向滚动不移动工具栏");
+
+    let (_, _, rect, height) = table_boxes(&app)[0];
+    table_scroll_to(&mut app, rect.y + height + 30.0);
+    let head = pinned_header(&app).expect("表头已吸顶");
+    assert!((head.rect.x - left).abs() < 1.0);
+    assert!(head.rect.right() <= left + viewport.right() + 1.0);
+    assert_eq!(
+        delete_button(&app).x,
+        button.x,
+        "吸顶后仍对齐可见表格右边缘"
+    );
+    assert!((delete_button(&app).right() + 3.0 - head.rect.right()).abs() < 1.0);
+
+    // 显式开启的标题指示条仍可悬停展开。
     let bars = (app.hits.markdown_toc.iter())
         .find(|(_, t)| *t == TocTarget::Bars)
         .unwrap()
@@ -1011,10 +1088,10 @@ fn wide_tables_spread_into_the_margins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 截图：占用两侧留白的宽表格，以及悬停展开的标题列表浮在表格之上，浅色、深色各一组。
+/// 截图：正文宽度内横向滚动的宽表格，以及悬停展开的标题列表，浅色、深色各一组。
 #[test]
 #[ignore = "截图，手动运行"]
-fn shoot_wide_tables_in_the_margins() {
+fn shoot_wide_tables_within_the_body() {
     use crate::app::preview::markdown::TocTarget;
 
     let line = |cell: &str, columns: usize| {
@@ -1036,27 +1113,27 @@ fn shoot_wide_tables_in_the_margins() {
     );
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
-        let (mut app, dir) = live_doc(&format!("md-margins-{theme}"), &text);
+        let (mut app, dir) = live_doc(&format!("md-table-body-{theme}"), &text);
         app.palette = crate::theme::Palette::for_dark(dark);
+        app.config.markdown_toc = Some(true);
         app.config.markdown_line_numbers = Some(false);
         app.toggle_sidebar();
         settle(&mut app);
-        shoot(&mut app, &format!("md-table-margins-{theme}"));
+        shoot(&mut app, &format!("md-table-body-{theme}"));
         let bars = (app.hits.markdown_toc.iter())
             .find(|(_, t)| *t == TocTarget::Bars)
             .unwrap()
             .0;
         rest_on_toc(&mut app, bars.x + 4.0, bars.y + 10.0);
         settle(&mut app);
-        shoot(&mut app, &format!("md-table-margins-toc-{theme}"));
+        shoot(&mut app, &format!("md-table-body-toc-{theme}"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
-/// 分栏时编辑区光标所在行的竖条：所在行是向左展开的表格时移到表格左侧的留白，不压在表格上；
-/// 在正文中时仍在正文左侧的留白。
+/// 分栏时编辑区光标所在行的竖条始终位于正文和表格左侧的留白，不压在表格上。
 #[test]
-fn the_split_caret_bar_moves_beside_a_spread_table() {
+fn the_split_caret_bar_stays_beside_the_table() {
     use crate::view::preview::markdown::tests::{mirrored_caret_bar, table_cells};
 
     let columns = 15;
@@ -1086,7 +1163,10 @@ fn the_split_caret_bar_moves_beside_a_spread_table() {
 
     put_caret(&mut app, "数值1", false);
     let table = table_cells(&app)[0][0];
-    assert!(table.x < left, "表格向左展开：{table:?} {left}");
+    assert!(
+        (table.x - left).abs() < 1.0,
+        "表格对齐正文：{table:?} {left}"
+    );
     let bar = mirrored_caret_bar(&app).unwrap();
     assert!(bar.right() < table.x, "{bar:?} {table:?}");
     assert!(bar.x > app.preview.markdown.area.x, "{bar:?}");

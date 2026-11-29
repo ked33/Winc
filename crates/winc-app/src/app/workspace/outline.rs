@@ -20,6 +20,8 @@ use super::*;
 use crate::app::animation::{Clock, TREE_ANIMATION};
 use crate::layout::SidebarView;
 
+mod navigation;
+
 /// 大纲标题行上下各留的空隙（逻辑像素）：列表间隔（`SIDEBAR_LIST_GAP`）的一半，与提交视图中
 /// 储藏一组的标题相同，侧栏底部保存的各栏等高。上面是分隔线，下面是侧栏卡片的下沿或符号列表。
 pub(crate) const OUTLINE_GAP: f32 = SIDEBAR_LIST_GAP / 2.0;
@@ -147,6 +149,8 @@ pub struct OutlineState {
     last_row: Option<usize>,
     /// 上次滚动到可见的光标所在符号：光标移到另一个符号时才再次滚动，用户滚动列表后不被拉回。
     revealed: Option<usize>,
+    /// Markdown 标题定位及仅本次定位所需的文末空间。
+    heading_jump: Option<navigation::HeadingJump>,
 }
 
 impl Default for OutlineState {
@@ -171,6 +175,7 @@ impl Default for OutlineState {
             selected: None,
             last_row: None,
             revealed: None,
+            heading_jump: None,
             kind: OutlineKind::Symbols,
             anchor_tops: std::cell::RefCell::new(None),
         }
@@ -372,6 +377,7 @@ impl App {
     /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲
     /// 不显示时不提取，再次显示时按当时的文档更新。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
+        self.sync_outline_heading();
         if !self.outline_shown() {
             return None;
         }
@@ -820,9 +826,11 @@ impl App {
             return;
         };
         let (line, col, len) = (symbol.line, symbol.col, symbol.name.chars().count());
+        let heading = symbol.heading > 0;
         self.panels.outline.selected = None;
         self.panels.outline.revealed = Some(i);
         match &self.panels.outline.kind {
+            OutlineKind::Symbols if heading => self.jump_to_outline_heading(line, col, len),
             OutlineKind::Symbols => self.jump_to(line, col, len),
             // PDF 的书签、EPUB 的目录：转到指向的位置；指向书外（网址、别的文件）的不动。
             OutlineKind::Pages(tops) => {

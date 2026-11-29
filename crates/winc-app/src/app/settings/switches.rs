@@ -45,6 +45,7 @@ impl App {
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
+            Setting::MarkdownToc => self.markdown_toc_on(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
@@ -144,6 +145,12 @@ impl App {
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownMinimap => self.config.markdown_minimap = Some(on),
+            Setting::MarkdownToc => {
+                self.config.markdown_toc = Some(on);
+                if !on {
+                    self.clear_markdown_toc();
+                }
+            }
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),

@@ -25,13 +25,15 @@
 
 This is [ked33/Winc](https://github.com/ked33/Winc), a Windows x64 portable fork of
 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc). Markdown preview tables adapt their column widths
-and wrap cell text to fit the available space; tables with too many columns retain horizontal scrolling.
+and wrap cell text within the body column; tables with too many columns scroll internally without
+extending into the document margins.
 On Windows, missing characters fall back to installed system fonts through DirectWrite after the
 selected fonts have been tried. This adds glyph coverage; it does not replace the text shaping engine.
 
 Sidebar visibility, outline expansion, and divider positions survive restarts. In the Markdown outline,
-click a heading to navigate and double-click to expand or collapse its children. Headings use compact
-h1–h6 labels without text icons. Switching local text tabs follows each file’s parent directory;
+click a heading to align it with the top of the document view, and double-click to expand or collapse
+its children. Sidebar headings show only their names. Preview headings show h1–h6 beside the fold
+controls in the left margin, using the same color without shifting heading text. Switching local text tabs follows each file’s parent directory;
 unchanged directories are reused, and explicit projects and folder groups keep their roots.
 Markdown formatting commands are available in the context menu’s Format submenu, without a floating
 selection toolbar. Editable preview keeps inline formatting markers hidden and omits the source-line
@@ -47,7 +49,9 @@ preference. It uses bounded layout summaries, without decoding extra images or l
 preview again for the minimap.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
-through column sizing and text wrapping, with separators between rows and columns. Table headers stay
+through column sizing and text wrapping, with separators between rows and columns. Their floating
+toolbar aligns to the right of the visible table. Settings → Markdown → Floating Outline controls the
+preview outline (off by default), independently of the sidebar outline. Table headers stay
 visible at the top of the preview until the table scrolls out of view. Undoing or redoing table edits
 restores the corresponding cell selection and keeps the table rendered. In Settings → Keyboard Shortcuts,
 search for “Markdown Table” to customize inserting rows or columns and deleting rows, columns, or tables.

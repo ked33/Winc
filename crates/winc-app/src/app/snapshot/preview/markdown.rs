@@ -951,6 +951,8 @@ fn the_preview_shows_a_heading_indicator() {
     use crate::app::preview::markdown::TocTarget;
 
     let (mut app, dir) = readme("md-toc", false, PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
+    settle(&mut app);
     assert_eq!(app.hits.markdown_toc_tops.len(), 2);
     let find = |app: &App, target| {
         app.hits
@@ -1026,6 +1028,7 @@ fn the_heading_indicator_keeps_clear_of_the_text_and_deepens_on_hover() {
     use crate::app::preview::markdown::TocTarget;
 
     let (mut app, dir) = readme("md-toc-quiet", false, PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
     // 正文铺满预览宽度时，左侧留白窄于指示条所需的位置，正文右移。不显示原文行号，指示条
     // 紧邻正文。
     app.config.markdown_text_width = Some(winc_config::TextWidth::Full);
@@ -1071,6 +1074,7 @@ fn shoot_preview_heading_indicator() {
         let path = dir.join("README.md");
         std::fs::write(&path, include_str!("../../../../../../README.md")).unwrap();
         let mut app = app_with(&path, dark);
+        app.config.markdown_toc = Some(true);
         paint(&mut app);
         app.set_preview_mode(PreviewMode::Preview);
         settle(&mut app);
@@ -1322,6 +1326,7 @@ fn the_heading_list_stays_put_while_the_preview_scrolls() {
         .collect();
     std::fs::write(&path, text).unwrap();
     let mut app = app_with(&path, false);
+    app.config.markdown_toc = Some(true);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);

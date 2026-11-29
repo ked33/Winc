@@ -294,6 +294,9 @@ impl App {
             self.scroll_track().h,
             self.fonts.line_height,
         )
+        .max(self.outline_heading_row().map_or(0.0, |row| {
+            row as f32 * self.fonts.line_height + self.scroll_track().h
+        }))
     }
 
     /// 返回编辑区竖直滚动条的轨道，供绘制和点击共用。

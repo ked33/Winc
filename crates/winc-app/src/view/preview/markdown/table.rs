@@ -146,7 +146,8 @@ fn table_tools() -> [(&'static str, &'static str); 8] {
 /// 在光标所在的表格 `table`（窗口坐标）上方绘制工具栏。
 ///
 /// 按钮包括光标所在列的对齐方式（`align` 对应的按钮显示为按下）、插入行和列、删除当前行和列、
-/// 删除整张表，并作为链接加入 `links`。上方空间不足时工具栏贴紧预览上边缘，覆盖在表格上。
+/// 删除整张表，并作为链接加入 `links`。右边缘对齐表格可见区域，超出时限制在预览内；上方
+/// 空间不足时工具栏贴紧预览上边缘，覆盖在表格上。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn table_toolbar(
     frame: &mut Frame<'_>,
@@ -175,8 +176,11 @@ pub(super) fn table_toolbar(
     let gaps = [3, 5, 7];
     let w = widths.iter().sum::<f32>() + pad * 2.0 + gaps.len() as f32 * 9.0;
     let y = (table.y - h - 6.0).max(area.y + 2.0);
-    let bar = Rect::new(table.x, y, w, h);
-    frame.shadow(bar, 6.0, 8.0, 2.0, p.shadow, None);
+    let x = (table.right().min(area.right()) - w).max(area.x);
+    let bar = Rect::new(x, y, w, h);
+    frame.within(area, |frame| {
+        frame.shadow(bar, 6.0, 8.0, 2.0, p.shadow, None);
+    });
     frame.rect_clipped(bar, p.popup_bg, 6.0, area);
     let mut x = bar.x + pad;
     for (i, ((op, label), bw)) in tools.iter().zip(&widths).enumerate() {
@@ -224,7 +228,10 @@ pub(super) fn table_toolbar(
         }
         // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
         let op = if on { "none" } else { op };
-        links.push((button, format!("{TABLE}{op}")));
+        let hit = button.intersect(area);
+        if hit.w > 0.0 && hit.h > 0.0 {
+            links.push((hit, format!("{TABLE}{op}")));
+        }
         x += bw;
     }
 }

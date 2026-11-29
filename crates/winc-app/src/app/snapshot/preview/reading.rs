@@ -10,6 +10,7 @@ fn docx_files_open_as_a_reading_view() {
     let path = dir.join("季度报告.docx");
     std::fs::write(&path, sample_docx()).unwrap();
     let mut app = app_with(&path, false);
+    app.config.markdown_toc = Some(true);
     settle(&mut app);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.unsupported, Some(winc_editor::Unsupported::Docx));

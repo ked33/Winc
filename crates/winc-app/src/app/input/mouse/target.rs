@@ -533,7 +533,7 @@ impl App {
         }
         // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起；展开的标题列表覆盖宽表格的
         // 水平滚动条，鼠标经过该滚动条时列表同样不收起。下方判定标题列表时沿用此处的命中结果。
-        let toc = (self.preview.markdown.area.contains(x, y))
+        let toc = (self.markdown_toc_on() && self.preview.markdown.area.contains(x, y))
             .then(|| hit(&self.hits.markdown_toc, x, y))
             .flatten();
         let over_toc = toc.is_some();
@@ -817,7 +817,8 @@ impl App {
         // 标题列表覆盖在预览之上，先于预览判断；图钉按钮所在的位置不属于滚动条。
         let list = &self.preview.markdown.toc_list;
         let pin = crate::app::preview::markdown::TocTarget::Pin;
-        if list.track.contains(x, y)
+        if self.markdown_toc_on()
+            && list.track.contains(x, y)
             && x >= list.track.right() - SCROLLBAR_HIT
             && hit(&self.hits.markdown_toc, x, y) != Some(pin)
             && let Some((scroll, content)) = list.scrollbar()

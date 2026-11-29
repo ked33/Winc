@@ -35,6 +35,7 @@ fn text_width(app: &App) -> f32 {
 fn the_text_width_has_three_levels() {
     use winc_config::TextWidth;
     let (mut app, dir) = notes("md-width", PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
     app.toggle_sidebar();
     settle(&mut app);
     assert_eq!(text_width(&app), MAX_WIDTH);
@@ -69,6 +70,7 @@ fn the_text_width_has_three_levels() {
 #[test]
 fn the_heading_list_can_be_pinned_open() {
     let (mut app, dir) = notes("md-pin", PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
     app.toggle_sidebar();
     settle(&mut app);
     let find = |app: &App, target| {
@@ -128,6 +130,7 @@ fn the_heading_list_can_be_pinned_open() {
 #[test]
 fn preview_body_width_does_not_reserve_a_source_number_gutter() {
     let (mut app, dir) = notes("md-no-source-gutter", PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
     app.toggle_sidebar();
     app.set_text_width(winc_config::TextWidth::Full);
     settle(&mut app);
@@ -248,6 +251,7 @@ fn code_blocks_are_numbered_in_the_read_only_preview() {
 #[ignore = "截图，手动运行"]
 fn shoot_preview_options() {
     let (mut app, dir) = notes("md-options-shot", PreviewMode::Preview);
+    app.config.markdown_toc = Some(true);
     app.toggle_sidebar();
     app.state.markdown_toc_pinned = true;
     settle(&mut app);
@@ -325,6 +329,7 @@ fn a_heading_list_too_long_for_the_view_scrolls_by_the_wheel() {
         .collect();
     std::fs::write(&path, text).unwrap();
     let mut app = app_with(&path, false);
+    app.config.markdown_toc = Some(true);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);

@@ -4,6 +4,8 @@
 use super::*;
 use crate::keymap::{Action, Context};
 
+mod heading_labels;
+
 /// 打开内容为 `text` 的 Markdown 文件，只看源代码。
 fn source_doc(name: &str, text: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
@@ -551,6 +553,7 @@ fn headings_fold_their_sections_in_the_preview() {
     assert!(app.preview.markdown.height < full);
 
     // 正文铺满时左侧留白最窄，仍有独立的折叠列；钉住目录也不占用折叠按钮的命中区。
+    app.config.markdown_toc = Some(true);
     let source = doc_text(&app);
     let id = app.editor.active().unwrap().id;
     let is_folded = |app: &App| {
@@ -899,6 +902,7 @@ fn links_into_folded_sections_unfold_them() {
     assert!(!app.preview.markdown.folds.contains_key(&id));
     assert!(crate::app::preview::markdown::laid::anchor_box(&app, "子").is_some());
     // 在标题列表中点收起的一节里的标题同样展开。
+    app.config.markdown_toc = Some(true);
     app.toggle_heading_fold("节");
     settle(&mut app);
     assert_eq!(app.hits.markdown_toc_blocks.len(), 4);

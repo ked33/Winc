@@ -162,6 +162,8 @@ pub enum Setting {
     MarkdownLineNumbers,
     /// Markdown 预览右侧的结构缩略图（`markdown.minimap`）。
     MarkdownMinimap,
+    /// Markdown 预览左侧的浮动大纲（`markdown.toc`）。
+    MarkdownToc,
     /// Markdown 文件的源代码也使用写作快捷键（`markdown.shortcuts`）。
     MarkdownShortcuts,
     /// 编辑 Markdown 时淡化光标所在段落以外的文字（`markdown.focusMode`）。
@@ -391,6 +393,7 @@ impl Setting {
             | S::MarkdownSize
             | S::TextWidth
             | S::MarkdownLineNumbers
+            | S::MarkdownToc
             | S::MarkdownMinimap => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
                 SettingsPage::Markdown
@@ -509,6 +512,7 @@ impl Setting {
             S::MarkdownSize => "markdown.size",
             S::MarkdownLineNumbers => "markdown.lineNumbers",
             S::MarkdownMinimap => "markdown.minimap",
+            S::MarkdownToc => "markdown.toc",
             S::MarkdownShortcuts => "markdown.shortcuts",
             S::MarkdownFocus => "markdown.focusMode",
             S::MarkdownTypewriter => "markdown.typewriterMode",
@@ -631,6 +635,7 @@ impl Setting {
             Setting::MarkdownSize => t!("settings-markdown-size"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownMinimap => t!("settings-markdown-minimap"),
+            Setting::MarkdownToc => t!("settings-markdown-toc"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
@@ -772,6 +777,7 @@ impl Setting {
             Setting::TextWidth => Some(t!("settings-text-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
             Setting::MarkdownMinimap => Some(t!("settings-markdown-minimap-desc")),
+            Setting::MarkdownToc => Some(t!("settings-markdown-toc-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
             Setting::MarkdownTypewriter => Some(t!("settings-markdown-typewriter-desc")),
@@ -887,6 +893,7 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownMinimap
+            | Setting::MarkdownToc
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter

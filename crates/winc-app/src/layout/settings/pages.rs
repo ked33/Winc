@@ -242,6 +242,7 @@ impl SettingsPage {
                         S::TextWidth,
                         S::MarkdownLineNumbers,
                         S::MarkdownMinimap,
+                        S::MarkdownToc,
                         S::RemoteImages,
                     ],
                 ),
