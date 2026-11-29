@@ -754,6 +754,15 @@ impl App {
         }
         // Vim 的插入模式记录执行的输入，供次数与点重复重放。
         let input = self.vim_input(&command);
+        // 平台键位已转换成是否按词删除；预览在同一事务里清理刚失去内容的行内格式。
+        if let Command::Backspace { word } = command
+            && self.live_format_backspace(word)
+        {
+            if let Some(input) = input {
+                self.vim_typed(input);
+            }
+            return;
+        }
         let history = matches!(command, Command::Undo | Command::Redo);
         let Some(doc) = self.editor.active_mut() else {
             return;

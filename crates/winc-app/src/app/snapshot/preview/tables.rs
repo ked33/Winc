@@ -43,6 +43,38 @@ fn table_boxes(app: &App) -> Vec<(usize, usize, Rect, f32)> {
         .collect()
 }
 
+#[test]
+fn deleting_formatted_text_stays_inside_the_rendered_table_cell() {
+    for (source, original_cell) in [
+        ("| **加粗** | keep |\r\n|---|---|\r\n", "**加粗**"),
+        (
+            "> | first | second |\r\n> |---|---|\r\n> | a\\|b | ==加粗== |\r\n",
+            "==加粗==",
+        ),
+    ] {
+        for word in [false, true] {
+            let (mut app, dir) = live_doc("md-remove-cell-format", source);
+            put_caret(&mut app, original_cell, true);
+            let original_caret = app.editor.active().unwrap().selection;
+            if word {
+                super::backspace_marks::word_backspace(&mut app, true);
+            } else {
+                super::backspace_marks::backspace(&mut app);
+                assert_eq!(doc_text(&app), source.replace("加粗", "加"));
+                super::backspace_marks::backspace(&mut app);
+            }
+            assert_eq!(doc_text(&app), source.replace(original_cell, ""));
+            for _ in 0..if word { 1 } else { 2 } {
+                app.run(winc_editor::Command::Undo);
+                settle(&mut app);
+            }
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, original_caret);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 fn pinned_header(app: &App) -> Option<crate::app::preview::markdown::laid::StickyHeader> {
     let md = &app.preview.markdown;
     md.layout

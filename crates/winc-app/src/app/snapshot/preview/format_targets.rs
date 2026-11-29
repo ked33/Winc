@@ -105,3 +105,116 @@ fn whitespace_and_source_mode_keep_empty_inline_format_insertion() {
     assert_eq!(doc_text(&app), "前``文  后文\n");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn source_formatting_preserves_vim_insert_repeat() {
+    let (mut app, dir) = live_doc("md-source-format-vim", "***text\n");
+    app.set_preview_mode(PreviewMode::Source);
+    settle(&mut app);
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.vim_feed("0li");
+    app.run(winc_editor::Command::Insert("*".into()));
+    assert_eq!(doc_text(&app), "****text\n");
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        winc_core::Selection::point(2)
+    );
+
+    // 取消光标两侧的空粗体。此时插入模式仍记得之前键入的星号，离开后用点重复。
+    assert!(app.run_action(Action::MarkdownBold));
+    assert_eq!(doc_text(&app), "text\n");
+    app.vim_feed("<Esc>.");
+    assert_eq!(doc_text(&app), "*text\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn automatic_word_formats_keep_the_caret_for_toggle_undo_and_redo() {
+    for menu in [false, true] {
+        for (action, mark) in [
+            (Action::MarkdownBold, "**"),
+            (Action::MarkdownItalic, "*"),
+            (Action::MarkdownStrikethrough, "~~"),
+            (Action::MarkdownHighlight, "=="),
+            (Action::MarkdownCode, "`"),
+        ] {
+            let original = "前文 测试Word文本 后文\n";
+            let (mut app, dir) = live_doc("md-format-word-caret", original);
+            put_caret(&mut app, "测试Wo", true);
+            let before = app.editor.active().unwrap().selection;
+            let formatted = original.replace("测试Word文本", &format!("{mark}测试Word文本{mark}"));
+            let after = winc_core::Selection::point(before.head + mark.chars().count());
+            execute(&mut app, action, menu);
+            assert_eq!(doc_text(&app), formatted);
+            assert_eq!(
+                app.editor.active().unwrap().selection,
+                after,
+                "添加 {action:?}"
+            );
+
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), original);
+            assert_eq!(app.editor.active().unwrap().selection, before);
+            app.run(winc_editor::Command::Redo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), formatted);
+            assert_eq!(app.editor.active().unwrap().selection, after);
+
+            execute(&mut app, action, menu);
+            assert_eq!(doc_text(&app), original);
+            assert_eq!(
+                app.editor.active().unwrap().selection,
+                before,
+                "取消 {action:?}"
+            );
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), formatted);
+            assert_eq!(app.editor.active().unwrap().selection, after);
+            app.run(winc_editor::Command::Redo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), original);
+            assert_eq!(app.editor.active().unwrap().selection, before);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[test]
+fn word_end_carets_nested_marks_and_explicit_selections_keep_their_positions() {
+    let original = "前文 **测试文本**，后文\n";
+    let (mut app, dir) = live_doc("md-format-caret-edge", original);
+    put_caret(&mut app, "测试文本", true);
+    let before = app.editor.active().unwrap().selection;
+    execute(&mut app, Action::MarkdownHighlight, false);
+    assert_eq!(doc_text(&app), "前文 **==测试文本==**，后文\n");
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        winc_core::Selection::point(before.head + 2)
+    );
+    execute(&mut app, Action::MarkdownHighlight, false);
+    assert_eq!(doc_text(&app), original);
+    assert_eq!(app.editor.active().unwrap().selection, before);
+
+    // 显式选区仍选择转换后的正文；撤销精确恢复反向选区，而非内部替换范围。
+    let doc = app.editor.active_mut().unwrap();
+    let rope = doc.text().rope().unwrap();
+    let from = rope.byte_to_char(original.find("测试").unwrap());
+    let selected = winc_core::Selection::new(from + 2, from);
+    doc.selection = selected;
+    execute(&mut app, Action::MarkdownItalic, false);
+    let formatted = app.editor.active().unwrap().selection;
+    assert!(!formatted.is_empty());
+    assert_eq!(formatted.to() - formatted.from(), 2);
+    assert_eq!(doc_text(&app), "前文 ***测试*文本**，后文\n");
+    app.run(winc_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), original);
+    assert_eq!(app.editor.active().unwrap().selection, selected);
+    app.run(winc_editor::Command::Redo);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().selection, formatted);
+    let _ = std::fs::remove_dir_all(dir);
+}

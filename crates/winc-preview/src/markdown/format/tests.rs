@@ -105,3 +105,66 @@ fn backspace_skips_only_markers_hidden_by_the_preview() {
         assert_eq!(before_hidden_marks(&line, caret), expected, "{text}");
     }
 }
+
+#[test]
+fn deleting_all_visible_content_removes_only_its_emptied_formatting() {
+    for (line, removed, expected) in [
+        ("**加粗**", "加粗", ""),
+        ("**加粗**", "粗", "**加**"),
+        ("*文*", "文", ""),
+        ("__text__", "text", ""),
+        ("~~文~~", "文", ""),
+        ("==文==", "文", ""),
+        ("`code`", "code", ""),
+        ("***==文==***", "文", ""),
+        ("**前*文*后**", "文", "**前后**"),
+        ("**甲**==乙==", "甲", "==乙=="),
+        ("前 **文** 后", "文", "前  后"),
+        ("- **文**", "文", "- "),
+        ("> ==文==", "文", "> "),
+        ("[**文**](url)", "文", "[](url)"),
+        ("`==文==`", "文", "`====`"),
+        ("**未闭合", "未闭合", "**"),
+        (r"\*文\*", "文", r"\*\*"),
+        (
+            "https://example.com/==文==",
+            "文",
+            "https://example.com/====",
+        ),
+    ] {
+        let start = line.find(removed).unwrap();
+        let (range, _) = HiddenMarks::new(line).deletion(line, start..start + removed.len());
+        let actual = format!("{}{}", &line[..range.start], &line[range.end..]);
+        assert_eq!(actual, expected, "{line}");
+    }
+}
+
+#[test]
+fn deleting_a_final_word_can_keep_remaining_whitespace_outside_the_format() {
+    for (line, expected) in [
+        ("**foo bar**", Some("**foo** ")),
+        ("*foo bar*", Some("*foo* ")),
+        ("~~foo bar~~", Some("~~foo~~ ")),
+        ("==foo bar==", Some("==foo== ")),
+        ("**foo *bar***", Some("**foo** ")),
+        ("**foo bar**==next==", Some("**foo** ==next==")),
+        ("**foo bar baz**", None),
+        ("`foo bar`", None),
+        ("`**foo bar**`", None),
+        ("https://example.com/==foo bar==", None),
+    ] {
+        let at = line.find("bar").unwrap();
+        let (range, closing) = HiddenMarks::new(line).deletion(line, at..at + 3);
+        let actual = closing.map(|end| {
+            let before = line[..range.start].trim_end().len();
+            format!(
+                "{}{}{}{}",
+                &line[..before],
+                &line[range.end..end],
+                &line[before..range.start],
+                &line[end..]
+            )
+        });
+        assert_eq!(actual.as_deref(), expected, "{line}");
+    }
+}

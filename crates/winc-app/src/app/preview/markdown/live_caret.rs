@@ -136,6 +136,46 @@ impl App {
         })
     }
 
+    /// 当前物理行内可按预览格式编辑的原文范围。表格只允许处理当前格显示的文字。
+    pub(super) fn live_inline_edit_bounds(&self, caret: usize) -> Option<std::ops::Range<usize>> {
+        use winc_preview::markdown::cells;
+
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let live = self.live_leaf()?;
+        let line = rope.byte_to_line(caret);
+        let start = rope.line_to_byte(line);
+        let end = rope.char_to_byte(line_end(rope, line));
+        if caret > end || !(live.leaf.start..=live.leaf.end).contains(&caret) {
+            return None;
+        }
+        if live.prose {
+            return Some(start..end);
+        }
+        let first = rope.byte_to_line(live.leaf.start);
+        if !live.table || line == first + 1 {
+            return None;
+        }
+        // 表头从叶子起点开始（前面可能有列表或引用标记），续行需扣除引用前缀。
+        let start = start.max(live.leaf.start);
+        let physical = rope.byte_slice(start..end).to_string();
+        let row = if line == first {
+            physical.as_str()
+        } else {
+            cells::unquote(&physical)
+        };
+        let base = end - row.len();
+        let col = caret.checked_sub(base)?;
+        let cell = cells::cells(row)
+            .into_iter()
+            .find(|c| (c.segment.start..=c.segment.end).contains(&col))?;
+        let segment = &row[cell.segment.clone()];
+        let shown = winc_typeset::cell_content(segment, col - cell.segment.start)?;
+        let base = base + cell.segment.start;
+        let bounds = base + shown.start..base + shown.end;
+        (bounds.start <= caret && caret <= bounds.end).then_some(bounds)
+    }
+
     /// 是否正在可编辑的预览上拖动选择文字。
     pub(super) fn live_dragging(&self) -> bool {
         self.pointer.drag == crate::app::Drag::MarkdownText

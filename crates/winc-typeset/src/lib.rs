@@ -49,6 +49,7 @@ mod table;
 
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
+pub use table::cell_content;
 
 /// 一个排好版的顶层块：要画的项，坐标相对块的左上角。
 #[derive(Default)]

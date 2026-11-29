@@ -25,41 +25,185 @@ pub struct Toggle {
 /// 只在光标前紧贴格式符号时解析当前行；用预览自身的原文映射区分真实标记和转义、
 /// 未闭合标记、代码里的字面符号。普通文字删除不解析，调用方仍负责删除前一字素或合并段落。
 pub fn before_hidden_marks(line: &str, caret: usize) -> Option<usize> {
-    let before = line.get(..caret)?;
-    let marks = before
-        .bytes()
-        .rev()
-        .take_while(|b| matches!(b, b'*' | b'_' | b'~' | b'`' | b'='))
-        .count();
-    if marks == 0 {
+    if !line
+        .as_bytes()
+        .get(caret.checked_sub(1)?)
+        .is_some_and(|&b| is_mark(b))
+    {
         return None;
     }
-    let mut start = caret - marks;
-    let prefix = super::enter::parse(line);
-    let base = line.len() - prefix.rest.len();
-    if start < base {
-        return None;
+    HiddenMarks::new(line).before(caret)
+}
+
+/// 原文中可能构成受支持的行内格式标记的 ASCII 字节。
+pub fn is_mark(byte: u8) -> bool {
+    matches!(byte, b'*' | b'_' | b'~' | b'`' | b'=')
+}
+
+/// 当前可编辑片段中，预览实际隐藏的行内格式符号以及可见文字的原文位置。
+#[derive(Default)]
+pub struct HiddenMarks {
+    hidden: Vec<Range<usize>>,
+    visible: Vec<(usize, usize)>,
+    /// 前 i 个可见范围的最大终点，供嵌套格式按原文范围查找映射。
+    ends: Vec<usize>,
+}
+
+impl HiddenMarks {
+    /// 一次读取预览映射，供同一退格操作定位边界、判定清空和移动闭标记。
+    pub fn new(line: &str) -> Self {
+        let prefix = super::enter::parse(line);
+        let base = line.len() - prefix.rest.len();
+        let block = super::reveal::reveal(prefix.rest, None, None);
+        let inline = match block {
+            super::Block::Paragraph(inline) | super::Block::Heading(_, inline) => inline,
+            _ => return Self::default(),
+        };
+        if inline.text.is_empty() || inline.map.is_empty() {
+            return Self::default();
+        }
+        let mut marks = Self::default();
+        for anchor in inline.map.0 {
+            let from = base + anchor.source as usize;
+            marks.visible.push((from, from + anchor.len as usize));
+        }
+        marks.visible.sort_unstable();
+        let bytes = line.as_bytes();
+        let mut at = base;
+        for &(from, to) in &marks.visible {
+            Self::collect_gap(bytes, at..from.min(bytes.len()), &mut marks.hidden);
+            // 生成文字的映射点同样可见，不能当成隐藏标记。
+            at = at.max(to.max(from + 1).min(bytes.len()));
+            marks.ends.push(at);
+        }
+        Self::collect_gap(bytes, at..bytes.len(), &mut marks.hidden);
+        marks
     }
-    let block = super::reveal::reveal(prefix.rest, None, None);
-    let inline = match &block {
-        super::Block::Paragraph(inline) | super::Block::Heading(_, inline) => inline,
-        _ => return None,
-    };
-    if inline.text.is_empty() || inline.map.is_empty() {
-        return None;
-    }
-    // 只跳过最后一个可见字符之后的标记；紧邻格式的字面符号仍由本次退格删除。
-    // 嵌套或相邻格式之间的一串隐藏标记可以一次越过。
-    for anchor in &inline.map.0 {
-        let from = base + anchor.source as usize;
-        let to = from + anchor.len as usize;
-        if from < caret && to > start {
-            start = to.min(caret);
-        } else if anchor.len == 0 && (start..caret).contains(&from) {
-            return None;
+
+    fn collect_gap(bytes: &[u8], gap: Range<usize>, marks: &mut Vec<Range<usize>>) {
+        let mut at = gap.start;
+        while at < gap.end {
+            if is_mark(bytes[at]) {
+                let start = at;
+                while at < gap.end && is_mark(bytes[at]) {
+                    at += 1;
+                }
+                marks.push(start..at);
+            } else {
+                at += 1;
+            }
         }
     }
-    (start < caret).then_some(start)
+
+    /// 光标紧跟隐藏标记或落于标记中间时，返回标记之前的位置。
+    pub fn before(&self, caret: usize) -> Option<usize> {
+        let i = self
+            .hidden
+            .partition_point(|mark| mark.start < caret)
+            .checked_sub(1)?;
+        (caret <= self.hidden[i].end).then_some(self.hidden[i].start)
+    }
+
+    /// 收紧按原文计算的词首，保留紧邻可见文字的隐藏标记。
+    /// 例如 __foo|bar__ 的原文词首在下划线前，删掉 foo 后 bar 仍需开标记。
+    pub fn word_start(&self, range: Range<usize>) -> usize {
+        let i = self.hidden.partition_point(|mark| mark.end <= range.end);
+        i.checked_sub(1)
+            .map_or(range.start, |i| range.start.max(self.hidden[i].end))
+    }
+
+    /// 扩展删除范围以清理所有失去可见内容的格式，并给出可移到尾部空白之前的闭标记终点。
+    /// 行内代码保留空白的原有含义。两项判定共用同一批格式元素及文字映射。
+    pub fn deletion(&self, line: &str, range: Range<usize>) -> (Range<usize>, Option<usize>) {
+        use pulldown_cmark::{Event, Parser, Tag};
+        if range.is_empty() || self.hidden.is_empty() || line.get(range.clone()).is_none() {
+            return (range, None);
+        }
+        let mut elements = Vec::new();
+        let mut literal = Vec::new();
+        let masked = super::delims::mask(line);
+        for (event, element) in Parser::new_ext(&masked, super::options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {
+                    elements.push(element)
+                }
+                Event::Code(_) => {
+                    elements.push(element.clone());
+                    literal.push(element);
+                }
+                Event::InlineMath(_)
+                | Event::DisplayMath(_)
+                | Event::InlineHtml(_)
+                | Event::Html(_) => {
+                    literal.push(element);
+                }
+                _ => {}
+            }
+        }
+        for [open, close] in super::mark::pairs(line, |at| {
+            let i = literal.partition_point(|range| range.end <= at);
+            literal.get(i).is_some_and(|range| range.contains(&at))
+                || super::mark::escaped(line, at)
+        }) {
+            elements.push(open.start..close.end);
+        }
+
+        let mut whole = range.clone();
+        for element in &elements {
+            if element.start >= range.end || element.end <= range.start {
+                continue;
+            }
+            let first = self.ends.partition_point(|&end| end <= element.start);
+            let last = self
+                .visible
+                .partition_point(|&(from, _)| from < element.end);
+            let mut removed = false;
+            let emptied = self.visible[first..last].iter().all(|&(from, to)| {
+                // 首尾可见的是字面标记。生成文字的对应点也不足以证明其内容已被删除。
+                if from == to {
+                    return !element.contains(&from);
+                }
+                if (from <= element.start && element.start < to)
+                    || (from < element.end && element.end <= to)
+                {
+                    return false;
+                }
+                let (from, to) = (from.max(element.start), to.min(element.end));
+                if from >= to {
+                    return true;
+                }
+                removed = true;
+                range.start <= from && to <= range.end
+            });
+            if emptied && removed {
+                whole.start = whole.start.min(element.start);
+                whole.end = whole.end.max(element.end);
+            }
+        }
+        // 只有原本有效的闭标记可移过空白。代码的反引号排除在此条件之外。
+        let can_move = |&b: &u8| matches!(b, b'*' | b'_' | b'~' | b'=');
+        let closing = if line[..whole.start].ends_with(char::is_whitespace)
+            && line.as_bytes().get(whole.end).is_some_and(can_move)
+        {
+            let marks = line.as_bytes()[whole.end..]
+                .iter()
+                .take_while(|b| can_move(b))
+                .count();
+            elements
+                .iter()
+                .filter(|element| {
+                    element.start < whole.start
+                        && element.end > whole.end
+                        && element.end <= whole.end + marks
+                })
+                .map(|element| element.end)
+                .filter(|&end| self.before(end).is_some_and(|at| at <= whole.end))
+                .max()
+        } else {
+            None
+        };
+        (whole, closing)
+    }
 }
 
 /// `line` 中的选区 `selection` 是否已有标记 `mark`，即 [`toggle`] 会移除标记。

@@ -707,11 +707,60 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        let before_marks = self.live_backspace_before_marks();
-        if self.live_backspace_from(before_marks) {
-            return true;
+        self.live_backspace_from(None)
+    }
+
+    /// 普通及按词退格共用：删除最后的可见文字时同步去掉空格式，避免留下标记残片。
+    pub(in crate::app) fn live_format_backspace(&mut self, word: bool) -> bool {
+        use winc_preview::markdown::format::{HiddenMarks, is_mark};
+
+        if !self.markdown_live() {
+            return false;
         }
-        let Some(caret) = before_marks else {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let selection = doc.selection;
+        let mut to = selection.to().min(rope.len_chars());
+        // 长期保存的选区可能落在 CRLF 中间。按可见行末计算，撤销仍记录真实的原光标。
+        if selection.is_empty()
+            && to > 0
+            && to < rope.len_chars()
+            && rope.char(to - 1) == '\r'
+            && rope.char(to) == '\n'
+        {
+            to -= 1;
+        }
+        let from = if selection.is_empty() {
+            if word {
+                winc_core::movement::prev_word(doc.text(), to)
+            } else {
+                winc_core::movement::prev_grapheme(doc.text(), to)
+            }
+        } else {
+            selection.from().min(rope.len_chars())
+        };
+        let (from, to) = (rope.char_to_byte(from), rope.char_to_byte(to));
+        let mark = |at| at < rope.len_bytes() && is_mark(rope.byte(at));
+        // 按词时格式符也可能在范围内部（下划线与字母同类，星号与标点同类）。
+        // 普通正文退格不复制、不解析所在行。
+        if !mark(to)
+            && !from.checked_sub(1).is_some_and(mark)
+            && !to.checked_sub(1).is_some_and(mark)
+            && !(word && selection.is_empty() && rope.byte_slice(from..to).bytes().any(is_mark))
+        {
+            return false;
+        }
+        if !self.parse_markdown_inline() {
+            return false;
+        }
+        let Some(bounds) = self.live_inline_edit_bounds(to) else {
             return false;
         };
         let Some(doc) = self.editor.active() else {
@@ -720,41 +769,101 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let to = rope.byte_to_char(caret);
-        let from = winc_core::movement::prev_grapheme(doc.text(), to);
-        if from == to {
-            // 文首只有隐藏开标记：保留原光标与标记，不把无操作交给普通退格破坏格式。
+        let start = bounds.start;
+        let line_start = rope.line_to_byte(rope.byte_to_line(to));
+        if !(start..=bounds.end).contains(&to) || (!selection.is_empty() && from < start) {
+            return false;
+        }
+        let original = from..to;
+        let text = rope.byte_slice(bounds).to_string();
+        let mut to = to - start;
+        let marks = HiddenMarks::new(&text);
+        let mut skipped = Vec::new();
+        if selection.is_empty() {
+            loop {
+                if word {
+                    // 空白和隐藏标记可以交替出现，例如粗体与下一段高亮之间的空格。
+                    to = text[..to].trim_end().len();
+                }
+                let Some(before) = marks.before(to) else {
+                    break;
+                };
+                skipped.push(start + before..start + to);
+                to = before;
+                if !word {
+                    break;
+                }
+            }
+        }
+        // 没有越过隐藏标记时沿用原范围，保留通用编辑器删除尾部空白的语义。
+        let (from, to) = if skipped.is_empty() {
+            (original.start, original.end)
+        } else {
+            let at = rope.byte_to_char(start + to);
+            let from = if word {
+                winc_core::movement::prev_word(doc.text(), at)
+            } else {
+                winc_core::movement::prev_grapheme(doc.text(), at)
+            };
+            (rope.char_to_byte(from), start + to)
+        };
+        // 不能跨过单元格的可编辑边界，把前一格、管道或边缘空白吞进本次操作。
+        let crosses_cell = from < start
+            && (start != line_start || self.live_leaf().is_some_and(|leaf| leaf.table));
+        let from = if crosses_cell { start } else { from };
+        let mut range = from..to;
+        let mut inserted = String::new();
+        let mut caret_offset = 0;
+        if from >= start {
+            let mut local = from - start..to - start;
+            if word && selection.is_empty() {
+                local.start = marks.word_start(local.clone());
+            }
+            let (local, closing) = marks.deletion(&text, local);
+            range = start + local.start..start + local.end;
+            if let Some(closing) = closing {
+                // 词间空白移到闭标记外，逐字或按词退格都不能破坏剩余文字的格式。
+                let before = text[..local.start].trim_end().len();
+                inserted.push_str(&text[local.end..closing]);
+                inserted.push_str(&text[before..local.start]);
+                range.start = start + before;
+                range.end = start + closing;
+                caret_offset = inserted.chars().count();
+            }
+        }
+        // 保留越过的非空格式标记；已随空格式并入删除范围的标记不再放回。
+        for marks in skipped.iter().rev() {
+            let from = marks.start.max(range.end);
+            if from < marks.end {
+                inserted.push_str(&rope.byte_slice(from..marks.end).to_string());
+            }
+        }
+        if !skipped.is_empty() {
+            range.end = range.end.max(original.end);
+        }
+        let after = winc_core::Selection::point(rope.byte_to_char(range.start) + caret_offset);
+        let handled = !skipped.is_empty() || range != original || !inserted.is_empty();
+        let unchanged = range.len() == inserted.len()
+            && rope.byte_slice(range.clone()).bytes().eq(inserted.bytes());
+        // 开标记前退回行首时沿用表格、围栏、段间空行的保护。
+        if selection.is_empty()
+            && (!skipped.is_empty() || (word && to == line_start))
+            && self.live_backspace_from(Some(to))
+        {
             return true;
         }
-        let range = rope.char_to_byte(from)..caret;
-        if self.apply_live_edit(range, String::new(), winc_core::Selection::point(from)) {
+        if !handled {
+            return false;
+        }
+        if unchanged {
+            return true;
+        }
+        if self.apply_live_edit(range, inserted, after) {
             self.preview.markdown.goal = None;
+            self.preview.markdown.line_end = None;
             self.start_live_editing();
         }
         true
-    }
-
-    /// 点击格式文字的左缘时原文光标在开标记之后；删除边界须移到标记前，标记本身保留。
-    fn live_backspace_before_marks(&self) -> Option<usize> {
-        let doc = self.editor.active()?;
-        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
-            return None;
-        }
-        let rope = doc.text().rope()?;
-        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
-        let line = rope.byte_to_line(caret);
-        let start = rope.line_to_byte(line);
-        // 常规退格只检查前一个字节，不复制或解析所在行。
-        if caret == start || !matches!(rope.byte(caret - 1), b'*' | b'_' | b'~' | b'`' | b'=') {
-            return None;
-        }
-        if self.live_leaf().is_some_and(|leaf| !leaf.prose) {
-            return None;
-        }
-        let text = rope.line(line).to_string();
-        let text = text.trim_end_matches(['\n', '\r']);
-        winc_preview::markdown::format::before_hidden_marks(text, caret - start)
-            .map(|at| start + at)
     }
 
     /// 使用真实光标或隐藏标记前的删除边界，仍沿用表格和块边界的保护规则。
@@ -802,12 +911,15 @@ impl App {
                 return false;
             }
             let to = rope.byte_to_char(caret);
-            let from = if !blank(line - 1) {
+            let previous_end = line_end(rope, line - 1);
+            let adjacent_block =
+                !blank(line) && self.live_prose_at(rope.char_to_byte(previous_end)) == Some(false);
+            let from = if !blank(line - 1) && !adjacent_block {
                 // 同一段的续行：没有缩进时按普通删除合并两行。
                 if before.is_empty() {
                     return false;
                 }
-                line_end(rope, line - 1)
+                previous_end
             } else {
                 let Some(above) = (0..line).rev().find(|&l| !blank(l)) else {
                     return false;
@@ -821,7 +933,11 @@ impl App {
                 if !prose && !blank(line) {
                     let last = rope.line(above).to_string();
                     let last = last.trim_end();
-                    let from = if above > 0 && ["```", "~~~", "$$"].contains(&last.trim_start()) {
+                    let fence = last.trim_start_matches([' ', '\t', '>']);
+                    let closed_fence = ["```", "~~~", "$$"].into_iter().any(|mark| {
+                        fence.starts_with(mark) && fence.bytes().all(|b| b == mark.as_bytes()[0])
+                    });
+                    let from = if above > 0 && closed_fence {
                         line_end(rope, above - 1)
                     } else if let Some(cell) = last.strip_suffix('|') {
                         from - (last.chars().count() - cell.trim_end().chars().count())
@@ -1314,7 +1430,8 @@ impl App {
     /// 块中时不修改。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
         self.parse_markdown_inline();
-        if self.markdown_live() && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
+        let live = self.markdown_live();
+        if live && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
             return;
         }
         let Some(selection) = self.markdown_format_selection() else {
@@ -1330,6 +1447,7 @@ impl App {
             return;
         }
         let chars = rope.len_chars();
+        let original = doc.selection;
         let (from, to) = (selection.from().min(chars), selection.to().min(chars));
         let line = rope.char_to_line(from);
         if rope.char_to_line(to) != line {
@@ -1343,28 +1461,44 @@ impl App {
         // 修改只涉及这一行：行首之前的字符数不变，行内的位置按修改之后的文字换算。
         let first = rope.line_to_char(line);
         let chars_to = |text: &str, byte: usize| first + text[..byte].chars().count();
-        let (a, b) = (chars_to(text, t.range.start), chars_to(text, t.range.end));
         let edited = format!(
             "{}{}{}",
             &text[..t.range.start],
             t.text,
             &text[t.range.end..]
         );
-        let select = (
+        let (from_after, to_after) = (
             chars_to(&edited, t.select.start),
             chars_to(&edited, t.select.end),
         );
-        let changed = a != b || !t.text.is_empty();
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        if changed {
-            // 按粘贴处理：整段替换，不触发输入单个字符时的括号、引号配对。
-            self.run(winc_editor::Command::Paste(t.text));
-        }
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(select.0, select.1);
+        // 自动命中整个词不等于用户选中了它：按词内字符位置保留输入光标。
+        // 同样适用于取消标记，避免每次切换格式都跳到词首、词尾或产生新选区。
+        let select = if live && original.is_empty() && from < to {
+            let offset = original.head.min(to).saturating_sub(from);
+            winc_core::Selection::point(from_after + offset.min(to_after - from_after))
+        } else {
+            winc_core::Selection::new(from_after, to_after)
+        };
+        let changed = !t.range.is_empty() || !t.text.is_empty();
+        if live && changed {
+            // 直接记录真实用户选区和最终光标，撤销/重做不暴露用于替换原文的临时选区。
+            if !self.apply_live_edit(start + t.range.start..start + t.range.end, t.text, select) {
+                return;
+            }
+        } else {
+            if changed {
+                // 源码模式沿用编辑器的粘贴命令，保留 Vim 插入模式的输入记录与撤销分组。
+                if let Some(doc) = self.editor.active_mut() {
+                    doc.selection = winc_core::Selection::new(
+                        chars_to(text, t.range.start),
+                        chars_to(text, t.range.end),
+                    );
+                }
+                self.run(winc_editor::Command::Paste(t.text));
+            }
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = select;
+            }
         }
         self.preview.markdown.goal = None;
         self.preview.markdown.line_end = None;

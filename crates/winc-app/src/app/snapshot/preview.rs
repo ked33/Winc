@@ -6,6 +6,7 @@ use winc_editor::PreviewMode;
 use super::*;
 
 mod appearance;
+mod backspace_boundaries;
 mod backspace_marks;
 mod blank_lines;
 mod epub;

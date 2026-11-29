@@ -24,7 +24,7 @@ fn notes(name: &str, mode: PreviewMode) -> (App, PathBuf) {
     (app, dir)
 }
 
-/// 正文宽度：最宽的一块（标题下的横线与正文同宽）。
+/// 正文排版使用的宽度。
 fn text_width(app: &App) -> f32 {
     app.preview.markdown.layout.as_ref().unwrap().key.width
 }

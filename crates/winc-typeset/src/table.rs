@@ -339,7 +339,7 @@ fn column_widths(min: &[f32], max: &[f32], width: f32, size: f32) -> Vec<f32> {
 ///
 /// 紧贴 `|` 的各一个空格是边距，不显示。光标在开头的空白中时显示边距之后的空白，在末尾的空白
 /// 中时显示到光标为止：输入的空格使光标前进，光标只在边距中移动时显示的内容不变。
-pub(super) fn cell_content(segment: &str, caret: usize) -> Option<std::ops::Range<usize>> {
+pub fn cell_content(segment: &str, caret: usize) -> Option<std::ops::Range<usize>> {
     let lead = segment.len() - segment.trim_start().len();
     let trail = segment.trim_end().len();
     if trail <= lead {
