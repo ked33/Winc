@@ -3,6 +3,7 @@
 use super::*;
 
 mod shortcuts;
+mod transitions;
 
 /// 改变离屏窗口尺寸，重新排版并限制滚动位置。
 fn resize_table_view(app: &mut App, size: (f32, f32)) {

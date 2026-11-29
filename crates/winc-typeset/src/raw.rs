@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// 单元格匹配与结构尚未解析是两种状态；只有真正位于源码标记上才显示整表原文。
+enum CellState {
+    Matched(LiveCell),
+    Pending,
+    Source,
+}
+
 impl Cx<'_, '_> {
     /// 返回当前顶层块内解析之后的改动；不在光标所在的顶层块中时为 [`Drift::NONE`]。
     pub(super) fn drift(&self) -> Drift {
@@ -24,6 +31,15 @@ impl Cx<'_, '_> {
                 .iter()
                 .flatten()
                 .find(|cell| !cell.map.is_empty())
+                // 全空 GFM 表格没有文字对照，但空单元格仍记录了可编辑的原文位置。
+                // 生成的非空单元格没有这种位置，不能用来认领光标所在叶子块。
+                .or_else(|| {
+                    if raw.table && rows.iter().flatten().all(|cell| cell.text.is_empty()) {
+                        rows.iter().flatten().next()
+                    } else {
+                        None
+                    }
+                })
                 .map(|cell| cell.source),
             _ => None,
         };
@@ -36,12 +52,17 @@ impl Cx<'_, '_> {
                         _ => RawState::Skip,
                     };
                 }
-                // 表格仍然排版，只有光标所在的那一格显示原文。
-                if let Block::Table(_, rows, _) = block
-                    && let Some(cell) = self.live_cell(rows)
-                {
-                    self.cell = Some(cell);
-                    return RawState::Laid;
+                // 结构编辑后，当前文字可能先于后台解析增加/减少了行列。此时保持有效的
+                // 表格排版，等新解析结果更新结构；不要把解析延迟显示成整表源码闪帧。
+                if let Block::Table(_, rows, _) = block {
+                    match self.live_cell(rows) {
+                        CellState::Matched(cell) => {
+                            self.cell = Some(cell);
+                            return RawState::Laid;
+                        }
+                        CellState::Pending => return RawState::Laid,
+                        CellState::Source => {}
+                    }
                 }
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
@@ -59,14 +80,18 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 返回光标所在的表格（`rows` 是解析出的各行）里光标所在的单元格。
+    /// 按当前原文定位单元格，并区分解析暂时落后与光标确实位于表格源码标记上。
     ///
-    /// 按现在的原文切分（见 `winc_preview::markdown::cells`）；光标在表头下面那一行上、原文的
-    /// 行数或列数与解析结果对不上（加了一行、一列还没解析）时为 `None`，整张表显示原文。
-    pub(super) fn live_cell(&self, rows: &[Vec<Inline>]) -> Option<LiveCell> {
+    /// 分隔行仍支持原文编辑；结构不匹配但当前文字仍为有效 GFM 表格时保留旧排版，
+    /// 无需突破界面线程的解析预算。HTML 等生成的表格继续沿用各自的原文编辑方式。
+    fn live_cell(&self, rows: &[Vec<Inline>]) -> CellState {
         use winc_preview::markdown::cells;
-        let raw = self.raw.as_ref()?;
-        let text = raw.block.get(raw.leaf.clone())?;
+        let Some(raw) = self.raw.as_ref().filter(|raw| raw.table) else {
+            return CellState::Source;
+        };
+        let Some(text) = raw.block.get(raw.leaf.clone()) else {
+            return CellState::Source;
+        };
         let mut start = raw.leaf.start;
         let mut row = 0;
         let mut found = None;
@@ -75,14 +100,17 @@ impl Cx<'_, '_> {
             let here = (start..=end).contains(&raw.caret);
             if cells::is_delimiter(line) {
                 if here {
-                    return None;
+                    return CellState::Source;
                 }
             } else if !line.trim().is_empty() {
                 if here {
                     let cells = cells::cells(line);
-                    let col = cells
+                    let Some(col) = cells
                         .iter()
-                        .position(|c| raw.caret - start <= c.segment.end)?;
+                        .position(|c| raw.caret - start <= c.segment.end)
+                    else {
+                        return CellState::Source;
+                    };
                     let segment = &cells[col].segment;
                     found = Some((row, col, start + segment.start..start + segment.end));
                 }
@@ -90,8 +118,27 @@ impl Cx<'_, '_> {
             }
             start = end + 1;
         }
-        let (r, c, range) = found?;
-        (row == rows.len() && c < rows[r].len()).then_some((r, c, range))
+        let Some((r, c, range)) = found else {
+            return CellState::Source;
+        };
+        if row == rows.len() && rows.get(r).is_some_and(|row| c < row.len()) {
+            return CellState::Matched((r, c, range));
+        }
+        if !raw.pending {
+            return CellState::Source;
+        }
+        // cells() 也能切分普通文字；只有表头和分隔行仍完整时，才把不匹配视作解析延迟。
+        // 删除整表、破坏分隔行等情况仍交给正常的源码/新块显示流程。
+        let mut lines = text.lines();
+        match (lines.next(), lines.next()) {
+            (Some(header), Some(delimiter))
+                if cells::is_delimiter(delimiter)
+                    && cells::cells(header).len() == cells::cells(delimiter).len() =>
+            {
+                CellState::Pending
+            }
+            _ => CellState::Source,
+        }
     }
 
     /// 排版光标所在叶子块的原文。

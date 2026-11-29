@@ -32,6 +32,9 @@ pub(super) struct LiveRaw {
     caret: usize,
     /// 叶子块是否为正文（段落、标题）。
     prose: bool,
+    /// 叶子块是否按表格单元格编辑，以及其当前版本是否仍等待解析。
+    table: bool,
+    pending: bool,
     /// 输入法正在组合的文字；只排入正文和表格。
     preedit: Option<Arc<str>>,
 }
@@ -56,6 +59,8 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
         drift: live.drift.within(parsed_start),
         caret: snap(live.at).saturating_sub(start),
         prose: live.prose,
+        table: live.table,
+        pending: app.preview.markdown.checked != Some(live.revision),
         preedit: ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit)),
     })
 }
@@ -148,7 +153,7 @@ pub(super) fn lay_block(
     cx.memo.take_touched();
     cx.raw = raw.map(|r| {
         let (text, preedit) = (Arc::clone(&r.text), r.preedit.clone());
-        Raw::new(
+        let mut raw = Raw::new(
             text,
             r.leaf.clone(),
             r.parsed_end,
@@ -156,7 +161,10 @@ pub(super) fn lay_block(
             r.caret,
             r.prose,
             preedit,
-        )
+        );
+        raw.table = r.table;
+        raw.pending = r.pending;
+        raw
     });
     cx.preedit = false;
     cx.cell = None;

@@ -751,6 +751,10 @@ pub struct Raw {
     /// 顶层块内解析之后的改动（相对顶层块）：块里记下的原文位置来自解析结果，据此换算为当前
     /// 文字中的位置。
     pub drift: Drift,
+    /// 光标所在叶子块是否按表格单元格编辑；生成的表格还需核对是否有原文位置。
+    pub table: bool,
+    /// 当前文字的版本是否尚未解析；表格结构暂不匹配时保留最近一次有效排版。
+    pub pending: bool,
     /// 已经显示过：同一个叶子块里排出的其余块（HTML 块里的几段、表格的其余单元格）不再显示。
     pub done: bool,
     /// 光标在 `block` 中的位置：表格只把光标所在的单元格显示为原文。
@@ -791,6 +795,8 @@ impl Raw {
             block,
             parsed_end: parsed_end.max(leaf.start),
             drift,
+            table: false,
+            pending: false,
             leaf,
             done: false,
             caret,
