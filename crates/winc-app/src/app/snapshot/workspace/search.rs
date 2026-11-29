@@ -617,9 +617,13 @@ fn a_filter_that_hides_nothing_leaves_the_scroll_alone() {
 fn closing_the_last_tab_drops_a_pending_jump() {
     let dir = sample_folder("pending-jump");
     let mut app = app_with(&dir.join("a.txt"), false);
-    let id = app.editor.active().unwrap().id;
     // 大文件中按 ⌘G，一个时间片内没有搜到下一处：记录待跳转，搜到后再跳。
-    app.bars.find.pending_jump = Some((id, 0, false));
+    app.bars.search.update(app.editor.active().unwrap());
+    app.bars.find.pending_jump = Some((
+        app.find_context().unwrap(),
+        0,
+        crate::app::editor::find::FindJump::Next(false),
+    ));
     app.run_action(Action::CloseTab);
     assert!(app.editor.documents.is_empty());
     // 已没有标签，等待中的跳转作废；否则每帧都会视为仍在搜索，导致持续重绘。

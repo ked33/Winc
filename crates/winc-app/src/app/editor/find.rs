@@ -35,6 +35,7 @@ impl App {
             return;
         }
         self.finish_name_input();
+        self.bars.find.anchor = None;
 
         if let Some(seed) = self.search_seed() {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
@@ -165,7 +166,7 @@ impl App {
         self.remember_search();
         self.stop_line_filter();
         self.bars.find.open = false;
-        self.bars.find.pending_jump = None;
+        self.clear_find_position();
         self.bars.find.top_inset = None;
         self.cancel_live_find_match();
         self.ime.field_preedit.clear();
@@ -340,8 +341,7 @@ impl App {
         };
 
         match self.bars.search.replace_current(doc) {
-            Ok(true) => self.search_changed(),
-            Ok(false) => self.find_next(false),
+            Ok(_) => self.find_next(false),
             Err(reason) => self.flash(reason),
         }
 
@@ -371,6 +371,7 @@ impl App {
             Err(reason) => self.flash(reason),
         }
 
+        self.clear_find_position();
         self.after_replace();
     }
 
@@ -382,10 +383,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
+    /// 处理查找内容的变化：沿用本轮输入的固定起点，优先选中包含起点的结果。
     pub(in crate::app) fn search_changed(&mut self) {
         if let Some((_, selection)) = self.update_diff_find() {
-            self.jump_to_match(selection.from(), false);
+            self.find_from_anchor(selection.from());
             self.request_redraw();
             return;
         }
@@ -394,48 +395,124 @@ impl App {
             return;
         }
         if self.markdown_focused() {
-            if self.markdown_find_doc().is_some()
-                && let Some(doc) = &self.preview.markdown.find_doc
-            {
+            if self.markdown_find_doc().is_none() {
+                self.clear_find_document();
+                return;
+            }
+            if let Some(doc) = &self.preview.markdown.find_doc {
                 self.bars.search.update(doc);
             }
             let from = self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b));
-            self.jump_to_match(from, false);
+            self.find_from_anchor(from);
             self.request_redraw();
             return;
         }
         let Some(doc) = self.editor.active() else {
+            self.clear_find_document();
             return;
         };
         self.bars.search.update(doc);
-        self.jump_to_match(doc.selection.from(), false);
+        let from = doc.selection.from();
+        self.find_from_anchor(from);
         self.request_redraw();
     }
 
-    /// 选中从 `pos`（字符偏移）起的下一个匹配，`backwards` 为 `true` 时反向查找。
-    ///
-    /// 大文件尚未搜索到匹配时，把请求记入 `FindBar::pending_jump`，搜索到后再跳转。
+    /// 当前搜索的坐标系；排版预览使用独立文档，差异快照还包含左右侧或合并版本。
+    pub(in crate::app) fn find_context(&self) -> Option<FindContext> {
+        let id = self.bars.search.document()?;
+        let doc = if self.markdown_focused() {
+            self.preview
+                .markdown
+                .find_doc
+                .as_ref()
+                .filter(|d| d.id == id)?
+        } else {
+            self.editor
+                .active()
+                .filter(|doc| doc.id == id)
+                .or_else(|| self.editor.document(id))?
+        };
+        Some(FindContext {
+            document: id,
+            revision: doc.revision,
+            pane: self.editor.panes.focused,
+            snapshot_side: self.bars.search.snapshot_side(doc),
+        })
+    }
+
+    /// 只在文档、内容或坐标系变化时重取起点，自动选区和手动滚动不改变它。
+    fn sync_find_anchor(&mut self, from: usize) -> Option<(FindContext, usize)> {
+        let context = self.find_context()?;
+        if self.bars.find.anchor.is_none_or(|(key, _)| key != context) {
+            self.bars.find.anchor = Some((context, from));
+        }
+        self.bars.find.anchor
+    }
+
+    fn find_from_anchor(&mut self, from: usize) {
+        if let Some((_, pos)) = self.sync_find_anchor(from) {
+            self.perform_find_jump(pos, FindJump::Anchor);
+        }
+    }
+
+    /// 推进搜索后重试尚未完成的定位；切换文档或窗格后取消旧请求。
+    pub(in crate::app) fn advance_find_jump(&mut self, from: usize) {
+        let context = self.sync_find_anchor(from).map(|(context, _)| context);
+        if let Some((pending, pos, kind)) = self.bars.find.pending_jump.take()
+            && Some(pending) == context
+        {
+            self.perform_find_jump(pos, kind);
+        }
+    }
+
+    /// 结束本轮定位；保留查询和结果，关闭查找后可继续用 F3 导航。
+    pub(in crate::app) fn clear_find_position(&mut self) {
+        self.bars.find.anchor = None;
+        self.bars.find.pending_jump = None;
+    }
+
+    /// 当前无可搜索文档时停止旧文档的扫描，避免每帧为空任务重绘。
+    pub(in crate::app) fn clear_find_document(&mut self) {
+        self.clear_find_position();
+        self.bars.search.clear_document();
+    }
+
+    /// 明确导航仍按方向选取，成功后把新匹配的起点作为后续输入的基准。
     pub(in crate::app) fn jump_to_match(&mut self, pos: usize, backwards: bool) {
+        self.perform_find_jump(pos, FindJump::Next(backwards));
+    }
+
+    /// 大文件尚未搜索到匹配时保留定位方式，后续时间片不会把初次定位误作下一处。
+    fn perform_find_jump(&mut self, pos: usize, kind: FindJump) {
         self.bars.find.pending_jump = None;
         self.cancel_live_find_match();
-        // 明确的查找跳转接管滚动，旧滚轮动画或触摸惯性不能继续把结果推离视口。
+        // 查找跳转接管滚动，旧滚轮动画或触摸惯性不能继续把结果推离视口。
         self.scroll.wheel.glide = None;
         self.scroll.fling = None;
 
-        let preview = self.markdown_focused();
-        let side = self
-            .editor
-            .active()
-            .and_then(|doc| self.bars.search.snapshot_side(doc));
-        match self.bars.search.next_from(pos, backwards) {
-            Some((start, end)) if preview => self.select_in_markdown(start, end),
-            Some((start, end)) if let Some(side) = side => self.reveal_diff_match(side, start, end),
-            Some((start, end)) => self.reveal_match(start, end),
-            None if !self.bars.search.is_complete() => {
-                self.bars.find.pending_jump =
-                    self.bars.search.document().map(|id| (id, pos, backwards));
+        let Some(context) = self.find_context() else {
+            return;
+        };
+        let found = match kind {
+            FindJump::Anchor => self.bars.search.select_from_anchor(pos),
+            FindJump::Next(backwards) => self.bars.search.next_from(pos, backwards),
+        };
+        if let Some((start, end)) = found {
+            if matches!(kind, FindJump::Next(_)) {
+                self.bars.find.anchor = Some((context, start));
             }
-            None => {}
+            // 逐帧只搜索差异右侧的源文件；真正有结果时才同步差异布局并滚动。
+            if self.editable_diff_active() {
+                self.in_diff_search(|app| app.reveal_match(start, end));
+            } else if self.markdown_focused() {
+                self.select_in_markdown(start, end);
+            } else if let Some(side) = context.snapshot_side {
+                self.reveal_diff_match(side, start, end);
+            } else {
+                self.reveal_match(start, end);
+            }
+        } else if !self.bars.search.is_complete() {
+            self.bars.find.pending_jump = Some((context, pos, kind));
         }
     }
 
@@ -534,9 +611,11 @@ impl App {
         };
 
         if self.markdown_focused() {
-            if self.markdown_find_doc().is_some()
-                && let Some(doc) = &self.preview.markdown.find_doc
-            {
+            if self.markdown_find_doc().is_none() {
+                self.clear_find_document();
+                return;
+            }
+            if let Some(doc) = &self.preview.markdown.find_doc {
                 self.bars.search.update(doc);
             }
             let (from, to) = self
@@ -743,6 +822,22 @@ fn match_right_cell(doc: &winc_editor::Document, start: usize, end: usize, tab: 
     winc_core::text::slice_cells(&chars[range.start..end], breaks.indent_of(part), tab)
 }
 
+/// 搜索位置所属的文档、内容版本、窗格和快照一侧。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct FindContext {
+    pub(in crate::app) document: DocumentId,
+    revision: u64,
+    pane: winc_editor::panes::PaneId,
+    snapshot_side: Option<usize>,
+}
+
+/// 自动定位沿用固定起点，显式导航沿指定方向前进。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum FindJump {
+    Anchor,
+    Next(bool),
+}
+
 /// 查找条的界面状态：是否打开、输入框、只显示匹配行的筛选，以及等待执行的跳转。
 #[derive(Default)]
 pub struct FindBar {
@@ -754,8 +849,10 @@ pub struct FindBar {
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。
     pub(in crate::app) filter_key: Option<(FilterKey, bool)>,
-    /// 大文件尚未搜索完时等待执行的跳转：（文档，起点位置，是否反向查找），找到下一处匹配后执行。
-    pub(in crate::app) pending_jump: Option<(DocumentId, usize, bool)>,
+    /// 本轮输入的固定起点；明确导航、重新打开或坐标系变化时更新。
+    anchor: Option<(FindContext, usize)>,
+    /// 大文件尚未搜索完时等待执行的跳转，包含坐标系、起点和定位方式。
+    pub(in crate::app) pending_jump: Option<(FindContext, usize, FindJump)>,
     /// 查找条中的查找输入；内容变化后同步到 `search.query`。
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。

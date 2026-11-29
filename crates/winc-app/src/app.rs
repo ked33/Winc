@@ -1379,20 +1379,21 @@ impl App {
         // Vim 层的查找在查找条关闭时同样高亮匹配。
         let searching =
             self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
-        if searching && let Some((id, _)) = self.update_diff_find() {
-            // 记录的跳转只对当时的文档有效，切换标签后作废。
-            match self.bars.find.pending_jump {
-                Some((pending, pos, backwards)) if pending == id => {
-                    self.jump_to_match(pos, backwards);
-                }
-                Some(_) => self.bars.find.pending_jump = None,
-                None => {}
-            }
+        if searching && self.editable_diff_active() {
+            self.advance_editable_diff_find();
             self.apply_line_filter();
             return;
         }
-        // 焦点在预览上时查找预览的文字。
-        let preview = searching && self.markdown_focused() && self.markdown_find_doc().is_some();
+        if searching && let Some((_, selection)) = self.update_diff_find() {
+            self.advance_find_jump(selection.from());
+            self.apply_line_filter();
+            return;
+        }
+        // 焦点在预览上时查找预览的文字；未排版时不回退到另一套文本坐标。
+        let preview = searching && self.markdown_focused();
+        if preview {
+            self.markdown_find_doc();
+        }
         let doc = if preview {
             self.preview.markdown.find_doc.as_ref()
         } else {
@@ -1401,18 +1402,15 @@ impl App {
         match doc {
             Some(doc) if searching => {
                 self.bars.search.update(doc);
-
-                // 记录的跳转只对当时的文档有效，切换标签后作废。
-                match self.bars.find.pending_jump {
-                    Some((id, pos, backwards)) if id == doc.id => {
-                        self.jump_to_match(pos, backwards);
-                    }
-                    Some(_) => self.bars.find.pending_jump = None,
-                    None => {}
-                }
+                let from = if preview {
+                    self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b))
+                } else {
+                    doc.selection.from()
+                };
+                self.advance_find_jump(from);
             }
-            // 标签全部关闭时，等待中的跳转作废；否则会一直按「尚未搜完」处理，每帧都继续绘制。
-            None => self.bars.find.pending_jump = None,
+            // 标签全部关闭时清理定位状态，避免尚未完成的搜索持续请求重绘。
+            None => self.clear_find_document(),
             Some(_) => {}
         }
         self.apply_line_filter();

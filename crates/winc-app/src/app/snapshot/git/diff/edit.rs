@@ -275,7 +275,10 @@ fn find_in_a_commit_diff_follows_the_editor_rules() {
     );
 
     // 查找快照时，其他文档等待中的跳转作废。
-    app.bars.find.pending_jump = Some((other, 0, false));
+    let mut context = app.find_context().unwrap();
+    context.document = other;
+    app.bars.find.pending_jump =
+        Some((context, 0, crate::app::editor::find::FindJump::Next(false)));
     app.advance_search();
     assert_eq!(app.bars.find.pending_jump, None);
 
@@ -503,4 +506,107 @@ fn diffs_render_whitespace_like_the_editor() {
     assert!(changed(&none, &pixels_with(&mut app, RenderWhitespace::All)) > 0);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 只读快照沿用打开时所选一侧的固定位置，短查询临时跳转不会移动后续输入的起点。
+#[test]
+fn readonly_diff_find_keeps_the_original_anchor_on_each_side() {
+    use winc_editor::diff_view::{DiffSide, DiffView, LEFT, ReadSelection};
+
+    let dir = sample_folder("diff-find-fixed-anchor");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let language = winc_syntax::detect("sample.txt");
+    let old = "apple | apple | apple\n";
+    let new = "prefix apple | apple | apple\n";
+    app.editor.show_diff(
+        "sample.txt",
+        DiffView::new(
+            DiffSide::new("old", old, None, language),
+            DiffSide::new("new", new, None, language),
+        ),
+    );
+    paint(&mut app);
+    for (side, text) in [(LEFT, old), (RIGHT, new)] {
+        let starts: Vec<_> = text.match_indices("apple").map(|(at, _)| at).collect();
+        let anchor = starts[1] + 2;
+        app.editor
+            .active_mut()
+            .unwrap()
+            .diff
+            .as_deref_mut()
+            .unwrap()
+            .read_selection = Some(ReadSelection {
+            side,
+            range: (anchor, anchor),
+        });
+        app.open_search(false);
+        app.edit_field(|field| {
+            field.select_all();
+            field.insert("a")
+        });
+        let selected = |app: &App| {
+            app.editor
+                .active()
+                .unwrap()
+                .diff
+                .as_deref()
+                .unwrap()
+                .read_selection
+                .map(|selection| (selection.side, selection.range))
+        };
+        assert_eq!(selected(&app), Some((side, (starts[2], starts[2] + 1))));
+        app.edit_field(|field| field.insert("pple"));
+        assert_eq!(selected(&app), Some((side, (starts[1], starts[1] + 5))));
+        assert_eq!(
+            app.bars.search.current_match(),
+            Some((starts[1], starts[1] + 5))
+        );
+        assert!(!app.bars.find.replace_open);
+        app.close_search();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 替换文字本身仍含查询时应前进到后继；随后改查询从新匹配起点继续，不能回到旧锚点。
+#[test]
+fn editable_diff_replacement_advances_and_resets_the_anchor_for_query_edits() {
+    use winc_editor::diff_view::{DiffSide, DiffView};
+
+    let dir = sample_folder("diff-replace-find-anchor");
+    let file = dir.join("sample.txt");
+    let text = "apple | apple | apple\n";
+    std::fs::write(&file, text).unwrap();
+    let mut app = app_with(&file, false);
+    let path = app.editor.active().unwrap().path.clone();
+    let language = winc_syntax::detect("sample.txt");
+    let mut view = DiffView::new(
+        DiffSide::new("old", "before\n", None, language),
+        DiffSide::new("worktree", text, path, language),
+    );
+    view.editing = true;
+    app.editor.show_diff("sample.txt (worktree)", view);
+    app.focus = Focus::Editor;
+    paint(&mut app);
+    worktree_source(&mut app).selection = Selection::point(0);
+    app.open_search(false);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("a")
+    });
+    assert_eq!(worktree_source(&mut app).selection, Selection::new(0, 1));
+    app.bars.search.replacement = "aa".into();
+    app.bars.find.replace_input.set_text("aa");
+    app.replace_current();
+    assert_eq!(
+        worktree_source(&mut app).text().substring(0, 100),
+        "aapple | apple | apple\n"
+    );
+    assert_eq!(worktree_source(&mut app).selection, Selection::new(9, 10));
+    assert_eq!(app.bars.search.current_match(), Some((9, 10)));
+    // 新起点是下一处匹配的 start；查询变长后留在这一词，不回到刚替换出的 apple。
+    app.focus = Focus::Search;
+    app.edit_field(|field| field.insert("pple"));
+    assert_eq!(worktree_source(&mut app).selection, Selection::new(9, 14));
+    assert_eq!(app.bars.search.current_match(), Some((9, 14)));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

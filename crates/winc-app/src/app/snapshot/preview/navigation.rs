@@ -310,6 +310,59 @@ fn command_f_searches_the_rendered_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 输入扩展后仍按打开查找时的预览位置定位，不跟随短查询临时选中的后继。
+#[test]
+fn rendered_find_keeps_its_original_anchor_while_the_query_grows() {
+    for (mode, name) in [
+        (PreviewMode::Preview, "md-find-anchor-readonly"),
+        (PreviewMode::Split, "md-find-anchor-split"),
+    ] {
+        let (mut app, dir) = live_doc(name, "**apple** | **apple** | **apple**\n");
+        if mode == PreviewMode::Split {
+            app.set_preview_mode(mode);
+            settle(&mut app);
+            app.preview.markdown.focused = true;
+        } else {
+            app.editor.active_mut().unwrap().readonly = true;
+            settle(&mut app);
+        }
+        assert!(app.markdown_focused());
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let starts: Vec<_> = shown
+            .match_indices("apple")
+            .map(|(byte, _)| shown[..byte].chars().count())
+            .collect();
+        assert_eq!(starts.len(), 3);
+        let anchor = starts[1] + 2;
+        app.preview.markdown.selection = Some((anchor, anchor));
+        app.open_search(false);
+        app.edit_field(|field| {
+            field.select_all();
+            field.insert("a")
+        });
+        assert_eq!(
+            app.preview.markdown.selection,
+            Some((starts[2], starts[2] + 1))
+        );
+        // "ap" 的结尾恰好位于原起点，扩展查询应回到第二个单词。
+        app.edit_field(|field| field.insert("p"));
+        assert_eq!(
+            app.preview.markdown.selection,
+            Some((starts[1], starts[1] + 2))
+        );
+        app.edit_field(|field| field.insert("ple"));
+        paint(&mut app);
+        assert_eq!(
+            app.preview.markdown.selection,
+            Some((starts[1], starts[1] + 5))
+        );
+        assert_eq!(app.markdown_selected_text().as_deref(), Some("apple"));
+        assert_eq!(app.focus, Focus::Search);
+        assert_eq!(doc_text(&app), "**apple** | **apple** | **apple**\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// 唯一结果再次命中时也要跳转；平时手动滚动不能被未变化的选区拉回。
 #[test]
 fn finding_the_same_live_match_recentres_after_manual_scroll() {

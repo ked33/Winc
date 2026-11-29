@@ -26,6 +26,29 @@ impl App {
         self.diff_active() && self.can_replace()
     }
 
+    /// 可编辑差异按帧搜索已经装载的右侧源文件，仅在待跳转匹配就绪后同步差异布局。
+    pub(in crate::app) fn advance_editable_diff_find(&mut self) {
+        let source = self
+            .editor
+            .active()
+            .and_then(|doc| doc.diff.as_deref())
+            .and_then(|view| view.new.path.as_deref())
+            .and_then(|path| {
+                self.editor
+                    .documents
+                    .iter()
+                    .find(|doc| doc.path.as_deref() == Some(path))
+            })
+            .filter(|doc| !doc.is_pending() && doc.unsupported.is_none());
+        if let Some(doc) = source {
+            self.bars.search.update(doc);
+            let from = doc.selection.from();
+            self.advance_find_jump(from);
+        } else {
+            self.clear_find_document();
+        }
+    }
+
     /// 在只读差异快照中推进一个时间片的查找，返回（差异标签的标识，所查一侧的选区）；
     /// 当前标签不是只读差异时返回 `None`。
     ///

@@ -63,6 +63,135 @@ fn no_early_wrap_while_incomplete() {
 }
 
 #[test]
+fn clearing_an_unfinished_document_preserves_the_query_and_restarts_the_same_document() {
+    let doc = Document::from_text(DocumentId(1), "Foo foo\nfoo Foo");
+    let mut search = query("foo");
+    search.replacement = "replacement".into();
+    search.case_sensitive = true;
+    search.whole_word = true;
+    search.regex = true;
+    search.update(&doc);
+    assert_eq!(search.matches(), &[(4, 7), (8, 11)]);
+    // 固定扫描断点，覆盖尚未完成时离开文档的路径，不依赖机器快慢触发时间片暂停。
+    search.matches.truncate(1);
+    search.lines.truncate(1);
+    search.current = Some(0);
+    search.resume = Some(Resume { line: 1, pos: 8 });
+    search.gave_up = Some(0);
+    assert!(!search.is_complete());
+
+    search.clear_document();
+    assert!(search.is_complete());
+    assert_eq!(search.document(), None);
+    assert_eq!(search.current, None);
+    assert!(search.matches().is_empty() && search.lines().is_empty());
+    assert!(!search.gave_up());
+    assert_eq!(search.query, "foo");
+    assert_eq!(search.replacement, "replacement");
+    assert!(search.case_sensitive && search.whole_word && search.regex);
+    assert!(search.compiled.is_some() && search.matcher.is_some());
+
+    search.update(&doc);
+    assert!(search.is_complete());
+    assert_eq!(search.document(), Some(doc.id));
+    assert_eq!(search.matches(), &[(4, 7), (8, 11)]);
+    assert_eq!(search.lines(), &[0, 1]);
+}
+
+#[test]
+fn anchor_selects_containing_match_including_its_end_then_successor_or_wrap() {
+    let doc = Document::from_text(DocumentId(1), "甲 foo gap foo 尾");
+    let mut search = query("foo");
+    search.update(&doc);
+    assert_eq!(search.matches(), &[(2, 5), (10, 13)]);
+    for (anchor, expected) in [
+        (0, (2, 5)),
+        (2, (2, 5)),
+        (3, (2, 5)),
+        (5, (2, 5)),
+        (6, (10, 13)),
+        (10, (10, 13)),
+        (12, (10, 13)),
+        (13, (10, 13)),
+        (14, (2, 5)),
+        (usize::MAX, (2, 5)),
+    ] {
+        assert_eq!(
+            search.select_from_anchor(anchor),
+            Some(expected),
+            "{anchor}"
+        );
+        assert_eq!(search.current_match(), Some(expected));
+    }
+    // 再次按同一固定起点选择，不受之前导航到哪一项影响；旧的前进语义保持不变。
+    assert_eq!(search.next_from(3, false), Some((10, 13)));
+    assert_eq!(search.select_from_anchor(3), Some((2, 5)));
+}
+
+#[test]
+fn anchor_prefers_the_match_starting_at_a_shared_boundary() {
+    let doc = Document::from_text(DocumentId(1), "foofoo foo");
+    let mut search = query("foo");
+    search.update(&doc);
+    assert_eq!(search.select_from_anchor(3), Some((3, 6)));
+    assert_eq!(search.current, Some(1));
+    assert_eq!(search.select_from_anchor(6), Some((3, 6)));
+    assert_eq!(search.select_from_anchor(7), Some((7, 10)));
+}
+
+#[test]
+fn anchor_waits_for_unscanned_matches_before_wrapping() {
+    let mut search = query("x");
+    search.matches = vec![(10, 13), (50, 53)];
+    search.resume = Some(Resume { line: 3, pos: 60 });
+    assert_eq!(search.select_from_anchor(11), Some((10, 13)));
+    assert_eq!(search.select_from_anchor(13), Some((10, 13)));
+    assert_eq!(search.select_from_anchor(20), Some((50, 53)));
+    assert_eq!(search.select_from_anchor(55), None);
+    assert_eq!(search.select_from_anchor(100), None);
+    assert_eq!(search.current_match(), Some((50, 53)));
+    search.resume = None;
+    assert_eq!(search.select_from_anchor(100), Some((10, 13)));
+}
+
+#[test]
+fn anchor_at_scan_boundary_waits_to_resolve_adjacent_match_priority() {
+    let mut search = query("x");
+    search.matches = vec![(10, 20)];
+    search.resume = Some(Resume { line: 1, pos: 20 });
+    assert_eq!(search.select_from_anchor(19), Some((10, 20)));
+    assert_eq!(search.select_from_anchor(20), None);
+    // 下一片找到从起点开始的结果，必须选后者，不能提前停留在前一项结尾。
+    search.matches.push((20, 23));
+    search.resume = Some(Resume { line: 2, pos: 30 });
+    assert_eq!(search.select_from_anchor(20), Some((20, 23)));
+    // 下一片没有相邻结果时，前一项的精确结尾仍可作为确定的当前匹配。
+    search.matches.pop();
+    assert_eq!(search.select_from_anchor(20), Some((10, 20)));
+}
+
+#[test]
+fn anchor_handles_empty_results_and_zero_length_boundaries() {
+    let doc = Document::from_text(DocumentId(1), "abc");
+    for term in ["", "missing", "z*"] {
+        let mut search = query(term);
+        search.regex = true;
+        search.update(&doc);
+        assert!(search.matches().is_empty());
+        assert_eq!(search.select_from_anchor(1), None);
+        assert_eq!(search.current, None);
+    }
+    let mut search = query("x");
+    search.resume = Some(Resume { line: 0, pos: 0 });
+    assert_eq!(search.select_from_anchor(0), None);
+    // 当前匹配器过滤空匹配；选择器仍能正确处理已有缓存中的零长度边界。
+    search.matches = vec![(1, 3), (3, 3), (5, 6)];
+    search.resume = None;
+    assert_eq!(search.select_from_anchor(3), Some((3, 3)));
+    assert_eq!(search.select_from_anchor(4), Some((5, 6)));
+}
+
+#[test]
 fn plain_text_folds_case_like_regex() {
     // 不区分大小写时，纯文本与正则按相同的 Unicode 简单大小写折叠：Σ、σ、ς 视为同一字母，
     // 开尔文符号视为 k，长 s（ſ）视为 s；İ、ß 没有一对一的折叠，因此不视为 i、ss。

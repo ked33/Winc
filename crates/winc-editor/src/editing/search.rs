@@ -126,6 +126,19 @@ impl Search {
         self.key.as_ref().map(|k| k.doc)
     }
 
+    /// 清除当前文档的结果与未完成扫描，保留查询、替换串、选项及已编译的匹配器。
+    ///
+    /// 当前无法取得可搜索文本时使用，避免继续推进旧文档的任务。查询错误仍保留供界面显示；
+    /// 下次 [`Self::update`] 即使收到相同文档和查询，也从头搜索。
+    pub fn clear_document(&mut self) {
+        self.key = None;
+        self.current = None;
+        self.matches.clear();
+        self.lines.clear();
+        self.resume = None;
+        self.gave_up = None;
+    }
+
     /// 返回当前结果所属的差异快照一侧；结果不属于 `doc` 的当前版本，或不是快照的结果时
     /// 返回 `None`。
     pub fn snapshot_side(&self, doc: &Document) -> Option<usize> {
@@ -375,6 +388,42 @@ impl Search {
             }),
             _ => None,
         };
+    }
+
+    /// 按固定起点 `pos`（字符偏移）选中匹配：优先包含起点的匹配，其次为后面的第一个匹配。
+    ///
+    /// 匹配结尾恰好等于 `pos` 也算包含；若另一匹配从 `pos` 开始，则优先选后者。
+    /// 搜索完成后才允许绕回第一个匹配。增量搜索尚未扫描起点、无法排除从该处开始的匹配时，
+    /// 不提前选中恰好结束于起点的前一项。没有确定结果时返回 `None`，保留当前匹配。
+    ///
+    /// 只在已排序的匹配缓存中二分定位，耗时为 O(log n)，不重新搜索文档。
+    pub fn select_from_anchor(&mut self, pos: usize) -> Option<(usize, usize)> {
+        let next = self.matches.partition_point(|&(start, _)| start < pos);
+        let starts_here = self
+            .matches
+            .get(next)
+            .is_some_and(|&(start, _)| start == pos);
+        let previous = next
+            .checked_sub(1)
+            .filter(|&index| self.matches[index].1 >= pos);
+        let index = if starts_here {
+            next
+        } else if let Some(previous) = previous {
+            if self.matches[previous].1 == pos
+                && self.resume.is_some_and(|resume| resume.pos <= pos)
+            {
+                return None;
+            }
+            previous
+        } else if next < self.matches.len() {
+            next
+        } else if self.is_complete() && !self.matches.is_empty() {
+            0
+        } else {
+            return None;
+        };
+        self.current = Some(index);
+        Some(self.matches[index])
     }
 
     /// 返回起点不早于 `pos` 的第一个匹配，并设为当前匹配；`backwards` 时返回起点早于 `pos` 的
