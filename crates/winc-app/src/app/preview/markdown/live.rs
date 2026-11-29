@@ -694,10 +694,6 @@ impl App {
             if line == 0 || !before.trim().is_empty() {
                 return false;
             }
-            // 空白行的缩进仍逐字删除，光标到行首后才跨块，不能跳过可见空段。
-            if !before.is_empty() && after.trim().is_empty() {
-                return false;
-            }
             let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
             // 上一行是显示为空段落的空行：按普通删除去掉这一行。解析未追上连续退格时，
             // 两个相邻空行同样能确认上一行是可见空段，无需依赖旧的叶子范围。
@@ -800,9 +796,6 @@ impl App {
             return false;
         }
         let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
-        if caret > start && blank(line) {
-            return false;
-        }
         // 最多检查一个隐藏的分隔空行；更远的可见空段交给普通退格逐行处理。
         let above = if !blank(line - 1) {
             line - 1
@@ -841,6 +834,13 @@ impl App {
         let columns = cells::cells(header.trim_end_matches(['\r', '\n'])).len();
         if !cells::is_delimiter(delimiter) || columns != cells::cells(delimiter).len() {
             return false;
+        }
+        // 只在已确认的表格边界逐字删除空白缩进，不能改变空列表项两次退格退出的语义。
+        if caret > start && blank(line) {
+            self.run(winc_editor::Command::Backspace { word: false });
+            self.preview.markdown.goal = None;
+            self.start_live_editing();
+            return true;
         }
         // 只有表头的表格应回到表头；源文中超出表头列数的单元格不会显示，不能成为落点。
         let row = if above == first + 1 { first } else { above };

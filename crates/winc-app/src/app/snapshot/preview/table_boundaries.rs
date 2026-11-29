@@ -13,6 +13,10 @@ const SAMPLE: &str = "| 韩语      | 中文                                 |\n
 /// 只提交真实重绘入口的一帧；不等待后台解析，以免掩盖短暂的整表源码。
 fn draw_once(app: &mut App) {
     app.prepare_frame();
+    draw_prepared(app);
+}
+
+fn draw_prepared(app: &mut App) {
     let mut renderer = app.frame.renderer.take().unwrap();
     app.declare_base(&mut renderer);
     assert!(app.draw_scrolled(&mut renderer));
@@ -202,7 +206,7 @@ fn table_boundary_backspace_keeps_a_following_paragraph_separate() {
 }
 
 #[test]
-fn repeated_blank_line_backspace_stays_rendered_before_background_parsing_finishes() {
+fn repeated_blank_line_backspace_stays_rendered_before_background_parse_is_delivered() {
     let original = format!("{SAMPLE}{}[ref]: https://example.com\n", "\n".repeat(72));
     for animations in [false, true] {
         let (mut app, dir) = live_doc("md-table-boundary-slow-parse", &original);
@@ -217,12 +221,18 @@ fn repeated_blank_line_backspace_stays_rendered_before_background_parsing_finish
         settle(&mut app);
         app.preview.markdown.cost = Some(Duration::from_secs(1));
         let parsed = app.preview.markdown.parse_serial;
+        let revision = app.editor.active().unwrap().revision;
         let mut previous = doc_text(&app);
         // 连续编辑超过漂移记录的 64 次上限；每次最多删除一个空行，最后进入末格。
+        // 暂不投递后台结果：prepare_frame 会收下快速完成的测试小文档，并恢复同步解析。
+        // 保留布局、后台提交和真实绘制，模拟解析尚未返回时连续按键的每一帧。
         for _ in 0..76 {
             app.press_editor_key(NamedKey::Backspace);
-            draw_once(&mut app);
+            app.relayout();
+            app.advance_markdown();
+            draw_prepared(&mut app);
             assert_table(&app, 2);
+            assert_eq!(app.preview.markdown.parse_serial, parsed);
             let text = doc_text(&app);
             assert!(text.starts_with(SAMPLE.trim_end_matches('\n')));
             assert!(previous.len() - text.len() <= 1);
@@ -232,10 +242,15 @@ fn repeated_blank_line_backspace_stays_rendered_before_background_parsing_finish
             }
         }
         assert!(app.live_leaf().unwrap().table);
-        assert_eq!(app.preview.markdown.parse_serial, parsed);
+        let doc = app.editor.active().unwrap();
+        assert!(doc.revision - revision > 64);
+        assert!(doc.byte_edit_since(revision).is_none());
         type_text(&mut app, "X");
-        draw_once(&mut app);
+        app.relayout();
+        app.advance_markdown();
+        draw_prepared(&mut app);
         assert_table(&app, 2);
+        assert_eq!(app.preview.markdown.parse_serial, parsed);
         assert!(doc_text(&app).contains("回放 / VODX"));
         settle(&mut app);
         assert_table(&app, 2);
