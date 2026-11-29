@@ -170,6 +170,8 @@ pub(crate) struct MarkdownPreview {
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
     checked: Option<u64>,
+    /// 累积未变前缀：（解析版本、已观察版本、字符数），避免连续输入耗尽文档的短期改动日志。
+    drift_progress: std::cell::Cell<Option<(u64, u64, usize)>>,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
     /// 最近一次解析当前文档所用的时间（含拼接整段文字）；尚未解析过时为 `None`。
@@ -405,6 +407,7 @@ impl Default for MarkdownPreview {
             parse_serial: 0,
             lines: None,
             checked: None,
+            drift_progress: Default::default(),
             pending: None,
             cost: None,
             scrolls: HashMap::new(),
@@ -543,6 +546,7 @@ impl MarkdownPreview {
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.lines = None;
         self.checked = None;
+        self.drift_progress.set(None);
         self.pending = None;
         self.cost = None;
         self.layout = None;
@@ -838,6 +842,17 @@ impl App {
             match done {
                 Done::Parsed(id, revision, parsed, cost, lines) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
+                        continue;
+                    }
+                    // 连续输入期间返回的旧结果可能已经超出短期改动日志，无法再换算位置。
+                    // 保留现有解析及累计前缀，解除等待，让下一帧按最新版本重新发起解析。
+                    if self.editor.active().is_some_and(|doc| {
+                        doc.id == id
+                            && doc.revision != revision
+                            && doc.byte_edit_since(revision).is_none()
+                    }) {
+                        md.pending = None;
+                        changed = true;
                         continue;
                     }
                     md.cost = Some(cost);

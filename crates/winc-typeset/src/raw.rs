@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// 单元格匹配与结构尚未解析是两种状态；只有真正位于源码标记上才显示整表原文。
+/// 区分单元格、表格后的空行与解析延迟；只有真正位于源码标记上才显示整表原文。
 enum CellState {
     Matched(LiveCell),
+    Outside,
     Pending,
     Source,
 }
@@ -34,7 +35,9 @@ impl Cx<'_, '_> {
                 // 全空 GFM 表格没有文字对照，但空单元格仍记录了可编辑的原文位置。
                 // 生成的非空单元格没有这种位置，不能用来认领光标所在叶子块。
                 .or_else(|| {
-                    if raw.table && rows.iter().flatten().all(|cell| cell.text.is_empty()) {
+                    if (raw.table || raw.kind == RawKind::Prose)
+                        && rows.iter().flatten().all(|cell| cell.text.is_empty())
+                    {
                         rows.iter().flatten().next()
                     } else {
                         None
@@ -55,12 +58,16 @@ impl Cx<'_, '_> {
                 // 结构编辑后，当前文字可能先于后台解析增加/减少了行列。此时保持有效的
                 // 表格排版，等新解析结果更新结构；不要把解析延迟显示成整表源码闪帧。
                 if let Block::Table(_, rows, _) = block {
-                    match self.live_cell(rows) {
+                    match self
+                        .raw
+                        .as_ref()
+                        .map_or(CellState::Source, |raw| raw.live_cell(rows))
+                    {
                         CellState::Matched(cell) => {
                             self.cell = Some(cell);
                             return RawState::Laid;
                         }
-                        CellState::Pending => return RawState::Laid,
+                        CellState::Outside | CellState::Pending => return RawState::Laid,
                         CellState::Source => {}
                     }
                 }
@@ -77,67 +84,6 @@ impl Cx<'_, '_> {
                 RawState::Show
             }
             _ => RawState::Laid,
-        }
-    }
-
-    /// 按当前原文定位单元格，并区分解析暂时落后与光标确实位于表格源码标记上。
-    ///
-    /// 分隔行仍支持原文编辑；结构不匹配但当前文字仍为有效 GFM 表格时保留旧排版，
-    /// 无需突破界面线程的解析预算。HTML 等生成的表格继续沿用各自的原文编辑方式。
-    fn live_cell(&self, rows: &[Vec<Inline>]) -> CellState {
-        use winc_preview::markdown::cells;
-        let Some(raw) = self.raw.as_ref().filter(|raw| raw.table) else {
-            return CellState::Source;
-        };
-        let Some(text) = raw.block.get(raw.leaf.clone()) else {
-            return CellState::Source;
-        };
-        let mut start = raw.leaf.start;
-        let mut row = 0;
-        let mut found = None;
-        for line in text.split('\n') {
-            let end = start + line.len();
-            let here = (start..=end).contains(&raw.caret);
-            if cells::is_delimiter(line) {
-                if here {
-                    return CellState::Source;
-                }
-            } else if !line.trim().is_empty() {
-                if here {
-                    let cells = cells::cells(line);
-                    let Some(col) = cells
-                        .iter()
-                        .position(|c| raw.caret - start <= c.segment.end)
-                    else {
-                        return CellState::Source;
-                    };
-                    let segment = &cells[col].segment;
-                    found = Some((row, col, start + segment.start..start + segment.end));
-                }
-                row += 1;
-            }
-            start = end + 1;
-        }
-        let Some((r, c, range)) = found else {
-            return CellState::Source;
-        };
-        if row == rows.len() && rows.get(r).is_some_and(|row| c < row.len()) {
-            return CellState::Matched((r, c, range));
-        }
-        if !raw.pending {
-            return CellState::Source;
-        }
-        // cells() 也能切分普通文字；只有表头和分隔行仍完整时，才把不匹配视作解析延迟。
-        // 删除整表、破坏分隔行等情况仍交给正常的源码/新块显示流程。
-        let mut lines = text.lines();
-        match (lines.next(), lines.next()) {
-            (Some(header), Some(delimiter))
-                if cells::is_delimiter(delimiter)
-                    && cells::cells(header).len() == cells::cells(delimiter).len() =>
-            {
-                CellState::Pending
-            }
-            _ => CellState::Source,
         }
     }
 
@@ -432,5 +378,261 @@ impl Cx<'_, '_> {
             height: height + extra,
             first_baseline,
         }
+    }
+}
+
+impl Raw {
+    /// 按当前原文定位单元格，并区分解析延迟、引用前缀和真正的表格源码标记。
+    fn live_cell(&self, rows: &[Vec<Inline>]) -> CellState {
+        use winc_preview::markdown::cells;
+        if !self.table && self.kind != RawKind::Prose {
+            return CellState::Source;
+        }
+        let Some(text) = self.block.get(self.leaf.clone()) else {
+            return CellState::Source;
+        };
+        let mut start = self.leaf.start;
+        let mut row = 0;
+        let mut found = None;
+        let mut gap = None;
+        let mut gap_is_tail = true;
+        let mut intact_rows = true;
+        for (i, physical) in text.split('\n').enumerate() {
+            let end = start + physical.len();
+            let here = (start..=end).contains(&self.caret);
+            let blank = physical.trim().is_empty();
+            if i >= 2 && blank {
+                gap.get_or_insert(start);
+            } else if gap.is_some() {
+                gap_is_tail = false;
+            }
+            // 首行已经从叶子块起点截取；续行仍含引用标记，单元格位置必须加回前缀长度。
+            let line = if i == 0 {
+                physical
+            } else {
+                cells::unquote(physical)
+            };
+            if !blank && line.trim().is_empty() {
+                // 空引用标记仍是原文结构，不是表格后可忽略的物理空行。
+                intact_rows = false;
+            }
+            let content_start = start + physical.len() - line.len();
+            if here && self.caret < content_start && !blank {
+                return CellState::Source;
+            }
+            // 只有表头后的第二行定义列；正文里的 `| --- | --- |` 仍是普通数据行。
+            if i == 1 && cells::is_delimiter(line) {
+                if here {
+                    return CellState::Source;
+                }
+            } else if !line.trim().is_empty() {
+                if here {
+                    let cells = cells::cells(line);
+                    let Some(col) = cells
+                        .iter()
+                        .position(|c| self.caret - content_start <= c.segment.end)
+                    else {
+                        return CellState::Source;
+                    };
+                    let segment = &cells[col].segment;
+                    found = Some((
+                        row,
+                        col,
+                        content_start + segment.start..content_start + segment.end,
+                    ));
+                }
+                row += 1;
+            }
+            start = end + 1;
+        }
+        let valid_header = || {
+            let mut lines = text.lines();
+            match (lines.next(), lines.next().map(cells::unquote)) {
+                (Some(header), Some(delimiter)) => {
+                    cells::is_delimiter(delimiter)
+                        && cells::cells(header).len() == cells::cells(delimiter).len()
+                }
+                _ => false,
+            }
+        };
+        // 末行换行后的 EOF 仍可能归到表格叶子；gap 延伸时则标为正文。两种情况都应保留
+        // 已有效排版的表格，且只有真实的尾部空白才属于外部，不能隐藏损坏结构或新正文。
+        if gap_is_tail
+            && intact_rows
+            && gap.is_some_and(|start| start <= self.caret && self.caret <= self.leaf.end)
+            && row == rows.len()
+            && valid_header()
+        {
+            return CellState::Outside;
+        }
+        if !self.table {
+            return CellState::Source;
+        }
+        let Some((r, c, range)) = found else {
+            return CellState::Source;
+        };
+        if row == rows.len() && rows.get(r).is_some_and(|row| c < row.len()) {
+            return CellState::Matched((r, c, range));
+        }
+        if !self.pending {
+            return CellState::Source;
+        }
+        // cells() 也能切分普通文字；只有表头和分隔行仍完整时，才把不匹配视作解析延迟。
+        if valid_header() {
+            CellState::Pending
+        } else {
+            CellState::Source
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table_rows(blocks: &[Block]) -> Option<&[Vec<Inline>]> {
+        blocks.iter().find_map(|block| match block {
+            Block::Table(_, rows, _) => Some(rows.as_slice()),
+            Block::Quote(_, blocks) => table_rows(blocks),
+            Block::List(_, items) => items.iter().find_map(|item| table_rows(&item.blocks)),
+            _ => None,
+        })
+    }
+
+    fn raw_table(text: &str, caret: usize) -> (Raw, Vec<Vec<Inline>>) {
+        let parsed = winc_preview::markdown::parse(text);
+        let leaf = parsed.leaves.iter().find(|leaf| leaf.table).unwrap();
+        let mut raw = Raw::new(
+            text.into(),
+            leaf.range.clone(),
+            leaf.range.end,
+            Drift::NONE,
+            caret,
+            false,
+            None,
+        );
+        raw.table = true;
+        (raw, table_rows(&parsed.blocks).unwrap().to_vec())
+    }
+
+    #[test]
+    fn container_table_cells_keep_their_source_ranges() {
+        let table = "| 名称 | 值 |\n|---|---|\n| 韩语 | 回放 / VOD |\n";
+        for prefix in ["", "> ", "> > ", "  "] {
+            let mut text = table
+                .lines()
+                .map(|line| format!("{prefix}{line}\n"))
+                .collect::<String>();
+            if prefix == "  " {
+                text.insert_str(0, "- 项目\n\n");
+            }
+            for ending in ["\n", "\r\n"] {
+                let text = text.replace('\n', ending);
+                let caret = text.find("VOD").unwrap() + 3;
+                let (raw, rows) = raw_table(&text, caret);
+                let CellState::Matched((row, col, range)) = raw.live_cell(&rows) else {
+                    panic!("container table must keep its cells: {prefix:?}, {ending:?}");
+                };
+                assert_eq!((row, col), (1, 1));
+                assert_eq!(&text[range], " 回放 / VOD ");
+            }
+        }
+        let text = "- | 名称 | 值 |\n  |---|---|\n  | 韩语 | 回放 / VOD |\n";
+        let caret = text.find("VOD").unwrap() + 3;
+        let (raw, rows) = raw_table(text, caret);
+        assert!(matches!(
+            raw.live_cell(&rows),
+            CellState::Matched((1, 1, _))
+        ));
+    }
+
+    #[test]
+    fn quoted_table_markers_still_show_source() {
+        let text = "> | 名称 | 值 |\n> |---|---|\n> | 韩语 | 回放 |\n";
+        let body = text.find("\n> | 韩语").unwrap() + 1;
+        for caret in [text.find("---").unwrap() + 1, body, text.len() - 1] {
+            let (mut raw, rows) = raw_table(text, caret);
+            for pending in [false, true] {
+                raw.pending = pending;
+                assert!(matches!(raw.live_cell(&rows), CellState::Source));
+            }
+        }
+    }
+
+    #[test]
+    fn delimiter_shaped_body_rows_are_editable_cells() {
+        for prefix in ["", "> "] {
+            let text = format!("{prefix}| 名称 | 值 |\n{prefix}|---|---|\n{prefix}| --- | --- |\n");
+            let caret = text.rfind("---").unwrap() + 3;
+            let (mut raw, rows) = raw_table(&text, caret);
+            assert_eq!(rows.len(), 2);
+            let CellState::Matched((row, col, range)) = raw.live_cell(&rows) else {
+                panic!("delimiter-shaped body row must remain editable");
+            };
+            assert_eq!((row, col), (1, 1));
+            assert_eq!(&text[range], " --- ");
+            raw.caret = text.find("---").unwrap() + 1;
+            assert!(matches!(raw.live_cell(&rows), CellState::Source));
+            raw.caret = text.len();
+            assert!(matches!(raw.live_cell(&rows), CellState::Outside));
+        }
+    }
+
+    #[test]
+    fn table_trailing_newlines_are_outside_the_table() {
+        for table in [
+            "| 名称 | 值 |\n|---|---|\n| 韩语 | 回放 |",
+            "|  |  |\n|---|---|",
+            "> | 名称 | 值 |\n> |---|---|\n> | 韩语 | 回放 |",
+        ] {
+            for ending in ["\n", "\r\n"] {
+                let text = format!("{}{ending}", table.replace('\n', ending));
+                let (mut raw, rows) = raw_table(&text, text.len());
+                assert_eq!(raw.leaf.end, text.len());
+                assert!(matches!(raw.live_cell(&rows), CellState::Outside));
+                // 尚未解析出的空行可令同一叶子延伸并标为正文；光标处于缩进中也在表格外。
+                raw.block = format!("{text} \t{ending}  ").into();
+                raw.leaf.end = raw.block.len();
+                raw.caret = raw.leaf.end - 1;
+                raw.table = false;
+                raw.kind = RawKind::Prose;
+                raw.pending = true;
+                assert!(matches!(raw.live_cell(&rows), CellState::Outside));
+            }
+        }
+    }
+
+    #[test]
+    fn outside_carets_do_not_hide_damaged_tables_or_new_paragraphs() {
+        let text = "| 名称 | 值 |\n|---|---|\n| 韩语 | 回放 |\n";
+        let (mut raw, rows) = raw_table(text, text.len());
+        for changed in [
+            text.replacen("---", "bad", 1),
+            format!("{text}\n后续正文\n"),
+            format!("{text}> \n"),
+            format!("{text}| 新增 | 行 |\n"),
+        ] {
+            raw.block = changed.into();
+            raw.leaf.end = raw.block.len();
+            raw.caret = raw.leaf.end;
+            for pending in [false, true] {
+                raw.pending = pending;
+                assert!(matches!(raw.live_cell(&rows), CellState::Source));
+            }
+        }
+    }
+
+    #[test]
+    fn pending_quoted_table_rows_keep_the_last_valid_layout() {
+        let text = "> | 名称 | 值 |\n> |---|---|\n> | 韩语 | 回放 |\n";
+        let (mut raw, rows) = raw_table(text, text.find("回放").unwrap());
+        let edited = format!("{text}> | 新增 | 内容 |\n");
+        raw.caret = edited.find("内容").unwrap();
+        raw.leaf.end = edited.len();
+        raw.block = edited.into();
+        raw.pending = true;
+        assert!(matches!(raw.live_cell(&rows), CellState::Pending));
+        raw.block = raw.block.replacen("---", "bad", 1).into();
+        assert!(matches!(raw.live_cell(&rows), CellState::Source));
     }
 }

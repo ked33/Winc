@@ -12,7 +12,8 @@ impl App {
 
     /// 返回解析之后的改动：解析结果中的原文位置据此换算为当前文字中的位置（字节偏移）。
     ///
-    /// 改动的起点取自文档的改动记录；记录不足以确定时从文档开头算起。
+    /// 改动的起点取自文档的改动记录，并累积已观察到的未变前缀；连续输入无需保留无限日志。
+    /// 两次观察之间的记录不足以确定时从文档开头算起。
     pub(crate) fn markdown_drift(&self) -> winc_typeset::Drift {
         use winc_typeset::Drift;
         let md = &self.preview.markdown;
@@ -24,8 +25,17 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return Drift::NONE;
         };
+        if md.doc != Some(doc.id) {
+            return Drift::NONE;
+        }
+        let (last, prefix) = md
+            .drift_progress
+            .get()
+            .filter(|&(parsed, last, _)| parsed == revision && last <= doc.revision)
+            .map_or((revision, usize::MAX), |(_, last, prefix)| (last, prefix));
+        let from = prefix.min(doc.unchanged_chars_since(last));
+        md.drift_progress.set(Some((revision, doc.revision, from)));
         let delta = rope.len_bytes() as isize - parsed.len as isize;
-        let from = doc.unchanged_chars_since(revision);
         if delta == 0 || from == usize::MAX {
             return Drift::NONE;
         }

@@ -17,6 +17,21 @@ pub struct Cell {
     pub content: Range<usize>,
 }
 
+/// 返回已确认表格的物理行去掉缩进和引用前缀后的切片。
+///
+/// 仅用于表格范围内的续行；第一行应先按叶子块的起点截取，不能把列表标记当成单元格。
+/// 不改动单元格中的 `>` 或转义字符。用 `line.len() - unquote(line).len()` 可将单元格位置
+/// 换回原文的字节偏移。调用方仍需校验表头、分隔行及光标是否位于返回的内容中。
+pub fn unquote(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start_matches([' ', '\t']);
+        match line.strip_prefix('>') {
+            Some(rest) => line = rest,
+            None => return line,
+        }
+    }
+}
+
 /// 切分表格的一行 `line`（不含换行符），返回这一行的各个单元格。
 pub fn cells(line: &str) -> Vec<Cell> {
     segments(line)

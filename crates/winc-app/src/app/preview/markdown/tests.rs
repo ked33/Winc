@@ -74,3 +74,134 @@ fn downloaded_svg_badges_draw_their_text() {
     assert!(light > 20, "{light}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn app_for_parse_delivery(text: &str) -> App {
+    let mut editor = winc_editor::Editor::default();
+    editor.insert_document(winc_editor::Document::from_text(DocumentId(1), text));
+    let mut app = App::new(
+        editor,
+        None,
+        crate::bench::Bench::off(),
+        winc_config::Config::default(),
+    );
+    let doc = app.editor.active().unwrap();
+    let (id, revision) = (doc.id, doc.revision);
+    let md = &mut app.preview.markdown;
+    md.reset(Some(id));
+    md.parsed = Some(Arc::new(markdown::parse(text).with_blank_lines(text)));
+    md.checked = Some(revision);
+    md.cost = Some(std::time::Duration::from_secs(1));
+    app
+}
+
+fn append_blank_for_parse(app: &mut App) {
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = winc_core::Selection::point(doc.text().end_pos());
+    doc.execute(winc_editor::Command::Insert("\n".into()), 20, 4);
+    // 两帧之间的连续输入也观察改动，与 live_key 的累计方式一致。
+    app.markdown_drift();
+}
+
+#[test]
+fn obsolete_parse_delivery_preserves_the_accumulated_drift_and_requests_retry() {
+    let text = "| 韩语 | 中文 |\n| --- | --- |\n| 다시보기 | 回放 |\n\n";
+    let mut app = app_for_parse_delivery(text);
+    app.markdown_drift();
+    let before = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let checked = app.preview.markdown.checked;
+    let serial = app.preview.markdown.parse_serial;
+    let cost = app.preview.markdown.cost;
+    append_blank_for_parse(&mut app);
+    let doc = app.editor.active().unwrap();
+    let (id, pending) = (doc.id, doc.revision);
+    let submitted = doc.text().rope().unwrap().to_string();
+    // 用日志的公开能力确认过期，不依赖其内部保存条数。
+    let mut changes = 0;
+    while app
+        .editor
+        .active()
+        .unwrap()
+        .byte_edit_since(pending)
+        .is_some()
+        || changes == 0
+    {
+        append_blank_for_parse(&mut app);
+        changes += 1;
+        assert!(changes < 1024, "改动日志应有固定上限");
+    }
+    let progress = app.preview.markdown.drift_progress.get();
+    let drift = app.markdown_drift();
+    assert_eq!(drift.from, text.len(), "Unicode 前缀按字节正确换算");
+    app.preview.markdown.pending = Some(pending);
+    app.preview
+        .markdown
+        .sender
+        .send(Done::Parsed(
+            id,
+            pending,
+            markdown::parse(&submitted).with_blank_lines(&submitted),
+            std::time::Duration::from_millis(1),
+            None,
+        ))
+        .unwrap();
+    app.frame.dirty = false;
+    app.poll_markdown();
+    let md = &app.preview.markdown;
+    assert!(md.pending.is_none());
+    assert_eq!(md.checked, checked);
+    assert!(Arc::ptr_eq(md.parsed.as_ref().unwrap(), &before));
+    assert_eq!(md.parse_serial, serial);
+    assert_eq!(md.cost, cost);
+    assert_eq!(md.drift_progress.get(), progress);
+    assert_eq!(app.markdown_drift(), drift);
+    assert!(app.frame.dirty, "清除等待后须请求下一帧重试最新解析");
+}
+
+#[test]
+fn parse_delivery_accepts_current_and_still_mappable_results() {
+    for newer in [false, true] {
+        let mut app = app_for_parse_delivery("before\n\n");
+        append_blank_for_parse(&mut app);
+        let doc = app.editor.active().unwrap();
+        let (id, pending) = (doc.id, doc.revision);
+        let submitted = doc.text().rope().unwrap().to_string();
+        if newer {
+            append_blank_for_parse(&mut app);
+            assert!(
+                app.editor
+                    .active()
+                    .unwrap()
+                    .byte_edit_since(pending)
+                    .is_some()
+            );
+        }
+        let before = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+        let serial = app.preview.markdown.parse_serial;
+        app.preview.markdown.pending = Some(pending);
+        app.preview
+            .markdown
+            .sender
+            .send(Done::Parsed(
+                id,
+                pending,
+                markdown::parse(&submitted).with_blank_lines(&submitted),
+                std::time::Duration::from_millis(1),
+                None,
+            ))
+            .unwrap();
+        app.poll_markdown();
+        let md = &app.preview.markdown;
+        assert!(md.pending.is_none());
+        assert_eq!(md.checked, Some(pending));
+        assert!(!Arc::ptr_eq(md.parsed.as_ref().unwrap(), &before));
+        assert_eq!(md.parsed.as_ref().unwrap().len, submitted.len());
+        assert_eq!(md.parse_serial, serial + 1);
+        let drift = app.markdown_drift();
+        assert_eq!(drift.delta, if newer { 1 } else { 0 });
+        assert_eq!(
+            md.drift_progress.get().unwrap().0,
+            pending,
+            "接受新解析版本后自动切换前缀基准"
+        );
+    }
+}

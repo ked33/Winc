@@ -31,6 +31,25 @@ fn rows_split_into_cells() {
     assert!(is_delimiter("|\u{3000}---\u{3000}|"));
 }
 
+#[test]
+fn quoted_rows_keep_cell_offsets_in_the_physical_line() {
+    for prefix in ["", "  ", "> ", ">>", " \t> >\t"] {
+        let physical = format!("{prefix}| 引用 > | a\\|b |\r");
+        let row = unquote(&physical);
+        assert_eq!(row, "| 引用 > | a\\|b |\r");
+        let offset = physical.len() - row.len();
+        let cell = &cells(row)[1];
+        assert_eq!(
+            &physical[offset + cell.content.start..offset + cell.content.end],
+            "a\\|b"
+        );
+        assert!(is_delimiter(unquote(&format!("{prefix}|---|---|\r"))));
+    }
+    assert_eq!(unquote("  \\> 内容 | 另一格"), "\\> 内容 | 另一格");
+    assert_eq!(unquote("- | a | b |"), "- | a | b |");
+    assert_eq!(unquote("> > \t"), "");
+}
+
 /// 在 `text` 的光标处（用 `^` 标出）走一步，返回改完的文字，选区用 `[` `]` 标出。
 fn walk(text: &str, step_by: Step) -> String {
     let caret = text.find('^').unwrap();

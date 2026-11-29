@@ -11,6 +11,8 @@ impl App {
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: winc_render::Rect) -> bool {
         self.parse_markdown_inline();
+        // 连续按键可能先于下一帧；逐次累计未变前缀，不让短期编辑日志丢失表格的原位置。
+        self.markdown_drift();
         // macOS 上 ⌘← / ⌘→ 与 Home / End 相同，移到显示行的开头、末尾。
         if cfg!(target_os = "macos") && cmd && !self.pointer.modifiers.alt_key() {
             match key {
@@ -657,6 +659,9 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
+        if self.live_table_backspace() {
+            return true;
+        }
         if let Some(done) = self.live_fenced_backspace() {
             return done;
         }
@@ -689,11 +694,16 @@ impl App {
             if line == 0 || !before.trim().is_empty() {
                 return false;
             }
-            // 上一行是显示为空段落的空行：按普通删除去掉这一行。
-            if before.is_empty() && self.live_blank_line(line - 1) {
+            // 空白行的缩进仍逐字删除，光标到行首后才跨块，不能跳过可见空段。
+            if !before.is_empty() && after.trim().is_empty() {
                 return false;
             }
             let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
+            // 上一行是显示为空段落的空行：按普通删除去掉这一行。解析未追上连续退格时，
+            // 两个相邻空行同样能确认上一行是可见空段，无需依赖旧的叶子范围。
+            if self.live_blank_line(line - 1) || (line > 1 && blank(line - 1) && blank(line - 2)) {
+                return false;
+            }
             let to = rope.byte_to_char(caret);
             let from = if !blank(line - 1) {
                 // 同一段的续行：没有缩进时按普通删除合并两行。
@@ -762,6 +772,120 @@ impl App {
         self.run(winc_editor::Command::Insert(edit.text));
         self.preview.markdown.goal = None;
         self.start_live_editing();
+        true
+    }
+
+    /// 从表格后的空行或段首退格时进入末格，避免光标落在尾部 `|` 外而显示整表源码。
+    /// 多余空段仍逐行删除；后方有正文时保留必要的分隔空行，不能把正文并入表格。
+    fn live_table_backspace(&mut self) -> bool {
+        use winc_preview::markdown::cells;
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let line = rope.byte_to_line(caret);
+        let start = rope.line_to_byte(line);
+        if line == 0
+            || !rope
+                .byte_slice(start..caret)
+                .chars()
+                .all(char::is_whitespace)
+        {
+            return false;
+        }
+        let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
+        if caret > start && blank(line) {
+            return false;
+        }
+        // 最多检查一个隐藏的分隔空行；更远的可见空段交给普通退格逐行处理。
+        let above = if !blank(line - 1) {
+            line - 1
+        } else if line > 1 && !blank(line - 2) {
+            line - 2
+        } else {
+            return false;
+        };
+        let Some(parsed) = &self.preview.markdown.parsed else {
+            return false;
+        };
+        let drift = self.markdown_drift();
+        let last = rope.char_to_byte(line_end(rope, above));
+        let i = parsed
+            .leaves
+            .partition_point(|leaf| drift.moved_start(leaf.range.start) <= last);
+        let Some(leaf) = i.checked_sub(1).and_then(|i| parsed.leaves.get(i)) else {
+            return false;
+        };
+        let end = drift.moved(leaf.range.end);
+        if !leaf.table || end < last || end > start {
+            return false;
+        }
+        // 后台解析可能尚未追上空行修改；只核对表头与分隔行，不同步解析整篇文档。
+        // 生成的表格（如 YAML front matter）没有 GFM 分隔行，仍按原文编辑。
+        let first_byte = drift.moved_start(leaf.range.start).min(last);
+        let first = rope.byte_to_line(first_byte);
+        if first >= above {
+            return false;
+        }
+        let header = rope
+            .byte_slice(first_byte..rope.line_to_byte(first + 1))
+            .to_string();
+        let delimiter = rope.line(first + 1).to_string();
+        let delimiter = cells::unquote(&delimiter);
+        let columns = cells::cells(header.trim_end_matches(['\r', '\n'])).len();
+        if !cells::is_delimiter(delimiter) || columns != cells::cells(delimiter).len() {
+            return false;
+        }
+        // 只有表头的表格应回到表头；源文中超出表头列数的单元格不会显示，不能成为落点。
+        let row = if above == first + 1 { first } else { above };
+        let row_start = if row == first {
+            first_byte
+        } else {
+            rope.line_to_byte(row)
+        };
+        let text = rope
+            .byte_slice(row_start..rope.char_to_byte(line_end(rope, row)))
+            .to_string();
+        let content = cells::unquote(&text);
+        let row_start = row_start + text.len() - content.len();
+        let text = content.trim_end_matches(['\r', '\n']);
+        let Some(cell) = cells::cells(text).into_iter().take(columns).next_back() else {
+            return false;
+        };
+        let target = rope.byte_to_char(row_start + cell.content.end);
+        let after = winc_core::Selection::point(target);
+        let remove = if !blank(line) {
+            None
+        } else if line + 1 == rope.len_lines() {
+            // EOF 的空行连同其前面的完整换行删除，CRLF 不能只删掉其中一个字符。
+            Some(rope.char_to_byte(line_end(rope, line - 1))..rope.len_bytes())
+        } else if line == above + 1 && !blank(line + 1) {
+            None
+        } else {
+            Some(start..rope.line_to_byte(line + 1))
+        };
+        if let Some(range) = remove {
+            // 用真实的空行光标与目标单元格记录历史，撤销/重做不暴露内部删除选区。
+            if !self.apply_live_table_edit(range, String::new(), after) {
+                return true;
+            }
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.goal_cell = None;
+            doc.selection = after;
+        }
+        self.preview.markdown.goal = None;
+        self.preview.markdown.line_end = None;
+        self.start_live_editing();
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
         true
     }
 

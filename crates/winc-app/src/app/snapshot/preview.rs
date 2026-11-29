@@ -21,6 +21,7 @@ mod pdf;
 mod pdf_places;
 mod reading;
 mod scrollbar;
+mod table_boundaries;
 mod tables;
 mod toc;
 mod writing;
