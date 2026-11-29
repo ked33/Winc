@@ -38,7 +38,7 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
     ) -> Flow {
         let pad = self.base;
-        let size = self.base * 0.85;
+        let size = self.base * 0.95;
         let line_h = (size * 1.45).round();
         let m = self.frame.metrics(FontKind::Mono, size);
         // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。

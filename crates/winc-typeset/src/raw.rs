@@ -340,7 +340,7 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let text = &text[..text.trim_end().len()];
         let pad = self.base;
-        let size = self.base * 0.85;
+        let size = self.base * 0.95;
         let m = self.frame.metrics(FontKind::Mono, size);
         let numbered = self.line_numbers && fenced && !matches!(lang, "mermaid" | "latex");
         let gutter = if numbered {

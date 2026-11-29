@@ -93,7 +93,7 @@ impl Cx<'_, '_> {
         let note = style.has(Style::NOTE);
         let (sup, sub) = (style.has(Style::SUP), style.has(Style::SUB));
         let size = if code {
-            para.size * 0.85
+            para.size * 0.95
         } else if note || sup || sub {
             para.size * 0.75
         } else if style.has(Style::SMALL) {
