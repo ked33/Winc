@@ -3,7 +3,7 @@
 use super::*;
 
 impl Cx<'_, '_> {
-    /// 排一个 `level` 级标题；一、二级标题下方加一道横线，并在 `out` 中记下标题的锚点。
+    /// 排一个 `level` 级标题，并在 `out` 中记下标题的锚点。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn heading(
         &mut self,
@@ -31,17 +31,7 @@ impl Cx<'_, '_> {
             align: Align::None,
         };
         out.anchors.push((slug(&inline.text), y));
-        let mut flow = self.flow(inline, x, y, width, para, &mut out.items);
-        if level <= 2 {
-            let line_y = y + flow.height + size * 0.3;
-            out.items.push(Item::Fill {
-                rect: Rect::new(x, line_y, width, 1.0),
-                color: self.colors.border,
-                radius: 0.0,
-            });
-            flow.height += size * 0.3 + 1.0;
-        }
-        flow
+        self.flow(inline, x, y, width, para, &mut out.items)
     }
 
     /// 排一段引用：左侧一道竖线，内容缩进；`alert` 不为 `None` 时是提示块，竖线和标题用其颜色。
