@@ -1028,6 +1028,7 @@ fn draw_body(
             Some(LEFT) => old_line.map(|line| view.old.text.line_to_char(line)),
             _ => None,
         };
+        let mut current_match_rect = None;
         if let Some(start) = search_start {
             let end = start + chars.len();
             let current = app.bars.search.current_match();
@@ -1045,6 +1046,9 @@ fn draw_body(
                 };
                 let rect = Rect::new(x0, y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
                 frame.rect_clipped(rect, color, 3.0, pane.text);
+                if current == Some((from, to)) {
+                    current_match_rect = Some(rect);
+                }
             }
         }
 
@@ -1135,6 +1139,10 @@ fn draw_body(
             tab_width,
             clip,
         );
+
+        if let Some(rect) = current_match_rect {
+            draw_current_match_outline(frame, rect, pane.text);
+        }
 
         // 光标处字符的位置与宽度；行尾与空行上的光标占一格。
         let place = |col: usize| {

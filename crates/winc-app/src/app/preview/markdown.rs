@@ -297,6 +297,8 @@ pub(crate) struct MarkdownPreview {
     /// 可编辑的预览中上一帧的文档、光标位置和文档版本号：发生变化表示正在编辑，见
     /// [`App::live_editing`]。
     followed: Option<(DocumentId, usize, u64)>,
+    /// 显式查找跳转：文档、版本和匹配范围（字符偏移）。排版后消费，匹配未变时也重新定位。
+    pending_find: Option<(DocumentId, u64, (usize, usize))>,
     /// 在可编辑的预览中编辑过的文档：光标所在的块显示原文。
     editing: Option<DocumentId>,
     /// 刚切换为只看预览的文档：排版完成后预览滚动到文字原来的滚动位置，见
@@ -452,6 +454,7 @@ impl Default for MarkdownPreview {
             line_end: None,
             slide: false,
             followed: None,
+            pending_find: None,
             editing: None,
             align: None,
             motion: None,
@@ -535,6 +538,8 @@ impl MarkdownPreview {
         self.minimap.clear();
         self.memo = Default::default();
         self.find_doc = None;
+        // 首帧之前发出的查找属于即将初始化的文档时保留；离开该文档则丢弃。
+        self.pending_find = self.pending_find.filter(|(id, ..)| Some(*id) == doc);
         self.motion = None;
         self.forget_images();
         self.embedded.clear();

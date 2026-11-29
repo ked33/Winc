@@ -507,7 +507,7 @@ impl App {
         }
         let doc = self.editor.active().filter(|d| d.shows_text())?;
         let hunks = self.git.changes.hunks(doc.id);
-        let track = self.layout.editor;
+        let track = self.scroll_track();
         let left = track.right() - GIT_LANE.0;
         if hunks.is_empty()
             || !(left - 2.0..left + GIT_LANE.1).contains(&x)
@@ -531,7 +531,7 @@ impl App {
     pub(crate) fn ruler_tip(&self, hunk: usize) -> Option<(Rect, String)> {
         let doc = self.editor.active()?;
         let h = self.git.changes.hunks(doc.id).get(hunk)?;
-        let ruler = Ruler::new(self.layout.editor, doc.row_count());
+        let ruler = Ruler::new(self.scroll_track(), doc.row_count());
         let mark = ruler.rect(GIT_LANE, ruler_rows(doc, h));
         // 提示跟随鼠标高度：数十行的改动在标尺上较长，锚定在下沿时会远离鼠标。
         let y = self.pointer.mouse.1.clamp(mark.y, mark.bottom());

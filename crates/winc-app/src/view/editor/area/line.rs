@@ -176,6 +176,7 @@ impl Screen<'_> {
         let cells = self.draw_content(frame, &row, tokens);
         self.draw_line_ending(frame, &row);
         self.draw_tail(frame, &row, cells, (folded_hits, long_hits));
+        self.draw_current_match(frame, &row);
         self.draw_carets(frame, &row, ime_cursor, caret);
     }
 
@@ -328,6 +329,28 @@ impl Screen<'_> {
             let rect = Rect::new(x, row.y + part as f32 * lh + 1.0, self.cell, lh - 2.0);
             frame.rect_clipped(rect, p.match_brace, 3.0, text_rect);
         }
+    }
+
+    /// 当前匹配的边框最后绘制，避免被选区、固定高亮或字形覆盖。
+    fn draw_current_match(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
+        if !self.show_matches {
+            return;
+        }
+        let Some((start, end)) = self.app.bars.search.current_match() else {
+            return;
+        };
+        if end <= row.line_start || start >= row.line_end {
+            return;
+        }
+        self.spans(
+            row,
+            start.max(row.line_start),
+            end.min(row.line_end),
+            &mut |top, x0, x1| {
+                let rect = Rect::new(x0, top + 1.0, (x1 - x0).max(2.0), self.lh - 2.0);
+                draw_current_match_outline(frame, rect, self.text_rect);
+            },
+        );
     }
 
     /// 绘制文字，`tokens` 是本行的高亮结果；返回最后一段绘制到的单元格数。

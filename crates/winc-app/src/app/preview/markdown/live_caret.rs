@@ -761,6 +761,98 @@ impl App {
         self.preview.markdown.editing = self.editor.active().map(|d| d.id);
     }
 
+    /// 记下可编辑预览中的查找跳转，排版后按匹配的真实位置居中；其他视图返回 `false`。
+    ///
+    /// 查询自动选中首个结果、回车再次命中同一个结果都必须重新定位，不能依赖光标位置变化。
+    pub(in crate::app) fn reveal_live_find_match(&mut self, start: usize, end: usize) -> bool {
+        if !self.markdown_live() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let md = &mut self.preview.markdown;
+        md.pending_find = Some((doc.id, doc.revision, (start, end)));
+        md.editing = Some(doc.id);
+        md.line_end = None;
+        self.request_redraw();
+        true
+    }
+
+    /// 关闭查找或更新查询时取消旧的排版后跳转，避免过期结果在下一帧重新定位。
+    pub(in crate::app) fn cancel_live_find_match(&mut self) {
+        self.preview.markdown.pending_find = None;
+    }
+
+    /// 排版、首次对齐和阅读位置恢复之后，消费一次查找跳转；后续手动滚动不再被光标拉回。
+    pub(crate) fn apply_live_find_match(&mut self) {
+        let Some((id, revision, (start, end))) = self.preview.markdown.pending_find else {
+            return;
+        };
+        let live = self.markdown_live();
+        let Some(doc) = self.editor.active().filter(|doc| {
+            live && doc.id == id
+                && doc.revision == revision
+                && (doc.selection.from(), doc.selection.to()) == (start, end)
+        }) else {
+            self.preview.markdown.pending_find = None;
+            return;
+        };
+        let Some(rope) = doc.text().rope() else {
+            self.preview.markdown.pending_find = None;
+            return;
+        };
+        let byte = |pos: usize| rope.char_to_byte(pos.min(rope.len_chars()));
+        let (first, last, head) = (
+            byte(start),
+            byte(end.saturating_sub(1).max(start)),
+            byte(end),
+        );
+        let md = &mut self.preview.markdown;
+        // 后台解析尚未追上当前文档时保留请求，避免按旧排版的位置跳转。
+        if md.doc != Some(id) || md.checked != Some(revision) {
+            return;
+        }
+        let scroll = md.scroll();
+        let Some(laid) = md.layout.as_mut() else {
+            return;
+        };
+        // 表格可能被用户横向滚离匹配；缓存记录的是上一次的光标，显式跳转需要重新计算。
+        laid.followed = None;
+        laid.caret.set(None);
+        laid.follow_caret(head);
+        laid.follow_caret(first);
+        // 太长的匹配优先显示开头，后续常规光标跟随不再把它滚到末尾。
+        laid.followed = Some(head);
+        let Some((_, y, h)) = laid.caret_point(first) else {
+            md.pending_find = None;
+            return;
+        };
+        let bottom = laid.caret_point(last).map_or(y + h, |(_, y, h)| y + h);
+        let bar = self.layout.search;
+        let covered = if bar.h > 0.0 && bar.x < md.area.right() && bar.right() > md.area.x {
+            (bar.bottom() - md.area.y + 8.0).clamp(0.0, md.area.h)
+        } else {
+            0.0
+        };
+        let sticky = laid
+            .sticky_header(md.area, scroll, None)
+            .map_or(0.0, |header| header.rect.h);
+        let top = covered.max(sticky);
+        let available = (md.area.h - top).max(h);
+        // 跨行匹配能放下一屏时整体居中，太长时居中开头所在行。
+        let height = if bottom - y <= available {
+            bottom - y
+        } else {
+            h
+        };
+        let to = y + height / 2.0 - top - available / 2.0;
+        md.pending_find = None;
+        md.followed = Some((id, head, revision));
+        md.motion = None;
+        self.glide_pane_to(ScrollTarget::Markdown, to);
+    }
+
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
     ///
@@ -781,7 +873,10 @@ impl App {
             .followed
             .is_some_and(|f| f.0 == doc.id && f != now);
         self.preview.markdown.followed = Some(now);
-        if !moved || self.preview.markdown.editing != Some(doc.id) {
+        if !moved
+            || self.preview.markdown.editing != Some(doc.id)
+            || self.preview.markdown.pending_find.is_some()
+        {
             return;
         }
         // 全选不滚动：选区的终点在文末，滚动过去会离开正在阅读的位置。

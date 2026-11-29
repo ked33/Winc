@@ -166,9 +166,12 @@ impl App {
         self.stop_line_filter();
         self.bars.find.open = false;
         self.bars.find.pending_jump = None;
+        self.bars.find.top_inset = None;
+        self.cancel_live_find_match();
         self.ime.field_preedit.clear();
         self.focus = Focus::Editor;
         self.relayout();
+        self.clamp_scroll();
         self.request_redraw();
     }
 
@@ -414,6 +417,10 @@ impl App {
     /// 大文件尚未搜索到匹配时，把请求记入 `FindBar::pending_jump`，搜索到后再跳转。
     pub(in crate::app) fn jump_to_match(&mut self, pos: usize, backwards: bool) {
         self.bars.find.pending_jump = None;
+        self.cancel_live_find_match();
+        // 明确的查找跳转接管滚动，旧滚轮动画或触摸惯性不能继续把结果推离视口。
+        self.scroll.wheel.glide = None;
+        self.scroll.fling = None;
 
         let preview = self.markdown_focused();
         let side = self
@@ -434,9 +441,8 @@ impl App {
 
     /// 选中查找到的匹配 `start..end`，并滚动编辑区使其可见。
     ///
-    /// 横向只滚动到匹配恰好可见。纵向在匹配已可见时不滚动；不可见或被右上角的查找条遮挡时，
-    /// 把匹配滚动到编辑区正中而不是边缘：位于边缘时上下文只显示一两行，反向查找时匹配还可能
-    /// 恰好位于查找条下方。
+    /// 每次导航都按匹配所在的显示行居中，包括再次命中同一个结果。右上角查找条与固定行
+    /// 占用的区域不算可见上下文；文档开头无法继续向上滚动时，临时让出查找条下方的空间。
     pub(in crate::app) fn reveal_match(&mut self, start: usize, end: usize) {
         // 匹配在该行未显示的部分时展开该行。
         let hidden = self.editor.active().and_then(|doc| {
@@ -450,47 +456,57 @@ impl App {
         if let Some(line) = hidden {
             self.show_whole_line(line);
         }
+        self.settle_editor_glide();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         let before = doc.scroll_line;
         doc.selection = Selection::new(start, end);
         doc.goal_cell = None;
-        self.ensure_caret_visible();
         self.reset_blink();
         self.request_redraw();
-
-        let visible = self.visible_lines() as f64;
-        let (bar, text, lh) = (self.layout.search, self.layout.text, self.fonts.line_height);
+        if self.reveal_live_find_match(start, end) {
+            return;
+        }
+        // 先展开折叠并处理横向滚动；纵向目标在下面统一计算，只启动一次跳转动画。
+        self.reveal_caret();
         let (tab_width, cell) = (self.editor.active_tab_width(), self.metrics.cell);
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
-        let line = doc.text().line_of(start);
-        let (end_line, end_col) = doc.text().pos_to_line_col(end);
-        let end_col = end_col.min(doc.line_limit(end_line));
-        let right = text.x + TEXT_PAD + doc.col_to_cell(end_line, end_col, tab_width) as f32 * cell
+        let (id, line, row) = (doc.id, doc.text().line_of(start), doc.row_at(start) as f64);
+        let right = self.layout.text.x
+            + TEXT_PAD
+            + match_right_cell(doc, start, end, tab_width) as f32 * cell
             - doc.scroll_x;
-        let row = doc.row_at(start) as f64;
-        // 匹配横向位于查找条下方时，查找条遮挡的行同样视为不可见。
-        let covered = if bar.h > 0.0 && right > bar.x {
-            f64::from(((bar.bottom() - text.y) / lh).ceil())
+        let bar = self.layout.search;
+        let overlaps = bar.h > 0.0 && right + 2.0 > bar.x && self.layout.text.x < bar.right();
+        let lh = self.fonts.line_height;
+        let covered = if overlaps {
+            ((bar.bottom() + 4.0 - self.layout.text.y) / lh).max(0.0)
         } else {
             0.0
         };
-        set_scroll_line(doc, before);
-        let top = (self.sticky_depth(line) as f64).max(covered).max(1.0);
-        let doc = self.editor.active().unwrap();
-        let shown = row >= doc.scroll_line + top && row <= doc.scroll_line + visible - 2.0;
-        if !shown {
-            // 按匹配所在的显示行居中：自动换行时一行可占上千个显示行，按行首居中时匹配仍不可见。
-            let max = self.max_scroll_line();
-            if let Some(doc) = self.editor.active_mut() {
-                let before = doc.scroll_line;
-                set_scroll_line(doc, (row - visible * 0.5).clamp(0.0, max));
-                self.glide_scroll(before);
-            }
+        if row < f64::from(covered)
+            && self.bars.find.top_inset != Some((id, self.editor.panes.focused))
+        {
+            self.bars.find.top_inset = Some((id, self.editor.panes.focused));
+            self.relayout();
         }
+        let covered = if overlaps {
+            f64::from(((bar.bottom() + 4.0 - self.layout.text.y) / lh).max(0.0))
+        } else {
+            0.0
+        };
+        let visible = f64::from(self.layout.text.h / lh).max(1.0);
+        let top = (self.sticky_depth(line) as f64)
+            .max(covered)
+            .min(visible - 1.0);
+        let max = self.max_scroll_line();
+        if let Some(doc) = self.editor.active_mut() {
+            set_scroll_line(doc, (row + 0.5 - (top + visible) / 2.0).clamp(0.0, max));
+        }
+        self.glide_scroll(before);
     }
 
     /// 查找下一个匹配（`backwards` 为 `true` 时查找上一个）；查找内容为空时不处理。
@@ -696,11 +712,44 @@ fn usable_seed(
     usable.then_some(text)
 }
 
+/// 匹配在首个显示行上的右边缘（显示列）；跨行匹配只取该显示行内的部分。
+fn match_right_cell(doc: &winc_editor::Document, start: usize, end: usize, tab: usize) -> usize {
+    let (line, col) = doc.text().pos_to_line_col(start);
+    let end_col = match doc.text().pos_to_line_col(end) {
+        (last, col) if last == line => col,
+        _ => doc.line_limit(line),
+    };
+    if !doc.is_wrapping() {
+        return doc.col_to_cell(line, end_col.min(doc.line_limit(line)), tab);
+    }
+    let part = doc.part_of(line, col);
+    if let Some(window) = doc.line_window(line, part..part + 1) {
+        let (range, indent) = window.row(part);
+        let end = end_col
+            .saturating_sub(window.col)
+            .clamp(range.start, range.end);
+        return winc_core::text::slice_cells(&window.chars[range.start..end], indent, tab);
+    }
+    let chars: Vec<char> = doc
+        .text()
+        .line_content(line)
+        .slice()
+        .chars()
+        .take(doc.wrap_limit_of(line))
+        .collect();
+    let breaks = doc.line_breaks(line);
+    let range = breaks.range(part, chars.len());
+    let end = end_col.clamp(range.start, range.end);
+    winc_core::text::slice_cells(&chars[range.start..end], breaks.indent_of(part), tab)
+}
+
 /// 查找条的界面状态：是否打开、输入框、只显示匹配行的筛选，以及等待执行的跳转。
 #[derive(Default)]
 pub struct FindBar {
     pub(in crate::app) open: bool,
     pub(in crate::app) replace_open: bool,
+    /// 本次查找为文档开头的匹配让出的顶部空间，只作用于记录的文档。
+    pub(in crate::app) top_inset: Option<(DocumentId, winc_editor::panes::PaneId)>,
     /// 查找条上是否开启了「只显示匹配的行」。
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。

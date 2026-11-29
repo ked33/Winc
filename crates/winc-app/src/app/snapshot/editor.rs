@@ -6,6 +6,7 @@ mod compare;
 mod control_keys;
 pub(super) mod cursors;
 pub(super) mod editing;
+mod find_highlight;
 pub(super) mod folding;
 mod hex;
 mod links;

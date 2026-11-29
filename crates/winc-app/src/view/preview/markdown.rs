@@ -15,6 +15,7 @@ use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
 use crate::theme::Palette;
+use crate::view::draw_current_match_outline;
 
 mod layout;
 mod minimap;
@@ -156,6 +157,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         // 表格只使用正文栏的宽度：优先在单元格内换行，最小列宽仍放不下时局部横向滚动。
         bleed: (0.0, 0.0),
     };
+    // 查找条打开时只增加纵向留白，第一行也能完整露在浮层下方；正文宽度保持原来的量法。
+    let pad = if app.markdown_live() && app.layout.search.h > 0.0 {
+        pad.max(app.layout.search.bottom() - area.y + 8.0)
+    } else {
+        pad
+    };
     let source = app.preview.markdown.parse_serial;
     let live = app.live_editing().then(|| app.live_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| live_key(l, app.preedit_at(Focus::Editor)));
@@ -203,6 +210,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.preview.markdown.minimap.ensure(&laid, &parsed);
     }
     laid.left = left;
+    if laid.pad != pad {
+        laid.caret.set(None);
+    }
     laid.pad = pad;
     laid.set_upstream(app.live_upstream());
     app.preview.markdown.height = laid.height + pad * 2.0;
@@ -226,6 +236,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.scroll_to_pending_anchor();
     app.hold_book_place();
     app.align_outline_heading(align_outline);
+    app.apply_live_find_match();
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
 
@@ -423,10 +434,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         color,
                         span,
                     } => {
+                        let mut current_match_rect = None;
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
-                            let mut mark = |a: usize, b: usize, color: Color| {
+                            let mut mark = |a: usize, b: usize, color: Color, current: bool| {
                                 let (a, b) = (a.max(from), b.min(to));
                                 if a >= b {
                                     return;
@@ -437,6 +449,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let (y0, h) = line_box(top + baseline, *size);
                                 let r = Rect::new(left + x + x0, y0, x1 - x0, h);
                                 frame.rect_clipped(r, color, 2.0, area);
+                                if current {
+                                    current_match_rect = Some(r);
+                                }
                             };
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
@@ -445,11 +460,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     } else {
                                         p.search_match
                                     };
-                                    mark(a, b, color);
+                                    mark(a, b, color, current == Some((a, b)));
                                 }
                             }
                             if let Some((a, b)) = selection {
-                                mark(a, b, p.selection);
+                                mark(a, b, p.selection, false);
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
@@ -466,13 +481,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     } else {
                                         p.search_match
                                     };
-                                    mark(from + local(byte(a)), from + local(byte(b)), color);
+                                    mark(
+                                        from + local(byte(a)),
+                                        from + local(byte(b)),
+                                        color,
+                                        current == Some((a, b)),
+                                    );
                                 }
                             }
                             if let Some((a, b)) = live_selection
                                 && span.source.is_some()
                             {
-                                mark(from + local(a), from + local(b), p.selection);
+                                mark(from + local(a), from + local(b), p.selection, false);
                             }
                         }
                         frame.text_faux(
@@ -489,6 +509,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             },
                             area,
                         );
+                        if let Some(rect) = current_match_rect {
+                            draw_current_match_outline(frame, rect, area);
+                        }
                     }
                     Item::Fill {
                         rect,

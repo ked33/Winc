@@ -408,6 +408,40 @@ impl App {
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
+        self.place_find_inset();
+    }
+
+    /// 顶部匹配无法向上滚动避开查找条时，为当前文档的正文留出空间。
+    ///
+    /// 卡片和查找条的位置不变；文字、行号和缩略图使用相同的正文顶部。只在所属文档上生效，
+    /// 临时切换到其他窗格绘制时不影响它们。每次布局从未缩进的矩形开始，不累计留白。
+    fn place_find_inset(&mut self) {
+        let owner = self
+            .editor
+            .active()
+            .map(|doc| (doc.id, self.editor.panes.focused));
+        if !self.bars.find.open
+            || !self.active_shows_text()
+            || self.markdown_live()
+            || self.merge_panes_placed()
+            || owner != self.bars.find.top_inset
+        {
+            return;
+        }
+        let l = &mut self.layout;
+        if l.search.h <= 0.0 {
+            return;
+        }
+        // 窄小窗格仍至少保留一行，避免正文与滚动条出现负高度。
+        let inset = (l.search.bottom() + 8.0 - l.text.y)
+            .max(0.0)
+            .min((l.text.h - self.fonts.line_height).max(0.0));
+        for rect in [&mut l.text, &mut l.gutter, &mut l.minimap] {
+            if rect.h > 0.0 {
+                rect.y += inset;
+                rect.h = (rect.h - inset).max(0.0);
+            }
+        }
     }
 
     /// 当前标签是终端或日志时，在标签栏右端留出「移至面板」按钮；终端自己的标签栏不绘制。

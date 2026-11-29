@@ -93,7 +93,7 @@ fn far_jumps_glide_and_near_ones_do_not() {
 }
 
 #[test]
-fn find_centres_far_matches_and_keeps_near_ones_still() {
+fn find_centres_both_far_and_near_matches() {
     let (mut app, dir) = long_file("find-centre");
     app.open_search(false);
     app.edit_field(|f| f.insert("item_40"));
@@ -108,14 +108,15 @@ fn find_centres_far_matches_and_keeps_near_ones_still() {
     let at = (line as f64 - row) / visible;
     assert!((0.4..0.6).contains(&at), "匹配在 {at} 高处");
 
-    // 匹配已可见时不滚动：`item_41` 在第 328 行，紧接上一处，仍在同一屏内。
+    // 匹配已可见时，明确导航仍重新居中：`item_41` 在第 328 行。
     app.edit_field(|f| {
         f.select_all();
         f.insert("item_41")
     });
-    let before = scroll(&app);
+    app.set_active_scroll((41 * 8) as f64 - visible * 0.2);
     app.find_next(false);
-    assert_eq!(scroll(&app), before);
+    let at = ((41 * 8) as f64 - scroll(&app)) / visible;
+    assert!((0.4..0.6).contains(&at), "可见匹配在 {at} 高处");
 
     // 首个可见位置设成第 328 行：下一处 `-> usize`（在 `item_41` 的开头）正好贴到编辑区顶部、
     // 被查找条遮住，视为不可见，编辑区向下滚一行使其露出。光标放在上一块（`item_40`）内，
@@ -134,6 +135,100 @@ fn find_centres_far_matches_and_keeps_near_ones_still() {
     let (found, _) = doc.text().pos_to_line_col(doc.selection.from());
     assert_eq!(found, 41 * 8);
     assert!(scroll(&app) < found as f64 - 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 同一个结果的选区没有变化，也必须重新接管滚动并定位。
+#[test]
+fn a_single_find_match_can_be_revisited_after_scrolling_away() {
+    let (mut app, dir) = long_file("find-single-revisit");
+    app.open_search(false);
+    app.edit_field(|field| field.insert("item_40"));
+    paint(&mut app);
+    assert_eq!(app.bars.search.matches().len(), 1);
+    let selection = app.editor.active().unwrap().selection;
+    let target = scroll(&app);
+    assert!(target > 200.0);
+
+    for backwards in [false, true, false] {
+        app.set_active_scroll(0.0);
+        paint(&mut app);
+        app.find_next(backwards);
+        paint(&mut app);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert!((scroll(&app) - target).abs() < 1.0);
+        assert_eq!(app.focus, Focus::Search);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn first_line_find_match_gets_space_below_find_and_replace() {
+    let dir = sample_folder("find-first-line");
+    let path = dir.join("wide.rs");
+    std::fs::write(
+        &path,
+        format!("{}needle\n{}", "x".repeat(240), "line\n".repeat(100)),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.open_search(false);
+    app.edit_field(|field| field.insert("needle"));
+    paint(&mut app);
+
+    for replacing in [false, true, false] {
+        if app.bars.find.replace_open != replacing {
+            app.press_search_button(crate::layout::SearchButton::Expand);
+        }
+        app.set_active_scroll(70.0);
+        app.find_next(false);
+        paint(&mut app);
+        assert_eq!(scroll(&app), 0.0);
+        assert!(app.layout.text.y >= app.layout.search.bottom() + 4.0);
+        assert_eq!(app.layout.gutter.y, app.layout.text.y);
+        assert_eq!(app.scroll_track().y, app.layout.text.y);
+        if app.layout.minimap.h > 0.0 {
+            assert_eq!(app.layout.minimap.y, app.layout.text.y);
+        }
+        let doc = app.editor.active().unwrap();
+        let x = app.layout.text.x + TEXT_PAD + 240.0 * app.metrics.cell - doc.scroll_x;
+        assert!(x >= app.layout.text.x && x < app.layout.text.right());
+        assert_eq!(
+            app.pos_at(x, app.layout.text.y + app.fonts.line_height / 2.0),
+            Some(240)
+        );
+    }
+    app.close_search();
+    paint(&mut app);
+    assert_eq!(app.layout.text.y, app.layout.editor.y);
+    assert_eq!(app.layout.gutter.y, app.layout.editor.y);
+    assert!(app.bars.find.top_inset.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wrapped_find_match_is_centred_by_its_display_row() {
+    let dir = sample_folder("find-wrapped-row");
+    let path = dir.join("wrapped.rs");
+    std::fs::write(
+        &path,
+        format!("{}needle{}", "word ".repeat(1800), " tail".repeat(800)),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.run_action(crate::keymap::Action::ToggleWordWrap);
+    paint(&mut app);
+    assert!(app.editor.active().unwrap().is_wrapping());
+    app.open_search(false);
+    app.edit_field(|field| field.insert("needle"));
+    paint(&mut app);
+    app.set_active_scroll(0.0);
+    app.find_next(false);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    let row = doc.row_at(doc.selection.from()) as f64;
+    let at = (row - doc.scroll_line) / app.visible_lines() as f64;
+    assert!((0.4..0.7).contains(&at), "换行后的匹配在 {at} 高处");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

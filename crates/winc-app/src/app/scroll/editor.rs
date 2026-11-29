@@ -243,7 +243,7 @@ impl App {
     }
 
     /// 滚动编辑区使光标可见，不做平滑滚动；供 [`Self::ensure_caret_visible`] 调用。
-    fn reveal_caret(&mut self) {
+    pub(in crate::app) fn reveal_caret(&mut self) {
         if let Some(doc) = self.editor.active_mut() {
             let selection = doc.selection;
             doc.reveal(selection.anchor);

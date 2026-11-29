@@ -310,6 +310,165 @@ fn command_f_searches_the_rendered_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 唯一结果再次命中时也要跳转；平时手动滚动不能被未变化的选区拉回。
+#[test]
+fn finding_the_same_live_match_recentres_after_manual_scroll() {
+    let text = format!(
+        "{}唯一结果\n\n{}",
+        "前面的段落\n\n".repeat(50),
+        "后面的段落\n\n".repeat(50)
+    );
+    let (mut app, dir) = live_doc("md-find-same-result", &text);
+    app.open_search(false);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("唯一结果")
+    });
+    settle(&mut app);
+    assert_eq!(app.bars.search.matches().len(), 1);
+    let selected = app.editor.active().unwrap().selection;
+    let check_centre = |app: &App| {
+        let md = &app.preview.markdown;
+        let laid = md.layout.as_ref().unwrap();
+        let doc = app.editor.active().unwrap();
+        let source = doc.text().rope().unwrap().char_to_byte(selected.from());
+        let (_, y, h) = laid.caret_point(source).unwrap();
+        let top = app.layout.search.bottom() - md.area.y + 8.0;
+        let at = (y + h / 2.0 - md.scroll() - top) / (md.area.h - top);
+        assert!((0.45..0.55).contains(&at), "匹配在 {at} 高处");
+    };
+    check_centre(&app);
+    for backwards in [false, true, false] {
+        app.scroll_markdown_to(0.0);
+        paint(&mut app);
+        assert_eq!(app.preview.markdown.scroll(), 0.0);
+        app.find_next(backwards);
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().selection, selected);
+        assert_eq!(app.focus, Focus::Search);
+        check_centre(&app);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 尚未画出第一帧时提交的查找不能被预览初始化清掉。
+#[test]
+fn live_find_before_the_first_frame_waits_for_layout() {
+    let dir = sample_folder("md-find-before-layout");
+    let path = dir.join("NEW.md");
+    let text = [
+        "开头",
+        &"前文\n\n".repeat(40),
+        "唯一结果",
+        &"\n\n后文".repeat(40),
+    ]
+    .join("\n\n");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    assert!(app.preview.markdown.layout.is_none());
+    app.open_search(false);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("唯一结果")
+    });
+    settle(&mut app);
+    let md = &app.preview.markdown;
+    assert!(md.scroll() > 0.0);
+    let laid = md.layout.as_ref().unwrap();
+    let (_, y, h) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
+    let top = app.layout.search.bottom() - md.area.y + 8.0;
+    let at = (y + h / 2.0 - md.scroll() - top) / (md.area.h - top);
+    assert!((0.45..0.55).contains(&at), "匹配在 {at} 高处");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 顶部匹配能出现在展开的替换条下面，关闭查找后恢复原来的纵向留白。
+#[test]
+fn first_live_match_clears_the_replace_bar_and_restores_padding() {
+    let (mut app, dir) = live_doc(
+        "md-find-first-row",
+        &format!("首行匹配\n\n{}", "后面的段落\n\n".repeat(40)),
+    );
+    let (padding, width) = {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        (laid.pad, laid.width())
+    };
+    app.open_search(false);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("首行匹配")
+    });
+    app.press_search_button(crate::layout::SearchButton::Expand);
+    app.find_next(false);
+    settle(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (_, y, _) = laid.caret_point(0).unwrap();
+    let md = &app.preview.markdown;
+    assert!(md.area.y + y - md.scroll() >= app.layout.search.bottom() + 4.0);
+    assert_eq!(laid.width(), width);
+    app.close_search();
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, padding);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 表格的横向位置被手动滚开后，同一结果仍重新进入可见范围。
+#[test]
+fn finding_the_same_live_match_reveals_a_scrolled_table() {
+    let columns = 24;
+    let head = (1..=columns)
+        .map(|n| format!("列标题{n}"))
+        .collect::<Vec<_>>();
+    let mut cells = (1..columns).map(|n| format!("数值{n}")).collect::<Vec<_>>();
+    cells.push("唯一结果".into());
+    let text = format!(
+        "前文\n\n| {} |\n|{}\n| {} |\n\n后文\n",
+        head.join(" | "),
+        "---|".repeat(columns),
+        cells.join(" | "),
+    );
+    let (mut app, dir) = live_doc("md-find-table-again", &text);
+    app.open_search(false);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("唯一结果")
+    });
+    settle(&mut app);
+    let selected = app.editor.active().unwrap().selection;
+    let bar = app.hits.markdown_table_bar.expect("表格有滚动条");
+    assert!(app.markdown_table_scroll(bar.key) > 0.0);
+    let md = &app.preview.markdown;
+    let source = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .char_to_byte(selected.from());
+    let (_, y, h) = md.layout.as_ref().unwrap().caret_point(source).unwrap();
+    let point = (bar.track.x + 20.0, md.area.y + y + h / 2.0 - md.scroll());
+    app.on_mouse_move(point.0, point.1);
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        10_000.0, 0.0,
+    )));
+    paint(&mut app);
+    assert_eq!(app.markdown_table_scroll(bar.key), 0.0);
+    app.find_next(false);
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().selection, selected);
+    assert!(app.markdown_table_scroll(bar.key) > 0.0);
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(source).unwrap();
+    assert!(
+        md.area
+            .contains(laid.left + x, md.area.y + y + h / 2.0 - md.scroll())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Home、End 按预览中折行后的显示行移动：一段原文折成多行时，End 停在本行的右端，光标不换行；
 /// 再按 ↓ 到下一行的右端，Home 回到该行的开头。
 #[test]

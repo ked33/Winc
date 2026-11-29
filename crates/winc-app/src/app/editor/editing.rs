@@ -323,6 +323,10 @@ impl App {
                 editor.w,
                 (editor.h - header).max(0.0),
             )
+        } else if self.active_shows_text() && !self.merge_panes_placed() {
+            // 查找为顶部匹配留白时，滚动范围、滑块和命中测试都使用缩进后的正文高度。
+            let text = self.layout.text;
+            Rect::new(editor.x, text.y, editor.w, text.h)
         } else {
             editor
         }
