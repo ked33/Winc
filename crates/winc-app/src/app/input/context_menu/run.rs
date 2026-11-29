@@ -287,6 +287,7 @@ impl App {
             MenuTarget::SmoothCaret => {
                 if let MenuCommand::SmoothCaret(i) = command
                     && let Some(&choice) = winc_config::SmoothCaret::ALL.get(i)
+                    && choice != winc_config::SmoothCaret::Off
                 {
                     self.set_smooth_caret(choice);
                 }

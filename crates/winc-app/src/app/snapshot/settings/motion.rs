@@ -128,3 +128,55 @@ fn quitting_on_last_tab_close_defaults_on_and_is_configurable() {
     app.settings_toggle(setting);
     assert_eq!(app.config.quit_on_last_tab_close, Some(true));
 }
+
+/// UI 开关、配置重载和样式更改都立即结束正在进行的光标动画，不等待下一帧绘制。
+#[test]
+fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
+    use crate::app::animation::CaretTarget;
+    use winc_editor::DocumentId;
+    use winc_render::Rect;
+
+    let mut app = blank_app(false);
+    app.config.smooth_caret_movement = Some(SmoothCaret::Gliding);
+    assert!(app.switch_on(Setting::SmoothCaretEnabled));
+    let moving = |app: &mut App| {
+        for (pos, x) in [(0, 10.0), (1, 40.0)] {
+            app.advance_caret(CaretTarget::new(
+                DocumentId(1),
+                pos,
+                Rect::new(x, 10.0, 2.0, 18.0),
+                false,
+            ));
+        }
+        app.motion
+            .caret_motion
+            .as_mut()
+            .unwrap()
+            .freeze(Duration::ZERO);
+    };
+    moving(&mut app);
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    assert!(app.motion.caret_motion.is_none());
+    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
+    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
+
+    // 另一个窗口或外部编辑重新开启，沿用已选的滑行样式。
+    let mut config = app.config.clone();
+    config.smooth_caret_enabled = Some(true);
+    app.adopt_config(config);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
+    moving(&mut app);
+    let mut config = app.config.clone();
+    config.smooth_caret_enabled = Some(false);
+    app.adopt_config(config);
+    assert!(app.motion.caret_motion.is_none());
+    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
+
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    moving(&mut app);
+    let mut config = app.config.clone();
+    config.smooth_caret_movement = Some(SmoothCaret::Snappy);
+    app.adopt_config(config);
+    assert!(app.motion.caret_motion.is_none());
+    assert_eq!(app.smooth_caret(), SmoothCaret::Snappy);
+}

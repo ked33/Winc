@@ -380,7 +380,7 @@ impl App {
             MenuTarget::CursorStyle => (0..winc_config::CursorStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::CursorStyle(i), true))
                 .collect(),
-            MenuTarget::SmoothCaret => (0..winc_config::SmoothCaret::ALL.len())
+            MenuTarget::SmoothCaret => (1..winc_config::SmoothCaret::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
@@ -1330,8 +1330,7 @@ impl App {
                     == Some(&self.config.cursor_style.unwrap_or_default())
             }
             MenuCommand::SmoothCaret(i) => {
-                winc_config::SmoothCaret::ALL.get(i)
-                    == Some(&self.config.smooth_caret_movement.unwrap_or_default())
+                winc_config::SmoothCaret::ALL.get(i) == Some(&self.config.caret_animation_style())
             }
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);

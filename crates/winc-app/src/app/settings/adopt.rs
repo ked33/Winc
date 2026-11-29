@@ -9,6 +9,11 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        if old.caret_animations_enabled() != self.config.caret_animations_enabled()
+            || old.caret_animation_style() != self.config.caret_animation_style()
+        {
+            self.motion.caret_motion = None;
+        }
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
             for problem in crate::keymap::install_from(new) {

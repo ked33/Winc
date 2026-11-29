@@ -191,7 +191,12 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-caret"),
-                    vec![S::CursorStyle, S::SmoothCaret, S::DragAndDrop],
+                    vec![
+                        S::CursorStyle,
+                        S::SmoothCaretEnabled,
+                        S::SmoothCaret,
+                        S::DragAndDrop,
+                    ],
                 ),
                 group(
                     t!("settings-group-new-files"),

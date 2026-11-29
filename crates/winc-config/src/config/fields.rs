@@ -259,6 +259,7 @@ const EDITOR: &[Field] = &[
     bool_field!("minimap", minimap),
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("smoothScrolling", smooth_scrolling),
+    bool_field!("smoothCaretEnabled", smooth_caret_enabled),
     Field {
         key: "smoothCaretMovement",
         read: |config, value, name, problems| {

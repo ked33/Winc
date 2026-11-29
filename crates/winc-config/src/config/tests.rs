@@ -54,6 +54,52 @@ fn smooth_caret_movement_reads_its_values() {
     assert!(!problems.is_empty());
 }
 
+/// 独立开关兼容旧样式配置；显式关闭后样式仍保存，开关与样式可分别导入导出。
+#[test]
+fn smooth_caret_switch_preserves_legacy_preferences_and_round_trips() {
+    for (editor, enabled, style) in [
+        (r#"{}"#, false, SmoothCaret::Snappy),
+        (
+            r#"{"smoothCaretMovement":"off"}"#,
+            false,
+            SmoothCaret::Snappy,
+        ),
+        (
+            r#"{"smoothCaretMovement":"snappy"}"#,
+            true,
+            SmoothCaret::Snappy,
+        ),
+        (
+            r#"{"smoothCaretMovement":"gliding"}"#,
+            true,
+            SmoothCaret::Gliding,
+        ),
+        (r#"{"smoothCaretEnabled":true}"#, true, SmoothCaret::Snappy),
+        (
+            r#"{"smoothCaretEnabled":false,"smoothCaretMovement":"gliding"}"#,
+            false,
+            SmoothCaret::Gliding,
+        ),
+        (
+            r#"{"smoothCaretEnabled":true,"smoothCaretMovement":"off"}"#,
+            true,
+            SmoothCaret::Snappy,
+        ),
+    ] {
+        let (config, problems) = Config::parse(&format!(r#"{{"editor":{editor}}}"#));
+        assert!(problems.is_empty(), "{editor}: {problems:?}");
+        assert_eq!(config.caret_animations_enabled(), enabled, "{editor}");
+        assert_eq!(config.caret_animation_style(), style, "{editor}");
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+    }
+    let (config, problems) = Config::parse(r#"{"editor":{"smoothCaretEnabled":"true"}}"#);
+    assert_eq!(config.smooth_caret_enabled, None);
+    assert!(!config.caret_animations_enabled());
+    assert!(!problems.is_empty());
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -348,6 +394,7 @@ fn round_trips_through_json() {
         ui_preview_animations: Some(false),
         quit_on_last_tab_close: Some(false),
         smooth_scrolling: Some(false),
+        smooth_caret_enabled: Some(false),
         smooth_caret_movement: Some(SmoothCaret::Gliding),
         ui_font_weight: Some(500),
         ui_background_image: Some("/图片/壁纸.jpg".to_string()),

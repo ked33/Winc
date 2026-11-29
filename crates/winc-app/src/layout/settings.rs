@@ -85,6 +85,8 @@ pub enum Setting {
     StickyScroll,
     /// 编辑区光标的形状（`editor.cursorStyle`）。
     CursorStyle,
+    /// 独立控制光标移动动画（`editor.smoothCaretEnabled`）。
+    SmoothCaretEnabled,
     /// 光标移动时滑到新位置的方式。
     SmoothCaret,
     /// Vim 模式。
@@ -370,7 +372,9 @@ impl Setting {
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {
                 SettingsPage::Editor
             }
-            S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
+            S::WholeLines | S::CursorStyle | S::SmoothCaretEnabled | S::SmoothCaret => {
+                SettingsPage::Editor
+            }
             S::DragAndDrop => SettingsPage::Editor,
             S::FullTabNames => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
@@ -456,6 +460,7 @@ impl Setting {
             S::DragAndDrop => "editor.dragAndDrop",
             S::StickyScroll => "editor.stickyScroll",
             S::CursorStyle => "editor.cursorStyle",
+            S::SmoothCaretEnabled => "editor.smoothCaretEnabled",
             S::SmoothCaret => "editor.smoothCaretMovement",
             S::WordWrap => "editor.wordWrap",
             S::EditorRulers => "editor.rulers",
@@ -583,6 +588,7 @@ impl Setting {
             Setting::FindInFiles => t!("settings-find-in-files"),
             Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::CursorStyle => t!("settings-cursor-style"),
+            Setting::SmoothCaretEnabled => t!("settings-smooth-caret-enabled"),
             Setting::SmoothCaret => t!("settings-smooth-caret"),
             Setting::VimMode => t!("settings-vim-mode"),
             Setting::VimClipboard => t!("settings-vim-clipboard"),
@@ -755,6 +761,7 @@ impl Setting {
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::CursorStyle => Some(t!("settings-cursor-style-desc")),
+            Setting::SmoothCaretEnabled => Some(t!("settings-smooth-caret-enabled-desc")),
             Setting::SmoothCaret => Some(t!("settings-smooth-caret-desc")),
             Setting::TextWidth => Some(t!("settings-text-width-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
@@ -847,6 +854,7 @@ impl Setting {
             | Setting::AutoReveal
             | Setting::PreviewOnClick
             | Setting::StickyScroll
+            | Setting::SmoothCaretEnabled
             | Setting::VimMode
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight

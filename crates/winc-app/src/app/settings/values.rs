@@ -18,7 +18,7 @@ impl App {
             let choice = self.config.cursor_style.unwrap_or_default();
             (crate::layout::cursor_style_label(choice).to_owned(), false)
         } else if setting == Setting::SmoothCaret {
-            let choice = self.config.smooth_caret_movement.unwrap_or_default();
+            let choice = self.config.caret_animation_style();
             (crate::layout::smooth_caret_label(choice).to_owned(), false)
         } else if setting == Setting::DropFolder {
             let choice = self.config.drop_folder.unwrap_or_default();
@@ -167,6 +167,9 @@ impl App {
         };
         self.settings_leave_field();
         let mut config = self.config.clone();
+        if setting == Setting::SmoothCaret {
+            config.smooth_caret_enabled = Some(config.caret_animations_enabled());
+        }
         config.unset(key);
         self.adopt_config(config);
         self.settings.error = None;

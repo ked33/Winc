@@ -118,7 +118,9 @@ pub struct Config {
     pub minimap: Option<bool>,
     /// 鼠标滚轮每滚一格平滑地滑到位，而不是立即跳到，默认为是。
     pub smooth_scrolling: Option<bool>,
-    /// 光标移动时滑到新位置的方式，默认为不播放动画。
+    /// 是否播放光标移动动画；没写时沿用旧版样式配置，默认关闭。
+    pub smooth_caret_enabled: Option<bool>,
+    /// 光标移动动画的样式；未选择或旧版为关闭时，开启动画使用迅捷样式。
     pub smooth_caret_movement: Option<SmoothCaret>,
     /// 编辑区和差异视图中光标的形状，默认为竖线；开启 Vim 模式时只用于插入模式。
     pub cursor_style: Option<CursorStyle>,
@@ -749,6 +751,20 @@ pub enum ThemeChoice {
 }
 
 impl Config {
+    /// 独立光标动画开关；旧配置没有该键时沿用原有样式，保留升级前的开关状态。
+    pub fn caret_animations_enabled(&self) -> bool {
+        self.smooth_caret_enabled
+            .unwrap_or(self.smooth_caret_movement.unwrap_or_default() != SmoothCaret::Off)
+    }
+
+    /// 光标动画开启时使用的样式；关闭开关不会清除所选样式。
+    pub fn caret_animation_style(&self) -> SmoothCaret {
+        match self.smooth_caret_movement {
+            Some(style @ (SmoothCaret::Snappy | SmoothCaret::Gliding)) => style,
+            None | Some(SmoothCaret::Off) => SmoothCaret::Snappy,
+        }
+    }
+
     /// 编辑区字号的合法范围（点）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
