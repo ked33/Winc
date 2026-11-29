@@ -97,9 +97,13 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
     }
 
     // 标记所在的右半区和箭头共享折叠操作，单击不会把 h6 当成可编辑正文。
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    let at = shown[..shown.find("Title 6").unwrap()].chars().count();
-    let title = point_of(&app, at);
+    // 字符命中会把行间留白映射到最近文本；悬停控件须使用标题行中点，不能用扫描到的首个字缝。
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let point = laid.caret_point(text.find("Title 6").unwrap()).unwrap();
+    let title = (
+        laid.left + point.0 + 20.0,
+        app.preview.markdown.area.y - app.preview.markdown.scroll() + point.1 + point.2 / 2.0,
+    );
     app.on_mouse_move(title.0, title.1);
     paint(&mut app);
     let url = format!("{}title-6", crate::app::preview::markdown::laid::FOLD);

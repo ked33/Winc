@@ -962,14 +962,16 @@ fn the_preview_shows_a_heading_indicator() {
             .map(|h| h.0)
     };
     let bars = find(&app, TocTarget::Bars).unwrap();
+    assert!(bars.w > 0.0 && bars.h > 0.0);
     assert!(find(&app, TocTarget::Heading(0)).is_none());
 
-    // 鼠标刚进入指示条时列表不展开，停留满延时后展开。
-    app.on_mouse_move(bars.x + 20.0, bars.y + 10.0);
+    // 指示条会为标题折叠列裁窄，使用实际命中区内的点；刚移入不展开，停留满延时后展开。
+    let at = (bars.x + bars.w / 2.0, bars.y + bars.h / 2.0);
+    app.on_mouse_move(at.0, at.1);
     paint(&mut app);
     assert!(matches!(app.pointer.hover, Hover::MarkdownToc(_)));
     assert!(find(&app, TocTarget::Heading(0)).is_none());
-    rest_on_toc(&mut app, bars.x + 20.0, bars.y + 10.0);
+    rest_on_toc(&mut app, at.0, at.1);
     paint(&mut app);
     assert!(matches!(app.pointer.hover, Hover::MarkdownToc(_)));
     // 展开时第一行的横线落在指示条第一条的位置上（尚未滚动到任何标题），横线不跳动。指示条的
@@ -979,7 +981,7 @@ fn the_preview_shows_a_heading_indicator() {
     // 列表覆盖指示条展开；鼠标停在列表里两行之间的空白处时列表不收起。
     let row = find(&app, TocTarget::Heading(1)).unwrap();
     let card = app.hits.markdown_toc.iter().rev().nth(1).unwrap().0;
-    assert!(card.contains(bars.x + 20.0, bars.y + 10.0));
+    assert!(card.contains(at.0, at.1));
     app.on_mouse_move(card.x + 1.0, row.y);
     paint(&mut app);
     assert!(find(&app, TocTarget::Heading(1)).is_some());
@@ -1089,7 +1091,7 @@ fn shoot_preview_heading_indicator() {
             .find(|(_, t)| *t == TocTarget::Bars)
             .unwrap()
             .0;
-        rest_on_toc(&mut app, bars.x + 20.0, bars.y + 10.0);
+        rest_on_toc(&mut app, bars.x + bars.w / 2.0, bars.y + bars.h / 2.0);
         paint(&mut app);
         let open = if dark {
             "md-toc-open-dark"
