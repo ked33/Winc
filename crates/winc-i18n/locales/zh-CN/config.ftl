@@ -72,3 +72,7 @@ config-label-repository-scan-depth = 仓库扫描深度
 config-label-ai-timeout = 等待模型响应的秒数
 config-label-lines = 行数
 config-label-contrast = 对比度
+
+## 主题颜色校验。
+
+config-theme-color-invalid = { $name } 应为 #RRGGBB 或 #RRGGBBAA 格式的十六进制颜色，已忽略

@@ -66,6 +66,11 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::ColorTheme(Some(id)) => MenuLabel {
+                title: command.label().to_owned(),
+                subtitle: Some(id.to_owned()),
+                tooltip: None,
+            },
             MenuCommand::Zoom(i) => MenuLabel {
                 title: (crate::app::settings::ZOOM_STEPS.get(i))
                     .map(|zoom| format!("{zoom}%"))

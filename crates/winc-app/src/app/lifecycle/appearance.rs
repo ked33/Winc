@@ -152,14 +152,35 @@ impl App {
         crate::theme::theme_index(dark, id.as_deref())
     }
 
-    /// 深色（`dark`）或浅色外观时用的主题。
-    pub(crate) fn theme_palette(&self, dark: bool) -> &'static Palette {
-        crate::theme::themes(dark)[self.theme_slot(dark)].palette
+    /// 指定主题的运行期配色；仅叠加该主题 id 下的颜色覆盖，不修改内置主题。
+    pub(crate) fn resolved_theme_palette(&self, id: &str) -> Option<Palette> {
+        let mut palette = crate::theme::palette_by_id(id)?.clone();
+        if let Some(colors) = self.config.theme_colors.get(id) {
+            palette.apply_colors(colors);
+        }
+        Some(palette)
+    }
+
+    /// 深色（`dark`）或浅色外观时用的主题，合成一次后由本窗口共享。
+    pub(crate) fn theme_palette(&self, dark: bool) -> Arc<Palette> {
+        let theme = &crate::theme::themes(dark)[self.theme_slot(dark)];
+        Arc::new(
+            self.resolved_theme_palette(theme.id)
+                .unwrap_or_else(|| theme.palette.clone()),
+        )
     }
 
     /// 切到 `theme`：换成对应的主题，终端跟着换配色，并重新摆放标题栏按钮。
     pub(in crate::app) fn set_theme(&mut self, theme: Theme) {
         self.palette = self.theme_palette(theme == Theme::Dark);
+        // 设置浮层和滚动底图包含已经绘制的颜色，不能复用旧主题的像素。
+        self.settings.cache = None;
+        self.settings.scroll_base = None;
+        // 预览排版中存有已经选定的颜色；只改语法色等局部颜色时旧缓存键不会变化。
+        self.clear_preview_colors();
+        if self.settings.open {
+            self.refresh_changed_settings();
+        }
         #[cfg(windows)]
         if let Some(background) = &self.window.background {
             background.set_color(self.palette.frame_bg);

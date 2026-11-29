@@ -34,7 +34,8 @@ impl App {
                 || old.editor_font_weight != new.editor_font_weight
                 || old.terminal_font_weight != new.terminal_font_weight);
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
-            || old.light_theme != new.light_theme;
+            || old.light_theme != new.light_theme
+            || old.theme_colors != new.theme_colors;
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)
             .flatten();

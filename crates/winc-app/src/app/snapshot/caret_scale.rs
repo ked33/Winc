@@ -46,7 +46,7 @@ fn sample(name: &str, text: &str, preview: bool) -> (App, PathBuf) {
     app.focus = Focus::Editor;
     app.window.focused = true;
     // 让差分中的光标与正文、背景均不同，不依赖具体主题的文本色。
-    app.palette = &CARET_PALETTE;
+    app.palette = Arc::new((*CARET_PALETTE).clone());
     paint(&mut app);
     if preview {
         app.set_preview_mode(PreviewMode::Preview);

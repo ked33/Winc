@@ -475,6 +475,17 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 主题改变后丢弃含旧颜色的排版；保留解析、图片和阅读位置。
+    pub(in crate::app) fn clear_colors(&mut self) {
+        self.layout = None;
+        self.memo = Default::default();
+        self.minimap.clear();
+        self.motion = None;
+        if let Some(diagram) = &mut self.diagram {
+            diagram.laid = None;
+        }
+    }
+
     /// 标签 `id` 关闭后释放其滚动位置和收起的标题。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.scrolls.remove(&id);

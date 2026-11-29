@@ -2,6 +2,7 @@
 //!
 //! 每一项设置的键名和读写规则由 `fields` 模块给出。
 
+mod colors;
 mod fields;
 mod transfer;
 
@@ -13,6 +14,7 @@ use crate::json::{self, Json};
 use fields::*;
 use winc_i18n::{LocaleChoice, t};
 
+pub use colors::{format_theme_color, parse_theme_color};
 pub use transfer::{Imported, export_config, import_config};
 
 /// 用户配置。
@@ -153,6 +155,11 @@ pub struct Config {
     pub light_theme: Option<String>,
     /// 深色外观时用的主题（主题的名字，如 `ember`）；没写时用默认的。
     pub dark_theme: Option<String>,
+    /// 按主题稳定标识保存的颜色覆盖：变量名映射到按 `RRGGBBAA` 排列的颜色。
+    ///
+    /// 配置中写作 `themeColors` 下的两层对象，值为 `#RRGGBB` 或 `#RRGGBBAA`。
+    /// 没写的主题与变量沿用内置配色；不认识的标识也保留，便于跨版本导入导出。
+    pub theme_colors: BTreeMap<String, BTreeMap<String, u32>>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
@@ -984,7 +991,17 @@ impl Config {
             }
         }
         for field in TOP_LEVEL {
-            if let Some(value) = value(field, root) {
+            let value = if field.key == "themeColors" {
+                match original {
+                    Some((root, base)) => {
+                        colors::merge(&self.theme_colors, &base.theme_colors, root.get(field.key))
+                    }
+                    None => (field.write)(self),
+                }
+            } else {
+                value(field, root)
+            };
+            if let Some(value) = value {
                 entries.push((field.key, Entry::Value(value)));
             }
         }

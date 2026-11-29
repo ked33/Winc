@@ -36,7 +36,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
 /// 样式与分类栏顶部的搜索框相同，右端是「录制按键」按钮。录制时按钮铺强调色底色，占位文本
 /// 换成录制提示。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let search = keys.header.search;
     let focused = app.focus == Focus::KeySearch;
     if focused {
@@ -76,7 +76,7 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Optio
 /// 绘制「键位方案」一行，样式与设置页中带说明的一行相同：名称下方是说明（改过快捷键时是改过
 /// 的命令数），右边是当前方案，点击后弹出菜单。
 fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let row = header.keymap;
     frame.rect_clipped(row, p.group_bg, RADIUS_BAR, row);
     let x = row.x + SETTINGS_INSET;
@@ -112,7 +112,7 @@ fn draw_list(
     look: ThumbLook,
     parts: &mut Vec<(Rect, SettingsPart)>,
 ) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let list = keys.list;
 
     if keys.rows.is_empty() {
@@ -220,7 +220,7 @@ fn draw_keys(
     hovered: bool,
     clip: Rect,
 ) -> f32 {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let size = app.fonts.ui_small;
     let mut right = rect.right() - SETTINGS_INSET;
     for key in keys.iter().rev() {
@@ -254,7 +254,7 @@ fn draw_link(
     part: SettingsPart,
     clip: Rect,
 ) -> Rect {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let size = app.fonts.ui_small;
     let w = frame.measure(FontKind::Ui, size, label) + 12.0;
     let link = chip_rect(row, right, w);
@@ -275,7 +275,7 @@ fn draw_name(
     right: f32,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
     let room = (right - 10.0 - x).max(0.0);
@@ -303,7 +303,7 @@ fn draw_editing_row(
     clip: Rect,
     parts: &mut Vec<(Rect, SettingsPart)>,
 ) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     // 底色与悬停时的同一块，展开时只向下长，名称不动。
     frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, clip);
     let t = ((rect.h - KEYS_ROW) / (KEYS_EDIT_H - KEYS_ROW)).clamp(0.0, 1.0);
@@ -326,7 +326,7 @@ fn draw_edit_controls(
     clip: Rect,
     parts: &mut Vec<(Rect, SettingsPart)>,
 ) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let size = app.fonts.ui_small;
     let line = |top: f32, h: f32| Rect::new(rect.x, rect.y + top, rect.w, h);
     let left = rect.x + SETTINGS_INSET;

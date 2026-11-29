@@ -98,7 +98,7 @@ pub(super) fn with_cx<R>(
         key.images.hash(h);
         key.numbers.hash(h);
     }));
-    let p = app.palette;
+    let p = &app.palette;
     let doc = app.editor.active().and_then(|d| d.path.clone());
     let remote = app.config.markdown_remote_images != Some(false);
     let image_path =

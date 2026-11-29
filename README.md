@@ -85,7 +85,7 @@ Upstream measurements on macOS; these are not measurements of this Windows fork.
 | Project | A file tree, quick open, and project search that follows `.gitignore`, in the sidebar or a dialog, with results as a list or a tree |
 | Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically |
 | Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux hosts; on Windows, open folders in WSL distributions |
-| Interface | Sixteen built-in light and dark themes, and a complete interface in English and Simplified Chinese |
+| Interface | Sixteen built-in light and dark themes, categorized theme color customization, and a complete interface in English and Simplified Chinese |
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
 | Updates | Download new portable builds from this repository's Actions; this fork has no signed in-app update feed |
 
@@ -96,6 +96,13 @@ title bar and window edges also respond to touch, with the same snapping as the 
 Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with
 `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and
 double-click to fit the window again.
+
+Use **Settings → Appearance** to edit theme colors by category, including the caret, selections,
+search matches, syntax, terminal colors, diffs, and badges. Enter `#RRGGBB`, or `#RRGGBBAA` for
+transparency (`00` is transparent and `FF` is opaque). Each theme stores its own overrides;
+unchanged colors retain the built-in defaults. Reset individual colors or the current theme,
+and switch themes to update the color values and previews. Settings import and export include
+these overrides.
 
 ## Download
 

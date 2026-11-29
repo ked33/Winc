@@ -316,6 +316,15 @@ impl App {
         self.panes.parked.iter().map(|p| &p.preview)
     }
 
+    /// 主题变化后清理所有窗格的预览颜色和已截图的过渡画面。
+    pub(in crate::app) fn clear_preview_colors(&mut self) {
+        self.preview.markdown.clear_colors();
+        for parked in &mut self.panes.parked {
+            parked.preview.clear_colors();
+        }
+        self.panes.motion = None;
+    }
+
     /// 丢掉已经合并掉的窗格保存的标签栏、滚动条和预览。
     pub(in crate::app) fn forget_closed_panes(&mut self) {
         let alive = self.editor.panes.tree.panes();

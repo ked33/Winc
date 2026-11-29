@@ -42,7 +42,7 @@ pub(super) fn draw_history(
     let (Some(area), Some(recent)) = (parts.history, app.git.commit.history.recent.as_ref()) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar.intersect(area);
     frame.rect_clipped(
         Rect::new(area.x, area.y, area.w, 1.0),
@@ -189,7 +189,7 @@ fn draw_commit_row(
     (style, fill): (GraphStyle, Option<Color>),
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let commit = &recent.commits[i];
     let side = recent.sides.get(i).copied().unwrap_or(Side::Both);
     if let Some(graph) = recent.graph.get(i) {
@@ -274,7 +274,7 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
     let Some(&(row, _)) = app.hits.commit.iter().find(|(_, t)| *t == target) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let window = app.layout.window;
     let room = CARD_W.min(window.w - 8.0) - 2.0 * CARD_PAD;
@@ -419,7 +419,7 @@ fn card_lines<'a>(
 /// 颜色；尚未读取完时是「正在读取」，读取失败时写明。
 fn card_stats(app: &App, state: Option<&crate::app::CardState>) -> Vec<(String, Color)> {
     use crate::app::CardState;
-    let p = app.palette;
+    let p = &app.palette;
     let card = match state {
         Some(CardState::Ready(card)) => card,
         Some(CardState::Failed) => {

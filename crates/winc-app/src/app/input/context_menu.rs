@@ -297,6 +297,10 @@ pub enum MenuCommand {
     /// 设置中「界面缩放」菜单的一项，参数为 [`ZOOM_STEPS`](crate::app::settings::ZOOM_STEPS)
     /// 中的序号（从 0 起）。
     Zoom(usize),
+    /// 颜色编辑的目标；None 跟随当前主题。
+    ColorTheme(Option<&'static str>),
+    /// 颜色用途分类在登记表中的序号。
+    ColorGroup(usize),
     /// 背景图片菜单：选择一张图片。
     BackgroundChoose,
     /// 背景图片菜单：不使用背景图片。
@@ -673,6 +677,15 @@ impl MenuCommand {
             | MenuCommand::Zoom(_)
             | MenuCommand::TerminalDock
             | MenuCommand::OpenRecentInNewWindow(_) => "",
+            MenuCommand::ColorTheme(None) => t!("settings-color-follow-current"),
+            MenuCommand::ColorTheme(Some(id)) => crate::theme::themes(false)
+                .iter()
+                .chain(crate::theme::themes(true))
+                .find(|theme| theme.id == id)
+                .map_or("", |theme| theme.name()),
+            MenuCommand::ColorGroup(i) => crate::theme::colors::ColorGroup::ALL
+                .get(i)
+                .map_or("", |&group| crate::layout::theme_color_group_label(group)),
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
             MenuCommand::DefaultShellCustom => t!("settings-terminal-shell-custom"),
             MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
@@ -1108,6 +1121,10 @@ pub enum MenuTarget {
     CursorStyle,
     /// 设置的编辑器页中的「光标移动」。
     SmoothCaret,
+    /// 主题颜色的编辑目标。
+    ColorTheme,
+    /// 主题颜色的用途分类。
+    ColorGroup,
     /// 设置的外观页中的「界面缩放」。
     Zoom,
     /// 设置的外观页中的「背景图片」。

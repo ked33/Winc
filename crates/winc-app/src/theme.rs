@@ -3,11 +3,13 @@
 //! 尺寸常量的单位均为逻辑像素。[`Palette`] 保存一套配色，[`ViewFonts`] 保存运行期的字号和行高；
 //! 文件类型图标的记号和颜色由 [`file_kind`] 按文件名给出。
 
+pub mod colors;
 mod kinds;
 mod palettes;
 mod veil;
 mod winc;
 
+pub use colors::palette_by_id;
 pub use kinds::*;
 pub use palettes::*;
 pub use veil::*;
@@ -26,6 +28,7 @@ use crate::icons::FileGlyph;
 /// 一套配色，深色（[`DARK`]）和浅色（[`LIGHT`]）各有一个实例。
 ///
 /// 颜色字段按用途分组：底色、线条与阴影、文字、交互状态、编辑区、语法高亮。
+#[derive(Clone)]
 pub struct Palette {
     /// 是否为深色配色。
     pub dark: bool,

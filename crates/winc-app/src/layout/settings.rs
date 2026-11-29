@@ -8,12 +8,14 @@ use winc_i18n::t;
 
 mod about;
 mod choices;
+mod colors;
 mod controls;
 mod keys;
 mod pages;
 
 pub use about::*;
 pub use choices::*;
+pub use colors::*;
 pub use controls::*;
 pub use keys::*;
 pub use pages::*;
@@ -28,6 +30,8 @@ pub struct Listed {
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
+    /// 当前展示的主题颜色分类，在 `ColorGroup::ALL` 中的序号。
+    pub color_group: usize,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -48,6 +52,14 @@ pub enum Setting {
     LightTheme,
     /// 深色外观时用的主题。
     DarkTheme,
+    /// 主题颜色编辑的目标和分类。
+    ColorTheme,
+    /// 按用途选择正在浏览的主题颜色分类。
+    ColorGroup,
+    /// 当前目标主题的一项颜色。
+    ThemeColor(crate::theme::colors::ColorKey),
+    /// 只恢复当前目标主题的颜色。
+    ResetThemeColors,
     /// 界面语言。
     #[default]
     Language,
@@ -311,7 +323,9 @@ impl Setting {
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
-        has(self.label()) || self.description().is_some_and(|text| has(&text))
+        has(self.label())
+            || self.description().is_some_and(|text| has(&text))
+            || matches!(self, Setting::ThemeColor(key) if has(key.key()) || has(key.description()))
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
@@ -354,6 +368,9 @@ impl Setting {
             | S::QuitOnLastTabClose => SettingsPage::General,
             S::CheckUpdates | S::SystemProxy => SettingsPage::General,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
+                SettingsPage::Appearance
+            }
+            S::ColorTheme | S::ColorGroup | S::ThemeColor(_) | S::ResetThemeColors => {
                 SettingsPage::Appearance
             }
             S::Zoom
@@ -447,6 +464,7 @@ impl Setting {
     pub fn key(self) -> Option<&'static str> {
         use Setting as S;
         Some(match self {
+            S::ColorTheme | S::ColorGroup | S::ThemeColor(_) | S::ResetThemeColors => return None,
             S::Theme => "theme",
             S::LightTheme => "lightTheme",
             S::DarkTheme => "darkTheme",
@@ -570,6 +588,10 @@ impl Setting {
     /// 返回设置项左侧显示的名称。
     pub fn label(self) -> &'static str {
         match self {
+            Setting::ColorTheme => t!("settings-color-theme"),
+            Setting::ColorGroup => t!("settings-color-group"),
+            Setting::ThemeColor(key) => theme_color_label(key),
+            Setting::ResetThemeColors => t!("settings-color-reset-theme"),
             Setting::Theme => t!("settings-theme"),
             Setting::Language => t!("settings-language"),
             Setting::LightTheme => t!("settings-light-theme"),
@@ -725,6 +747,10 @@ impl Setting {
             return Some(Cow::Owned(t!("settings-vim-key-desc", action = action)));
         }
         let text = match self {
+            Setting::ThemeColor(key) => Some(key.key()),
+            Setting::ColorTheme => Some(t!("settings-color-theme-desc")),
+            Setting::ColorGroup => Some(t!("settings-color-group-desc")),
+            Setting::ResetThemeColors => Some(t!("settings-color-reset-theme-desc")),
             Setting::SystemTitleBar => Some(t!("settings-system-title-bar-desc")),
             Setting::Zoom => Some(t!("settings-ui-zoom-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
@@ -841,6 +867,8 @@ impl Setting {
 pub enum SettingControl {
     /// 字体名输入框。
     Font,
+    /// 色块和十六进制颜色输入框。
+    Color,
     /// 加减数值。
     Stepper,
     /// 外观（跟随系统、浅色、深色）的缩略图，在名称右边。
@@ -1000,12 +1028,15 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
             let commands = (crate::keymap::count_matches(query) > 0).then_some(Setting::KeyMatches);
             keymap.into_iter().chain(commands).collect()
         } else {
-            let items = page.sections(listed).into_iter().flat_map(|section| {
-                let whole = whole || section.title.is_some_and(named);
-                (section.items.into_iter())
-                    .filter(|s| s.control() != SettingControl::Action)
-                    .filter(move |s| whole || s.matches(query))
-            });
+            let items = page
+                .sections_with_colors(listed, true)
+                .into_iter()
+                .flat_map(|section| {
+                    let whole = whole || section.title.is_some_and(named);
+                    (section.items.into_iter())
+                        .filter(|s| s.control() != SettingControl::Action)
+                        .filter(move |s| whole || s.matches(query))
+                });
             items.collect()
         };
         Section {
@@ -1259,7 +1290,7 @@ impl SettingsLayout {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
             }
-            SettingControl::Font | SettingControl::Command => {
+            SettingControl::Font | SettingControl::Command | SettingControl::Color => {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
@@ -1318,6 +1349,7 @@ fn row_height(
             SETTINGS_ROW_TALL
         }
         SettingControl::Product => SETTINGS_PRODUCT_H,
+        SettingControl::Color => SETTINGS_ROW_TALL,
         _ => match setting.description().filter(|_| described) {
             Some(text) => {
                 let room = description_room(row, control_rect(setting, row, editing));

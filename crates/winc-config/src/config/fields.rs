@@ -105,6 +105,13 @@ pub(super) const TOP_LEVEL: &[Field] = &[
     string_field!("lightTheme", light_theme),
     string_field!("darkTheme", dark_theme),
     Field {
+        key: "themeColors",
+        read: |config, value, name, problems| {
+            config.theme_colors = colors::read(value, name, problems);
+        },
+        write: |config| colors::write(&config.theme_colors),
+    },
+    Field {
         key: "language",
         read: |config, value, name, problems| {
             config.language = value.as_str().and_then(LocaleChoice::from_key);

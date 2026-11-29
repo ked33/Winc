@@ -224,7 +224,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
     let (Some(status), Some(root)) = (app.git.status.as_ref(), app.git.root.as_deref()) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let rows = app.commit_rows();
     let list = app.commit_parts().list;
     let open = app.git.commit.overflow.map(|o| o.row);
@@ -290,7 +290,7 @@ pub(in crate::view) fn draw_commit_overflow_closing(app: &App, frame: &mut Frame
 /// 当前仓库改动行底下的颜色：侧栏底色，多仓库时叠上当前仓库一节的底色（见
 /// `others::current_fill`）。伸出侧栏的全名先垫这一层，与列表里那一行连成一色。
 fn row_base(app: &App) -> Color {
-    let p = app.palette;
+    let p = &app.palette;
     match app.commit_shows_others() {
         true => crate::view::workspace::panel::over(p.sidebar_bg, others::current_fill(app)),
         false => p.sidebar_bg,

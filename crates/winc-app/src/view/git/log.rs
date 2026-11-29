@@ -107,7 +107,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         .and_then(|view| shown_oid(app, view));
     app.note_log_details_shown(shown);
     {
-        let p = app.palette;
+        let p = &app.palette;
         frame.rect(app.log_area(), p.editor_bg);
     }
     // 筛选输入框需要更新自身的排版状态（供点击、拖选使用），因此先单独绘制。
@@ -223,7 +223,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
 ///
 /// 与侧栏的搜索框共用 `field_box`：无焦点时没有边框、只铺一层淡底色，有焦点时加强调色外环。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
-    let p = app.palette;
+    let p = &app.palette;
     let search = parts.search();
     let focused = app.focus == Focus::LogFilter;
     field_box(app, frame, search, p.editor_bg, focused, false);
@@ -258,7 +258,7 @@ fn draw_header(
     (search, pills): (Rect, &[StatusRow<LogPill>]),
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let header = parts.header;
     frame.rect(
         Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
@@ -425,7 +425,7 @@ fn file_chip(app: &App, frame: &mut Frame<'_>, query: &LogQuery) -> Option<(Stri
 /// 分隔线可以左右拖动，悬停或拖动时改为较粗的强调色线条。可拖动范围向详情一侧扩展 4 逻辑像素：
 /// 分隔线左侧紧邻列表的滚动条。
 fn draw_divider(app: &App, frame: &mut Frame<'_>, list: Rect, hits: &mut Vec<(Rect, LogTarget)>) {
-    let p = app.palette;
+    let p = &app.palette;
     let divider = Rect::new(list.right() - 1.0, list.y, 5.0, list.h);
     let active = app.log_dividing() || app.pointer.hover == Hover::Log(LogTarget::Divider);
     if active {
@@ -524,7 +524,7 @@ fn draw_uncommitted(
     count: usize,
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let lh = app.fonts.line_height;
     let row = Rect::new(list.x, y, list.w, lh);
     if row.bottom() <= list.y {
@@ -585,7 +585,7 @@ fn draw_list(
     hits: &mut Vec<(Rect, LogTarget)>,
     clipped: &mut Option<usize>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let list = parts.list;
     let lh = app.fonts.line_height;
     if view.commits.is_empty() {
@@ -813,7 +813,7 @@ fn draw_author_and_time(
     hits: &mut Vec<(Rect, LogTarget)>,
     i: usize,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let (y, lh) = (row.y, row.h);
     if let Some(author_w) = columns.author {
         let clip = Rect::new(author_x, y, date_x - author_x - 8.0, lh).intersect(list);

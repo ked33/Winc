@@ -168,7 +168,7 @@ impl ContextBar {
 /// 在第二行左边绘制上下文栏（[`ContextBar`]），右边不超过 `right`；记下项目按钮的位置
 /// （`project_hit`）。
 pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &ContextBar, right: f32) {
-    let p = app.palette;
+    let p = &app.palette;
     let header = app.layout.sidebar_header;
     let clip = header.intersect(app.layout.sidebar);
     let room = (right - 4.0 - bar.left).max(0.0);
@@ -273,7 +273,7 @@ fn draw_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, project: &str, heade
 /// 按收起动画的进度排布（`folding_tools`）：收起的按钮滑进「⋯」并淡出，展开时反过来；
 /// 动画途中压到项目名上的部分不绘制。
 fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     let header = app.layout.sidebar_header;
     let left = app.hits.project.right() + BUTTON_GAP;
     let clip = Rect::new(left, header.y, (header.right() - left).max(0.0), header.h);
@@ -328,7 +328,8 @@ fn draw_tree_tool_icon(
 fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let animate = app.animate_tree_labels();
     app.panels.tree.labels.begin_frame(animate);
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let tree = app.layout.tree;
 
     let Some(ws) = app.editor.workspace.as_ref() else {
@@ -533,7 +534,7 @@ fn draw_tree_entry(
     (row, clip, open): (Rect, Rect, f32),
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let tree = app.layout.tree;
     let shift = -app.panels.tree.scroll_x;
     let ws = app.editor.workspace.as_ref();
@@ -737,7 +738,7 @@ fn draw_sticky(
     let Some(bottom) = sticky.iter().map(|s| s.rect.bottom()).reduce(f32::max) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let tree = app.layout.tree;
 
     frame.within(tree, |frame| {
@@ -771,7 +772,7 @@ fn draw_name_input(
     shift: f32,
     ime: &mut Option<Rect>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let depth = entry.depth;
     let kind = entry.kind;
     let error = entry.error.clone();
@@ -1020,7 +1021,7 @@ fn draw_overflow_band(
     let Some(ws) = &app.editor.workspace else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let tree = app.layout.tree;
     let row = Rect::new(tree.x, rect.y - 1.0, tree.w, rect.h + 2.0);
     let x = tree_label_x(row, entry.depth, -app.panels.tree.scroll_x);
@@ -1353,7 +1354,7 @@ pub(in crate::view) fn fold_chain(
 
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     let button = app.layout.sidebar_button;
     let open = app.sidebar_open();
 

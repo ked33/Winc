@@ -14,7 +14,7 @@ pub(super) fn draw_header(
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
     let header = parts.header;
-    let p = app.palette;
+    let p = &app.palette;
     for (rect, target) in parts.tools {
         let open = target == CommitTarget::More
             && app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore);
@@ -102,7 +102,7 @@ pub(super) fn draw_context_pick(
     clip: Rect,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let tail = if chevron {
         CONTEXT_PICK_TAIL
@@ -171,7 +171,7 @@ pub(super) fn draw_branch_row(
     if app.git.root.is_none() {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let mut right = row.right();
     if sync_shown(app) {
         right = draw_sync(app, frame, row, sync, clip, hits) - BUTTON_GAP;
@@ -283,7 +283,7 @@ pub(super) fn draw_sync(
     clip: Rect,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let state = app.git_sync_state();
     let counts = sync_counts(app);
     let button = Rect::new(row.right() - width, row.y, width, row.h);
@@ -349,7 +349,7 @@ pub(super) fn draw_banner(
     let Some(operation) = status.operation else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar.intersect(rect);
     let unresolved = status.unresolved.len();
     let conflicted = status
@@ -420,7 +420,7 @@ pub(super) fn draw_undo(
     } else {
         &mut leaving
     };
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar.intersect(bar);
     if parts.card.is_none() {
         frame.rect_clipped(Rect::new(bar.x, bar.y, bar.w, 1.0), p.separator, 0.0, clip);

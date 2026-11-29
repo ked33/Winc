@@ -19,7 +19,8 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
         occurrence_lines(app, index)
     };
 
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let doc = &app.editor.documents[index];
     let scroll = (doc.scroll_line * f64::from(app.fonts.line_height)) as f32;
     let owner = doc.id.0;

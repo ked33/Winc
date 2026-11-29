@@ -65,7 +65,7 @@ pub(super) fn draw_details(
         &mut Vec<TextRun>,
     ),
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let area = parts.details;
     // 内容的上沿（随滚动往上走）：没有内容时返回它，内容高度就是 0。
     let top = area.y - drawn_scroll(view.details_scroll);
@@ -274,7 +274,7 @@ fn draw_branches(
     (x, mut y, width): (f32, f32, f32),
     area: Rect,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let row = Rect::new(x, y, width, 22.0);
     let label = t!("git-log-details-branches");
@@ -334,7 +334,7 @@ fn draw_compare(
     area: Rect,
     (hits, long_files): (&mut Vec<(Rect, LogTarget)>, &mut Vec<usize>),
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let x = area.x + PAD;
     let width = area.w - 2.0 * PAD;
     let mut y = area.y + details_top(app.fonts.line_height) - drawn_scroll(view.details_scroll);
@@ -442,7 +442,7 @@ pub(super) fn draw_details_footer(
     view: &LogView,
     parts: &LogParts,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let area = parts.details;
     if view.commits.is_empty() || view.compare.is_some() || view.selected.is_none() {
         return;
@@ -495,7 +495,7 @@ pub(super) fn draw_hints(
     const CAP_PAD: f32 = 6.0;
     /// 相邻两项之间的间隔（逻辑像素，取自调参）。
     const GAP: f32 = 14.0;
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let widths: Vec<(f32, f32)> = items
         .iter()

@@ -10,7 +10,7 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     let Some(list) = app.terminal_tab_list() else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let clip = list.intersect(app.layout.terminal);
     frame.rect_clipped(
         Rect::new(list.x, list.y, 1.0, list.h),
@@ -71,14 +71,14 @@ pub(super) fn draw_list(app: &mut App, frame: &mut Frame<'_>) {
     }
     if let Some((i, y)) = lifted {
         let group = Rect::new(area.x, y, area.w, sizes[i]);
-        frame.rect_clipped(group, p.editor_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(group, app.palette.editor_bg, RADIUS_ROW, clip);
         draw_entry(app, frame, i, (area, y), clip, rename.as_mut());
     }
     app.terminal.rename = rename;
 }
 
 fn draw_new(app: &mut App, frame: &mut Frame<'_>, list: Rect, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let row = Rect::new(
         list.x + TAB_GAP,
         list.y + TAB_GAP,
@@ -203,7 +203,7 @@ fn draw_group_head(app: &mut App, frame: &mut Frame<'_>, i: usize, row: Rect, cl
     if hit.w <= 0.0 || hit.h <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let active = i == app.terminal.active;
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if i == j);
     if hovered {
@@ -261,7 +261,7 @@ fn draw_pane_row(
     if hit.w <= 0.0 || hit.h <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     let focused = i == app.terminal.active && at == tab.pane_at();
     let Some(pane) = tab.split_order().get(at).copied() else {
@@ -375,7 +375,7 @@ fn draw_row(
         app.hits.terminal.push((hit, HeaderHit::Tab(i)));
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     let active = i == app.terminal.active;
     let hovered = matches!(app.pointer.hover, Hover::TerminalHeader(HeaderHit::Tab(j) | HeaderHit::Close(j)) if i == j);

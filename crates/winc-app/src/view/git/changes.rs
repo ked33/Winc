@@ -43,7 +43,7 @@ pub(in crate::view) fn draw_change_popup(app: &mut App, frame: &mut Frame<'_>) {
     };
     let count = hunks.len();
     let tab = doc.tab_width(app.editor.tab_width);
-    let p = app.palette;
+    let p = &app.palette;
     // 标题栏的色条与行号栏的标记同色；原内容按删除的配色绘制。
     let shade = hunk_shade(p, &hunk);
     let removed = p.diff_deleted;

@@ -35,7 +35,7 @@ const COVER_FADE: f32 = 20.0;
 /// 名字和快捷键。有未提交的改动时「提交」那一段右上角是一个强调色的小圆点。
 /// 侧栏收起、动画途中超出侧栏的部分不绘制。
 pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar;
     let tabs = app.sidebar_tabs();
     let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
@@ -183,7 +183,7 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
 
 /// 绘制面板第一行右端的工具按钮（左边是共用的项目和分支）。
 fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
-    let p = app.palette;
+    let p = &app.palette;
     let header = parts.header;
 
     let has_results = !app.panels.global.engine.results.is_empty();
@@ -233,7 +233,7 @@ fn draw_panel_inputs(
     [query, replace, include, exclude]: &mut [TextField; 4],
     (query_wrap, replace_wrap): (AreaWrap, AreaWrap),
 ) -> Option<Rect> {
-    let p = app.palette;
+    let p = &app.palette;
     let g = &app.panels.global;
     let panel = app.panel_rect();
     let hovered = |button| app.pointer.hover == Hover::Panel(button);
@@ -419,7 +419,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     if parts.summary.h <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let g = &app.panels.global;
     let engine = &g.engine;
     let row = parts.summary;
@@ -586,7 +586,7 @@ fn draw_result_row(
     kind: ResultRow,
     row: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let area = cx.area;
     let is_selected = cx.selected == Some(kind);
     let hovered = index.is_some_and(
@@ -688,7 +688,7 @@ fn draw_file_row(
     f: usize,
     (end, moved): (&RowEnd, Option<(Option<Rect>, Rect)>),
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let file = &app.panels.global.engine.results[f];
     let collapsed = app.panels.global.collapsed.contains(&file.path);
     let cy = icon_center_y(app, row, app.fonts.ui);
@@ -750,7 +750,7 @@ fn draw_match_row(
     end: &RowEnd,
     replacing: bool,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let found = &app.panels.global.engine.results[f].matches[m];
     // 右端的行号（不用打开就知道在哪一行）在定宽的一栏里右对齐，末位和文件行匹配数的末位
     // 对齐；文本让出整栏，行号几位都不影响文本。

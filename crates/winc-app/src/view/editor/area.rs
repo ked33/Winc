@@ -562,7 +562,7 @@ impl Screen<'_> {
         if !self.app.merge_panes_placed() {
             return;
         }
-        let p = self.app.palette;
+        let p = &self.app.palette;
         let editor = self.app.layout.editor;
         let clip = Rect::new(editor.x, self.text_rect.y, editor.w, self.text_rect.h);
         // 冲突在两侧各有一段，底色半透明，只按第一侧绘制，避免叠加后颜色加深。
@@ -597,7 +597,7 @@ impl Screen<'_> {
 
     /// 为合并冲突的当前、对方、共同祖先各铺一种底色；标记行在文字绘制后绘制为标题。
     fn draw_conflict_tints(&self, frame: &mut Frame<'_>, conflicts: &[Conflict]) {
-        let p = self.app.palette;
+        let p = &self.app.palette;
         let text_rect = self.text_rect;
         for conflict in conflicts {
             let lines = conflict.lines();
@@ -620,7 +620,7 @@ impl Screen<'_> {
             return;
         };
         let (text, text_rect) = (self.doc.text(), self.text_rect);
-        let shade = diff::hunk_shade(self.app.palette, h);
+        let shade = diff::hunk_shade(&self.app.palette, h);
         if h.new.is_empty() {
             let line = h.new.start.min(text.line_count() - 1);
             if self.shown(line) {

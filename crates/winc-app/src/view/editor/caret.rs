@@ -388,7 +388,7 @@ pub(in crate::view) fn draw_caret(
     baseline: f32,
     clip: Rect,
 ) -> Rect {
-    let p = app.palette;
+    let p = &app.palette;
     let (cell, tab_width) = (app.metrics.cell, app.editor.active_tab_width());
     let preedit = app.preedit_at(Focus::Editor);
 
@@ -459,7 +459,7 @@ pub(in crate::view) fn draw_modal_caret(
     shape: CaretShape,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let cell = app.metrics.cell;
     let under = under.filter(|&(chars, col)| col < chars.len());
     // 光标位于 emoji 序列上时块覆盖整个序列，否则取调用方给出的宽度。

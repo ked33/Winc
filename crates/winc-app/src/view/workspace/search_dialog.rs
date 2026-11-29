@@ -32,7 +32,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let context = app.search_dialog_context();
     let parts = app.search_dialog_parts();
-    let p = app.palette;
+    let p = &app.palette;
     let card = parts.card;
     draw_card(frame, p, card, RADIUS_CARD, p.editor_bg);
     let hovered = |app: &App, part| app.pointer.hover == Hover::SearchDialog(part);
@@ -184,7 +184,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 在标题行绘制范围的分段控件，样式与设置中的分段控件相同。
 fn draw_scopes(app: &App, frame: &mut Frame<'_>, parts: &DialogParts) {
-    let p = app.palette;
+    let p = &app.palette;
     let (card, d) = (parts.card, &app.search_dialog);
     let selected = usize::from(d.in_dir);
     let slot = Some(parts.scopes[selected]);
@@ -272,7 +272,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let context = app.search_dialog_context();
-    let p = app.palette;
+    let p = &app.palette;
     let card = app.layout.terminal;
 
     // 顶部一行与快速打开的输入行相同：放大镜、查询，右端是结果统计和搜索选项，下面一条分隔线。
@@ -353,7 +353,7 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
 /// 「没有匹配」，搜索途中和查询有误时不绘制。`dialog` 为真时按键中有「在底部显示」。
 fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
-    let p = app.palette;
+    let p = &app.palette;
     let d = &app.search_dialog;
     let searching = d.engine.is_running() || d.due.is_some();
     // 查询有误时标题行已经显示错误，这里不再说「没有匹配」。
@@ -444,7 +444,7 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
 
 /// 返回底栏的结果统计和颜色：「3 个文件中有 12 个结果」，或搜索中、出错的状态。
 fn summary(app: &App) -> (String, Color) {
-    let p = app.palette;
+    let p = &app.palette;
     let d = &app.search_dialog;
     let engine = &d.engine;
     let pending = d.due.is_some();
@@ -494,7 +494,7 @@ fn draw_context(
     (lines, state): (&[String], LineState),
     (place, len): (&Place, Option<usize>),
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let line_h = app.fonts.line_height;
     let top = area.y + PREVIEW_PAD;
     // 取来的行可能多于这里放得下的行数：从中取一段，让选中的一行在完整露出的几行里居中；同

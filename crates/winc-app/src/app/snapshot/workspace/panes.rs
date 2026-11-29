@@ -368,6 +368,27 @@ fn each_pane_keeps_its_own_markdown_preview() {
     };
     assert_eq!(shown(&app), (Some(b), true, true));
     assert_eq!(app.with_pane(left, |app| shown(app)), (Some(a), true, true));
+    assert!(app.preview.markdown.layout.is_some());
+    assert!(app.with_pane(left, |app| app.preview.markdown.layout.is_some()));
+
+    // 只改语法色，原排版的正文色/底色键保持不变；前台和停放的窗格都必须失效。
+    let mut config = app.config.clone();
+    config.theme = Some(winc_config::ThemeChoice::Light);
+    config
+        .theme_colors
+        .entry("winc-day".into())
+        .or_default()
+        .insert("syntax_keyword".into(), 0x123456ff);
+    app.adopt_config(config);
+    assert!(app.preview.markdown.layout.is_none());
+    assert!(app.preview.markdown.memo.is_empty());
+    app.with_pane(left, |app| {
+        assert!(app.preview.markdown.layout.is_none());
+        assert!(app.preview.markdown.memo.is_empty());
+    });
+    paint(&mut app);
+    assert_eq!(shown(&app), (Some(b), true, true));
+    assert_eq!(app.with_pane(left, |app| shown(app)), (Some(a), true, true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

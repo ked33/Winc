@@ -384,6 +384,18 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
+            MenuTarget::ColorTheme => std::iter::once(MenuCommand::ColorTheme(None))
+                .chain(
+                    crate::theme::themes(false)
+                        .iter()
+                        .chain(crate::theme::themes(true))
+                        .map(|theme| MenuCommand::ColorTheme(Some(theme.id))),
+                )
+                .map(|command| MenuEntry::Item(command, true))
+                .collect(),
+            MenuTarget::ColorGroup => (0..crate::theme::colors::ColorGroup::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::ColorGroup(i), true))
+                .collect(),
             MenuTarget::Zoom => zoom_menu(),
             MenuTarget::BackgroundImage => background_menu(),
             MenuTarget::BackgroundFit => background_fit_menu(),
@@ -974,6 +986,8 @@ impl App {
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle
                 | MenuTarget::SmoothCaret
+                | MenuTarget::ColorTheme
+                | MenuTarget::ColorGroup
                 | MenuTarget::Zoom
                 | MenuTarget::BackgroundImage
                 | MenuTarget::BackgroundFit
@@ -1000,6 +1014,8 @@ impl App {
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle => Some(Setting::CursorStyle),
             MenuTarget::SmoothCaret => Some(Setting::SmoothCaret),
+            MenuTarget::ColorTheme => Some(Setting::ColorTheme),
+            MenuTarget::ColorGroup => Some(Setting::ColorGroup),
             MenuTarget::Zoom => Some(Setting::Zoom),
             MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),
             MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
@@ -1347,6 +1363,8 @@ impl App {
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right
             }
+            MenuCommand::ColorTheme(id) => self.settings.color_theme == id,
+            MenuCommand::ColorGroup(i) => self.settings.listed.color_group == i,
             MenuCommand::Zoom(i) => {
                 crate::app::settings::ZOOM_STEPS.get(i) == Some(&self.config.ui_zoom.unwrap_or(100))
             }

@@ -37,9 +37,9 @@ fn draw_status(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.hide_latex_status();
         return;
     };
-    let p = app.palette;
     let target = frame.measure(FontKind::Ui, app.fonts.ui_small, &text) + PAD * 2.0;
     let w = app.latex_status_width(target).round();
+    let p = &app.palette;
     let bar = Rect::new(area.right() - MARGIN - w, area.y + MARGIN, w, HEIGHT);
     crate::view::draw_floating_bar(frame, p, bar, area);
     let active = error || app.latex_rc_skipped();

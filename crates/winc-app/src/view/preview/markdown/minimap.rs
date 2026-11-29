@@ -13,7 +13,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     let Some(laid) = &app.preview.markdown.layout else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect(area, p.editor_bg);
     frame.rect(Rect::new(area.x, area.y, 1.0, area.h), p.separator);
     let width = (area.w - 10.0).max(1.0);

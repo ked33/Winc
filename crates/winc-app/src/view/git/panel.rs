@@ -24,7 +24,7 @@ pub(in crate::view) fn draw_git_panel(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let card = app.layout.git_panel;
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect(card, p.editor_bg);
     let header = Rect::new(card.x, card.y, card.w, PANEL_HEADER);
     let mut hits = Vec::new();
@@ -63,7 +63,7 @@ fn draw_buttons(
     header: Rect,
     hits: &mut Vec<(Rect, PanelHit)>,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let y = header.y + (header.h - BUTTON) / 2.0;
     let slot = |i: usize| {
         let x = header.right() - 8.0 - (i + 1) as f32 * BUTTON - i as f32 * GAP;
@@ -90,7 +90,7 @@ fn draw_buttons(
 /// 绘制标题行左侧各个日志的标签：显示的那个铺选中的底色，悬停时右端出现关闭按钮。放不下全部
 /// 标签时从显示的那个往前留出能放下的几个，显示的标签总在标题行中。
 fn draw_tabs(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut Vec<(Rect, PanelHit)>) {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let y = area.y + (area.h - BUTTON) / 2.0;
     let chrome = TAB_PAD + 2.0 * TAB_INNER + TAB_CLOSE;

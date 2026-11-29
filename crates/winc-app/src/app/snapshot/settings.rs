@@ -2,6 +2,7 @@
 
 // 格式化设置页的测试用 sh 脚本冒充格式化工具。
 mod appearance;
+mod colors;
 mod editor;
 #[cfg(unix)]
 mod format;
@@ -13,6 +14,13 @@ mod transfer;
 mod vim;
 
 use super::*;
+
+fn assert_palette(app: &App, expected: &Palette) {
+    assert_eq!(app.palette.dark, expected.dark);
+    for key in crate::theme::colors::ColorKey::ALL {
+        assert_eq!(key.get(&app.palette), key.get(expected), "{}", key.key());
+    }
+}
 #[cfg(unix)]
 use winc_editor::format::{PRESETS, Task};
 
@@ -369,27 +377,27 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.settings_step(true);
     assert_eq!(app.config.light_theme.as_deref(), Some("winc-paper"));
     assert_eq!(app.theme_choice, ThemeChoice::Light);
-    assert!(std::ptr::eq(app.palette, &crate::theme::WINC_PAPER));
+    assert_palette(&app, &crate::theme::WINC_PAPER);
     app.settings_move(true);
     assert_eq!(app.settings.selected, Setting::DarkTheme);
     app.settings_step(true);
     assert_eq!(app.config.dark_theme.as_deref(), Some("winc-slate"));
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
-    assert!(std::ptr::eq(app.palette, &crate::theme::WINC_SLATE));
+    assert_palette(&app, &crate::theme::WINC_SLATE);
     for _ in 0..10 {
         app.settings_step(true);
     }
     let last = crate::theme::DARK_THEMES.last().unwrap().palette;
-    assert!(std::ptr::eq(app.palette, last));
+    assert_palette(&app, last);
     // 跟随系统时只换那一种外观的主题，现在的配色不变。
     app.set_theme_choice(ThemeChoice::Auto);
-    let before = app.palette;
+    let before = Arc::clone(&app.palette);
     app.set_named_theme(!before.dark, 3);
-    assert!(std::ptr::eq(app.palette, before));
+    assert!(Arc::ptr_eq(&app.palette, &before));
     for _ in 0..10 {
         app.settings_step(false);
     }
-    assert!(std::ptr::eq(app.palette, &crate::theme::WINC_NIGHT));
+    assert_palette(&app, &crate::theme::WINC_NIGHT);
 
     // 编辑器字号（「编辑器」页的第二项）：→ 加 1；到达上限后不再变化，对应一侧的按钮变淡。
     app.settings_show_page(SettingsPage::Editor);

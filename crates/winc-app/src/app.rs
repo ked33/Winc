@@ -1023,7 +1023,7 @@ pub struct App {
 
     // 外观
     /// 当前主题的颜色。
-    pub palette: &'static Palette,
+    pub palette: Arc<Palette>,
     /// 界面字体和等宽字体的字体、字号。
     pub fonts: ViewFonts,
     /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。

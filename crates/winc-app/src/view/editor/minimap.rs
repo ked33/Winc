@@ -66,7 +66,7 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     if area.w <= 0.0 || area.h <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let (first, slider, active) = app.minimap_view();
     let shown = (area.h / MINIMAP_ROW).ceil() as usize;
     let tab_width = app.editor.documents[index].tab_width(app.editor.tab_width);

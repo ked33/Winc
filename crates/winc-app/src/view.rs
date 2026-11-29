@@ -74,7 +74,7 @@ fn draw_current_match_outline(frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
-    let (l, p) = (&app.layout, app.palette);
+    let (l, p) = (&app.layout, &app.palette);
     [
         (l.sidebar, p.sidebar_bg),
         (l.top_bar, p.editor_bg),
@@ -113,7 +113,7 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
 
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
 fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     for divider in &app.panes.dividers {
         let active = app.active_pane_divider() == Some(divider.index);
         let color = if active { p.accent } else { p.border };
@@ -345,7 +345,7 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// 之前修整过。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool, sidebar: bool) {
     let l = &app.layout;
-    let p = app.palette;
+    let p = &app.palette;
 
     if sidebar && l.sidebar.right() > 0.0 {
         frame.round_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
@@ -400,7 +400,7 @@ fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
     let (card, icon_x, cy) = draw_drag_card(app, frame, name);
-    let p = app.palette;
+    let p = &app.palette;
     if drag.kind == EntryKind::Dir {
         icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, card);
     } else {
@@ -427,7 +427,7 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
     if doc.terminal {
         icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
     } else {
-        draw_file_icon(frame, app.palette, (icon_x + 1.5, cy), &file, card);
+        draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &file, card);
     }
 }
 
@@ -445,7 +445,7 @@ fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect
 
 /// 在鼠标右下方画拖动时的卡片和名称 `name`，不注明复制；返回值同 [`draw_drag_card`]。
 fn draw_move_card(app: &App, frame: &mut Frame<'_>, name: &str) -> (Rect, f32, f32) {
-    let p = app.palette;
+    let p = &app.palette;
     let window = app.layout.window;
     let (x, y) = app.mouse();
     let w = frame.measure(FontKind::Ui, app.fonts.ui, name) + 40.0;
@@ -563,7 +563,7 @@ fn field_box(
     focused: bool,
     error: bool,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let ring = if error {
         Some(p.error)
     } else if focused {
@@ -607,7 +607,7 @@ fn draw_empty_state(
 ) -> f32 {
     // 每行高 22 逻辑像素：正文一行 20，两行之间留 2。
     const ROW: f32 = 22.0;
-    let p = app.palette;
+    let p = &app.palette;
     let room = (area.w - 32.0).max(40.0);
     let mut lines = vec![(title, app.fonts.ui, p.text_muted)];
     if let Some(detail) = detail {
@@ -760,7 +760,7 @@ fn draw_action_button(
     enabled: bool,
     hovered: bool,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let hovered = enabled && hovered;
     let ink = match role {
         ButtonRole::Destructive => p.error,
@@ -784,7 +784,7 @@ fn draw_action_button(
 ///
 /// 勾选框的左边与 `row` 的左边对齐，名称跟在勾选框之后。
 fn draw_check_option(app: &App, frame: &mut Frame<'_>, row: Rect, text: &str, on: bool) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let at = (row.x + 6.0, row.y + row.h / 2.0);
     let state = on.then_some(true);
     icons::checkbox(
@@ -840,7 +840,7 @@ fn draw_search_options(
     toggles: [(Rect, bool, bool); 3],
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
 
     for (i, (rect, on, hovered)) in toggles.into_iter().enumerate() {
         draw_toggle(frame, p, rect, clip, hovered, on);
@@ -956,7 +956,8 @@ fn draw_moving_card(
         return;
     };
     // 换页时旧的一页在新的一页之下淡出。
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let scale = frame.scale();
     if let Some((clock, at, old)) = &app.card_fx(card).turning
         && !clock.done()
@@ -971,7 +972,7 @@ fn draw_moving_card(
     frame.snapshot_into(rect, &mut shot);
     frame.restore_tinted(&base, Color::hex(0).alpha(0.0));
     let curve = dialog_curve(true, clock);
-    blend_card(frame, app.palette, (rect, &shot), card.radius(), curve);
+    blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
     let fx = app.card_fx(card);
     fx.shot = Some((rect, shot));
     fx.base = Some(base);
@@ -981,7 +982,8 @@ fn draw_moving_card(
 ///
 /// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
 fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let scale = frame.scale();
     if let Some((clock, rect, shot)) = app.card_fx(card).closing()
         && shot.covers(rect, scale)
@@ -1008,7 +1010,7 @@ fn draw_scrollbar(
     let look = app.scrollbar_look(area, owner, scroll, thumb.map(|_| track));
 
     if let Some(thumb) = thumb {
-        draw_thumb(frame, app.palette, thumb, look);
+        draw_thumb(frame, &app.palette, thumb, look);
     }
     look
 }
@@ -1165,7 +1167,7 @@ fn fade_down(frame: &mut Frame<'_>, rect: Rect, color: Color) {
 
 /// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
 fn draw_keycap(app: &App, frame: &mut Frame<'_>, row: Rect, key: &str, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, key);
     let h = 20.0;
     let chip = Rect::new(

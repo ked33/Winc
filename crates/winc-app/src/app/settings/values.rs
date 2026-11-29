@@ -5,7 +5,15 @@ use super::*;
 impl App {
     /// 返回点击后弹出菜单的设置项 `setting` 显示的文字，以及是否写成淡色（没有选择时）。
     pub(crate) fn choice_text(&self, setting: Setting) -> (String, bool) {
-        if setting == Setting::Language {
+        if setting == Setting::ColorTheme {
+            let theme = self.settings_color_theme();
+            (theme.name().to_owned(), false)
+        } else if setting == Setting::ColorGroup {
+            (
+                crate::layout::theme_color_group_label(self.settings_color_group()).to_owned(),
+                false,
+            )
+        } else if setting == Setting::Language {
             let choice = self.config.language.unwrap_or_default();
             (crate::layout::locale_label(choice).to_owned(), false)
         } else if setting == Setting::RenderWhitespace {
@@ -152,11 +160,22 @@ impl App {
             keys.filter(|&&c| self.vim_key_changed(c))
                 .map(|&c| Setting::VimKey(c)),
         );
+        changed.extend(
+            crate::theme::colors::ColorKey::ALL
+                .iter()
+                .copied()
+                .filter(|&key| self.settings_color_changed(key))
+                .map(Setting::ThemeColor),
+        );
         self.settings.changed = changed;
     }
 
     /// 把 `setting` 恢复为默认：去掉配置文件中的这一项，效果与在设置页中改回默认相同。
     pub(in crate::app) fn settings_reset(&mut self, setting: Setting) {
+        if let Setting::ThemeColor(key) = setting {
+            self.settings_reset_color(key);
+            return;
+        }
         if let Setting::VimKey(c) = setting {
             self.settings_leave_field();
             self.reset_vim_key(c);

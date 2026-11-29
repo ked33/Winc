@@ -97,6 +97,11 @@ impl std::fmt::Debug for PanePreview {
 }
 
 impl PanePreview {
+    /// 让未在前台的窗格下次绘制时按新主题重新生成预览颜色。
+    pub(in crate::app) fn clear_colors(&mut self) {
+        self.markdown.clear_colors();
+    }
+
     /// 这个窗格正在预览的 PDF 文件和它此刻的阅读位置。
     pub(crate) fn pdf_place(&self) -> Option<(&PathBuf, &pdf::Place)> {
         self.pdf.current_place()

@@ -25,7 +25,8 @@ const NAME_MIN: f32 = 120.0;
 /// 绘制第 `index` 个文档（「未提交的更改」标签）。
 pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let parts = app.combined_parts();
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let lh = app.fonts.line_height;
     let scroll = app.editor.documents[index].scroll_line.max(0.0);
     let starts = app.combined_starts();
@@ -178,7 +179,7 @@ fn draw_section_header(
     let Some(section) = app.combined_tab().and_then(|t| t.sections.get(i)) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     // 不吸顶时上面是与上一段之间的间隔；第一段的间隔在滚动范围之上，看不见，不画。
     let rect = if pinned {
         rect
@@ -275,7 +276,7 @@ fn draw_section_header(
 
 /// 绘制工具栏：文件数和总的增删行数，右端的按钮与差异标签的标题栏相同。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rect, CombinedHit)>) {
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect(bar, p.editor_bg);
     frame.rect(
         Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0),
@@ -353,7 +354,7 @@ fn draw_combined_scrollbar(
     let content = editor_content_height(total, track.h, app.fonts.line_height);
     let ruler = Ruler::new(track, total);
     let header = app.combined_header_rows();
-    let p = app.palette;
+    let p = &app.palette;
     for (i, section) in app
         .combined_tab()
         .map_or(&[][..], |t| &t.sections[..])

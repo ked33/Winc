@@ -25,9 +25,9 @@ pub(super) fn is_shape(c: char) -> bool {
 }
 
 /// 把终端的颜色换成界面颜色。
-pub(super) struct Colors {
+pub(super) struct Colors<'a> {
     /// 绘制用的配色。
-    pub(super) p: &'static crate::theme::Palette,
+    pub(super) p: &'a crate::theme::Palette,
     /// 整屏反色（DECSCNM）。
     pub(super) reverse: bool,
     /// 对比度保护的最低对比度（0 表示关）。
@@ -36,7 +36,7 @@ pub(super) struct Colors {
     pub(super) bright: bool,
 }
 
-impl Colors {
+impl Colors<'_> {
     fn default_fg(&self) -> Color {
         if self.reverse {
             self.p.editor_bg
@@ -171,7 +171,7 @@ pub(super) fn segments(line: &Line) -> Vec<Segment<'_>> {
 pub(super) fn draw_line(
     app: &App,
     frame: &mut Frame<'_>,
-    colors: &Colors,
+    colors: &Colors<'_>,
     line: &Line,
     row: Rect,
     baseline: f32,
@@ -461,7 +461,7 @@ pub(super) fn width_at(line: &Line, col: usize) -> usize {
 pub(super) fn draw_cursor(
     app: &App,
     frame: &mut Frame<'_>,
-    colors: &Colors,
+    colors: &Colors<'_>,
     tab: &TermTab,
     at: Rect,
     focused: bool,
@@ -630,7 +630,7 @@ pub(super) fn draw_preedit(
     baseline: f32,
     clip: Rect,
 ) -> Option<f32> {
-    let p = app.palette;
+    let p = &app.palette;
     let cell = app.metrics.terminal_cell;
     let preedit = app.preedit_at(Focus::Terminal);
     let chars: Vec<char> = preedit.chars().collect();

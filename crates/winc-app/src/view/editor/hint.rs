@@ -39,7 +39,7 @@ pub(in crate::view) fn draw_name_hint(app: &App, frame: &mut Frame<'_>) {
         return;
     };
 
-    let p = app.palette;
+    let p = &app.palette;
     let w = frame.measure(FontKind::Ui, app.fonts.ui, &hint.text) + 2.0 * PAD;
     let right = editor.right() - SCROLLBAR_HIT - 8.0;
     let x = (name_x - 20.0).min(right - w).max(editor.x + 8.0).round();

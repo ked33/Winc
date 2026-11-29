@@ -52,7 +52,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let parts = picker_parts(app, rect);
-    draw_card(frame, app.palette, rect, RADIUS_POPUP, app.palette.popup_bg);
+    draw_card(
+        frame,
+        &app.palette,
+        rect,
+        RADIUS_POPUP,
+        app.palette.popup_bg,
+    );
     draw_search(app, frame, parts.bar);
 
     let mut hits = Vec::new();
@@ -70,7 +76,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制内嵌的搜索框：左边是放大镜。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let field = Rect::new(
         bar.x + GUTTER,
         bar.y + GUTTER,
@@ -115,7 +121,7 @@ fn draw_actions(
     if area.h <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let (ahead, behind) = (app.git.status.as_ref()).map_or((0, 0), |s| (s.ahead, s.behind));
     let size = app.fonts.ui_small;
     for (i, part) in GIT_PICKER_ACTION_LIST.into_iter().enumerate() {
@@ -251,7 +257,7 @@ impl Line {
         i: usize,
         gap: f32,
     ) -> Line {
-        let p = app.palette;
+        let p = &app.palette;
         let (row, clip) = placed_row(app, parts, i);
         let row = Rect::new(row.x, row.y + gap, row.w, row.h - gap);
         let chosen =
@@ -402,7 +408,7 @@ impl Line {
 
     /// 在行右端绘制数量徽标，把 `right` 移到徽标左边。
     fn draw_pill(&self, app: &App, frame: &mut Frame<'_>, right: &mut f32, count: usize) {
-        let p = app.palette;
+        let p = &app.palette;
         let colors = if self.selected {
             (p.text_on_accent.alpha(ON_BAND), p.text_on_accent)
         } else {
@@ -445,7 +451,7 @@ impl Line {
 
     /// 绘制行内按钮悬停时的底色。
     fn draw_row_button(&self, app: &App, frame: &mut Frame<'_>, button: Rect, part: PickerPart) {
-        let p = app.palette;
+        let p = &app.palette;
         let hovered = app.pointer.hover == Hover::PickerPart(part);
         if hovered && self.selected {
             let fill = p.text_on_accent.alpha(ON_BAND);
@@ -568,7 +574,7 @@ fn draw_branch_rows(
         let gap = if group && i > 0 { GROUP_GAP } else { 0.0 };
         if gap > 0.0 {
             let (row, clip) = placed_row(app, parts, i);
-            draw_divider(frame, app.palette, row, row.y + (gap - 1.0) / 2.0, clip);
+            draw_divider(frame, &app.palette, row, row.y + (gap - 1.0) / 2.0, clip);
         }
         let line = Line::begin_below(app, frame, parts, i, gap);
         // 分组里的各行比标题缩进一层（日志的分支筛选也分组，与平时相同）。
@@ -783,7 +789,7 @@ fn draw_footer(
     parts: &PickerParts,
     hits: &mut Vec<(Rect, PickerPart)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let foot = parts.footer;
     if foot.h <= 0.0 {
         return;

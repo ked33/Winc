@@ -124,7 +124,7 @@ pub(super) fn draw_table_scrollbar(
         thumb.map(|_| bar.track),
     );
     if let Some(thumb) = thumb {
-        let p = app.palette;
+        let p = &app.palette;
         frame.within(area, |frame| crate::view::draw_thumb(frame, p, thumb, look));
     }
 }

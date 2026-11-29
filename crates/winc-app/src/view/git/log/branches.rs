@@ -16,7 +16,7 @@ pub(super) fn draw_branches_button(
     parts: &LogParts,
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let button = parts.branches_button();
     let hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesToggle);
     // 按要切换到的状态画：关闭途中按钮已经弹起，打开途中已经按下。
@@ -44,7 +44,7 @@ pub(super) fn draw_branches(
     if area.w <= 0.0 {
         return 0.0;
     }
-    let p = app.palette;
+    let p = &app.palette;
     // 右边缘可以左右拖动，悬停或拖动时改为较粗的强调色线条（与列表、详情之间的分隔线相同）。
     let resizing = app.log_branches_resizing();
     let edge_hovered = app.pointer.hover == Hover::Log(LogTarget::BranchesEdge);
@@ -154,7 +154,7 @@ fn draw_branch_row(
     row: &BranchRow,
     line: &BranchLine<'_>,
 ) -> BranchOut {
-    let p = app.palette;
+    let p = &app.palette;
     let (x, _) = line.lane.content;
     let band = line.row;
     let cy = band.y + BRANCH_ROW / 2.0;

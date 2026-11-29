@@ -16,7 +16,7 @@ impl Screen<'_> {
         if self.app.config.line_numbers == Some(false) {
             return;
         }
-        let (p, gutter, line) = (self.app.palette, self.gutter, row.line);
+        let (p, gutter, line) = (&self.app.palette, self.gutter, row.line);
         number.clear();
         // 相对行号：当前行显示行号，其余各行显示与当前行的距离。
         let shown = match self.relative {
@@ -47,7 +47,7 @@ impl Screen<'_> {
     ///
     /// 颜色取差异视图的柔和色；卡片打开着的那一处、鼠标指着的那一处绘制宽一些。
     pub(super) fn draw_change_marks(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
-        let (app, p, gutter, lh) = (self.app, self.app.palette, self.gutter, self.lh);
+        let (app, p, gutter, lh) = (self.app, &self.app.palette, self.gutter, self.lh);
         let (line, y, hunks) = (row.line, row.y, self.hunks);
         let mark_x = mark_x(gutter);
         // 改动按位置排好，二分找到第一处可能落在这一行的，不用每行从头数。
@@ -136,7 +136,7 @@ impl Screen<'_> {
         if requests.binary_search(&row.line).is_err() || self.doc.bookmarks().contains(row.line) {
             return;
         }
-        let (app, p, gutter) = (self.app, self.app.palette, self.gutter);
+        let (app, p, gutter) = (self.app, &self.app.palette, self.gutter);
         let button = Rect::new(
             gutter.x + self.blame_w,
             row.gutter_y,
@@ -217,7 +217,7 @@ pub(in crate::view) fn draw_blame_cell(
     column: Rect,
     (bar_y, bar_h, label): (f32, f32, Option<(f32, Option<usize>)>),
 ) {
-    let (p, lh, x, w) = (app.palette, app.fonts.line_height, column.x, column.w);
+    let (p, lh, x, w) = (&app.palette, app.fonts.line_height, column.x, column.w);
     let Some(&index) = blame.lines.get(line) else {
         return;
     };

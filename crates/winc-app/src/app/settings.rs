@@ -5,6 +5,7 @@
 
 mod adopt;
 mod card;
+mod colors;
 mod formatters;
 pub(super) mod shortcuts;
 mod stepper;
@@ -44,6 +45,10 @@ pub struct SettingsState {
     pub editing: Option<(Setting, TextField)>,
     /// 开始编辑前的字体设置；按 `Esc` 或关闭浮层时退回该值。
     pub editing_original: Option<String>,
+    /// None 跟随当前主题，Some 固定到菜单选中的主题。
+    pub color_theme: Option<&'static str>,
+    /// 开始输入时锁定的主题，避免系统外观变化把颜色写到另一主题。
+    pub editing_color_theme: Option<&'static str>,
     /// 字体名无法识别等错误：出错的设置项和原因，原因用错误色写在该行输入框的左侧。
     ///
     /// 离开输入框后，输入退回原值，原因仍留在该行，换页、再次编辑或关闭浮层时清除。
@@ -208,6 +213,7 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
+        self.settings.color_theme = None;
         self.settings.motion = self
             .motion_clock(
                 crate::app::animation::Kind::Popup,
@@ -493,6 +499,14 @@ impl App {
         {
             self.settings.selected = before;
         }
+        if !self.settings_searching()
+            && let Setting::ThemeColor(key) = self.settings.selected
+        {
+            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
+                .iter()
+                .position(|group| *group == key.group())
+                .unwrap_or(0);
+        }
         self.request_redraw();
     }
 
@@ -526,6 +540,12 @@ impl App {
         }
         self.settings_leave_field();
         self.settings.before_search = None;
+        if let Setting::ThemeColor(key) = self.settings.selected {
+            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
+                .iter()
+                .position(|group| *group == key.group())
+                .unwrap_or(0);
+        }
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
             self.settings.search.set_text("");
@@ -661,6 +681,12 @@ impl App {
         self.open_settings();
         self.settings_show_page(setting.page());
         self.settings.selected = setting;
+        if let Setting::ThemeColor(key) = setting {
+            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
+                .iter()
+                .position(|group| *group == key.group())
+                .unwrap_or(0);
+        }
         self.settings.keyboard = true;
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -736,6 +762,7 @@ impl App {
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
             SettingControl::Font
+            | SettingControl::Color
             | SettingControl::Command
             | SettingControl::Action
             | SettingControl::Choice
@@ -805,7 +832,7 @@ impl App {
         let setting = self.settings.selected;
 
         match setting.control() {
-            SettingControl::Font => self.settings_start_editing(setting),
+            SettingControl::Font | SettingControl::Color => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
@@ -829,14 +856,22 @@ impl App {
 
         self.settings_leave_field();
 
-        let current = match tool_setting(setting) {
-            Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
-            None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
-            None if setting == Setting::GitPath => self.config.git_path.clone(),
-            None if setting == Setting::LatexPath => self.config.latex_path.clone(),
-            None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
-            None if setting.is_ai_text() => ai_text(&mut self.config, setting).clone(),
-            None => self.font_setting(setting).clone(),
+        self.settings.editing_color_theme =
+            matches!(setting, Setting::ThemeColor(_)).then(|| self.settings_color_theme().id);
+        let current = if let Setting::ThemeColor(key) = setting {
+            Some(winc_config::format_theme_color(
+                self.settings_color_value(key),
+            ))
+        } else {
+            match tool_setting(setting) {
+                Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
+                None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
+                None if setting == Setting::GitPath => self.config.git_path.clone(),
+                None if setting == Setting::LatexPath => self.config.latex_path.clone(),
+                None if setting == Setting::EditorRulers => rulers_text(&self.config.editor_rulers),
+                None if setting.is_ai_text() => ai_text(&mut self.config, setting).clone(),
+                None => self.font_setting(setting).clone(),
+            }
         };
         // 输入密钥时同样以圆点代替明文。
         let mut field = match setting {
@@ -915,6 +950,10 @@ impl App {
         };
 
         let setting = *setting;
+        if setting.control() == SettingControl::Color {
+            self.settings.error = None;
+            return;
+        }
         if setting.control() != SettingControl::Font {
             return;
         }
@@ -931,11 +970,15 @@ impl App {
             return;
         };
 
+        self.settings.editing_color_theme = None;
         let original = self.settings.editing_original.take();
         if setting.control() == SettingControl::Font {
             *self.font_setting(setting) = original;
         }
         self.settings.error = None;
+        if matches!(setting, Setting::ThemeColor(_)) {
+            self.refresh_changed_settings();
+        }
 
         if self.focus == Focus::Setting {
             self.focus = Focus::Settings;
@@ -952,6 +995,10 @@ impl App {
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
+        if let Setting::ThemeColor(key) = setting {
+            self.settings_commit_color(key, value.as_deref());
+            return;
+        }
         match tool_setting(setting) {
             Some((task, id)) => self.settings_commit_command(task, id, value),
             None if setting == Setting::TerminalShell => {
@@ -1167,57 +1214,6 @@ impl App {
         self.config.ui_zoom = (zoom != 100).then_some(zoom);
         self.apply_zoom();
         self.save_config();
-    }
-
-    /// 选中深色（`dark`）或浅色主题列表里的第 `index` 个并记住。
-    ///
-    /// 外观固定为另一种时切过去，选中后立刻生效；跟随系统时只换该外观的主题，当前不是那种外观时
-    /// 在状态栏说明它何时生效。
-    ///
-    /// # Panics
-    ///
-    /// `index` 超出该外观主题列表的范围时 panic。
-    pub(super) fn set_named_theme(&mut self, dark: bool, index: usize) {
-        let id = crate::theme::themes(dark)[index].id.to_owned();
-        if dark {
-            self.config.dark_theme = Some(id);
-        } else {
-            self.config.light_theme = Some(id);
-        }
-        let choice = match self.theme_choice {
-            ThemeChoice::Auto => ThemeChoice::Auto,
-            _ if dark => ThemeChoice::Dark,
-            _ => ThemeChoice::Light,
-        };
-        if choice != self.theme_choice {
-            self.config.theme = Some(choice);
-        }
-        self.apply_theme(choice);
-        if self.palette.dark != dark {
-            self.flash(if dark {
-                t!("settings-theme-used-when-dark")
-            } else {
-                t!("settings-theme-used-when-light")
-            });
-        }
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 切换主题并记住选择。
-    pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
-        if choice != self.theme_choice {
-            self.settings.mode_slide = self
-                .motion_clock(
-                    crate::app::animation::Kind::Popup,
-                    super::animation::VIEW_SLIDE,
-                )
-                .map(|clock| (self.theme_choice, clock));
-        }
-        self.config.theme = Some(choice);
-        self.apply_theme(choice);
-        self.save_config();
-        self.request_redraw();
     }
 
     /// 切换界面语言并记住选择。

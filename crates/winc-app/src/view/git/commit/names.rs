@@ -83,7 +83,7 @@ pub(super) fn draw_dir_parts<S: AsRef<str>>(
     alpha: impl Fn(usize) -> f32,
     clip: Rect,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui;
     let separator = p.text.alpha(p.text.a * CHAIN_SEPARATOR);
     let slash = frame.measure(FontKind::Ui, size, "/");
@@ -170,7 +170,7 @@ pub(super) fn draw_file_parts<S: AsRef<str>>(
     (color, alpha): (Color, impl Fn(usize) -> f32),
     clip: Rect,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let mut x = x;
     for (k, part) in parts.iter().enumerate() {
         let (size, ink, start) = if k == 0 {

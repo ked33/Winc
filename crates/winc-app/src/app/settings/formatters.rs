@@ -472,7 +472,9 @@ impl App {
             }
             Setting::SkipOnSave => (MenuTarget::SkipOnSave, row.control),
             // 右边对齐控件：不长于控件时与控件同宽，字体名更长时向左展开。
-            Setting::Language
+            Setting::ColorTheme
+            | Setting::ColorGroup
+            | Setting::Language
             | Setting::RenderWhitespace
             | Setting::VimClipboard
             | Setting::VimKey(_)
@@ -499,6 +501,8 @@ impl App {
             | Setting::TerminalFont
             | Setting::MarkdownFont => {
                 let target = match setting {
+                    Setting::ColorTheme => MenuTarget::ColorTheme,
+                    Setting::ColorGroup => MenuTarget::ColorGroup,
                     Setting::Language => MenuTarget::Locale,
                     Setting::RenderWhitespace => MenuTarget::Whitespace,
                     Setting::VimClipboard => MenuTarget::VimClipboard,
@@ -531,6 +535,7 @@ impl App {
             Setting::FixCommand(id) => (MenuTarget::Tool(Task::Fix, id), row.control),
             Setting::TerminalShell => (MenuTarget::DefaultShell, row.control),
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
+            Setting::ResetThemeColors => return self.settings_reset_theme_colors(),
             Setting::Updates => return self.settings_check_updates(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),

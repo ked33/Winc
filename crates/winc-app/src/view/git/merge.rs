@@ -68,7 +68,7 @@ pub(in crate::view) fn draw_marker(
     if app.merge_panes_placed() && line == conflict.start && conflict_folded(app, line) {
         return draw_folded_conflict(app, frame, i, count, band, hits);
     }
-    let p = app.palette;
+    let p = &app.palette;
     let side = |who: &str, name: &str| {
         if name.is_empty() {
             who.to_owned()
@@ -141,7 +141,7 @@ pub(in crate::view) fn draw_merge_card(
     if app.merge_panes_placed() || (count == 0 && !app.active_unmerged()) {
         return None;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let area = app.overlay_area();
     let font = app.fonts.ui;
     let (message, buttons): (String, Vec<MergeTarget>) = if count > 0 {
@@ -290,7 +290,7 @@ fn draw_folded_conflict(
     band: Rect,
     hits: &mut Vec<(Rect, MergeTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     // 覆盖折叠行原有的文字，再铺上与行号栏、连接带相同的底色。
     frame.rect_clipped(band, p.editor_bg, 0.0, band);
     frame.rect_clipped(band, conflict_shade(p).line, 0.0, band);
@@ -391,7 +391,7 @@ fn draw_side_pane(
     spans: &[(&AlignSegment, (f32, f32))],
     hits: &mut Vec<(Rect, MergeTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let rect = app.git.merge.pane_rects[side];
     let ribbon = app.git.merge.ribbons[side];
     frame.rect(rect, p.editor_bg);
@@ -546,7 +546,7 @@ fn draw_merge_chrome(
     count: usize,
     hits: &mut Vec<(Rect, MergeTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let [left, right] = app.git.merge.pane_rects;
     let whole = Rect::new(left.x, left.y, right.right() - left.x, PANE_HEADER);
     frame.rect(whole, p.editor_bg);

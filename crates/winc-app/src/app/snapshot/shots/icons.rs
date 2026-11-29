@@ -163,7 +163,7 @@ impl Counter {
     for dark in [false, true] {
         for theme in crate::theme::themes(dark) {
             let mut app = app_with(&file, dark);
-            app.palette = theme.palette;
+            app.palette = Arc::new(theme.palette.clone());
             app.frame
                 .renderer
                 .as_mut()

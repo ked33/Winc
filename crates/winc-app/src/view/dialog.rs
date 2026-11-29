@@ -17,7 +17,7 @@ use crate::layout::{DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, RE
 /// 绘制对话框：遮罩，再绘制卡片（淡入途中按 [`draw_moving_card`] 整张叠上去）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let layout = app.dialog_layout();
-    let p = app.palette;
+    let p = &app.palette;
     match app.motion.dialog_card.motion {
         // 换页时遮罩一直在，不随新的一页重新淡入。
         Some(_) if app.motion.dialog_card.turning.is_some() => {
@@ -35,14 +35,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     let card = layout.card;
     draw_moving_card(app, frame, Card::Dialog, card, |app, frame| {
-        draw_card_frame(frame, app.palette, card, RADIUS_CARD);
+        draw_card_frame(frame, &app.palette, card, RADIUS_CARD);
         draw_card(app, frame, &layout);
     });
 }
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
 pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     if let Some((clock, _, _)) = app.motion.dialog_card.closing() {
         let fade = dialog_curve(false, clock).0;
         frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
@@ -52,7 +52,8 @@ pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制卡片内部：标题行、几行表单、选项和底部按钮。
 fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -275,7 +276,8 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
 /// 绘制 `git`、`ssh` 的输入请求：标题行、说明文字、只读信息、输入框和底部按钮。
 fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -403,7 +405,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 绘制编辑提交说明的对话框：标题行，名称列右边是提交和信息框；底部按钮左边是不能保存的原因，
 /// 或者已推送提交的提醒。
 fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some(dialog) = app.overlays.form_dialog.as_ref() else {
         return;
     };
@@ -529,7 +531,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
 /// 绘制交互式变基的对话框：标题行、已推送提交的提醒、提交列表、信息框和底部按钮。
 fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some(dialog) = app.overlays.form_dialog.as_ref() else {
         return;
     };
@@ -742,7 +744,8 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
 /// 绘制克隆仓库的对话框：标题行、地址、位置和底部按钮。
 fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -845,7 +848,7 @@ fn focus_outline(frame: &mut Frame<'_>, rect: Rect, r: f32, color: Color, clip: 
 
 /// 以错误色小字在底部按钮左侧绘制创建失败的原因，最多两行，超出部分截短。
 fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout, error: &str) {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let left = layout.card.x + SETTINGS_PAD;
     let room = (layout.cancel.x - 16.0 - left).max(0.0);
@@ -885,7 +888,7 @@ fn draw_field(
     plan: &FormPlan,
     placeholder: &str,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let focused = app.focus == crate::app::Focus::Dialog
         && app
             .overlays
@@ -941,7 +944,7 @@ fn draw_location(
     plan: &FormPlan,
     empty: bool,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     field_box(app, frame, rect, p.editor_bg, false, false);
     let x = rect.x + DIALOG_FIELD_INSET;
     let area = Rect::new(x, rect.y, (change.x - 8.0 - x).max(0.0), rect.h);

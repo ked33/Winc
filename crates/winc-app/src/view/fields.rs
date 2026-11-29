@@ -168,7 +168,7 @@ pub(crate) fn draw_area_field(
     placeholder: &str,
     focused: bool,
 ) -> Option<Rect> {
-    let p = app.palette;
+    let p = &app.palette;
     let AreaWrap {
         display,
         preedit: pl,
@@ -331,7 +331,7 @@ pub(super) fn draw_bar_field(
     placeholder: &str,
     focused: bool,
 ) -> Option<Rect> {
-    let p = app.palette;
+    let p = &app.palette;
     let preedit = if focused {
         app.ime.field_preedit.as_str()
     } else {

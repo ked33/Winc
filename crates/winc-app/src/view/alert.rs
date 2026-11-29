@@ -32,7 +32,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_card_ghost(app, frame, Card::Alert);
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let window = app.layout.window;
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let width = (natural_width(frame, (size, small), alert) + 2.0 * PAD)
@@ -82,7 +82,7 @@ fn draw_contents(
     let Some(alert) = app.overlays.alert.as_ref() else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui;
     let text_w = card.w - 2.0 * PAD;
     draw_card(frame, p, card, RADIUS_CARD, p.editor_bg);

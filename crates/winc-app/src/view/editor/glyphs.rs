@@ -39,7 +39,7 @@ pub(super) fn draw_glyph_run(
     tab_width: usize,
     clip: Rect,
 ) -> usize {
-    let p = app.palette;
+    let p = &app.palette;
     let cell = app.metrics.cell;
     let mut cells = start;
     let mut token = tokens.partition_point(|t| t.end <= range.start);
@@ -178,7 +178,7 @@ pub(in crate::view) fn draw_glyphs(
     tab_width: usize,
     clip: Rect,
 ) -> usize {
-    let p = app.palette;
+    let p = &app.palette;
     let cell = app.metrics.cell;
     let ligatures = app.config.editor_font_ligatures == Some(true);
     let mut cells = 0;
@@ -258,7 +258,7 @@ pub(super) fn draw_columns(
     clip: Rect,
 ) -> usize {
     use winc_syntax::columns::COLUMN_KINDS;
-    let p = app.palette;
+    let p = &app.palette;
     let cell = app.metrics.cell;
     let mut joined = 0;
     for (col, &c) in chars.iter().enumerate() {

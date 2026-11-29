@@ -116,7 +116,7 @@ fn blank_app(dark: bool) -> App {
         Bench::from_env(),
         Config::default(),
     );
-    app.palette = palette;
+    app.palette = Arc::new(palette.clone());
 
     let renderer =
         Renderer::offscreen(SIZE.0, SIZE.1, SCALE, palette.frame_bg, None, None).unwrap();

@@ -44,7 +44,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     // 遮罩颜色很淡，只略微压暗下层内容，卡片自身靠阴影浮起。遮罩铺满整个窗口（与动画途中相同），
     // 卡片移到哪里，下方都已压暗。
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     frame.rect(app.layout.window, p.scrim_strong);
     // 开始滚动或拖动时保存已绘制的窗口和遮罩，期间不再重绘（`draw_scrolling`）。
     if app.settings.scrolled_at.is_some() && app.settings.scroll_base.is_none() {
@@ -70,7 +71,7 @@ pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
     // 与完整绘制时相同，卡片不透出背景图。
     frame.end_wallpaper();
     let layout = layout(app, frame);
-    super::draw_card_frame(frame, app.palette, layout.card, RADIUS_CARD);
+    super::draw_card_frame(frame, &app.palette, layout.card, RADIUS_CARD);
     draw_dialog(app, frame, &layout);
     true
 }
@@ -97,7 +98,7 @@ pub(crate) fn draw_cached(app: &mut App, frame: &mut Frame<'_>) -> bool {
 /// 绘制动画途中的一帧：恢复底下的窗口、压上淡入淡出的遮罩（一次绘制完成）；卡片当作一个图层叠
 /// 上去，与 `⌘P` 面板、输入条用同一套方式（`super::blend_card`、`dialog_curve`）。
 fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let curve = match app.settings.motion {
         Some((opening, clock)) => crate::app::animation::dialog_curve(opening, clock),
         None => (1.0, 1.0),
@@ -114,7 +115,8 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
 
     // 分为两栏：左侧用分组的底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
     frame.rounded(layout.card, p.editor_bg, RADIUS_CARD);
@@ -143,7 +145,8 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let search = layout.search;
     let focused = app.focus == Focus::SettingsSearch;
     if focused {
@@ -194,7 +197,7 @@ fn draw_nav_row(
     row: Rect,
     full: Rect,
 ) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
@@ -236,7 +239,7 @@ fn draw_nav_row(
 ///
 /// 标题下方不画分隔线：内容滚到标题下面时直接被裁去。
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
     let title = t!("settings-title");
@@ -260,7 +263,8 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 ///
 /// 返回输入框内光标的矩形（供输入法候选框定位）。
 fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let body = layout.body;
 
     // 没有匹配的设置项：在正文顶部说明，与组内名称左对齐。
@@ -313,7 +317,8 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 /// 用键盘移动时，选中的行铺一层圆角底色。分组下方的文字按钮（「添加语言…」）前有一个加号，
 /// 使用强调色，悬停时铺淡底色。返回正在编辑的输入框的光标矩形。
 fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
@@ -361,6 +366,23 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_reset(app, frame, row.setting, (end, top), clip);
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
+                Setting::ThemeColor(key) => {
+                    let (text, color) = match error.as_deref() {
+                        Some(error) => (Cow::Borrowed(error), p.error),
+                        None => (
+                            Cow::Owned(format!("{} · {}", key.key(), key.description())),
+                            p.text_muted,
+                        ),
+                    };
+                    let text = ellipsize(frame, &text, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &text, color, clip);
+                }
+                Setting::ColorTheme => {
+                    let id = app.settings_color_theme().id;
+                    let text = t!("settings-color-target-id", id = id);
+                    let text = ellipsize(frame, &text, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
+                }
                 // 正在编辑命令时，原有的状态和警告不再显示，改为提示如何确认。
                 Setting::FormatCommand(_) | Setting::FixCommand(_) if editing => {
                     let hint = t!("settings-command-edit-hint");
@@ -422,6 +444,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     match row.setting.control() {
         SettingControl::Font => draw_field(app, frame, row, clip),
+        SettingControl::Color => draw_color(app, frame, row, clip),
         // 程序路径、接口地址等填写的文本没有可选的菜单，始终绘制为输入框。
         SettingControl::Command if editing || row.setting.is_text_field() => {
             draw_field(app, frame, row, clip)
@@ -486,6 +509,24 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             );
             None
         }
+        SettingControl::Button if row.setting == Setting::ResetThemeColors => {
+            let id = app.settings_color_theme().id;
+            let enabled = app
+                .config
+                .theme_colors
+                .get(id)
+                .is_some_and(|colors| !colors.is_empty());
+            draw_action_button(
+                app,
+                frame,
+                row.control,
+                t!("settings-reset"),
+                ButtonRole::Normal,
+                enabled,
+                hovered,
+            );
+            None
+        }
         SettingControl::Button => {
             // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
             if app.updates_supported() {
@@ -523,7 +564,8 @@ fn draw_reset(
     if !app.settings.changed.contains(&setting) {
         return;
     }
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let hovered = app.settings.hover == Some(SettingsPart::Reset(setting));
     let color = if hovered { p.accent } else { p.text_dim };
     let x = end + 10.0;
@@ -536,7 +578,7 @@ fn draw_reset(
 ///
 /// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let text = crate::layout::about_value(row.setting).unwrap_or_default();
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let icon_w = crate::layout::LINK_ICON_W;
@@ -568,7 +610,8 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 /// （[`App::track_about_logo`]）。版本号点击复制，悬停时只在文字处
 /// 铺悬停底色。
 fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let parts = ProductParts::new(row.row);
     let size = (SETTINGS_LOGO * frame.scale()).round() as u32;
     let logo = parts.logo;
@@ -625,7 +668,7 @@ fn found_text(version: &str) -> String {
 /// `status::update_tooltip`）。
 pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
     use crate::winc::UpdateState;
-    let p = app.palette;
+    let p = app.palette.as_ref();
     match &*app.link.shared.update_state.borrow() {
         UpdateState::Off => (t!("settings-updates-off").to_owned(), p.text_muted),
         UpdateState::Idle => (t!("settings-updates-idle").to_owned(), p.text_muted),
@@ -671,7 +714,8 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 ///
 /// 空间不足时先截短前面的说明文本。
 fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line: Rect) {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let Some(row) = app.settings.tool_row(setting).cloned() else {
         return;
     };
@@ -711,12 +755,47 @@ fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line
     }
 }
 
+/// 色块保留透明度，在双色底板上展示；文字区域独立，不影响鼠标定位。
+fn draw_color(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
+    let Setting::ThemeColor(key) = row.setting else {
+        return None;
+    };
+    let parts = crate::layout::ColorParts::new(row.control);
+    let swatch = parts.swatch;
+    let size = swatch.w / 2.0;
+    for y in 0..2 {
+        for x in 0..2 {
+            let color = if (x + y) % 2 == 0 {
+                Color::hex(0xFFFFFF)
+            } else {
+                Color::hex(0xB0B0B0)
+            };
+            let cell = Rect::new(
+                swatch.x + x as f32 * size,
+                swatch.y + y as f32 * size,
+                size,
+                size,
+            );
+            frame.rect_clipped(cell, color, 0.0, clip);
+        }
+    }
+    let color = crate::theme::colors::unpack_color(app.settings_color_value(key));
+    frame.rect_clipped(swatch, color, 0.0, clip);
+    outline(frame, app.palette.border, swatch, 0.0, clip);
+    let field = SettingRow {
+        control: parts.field,
+        ..*row
+    };
+    draw_field(app, frame, &field, clip)
+}
+
 /// 绘制字体名和正在输入的格式化命令：平时是右对齐的一段文本（未设置时显示「系统默认」），
 /// 悬停时铺输入框底色，点击后变成输入框，外圈为强调色（字体名无效时为错误色）。
 ///
 /// 正在编辑时返回光标矩形，否则返回 `None`。
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let p = app.palette;
+    let palette = app.palette.clone();
+    let p = palette.as_ref();
     let rect = row.control;
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
@@ -725,6 +804,12 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let hovered = hovered || on_menu;
     let latex_auto = app.latex_tool_label();
     let (configured, placeholder) = match row.setting {
+        Setting::ThemeColor(key) => (
+            Some(winc_config::format_theme_color(
+                app.settings_color_value(key),
+            )),
+            "#RRGGBB",
+        ),
         Setting::UiFont => (app.config.ui_font.clone(), t!("settings-font-default")),
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
@@ -847,7 +932,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
 ///
 /// 刚切换时圆钮滑到另一侧，强调色随之淡入或淡出。
 fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let track = row.control;
     let on = if app.switch_on(row.setting) { 1.0 } else { 0.0 };
     // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
@@ -862,7 +947,7 @@ fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 ///
 /// 按钮平时没有底色，悬停时才有；到达可调范围的上下限时，对应一侧的按钮变淡。
 fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let parts = StepperParts::new(row.control);
     let (value, at_min, at_max) = app.setting_value(row.setting);
 
@@ -901,7 +986,7 @@ fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 /// 绘制「模式」：跟随系统、浅色、深色三段的分段控件，样式与顶栏的视图切换相同——一条底槽，
 /// 选中的那一段凸起，悬停的那一段铺浅色。
 fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let track = row.control;
     // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
     let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
@@ -943,7 +1028,7 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 ///
 /// 选定的格子外圈是 2 像素的强调色，和缩略图之间隔一圈组底色；悬停的外圈是一道淡边。
 fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = app.palette;
+    let p = app.palette.as_ref();
     let dark = row.setting == Setting::DarkTheme;
     let chosen = app.theme_slot(dark);
     for (i, theme) in themes(dark).iter().enumerate() {
@@ -967,7 +1052,13 @@ fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
                 clip,
             );
         }
-        mini_window(frame, theme.palette, thumb, clip);
+        mini_window(
+            frame,
+            theme.palette,
+            app.config.theme_colors.get(theme.id),
+            thumb,
+            clip,
+        );
         // 缩略图自带一圈很淡的边，和组底色相近的缩略图（深色放在深色上）也有清楚的轮廓。
         outline(frame, p.popup_border, thumb, THUMB_RADIUS, clip);
 
@@ -985,7 +1076,19 @@ const THUMB_RADIUS: f32 = 6.0;
 /// 绘制一个示意用的小窗口，用来预览一套配色：按主窗口的布局等比缩小，窗框底色上左边一张
 /// 侧栏卡片、右边一张编辑区卡片；侧栏是几行文件名（一行选中），编辑区顶上一个当前标签，
 /// 下面几行行号和带语法颜色的代码，其中一行是当前行、一行是新增的（铺差异的底色）。
-fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+fn mini_window(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    overrides: Option<&std::collections::BTreeMap<String, u32>>,
+    rect: Rect,
+    clip: Rect,
+) {
+    use crate::theme::colors::{ColorKey, unpack_color};
+    let theme_color = |key: ColorKey| {
+        overrides
+            .and_then(|colors| colors.get(key.key()))
+            .map_or_else(|| key.get(p), |&value| unpack_color(value))
+    };
     // 一行文字的粗细和行距按缩略图的高度定：缩略图按 66 逻辑像素高设计，`unit` 是一个设计单位
     // 的高度。
     let unit = rect.h / 66.0;
@@ -997,7 +1100,7 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         frame.rect_clipped(Rect::new(x, y, w, bar), color, bar / 2.0, clip);
     };
 
-    frame.rect_clipped(rect, p.frame_bg, THUMB_RADIUS, clip);
+    frame.rect_clipped(rect, theme_color(ColorKey::FrameBg), THUMB_RADIUS, clip);
     let top = (8.0 * unit).round();
     let inner = Rect::new(
         rect.x + pad,
@@ -1013,8 +1116,8 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         inner.right() - side.right() - pad,
         inner.h,
     );
-    frame.rect_clipped(side, p.sidebar_bg, radius, clip);
-    frame.rect_clipped(editor, p.editor_bg, radius, clip);
+    frame.rect_clipped(side, theme_color(ColorKey::SidebarBg), radius, clip);
+    frame.rect_clipped(editor, theme_color(ColorKey::EditorBg), radius, clip);
 
     // 窗框顶上左边三个小圆点（窗口按钮的位置），用最淡的字色。
     for i in 0..3 {
@@ -1025,23 +1128,28 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
             d,
             d,
         );
-        frame.rect_clipped(dot, p.text_dim.alpha(0.6), d / 2.0, clip);
+        frame.rect_clipped(
+            dot,
+            theme_color(ColorKey::TextDim).alpha(0.6),
+            d / 2.0,
+            clip,
+        );
     }
 
     // 文件树：第三行是选中的行，一行是改动的文件（Git 的修改色）。
     let rows: [(f32, Color); 6] = [
-        (0.55, p.text_muted),
-        (0.7, p.text_muted),
-        (0.6, p.text),
-        (0.75, p.git_modified),
-        (0.5, p.text_muted),
-        (0.65, p.git_added),
+        (0.55, theme_color(ColorKey::TextMuted)),
+        (0.7, theme_color(ColorKey::TextMuted)),
+        (0.6, theme_color(ColorKey::Text)),
+        (0.75, theme_color(ColorKey::GitModified)),
+        (0.5, theme_color(ColorKey::TextMuted)),
+        (0.65, theme_color(ColorKey::GitAdded)),
     ];
     for (i, (w, color)) in rows.into_iter().enumerate() {
         let y = side.y + 5.0 * unit + i as f32 * pitch;
         if i == 2 {
             let back = Rect::new(side.x + 2.0, y - 2.0 * unit, side.w - 4.0, bar + 4.0 * unit);
-            frame.rect_clipped(back, p.selected, 1.5 * unit, clip);
+            frame.rect_clipped(back, theme_color(ColorKey::Selected), 1.5 * unit, clip);
         }
         let indent = if i == 0 { 0.0 } else { 3.0 * unit };
         line(
@@ -1060,14 +1168,19 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         (editor.w * 0.34).round(),
         7.0 * unit,
     );
-    frame.rect_clipped(tab, p.tab_edge, 2.0 * unit, clip);
-    frame.rect_clipped(tab.inset(0.5, 0.5), p.tab_fill, 2.0 * unit, clip);
+    frame.rect_clipped(tab, theme_color(ColorKey::TabEdge), 2.0 * unit, clip);
+    frame.rect_clipped(
+        tab.inset(0.5, 0.5),
+        theme_color(ColorKey::TabFill),
+        2.0 * unit,
+        clip,
+    );
     line(
         frame,
         tab.x + 3.0 * unit,
         tab.y + (tab.h - bar) / 2.0,
         tab.w - 6.0 * unit,
-        p.text,
+        theme_color(ColorKey::Text),
     );
 
     // 代码：行号一列，右边是几行有语法颜色的代码。第三行是当前行，第五行是新增的行。
@@ -1075,40 +1188,52 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
     let x0 = editor.x + 12.0 * unit;
     let room = editor.right() - 4.0 * unit - x0;
     let code: [(f32, &[(Color, f32)]); 6] = [
-        (0.0, &[(p.syntax_comment, 0.55)]),
+        (0.0, &[(theme_color(ColorKey::SyntaxComment), 0.55)]),
         (
             0.0,
             &[
-                (p.syntax_keyword, 0.14),
-                (p.syntax_function, 0.28),
-                (p.syntax_text, 0.08),
+                (theme_color(ColorKey::SyntaxKeyword), 0.14),
+                (theme_color(ColorKey::SyntaxFunction), 0.28),
+                (theme_color(ColorKey::SyntaxText), 0.08),
             ],
         ),
         (
             0.1,
             &[
-                (p.syntax_keyword, 0.1),
-                (p.syntax_text, 0.12),
-                (p.syntax_string, 0.32),
+                (theme_color(ColorKey::SyntaxKeyword), 0.1),
+                (theme_color(ColorKey::SyntaxText), 0.12),
+                (theme_color(ColorKey::SyntaxString), 0.32),
             ],
         ),
-        (0.1, &[(p.syntax_property, 0.16), (p.syntax_builtin, 0.2)]),
-        (0.1, &[(p.syntax_function, 0.2), (p.syntax_number, 0.08)]),
-        (0.0, &[(p.syntax_text, 0.06)]),
+        (
+            0.1,
+            &[
+                (theme_color(ColorKey::SyntaxProperty), 0.16),
+                (theme_color(ColorKey::SyntaxBuiltin), 0.2),
+            ],
+        ),
+        (
+            0.1,
+            &[
+                (theme_color(ColorKey::SyntaxFunction), 0.2),
+                (theme_color(ColorKey::SyntaxNumber), 0.08),
+            ],
+        ),
+        (0.0, &[(theme_color(ColorKey::SyntaxText), 0.06)]),
     ];
     for (i, (indent, parts)) in code.into_iter().enumerate() {
         let y = tab.bottom() + 5.0 * unit + i as f32 * pitch;
         let band = Rect::new(editor.x, y - 2.0 * unit, editor.w, bar + 4.0 * unit);
         let number = if i == 2 {
-            frame.rect_clipped(band, p.current_line, 0.0, clip);
-            p.gutter_text_current
+            frame.rect_clipped(band, theme_color(ColorKey::CurrentLine), 0.0, clip);
+            theme_color(ColorKey::GutterTextCurrent)
         } else if i == 4 {
-            frame.rect_clipped(band, p.diff_added.line, 0.0, clip);
+            frame.rect_clipped(band, theme_color(ColorKey::DiffAddedLine), 0.0, clip);
             let mark = Rect::new(gutter + 4.0 * unit, band.y, 1.0 * unit, band.h);
-            frame.rect_clipped(mark, p.diff_added.mark, 0.0, clip);
-            p.gutter_text
+            frame.rect_clipped(mark, theme_color(ColorKey::DiffAddedMark), 0.0, clip);
+            theme_color(ColorKey::GutterText)
         } else {
-            p.gutter_text
+            theme_color(ColorKey::GutterText)
         };
         line(frame, gutter, y, 3.0 * unit, number);
         let mut x = x0 + indent * room;

@@ -177,7 +177,7 @@ fn checked_offset(rows: &[PopupRow]) -> Option<f32> {
 
 /// 绘制一级菜单：卡片、各行的悬停底色、勾、文字、快捷键和子菜单箭头。
 fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel) {
-    let p = app.palette;
+    let p = &app.palette;
     let card = level.rect;
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let clip = card.inset(0.0, POPUP_PAD);

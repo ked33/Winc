@@ -22,7 +22,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let h = shown as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
     let x = (editor.x + (editor.w - w) / 2.0).round();
     let card = Rect::new(x, editor.y + 8.0, w, h);
-    let p = app.palette;
+    let p = &app.palette;
     draw_card(frame, p, card, RADIUS_BAR, p.popup_bg);
 
     let first = (list.selected + 1).saturating_sub(shown);

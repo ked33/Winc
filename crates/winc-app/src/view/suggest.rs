@@ -76,7 +76,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         (caret.y - 4.0 - h).max(area.y + MARGIN)
     };
     let card = Rect::new(x.round(), y.round(), w.round(), h);
-    let p = app.palette;
+    let p = &app.palette;
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let clip = card.inset(0.0, POPUP_PAD);
     let suggest = &mut app.preview.markdown.suggest;

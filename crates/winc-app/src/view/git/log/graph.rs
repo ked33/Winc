@@ -145,7 +145,7 @@ pub(in crate::view::git) fn draw_graph_row(
     clip: Rect,
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let lh = style.height;
     let step = style.lane;
     let lane_x = |lane: usize| x0 + lane.min(style.lanes - 1) as f32 * step + step / 2.0;

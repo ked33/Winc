@@ -14,7 +14,7 @@ pub(super) fn draw_stashes(
     let Some(area) = parts.stashes else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar.intersect(area);
     frame.rect_clipped(
         Rect::new(area.x, area.y, area.w, 1.0),
@@ -167,7 +167,7 @@ pub(super) fn draw_peek_file(
     hovered: bool,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some((file, ..)) = view.files.get(at) else {
         return;
     };

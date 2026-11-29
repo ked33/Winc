@@ -134,7 +134,7 @@ fn draw_group(
         })
         .collect();
 
-    let p = app.palette;
+    let p = &app.palette;
     for row in motion.sync(group, entries, animate).into_iter().rev() {
         let w = row.width;
         *right -= w;
@@ -219,7 +219,7 @@ fn draw_content(
     if alpha <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
     let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
     let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
@@ -343,7 +343,8 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
 /// `StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let bar = app.layout.status;
     frame.rect(bar, p.frame_bg);
     // Vim 模式的命令行与查找占用整行。
@@ -806,7 +807,7 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     let Some(mut field) = app.bars.goto_input.take() else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let bar = app.layout.status;
     let title = match app.bars.prompt_kind {
         crate::app::PromptKind::VimSearch { forward: true } => "/",
@@ -861,7 +862,7 @@ fn draw_git_panel_toggle(
     right: &mut f32,
     hits: &mut Vec<(Rect, StatusItem)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let enabled = app.git_panel_button();
     let share = app.motion.module_fx.git_panel.share(enabled);
     if share <= 0.0 {

@@ -1115,7 +1115,7 @@ fn shoot_wide_tables_within_the_body() {
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
         let (mut app, dir) = live_doc(&format!("md-table-body-{theme}"), &text);
-        app.palette = crate::theme::Palette::for_dark(dark);
+        app.palette = Arc::new(crate::theme::Palette::for_dark(dark).clone());
         app.config.markdown_toc = Some(true);
         app.config.markdown_line_numbers = Some(false);
         app.toggle_sidebar();

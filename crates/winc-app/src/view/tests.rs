@@ -24,7 +24,7 @@ pub(crate) fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
 pub(crate) fn draw_floating_bar(app: &mut App, frame: &mut Frame<'_>) {
     let area = app.layout.editor;
     let bar = Rect::new(area.right() - 80.0, area.y + 4.0, 160.0, 28.0);
-    super::draw_floating_bar(frame, app.palette, bar, area);
+    super::draw_floating_bar(frame, &app.palette, bar, area);
 }
 
 pub(crate) use super::settings::draw_cached as settings_draw_cached;

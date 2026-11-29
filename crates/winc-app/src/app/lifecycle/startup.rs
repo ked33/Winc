@@ -66,7 +66,7 @@ impl App {
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
-            palette: DARK_THEMES[0].palette,
+            palette: Arc::new(DARK_THEMES[0].palette.clone()),
             fonts,
             metrics: crate::app::lifecycle::TextMetrics {
                 ui: placeholder,

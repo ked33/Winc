@@ -201,7 +201,7 @@ fn draw_empty(
     parts: &CommitParts,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let list = parts.list;
     let (label, detail, upstream) = next_step(app);
     let bottom = draw_empty_state(
@@ -326,7 +326,7 @@ fn next_step(app: &App) -> (Option<String>, Option<String>, Option<&str>) {
 ///
 /// 出错时用警告色，前面一个警告图标，放不下时折成几行。
 fn draw_note(app: &App, frame: &mut Frame<'_>, parts: &CommitParts, text: &str, warn: bool) {
-    let p = app.palette;
+    let p = &app.palette;
     let list = parts.list;
     let x = list.x + 16.0;
     let room = (list.right() - 16.0 - x - if warn { 18.0 } else { 0.0 }).max(40.0);
@@ -614,7 +614,7 @@ fn draw_sticky(
     cx: &ListContext<'_>,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let list = cx.list;
     let sticky = app.commit_sticky(cx.rows);
     let mut pinned = Vec::new();
@@ -692,7 +692,7 @@ pub(in crate::view) fn draw_count_pill(
     count: &str,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     // 数字右边和悬停按钮的右边缘对齐（`draw_count_pill_in` 留 4）。没有底色：行右端还有状态
     // 字母和悬停按钮，数字只用淡色。
     let row = Rect::new(row.x, row.y, row.w + 4.0 - END_PAD, row.h);
@@ -798,7 +798,7 @@ fn draw_card(
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) -> Option<Rect> {
     let card = parts.card?;
-    let p = app.palette;
+    let p = &app.palette;
     let panel = app.layout.sidebar;
     let focused = app.focus == Focus::CommitMessage;
     field_box(app, frame, card, p.sidebar_bg, focused, false);
@@ -940,7 +940,7 @@ fn draw_card(
 /// 画与提交按钮并排的「提交并推送…」：次要按钮，淡底色、正文色的字；`ready` 为假（这时无法
 /// 提交）时字变淡，悬停不变色。
 fn draw_push_button(app: &App, frame: &mut Frame<'_>, rect: Rect, ready: bool, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
     if ready && app.pointer.hover == Hover::Commit(CommitTarget::CommitPush) {
         frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
@@ -955,7 +955,7 @@ fn draw_push_button(app: &App, frame: &mut Frame<'_>, rect: Rect, ready: bool, c
 /// 绘制「生成提交信息」：无底色的图标按钮，悬停时铺底色；生成期间图标换为转动的圆弧，按钮保持
 /// 按下时的底色。
 fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let running = app.git.commit.generating.running();
     let hovered = app.pointer.hover == Hover::Commit(CommitTarget::Generate);
     draw_button(frame, p, rect, clip, hovered, running);
@@ -1057,7 +1057,7 @@ fn file_column(app: &App, depth: usize) -> usize {
 
 /// 返回第 `row` 行名字的排法（组标题行返回 `None`）；列位置与 [`draw_row`] 使用同一组常量。
 fn row_text(app: &App, status: &Status, root: &Path, row: &CommitRow) -> Option<RowText> {
-    let p = app.palette;
+    let p = &app.palette;
     // 箭头、勾选框、图标、图标那一列宽、间隔（见 `draw_row` 和 `ARROW` 那一组常量）。
     let base = app.commit_base_level();
     let offset = |level: usize| {

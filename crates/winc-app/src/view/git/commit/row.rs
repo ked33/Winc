@@ -50,7 +50,7 @@ impl RowBox<'_> {
         if self.staging {
             return;
         }
-        let p = app.palette;
+        let p = &app.palette;
         let border = p.text_dim.alpha(0.55);
         let list = self.cx.list;
         icons::checkbox(
@@ -149,7 +149,7 @@ fn draw_group_row(
     group: CommitGroup,
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let ListContext {
         list, status, rows, ..
     } = *r.cx;
@@ -207,7 +207,7 @@ fn draw_dir_row(
     (group, dir, name, depth): (CommitGroup, &Path, &str, usize),
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let ListContext {
         list,
         status,
@@ -341,7 +341,7 @@ fn draw_file_row(
     (index, depth): (usize, usize),
     hits: &mut Vec<(Rect, CommitTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let ListContext {
         list, status, root, ..
     } = *r.cx;

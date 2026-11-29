@@ -167,7 +167,7 @@ pub(super) fn draw_row_actions(
     (clip, spill): (Rect, bool),
     hits: Option<&mut Vec<(Rect, CommitTarget)>>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let mut found = Vec::with_capacity(actions.len());
     for (i, &target) in actions.targets().iter().enumerate() {
         let rect = strip.rect(i);

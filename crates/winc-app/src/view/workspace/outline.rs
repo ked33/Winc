@@ -38,7 +38,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.sync_outline(std::time::Instant::now());
     app.reveal_outline_current();
-    let p = app.palette;
+    let p = &app.palette;
     let clip = app.layout.sidebar.intersect(section);
     // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
     frame.rect_clipped(section, p.sidebar_bg, 0.0, clip);
@@ -119,7 +119,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制标题行右端的「全部折叠」（有展开着的符号时）或「全部展开」按钮。
 fn draw_fold_all(app: &App, frame: &mut Frame<'_>, button: Rect, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::FoldAll);
     draw_button(frame, p, button, clip, hovered, false);
     let color = if hovered { p.text } else { p.text_muted };
@@ -140,7 +140,7 @@ fn draw_rows(
     list: Rect,
     hits: &mut Vec<(Rect, OutlineTarget)>,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let layout = app.outline_layout();
     let rows = &layout.rows;
     let content = (rows.len() + 1) as f32 * TREE_ROW - layout.hidden;

@@ -231,7 +231,7 @@ impl App {
     /// 需要重新生成时在后台进行，完成前继续显示原来的图层。
     pub(in crate::app) fn sync_wallpaper(&mut self, renderer: &mut Renderer) {
         self.accept_wallpapers();
-        let p = self.palette;
+        let p = &self.palette;
         let surfaces = [p.frame_bg, p.sidebar_bg, p.editor_bg];
         if self.wallpaper_source().is_none() {
             self.wallpaper.shown = None;

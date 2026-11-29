@@ -15,7 +15,7 @@ use crate::layout::editor_content_height;
 pub(super) fn draw_hex(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let parts = app.hex_parts();
     let lh = app.fonts.line_height;
-    let (p, size) = (app.palette, app.fonts.code);
+    let (p, size) = (&app.palette, app.fonts.code);
     let doc = &app.editor.documents[index];
     let (id, rows) = (doc.id, doc.row_count());
     let scroll = drawn_scroll_line(doc.scroll_line, lh);
@@ -143,7 +143,7 @@ fn draw_row(
 
 /// 绘制顶上的列标题：「偏移」，以及十六进制一栏各列的序号 `00`…`0F`；下边一条分隔线。
 fn draw_header(app: &App, frame: &mut Frame<'_>, parts: &HexParts) {
-    let p = app.palette;
+    let p = &app.palette;
     let header = parts.header;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let baseline = baseline_in(header, ascent, descent);

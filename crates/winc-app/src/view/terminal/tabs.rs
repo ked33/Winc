@@ -30,7 +30,7 @@ fn draw_search_tab(
     if !app.search_dialog.docked || !first {
         return (area, Vec::new());
     }
-    let p = app.palette;
+    let p = &app.palette;
     let label = winc_i18n::t!("workspace-search-dock-tab");
     let w = (frame.measure(FontKind::Ui, app.fonts.ui, label) + 36.0)
         .clamp(TAB_SQUEEZED, (area.w * 0.4).max(TAB_SQUEEZED));
@@ -65,7 +65,7 @@ fn draw_horizontal(
     area: Rect,
     y: f32,
 ) -> (f32, Vec<(Rect, HeaderHit)>) {
-    let p = app.palette;
+    let p = &app.palette;
     let (left, room) = (area.x, area.w);
     let names: Vec<f32> = (app.terminal.tabs.iter())
         .map(|tab| {

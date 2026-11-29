@@ -21,8 +21,13 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         // 整行都可点击。
         SettingControl::Action | SettingControl::Search => return row,
         // 与「外观」页同一组的模式分段控件同宽。
-        SettingControl::Font => (segmented_width(), SETTINGS_CONTROL_H),
-        SettingControl::Choice if setting == Setting::Language => {
+        SettingControl::Font | SettingControl::Color => (segmented_width(), SETTINGS_CONTROL_H),
+        SettingControl::Choice
+            if matches!(
+                setting,
+                Setting::Language | Setting::ColorTheme | Setting::ColorGroup
+            ) =>
+        {
             (segmented_width(), SETTINGS_CONTROL_H)
         }
         // 格式化命令带参数，编辑时换成更宽的输入框；其余命令编辑时宽度不变。
@@ -152,6 +157,9 @@ impl Setting {
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
+            Setting::ThemeColor(_) => SettingControl::Color,
+            Setting::ColorTheme | Setting::ColorGroup => SettingControl::Choice,
+            Setting::ResetThemeColors => SettingControl::Button,
             Setting::EditorFont
             | Setting::UiFont
             | Setting::TerminalFont

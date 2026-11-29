@@ -100,7 +100,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if !app.markdown_toc_on() {
         app.clear_markdown_toc();
     }
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     frame.rect(area, p.editor_bg);
     app.preview.markdown.area = area;
     // 分栏右侧只是映射出的光标，不能覆盖左侧源码编辑器的主光标动画。
@@ -875,7 +876,7 @@ fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Opt
     let folds = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let scroll = drawn_scroll(app.preview.markdown.scroll());
     let (mx, my) = app.mouse();
-    let p = app.palette;
+    let p = &app.palette;
     let column = heading_fold_column(laid.left, area);
     let arrow_size = ARROW * (column.w / HEADING_FOLD_ROOM);
     let view = scroll - laid.pad;
@@ -1086,7 +1087,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     if headings.len() < 2 {
         return;
     }
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let scroll = drawn_scroll(app.preview.markdown.scroll());
     let max = (app.preview.markdown.height - area.h).max(0.0);
     // 当前所在的一节：顶边已经滚到预览顶上（或以上）的最后一个标题。滚到底时，文末几个标题
@@ -1394,7 +1396,7 @@ fn draw_live_caret(
     shape: Composing,
     clip: Rect,
 ) -> Rect {
-    let p = app.palette;
+    let p = &app.palette;
     let preedit = app.preedit_at(Focus::Editor);
     let bar = |frame: &mut Frame<'_>, (x, y, h): Point| {
         if app.blink.visible {

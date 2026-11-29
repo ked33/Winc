@@ -26,7 +26,7 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         .collect();
 
     let app = &*app;
-    let p = app.palette;
+    let p = &app.palette;
     let doc = &app.editor.documents[index];
     let text = doc.text();
     let tab_width = doc.tab_width(app.editor.tab_width);
@@ -111,7 +111,7 @@ pub(in crate::view) fn draw_pinned_rows(
     hovered: impl Fn(&StickyRow) -> bool,
     mut content: impl FnMut(&mut Frame<'_>, usize, f32),
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let line_height = app.fonts.line_height;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     frame.within(area, |frame| {

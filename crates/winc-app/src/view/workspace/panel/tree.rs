@@ -44,7 +44,7 @@ pub(super) fn draw_dir_row(
     d: usize,
     end: &RowEnd,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let g = &app.panels.global;
     let Some(dir) = g.dir(d) else {
         return;
@@ -83,7 +83,7 @@ pub(super) fn draw_count(
     end: &RowEnd,
     clip: Rect,
 ) -> f32 {
-    let p = app.palette;
+    let p = &app.palette;
     let count = count.to_string();
     let size = app.fonts.ui_small;
     let count_w = frame.measure(FontKind::Ui, size, &count);

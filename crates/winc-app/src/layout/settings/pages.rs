@@ -87,6 +87,11 @@ impl SettingsPage {
     ///
     /// 格式化页中每种语言占一行，Vim 分组下每个冲突的键占一行，由 `listed` 给出。
     pub fn sections(self, listed: &Listed) -> Vec<Section> {
+        self.sections_with_colors(listed, false)
+    }
+
+    /// 搜索时列出全部颜色分类，正常浏览只列出当前分类。
+    pub(super) fn sections_with_colors(self, listed: &Listed, all_colors: bool) -> Vec<Section> {
         use Setting as S;
         let plain = |items: Vec<Setting>| Section { title: None, items };
         let group = |title: &'static str, items: Vec<Setting>| Section {
@@ -137,7 +142,7 @@ impl SettingsPage {
                 if !cfg!(target_os = "macos") {
                     interface.push(S::SystemTitleBar);
                 }
-                vec![
+                let mut sections = vec![
                     group(t!("settings-group-theme"), vec![S::Theme]),
                     group(t!("settings-light-theme"), vec![S::LightTheme]),
                     group(t!("settings-dark-theme"), vec![S::DarkTheme]),
@@ -160,7 +165,9 @@ impl SettingsPage {
                         t!("settings-group-background"),
                         vec![S::BackgroundImage, S::BackgroundFit, S::BackgroundOpacity],
                     ),
-                ]
+                ];
+                sections.splice(3..3, theme_color_sections(listed.color_group, all_colors));
+                sections
             }
             SettingsPage::Editor => vec![
                 group(

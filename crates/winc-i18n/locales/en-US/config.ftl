@@ -72,3 +72,7 @@ config-label-repository-scan-depth = repository scan depth
 config-label-ai-timeout = model response timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast
+
+## Theme color validation.
+
+config-theme-color-invalid = { $name } should be a hexadecimal color in #RRGGBB or #RRGGBBAA format; ignored

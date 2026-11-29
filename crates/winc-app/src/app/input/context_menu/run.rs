@@ -372,6 +372,16 @@ impl App {
                 MenuCommand::BackgroundNone => self.set_background_image(None),
                 _ => {}
             },
+            MenuTarget::ColorTheme => {
+                if let MenuCommand::ColorTheme(id) = command {
+                    self.settings_set_color_theme(id);
+                }
+            }
+            MenuTarget::ColorGroup => {
+                if let MenuCommand::ColorGroup(index) = command {
+                    self.settings_set_color_group(index);
+                }
+            }
             MenuTarget::Zoom => {
                 if let MenuCommand::Zoom(i) = command
                     && let Some(&zoom) = crate::app::settings::ZOOM_STEPS.get(i)

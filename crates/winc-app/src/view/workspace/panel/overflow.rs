@@ -166,7 +166,7 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let Some(text) = file_text(app, f) else {
         return;
     };
-    let p = app.palette;
+    let p = &app.palette;
     let row = app.result_row_rect(index);
     let area = app.panel_parts().results;
     let (replace, dismiss) = moved_back(actions, actions_lag(app, frame, f));
@@ -208,7 +208,7 @@ pub(in crate::view) fn draw_result_overflow_closing(app: &App, frame: &mut Frame
     if !app.panel_shown() || global.motion.is_some() || !global.names.moving() {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     let rows = global.rows();
     let area = app.panel_parts().results;
     let open = global.overflow.map(|o| o.index);

@@ -114,7 +114,7 @@ pub(in crate::view::git) fn fit_badges(
     badges: &[Badge],
     room: f32,
 ) -> Vec<Badge> {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let more_w = |frame: &mut Frame<'_>, n: usize| {
         frame.measure(FontKind::Ui, size, &format!("+{n}")) + BADGE_PAD
@@ -218,7 +218,7 @@ pub(super) fn draw_avatar(
     (cx, cy): (f32, f32),
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let hash = commit
         .email
         .bytes()

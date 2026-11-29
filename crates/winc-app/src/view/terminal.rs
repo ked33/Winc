@@ -59,7 +59,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     if !app.terminal_tab_dragged_out() {
         return;
     }
-    let p = app.palette;
+    let p = &app.palette;
     match app.terminal_tab_drop() {
         Some((GroupDrop::Into { at: Some(_), .. }, line)) => frame.rect(line, p.accent),
         Some((_, area)) => {
@@ -98,7 +98,8 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     if card.h <= 0.0 || card.w <= 0.0 {
         return;
     }
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     frame.rect(card, p.editor_bg);
     // 「搜索」标签显示时整个面板都是搜索结果，标签栏是第一栏的。
     if app.docked_search_shown() {
@@ -248,7 +249,8 @@ fn draw_group(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
 
 /// 绘制当前终端标签的各个拆分：先画不在前台的，再画分隔线，最后画前台的。
 fn draw_panes(app: &mut App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let focused = app.focus == Focus::Terminal && !app.panes.drawing_background;
     // 拆分过的标签：先画不在前台的终端，最后画前台的。
     let count = app.terminal.tab().map_or(1, |t| t.pane_count());
@@ -272,7 +274,8 @@ fn draw_panes(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制前台终端的内容：网格、命令块、选区、光标和滚动条。
 fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
-    let p = app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &palette;
     let card = app.terminal_content_card();
 
     let grid = app.terminal_grid();
@@ -481,7 +484,7 @@ fn draw_band(app: &App, frame: &mut Frame<'_>, tab: &TermTab, row: ViewRow, at: 
     let Some(block) = index.map(|i| &tab.blocks[i]) else {
         return;
     };
-    let Some(color) = band_color(app.palette, block) else {
+    let Some(color) = band_color(&app.palette, block) else {
         return;
     };
     let line = row.line(tab);
@@ -511,7 +514,7 @@ fn draw_fold(
     (block, hidden): (usize, u64),
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let lit = app.pointer.hover == Hover::TerminalBlock(BlockHit::Band(block));
     let (fill, color) = if lit {
         (p.selected, p.text)
@@ -560,7 +563,7 @@ fn draw_outcome(
     row: Rect,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some(exit) = block.exit.filter(|_| block.output.is_some()) else {
         return;
     };
@@ -606,11 +609,11 @@ fn draw_sticky(
     app: &App,
     frame: &mut Frame<'_>,
     tab: &TermTab,
-    colors: &Colors,
+    colors: &Colors<'_>,
     index: usize,
     card: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let grid = app.terminal_grid();
     let lh = app.fonts.terminal_line_height;
     let block = &tab.blocks[index];
@@ -653,7 +656,6 @@ fn draw_sticky(
 /// 终端工具栏：横向模式左侧为标签，竖向模式左侧为运行配置；面板操作固定在右侧。
 fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.note_stop_button();
-    let p = app.palette;
     let header = Rect::new(card.x, card.y, card.w, header_height(card));
     let y = card.y + (header.h - TAB_H) / 2.0;
     // 标签栏与窗口顶栏控件在纵向重叠时才让位：右侧让给窗口按钮，左侧让给侧栏开关。
@@ -728,6 +730,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     };
     let area = Rect::new(left, header.y, room.max(0.0), header.h).intersect(header);
     let (new_x, mut hits) = tabs::draw_header_tabs(app, frame, area, y);
+    let p = &app.palette;
     if !vertical {
         let new = Rect::new(new_x, button_y, BUTTON, BUTTON);
         if app.pointer.hover == Hover::TerminalHeader(HeaderHit::New) {
@@ -916,7 +919,7 @@ fn draw_run_buttons(
 ) {
     use crate::app::MenuButton;
     use crate::app::terminal::run::RunButton;
-    let p = app.palette;
+    let p = &app.palette;
     let hovered = |button| app.pointer.hover == Hover::TerminalHeader(HeaderHit::Run(button));
     let center = |rect: Rect| (rect.x + BUTTON / 2.0, rect.y + BUTTON / 2.0);
     let Some(config) = app.run.current() else {
@@ -979,7 +982,7 @@ fn draw_terminal_tab(
     hits: &mut Vec<(Rect, HeaderHit)>,
     rename: Option<&mut (u16, TextField)>,
 ) -> Option<Rect> {
-    let p = app.palette;
+    let p = &app.palette;
     let tab = &app.terminal.tabs[i];
     if let Some((_, field)) = rename.filter(|(id, _)| *id == tab.id) {
         workspace::top_bar::draw_tab_fill(frame, p, rect, true, false, clip);
@@ -1058,7 +1061,7 @@ fn draw_tab(
     (active, hovered): (bool, bool),
     color: Color,
 ) {
-    workspace::top_bar::draw_tab_fill(frame, app.palette, rect, active, hovered, clip);
+    workspace::top_bar::draw_tab_fill(frame, &app.palette, rect, active, hovered, clip);
     draw_tab_label(app, frame, rect, clip, label, color);
 }
 
@@ -1084,7 +1087,7 @@ fn draw_tab_label(
 
 /// 终端结束时的说明和颜色：shell 退出了、伪终端断开了、或者辅助进程退出了；还能用时为 `None`。
 fn end_note(app: &App) -> Option<(String, Color)> {
-    let p = app.palette;
+    let p = &app.palette;
     if app.terminal.crashed {
         return Some((t!("terminal-helper-exited").to_string(), p.error));
     }
@@ -1103,7 +1106,7 @@ fn end_note(app: &App) -> Option<(String, Color)> {
 
 /// 终端结束后写在最后一行下面的一行：说明和「重新启动」按钮（↩ 也行）。
 fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some((note, color)) = end_note(app) else {
         return;
     };
@@ -1149,7 +1152,7 @@ fn draw_find_marks(
     const MAX_MARKS: usize = 2000;
     /// 标记的宽和高（逻辑像素）：宽度小于滚动条滑块，高度保证 1× 屏幕上至少 2 个物理像素。
     const MARK_SIZE: (f32, f32) = (4.0, 2.0);
-    let p = app.palette;
+    let p = &app.palette;
     let lh = app.fonts.terminal_line_height;
     let content = (tab.display_len() as f32 * lh).max(view.h).max(1.0);
     let x = card.right() - 2.0 - MARK_SIZE.0;
@@ -1177,7 +1180,7 @@ fn view_clip(card: Rect, view: Rect) -> Rect {
 ///
 /// 从左到右是输入框、第几处和共几处、三个选项、上一处、下一处、关闭；没有匹配时上一处、下一处置灰。
 fn draw_find(app: &mut App, frame: &mut Frame<'_>) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some(bar) = app.terminal_find_bar() else {
         return;
     };

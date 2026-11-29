@@ -23,7 +23,7 @@ const STRIP_MIN_AREA: f32 = 560.0;
 
 /// 在 `area`（窗口坐标）里画当前标签的 PDF。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect(area, p.editor_bg);
     app.preview.pdf.area = area;
     let Some(Ok(pages)) = app.preview.pdf.pages.clone() else {
@@ -127,7 +127,7 @@ fn draw_strip(
     rects: &[Rect],
     current: usize,
 ) -> Vec<(usize, u32, u32)> {
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect_clipped(strip, p.sidebar_bg, 0.0, visible);
     let edge = Rect::new(strip.right() - 1.0, strip.y, 1.0, strip.h);
     frame.rect_clipped(edge, p.border, 0.0, visible);
@@ -270,7 +270,7 @@ fn paint_toolbar(
     strip: Option<bool>,
     shown: bool,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let size = app.fonts.ui_small;
     let gap = TOOL_PAD * 2.0 + 1.0;
     crate::view::draw_floating_bar(frame, p, bar, body);

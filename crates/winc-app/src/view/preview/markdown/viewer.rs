@@ -59,7 +59,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let area = view_area(app);
-    let p = app.palette;
+    let p = &app.palette;
     frame.rect(area, p.editor_bg);
 
     let base = body_size(app);
@@ -81,13 +81,13 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
 /// 计算适应查看区域的倍数，并按当前倍数排版图；倍数、字号、配色和查看区域都未改变时沿用
 /// 上次的结果。
 fn lay_out(
-    app: &mut App,
+    app: &App,
     frame: &mut Frame<'_>,
     mut view: DiagramView,
     base: f32,
     area: Rect,
 ) -> DiagramView {
-    let p = app.palette;
+    let p = &app.palette;
     let room = (
         (area.w - MARGIN * 2.0).max(1.0),
         (area.h - MARGIN * 2.0).max(1.0),
@@ -152,7 +152,7 @@ fn lay_diagram(
     narrow: bool,
     base: f32,
 ) -> Option<(Vec<Item>, f32, f32)> {
-    let p = app.palette;
+    let p = &app.palette;
     let images = HashMap::new();
     let toggled = HashSet::new();
     let mut memo = Memo::default();

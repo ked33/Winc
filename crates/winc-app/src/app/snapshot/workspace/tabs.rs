@@ -1238,7 +1238,7 @@ fn tab_names_take_the_git_status_color() {
     app.git.decorations.insert(changed, Change::Modified);
     app.git.decorations.insert(new, Change::Untracked);
 
-    let p = app.palette;
+    let p = &app.palette;
     assert_eq!(file_name_color(&app, 0, p.text_muted), p.git_modified);
     assert_eq!(file_name_color(&app, 1, p.text), p.git_added);
     assert_eq!(file_name_color(&app, 2, p.text_muted), p.text_muted);

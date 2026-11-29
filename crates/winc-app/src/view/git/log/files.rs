@@ -225,7 +225,7 @@ pub(in crate::view) fn draw_files_title(
     area: Rect,
     hovered: bool,
 ) -> Rect {
-    let p = app.palette;
+    let p = &app.palette;
     let (added, removed) = files
         .iter()
         .filter_map(|f| f.lines)
@@ -334,7 +334,7 @@ pub(super) fn draw_laid(
     shade: Option<Color>,
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let (left, _) = label.span;
     let width = (laid.end - clip.x).max(0.0);
     let clip = Rect::new(clip.x, clip.y, width, clip.h).intersect(clip);
@@ -372,7 +372,7 @@ pub(super) fn row_base(
     color: Option<Color>,
     clip: Rect,
 ) -> Option<Rect> {
-    let p = app.palette;
+    let p = &app.palette;
     let (x, _) = lane.content;
     let right = end + 8.0;
     let spill = (lane.spill.is_some() && right > row.right())
@@ -424,7 +424,7 @@ fn draw_dir_row(
             long: false,
         };
     };
-    let p = app.palette;
+    let p = &app.palette;
     let (x, _) = list.lane.content;
     let cy = row.y + row.h / 2.0;
     let arrow = arrow_x(x, *depth);
@@ -472,7 +472,7 @@ fn draw_file_row(
     (chosen, focused, hovered): (bool, bool, bool),
     clip: Rect,
 ) -> RowOut {
-    let p = app.palette;
+    let p = &app.palette;
     let (x, _) = list.lane.content;
     let cy = row.y + row.h / 2.0;
     let name = winc_editor::display_name(&file.path).into_owned();
@@ -537,7 +537,7 @@ fn draw_stat(
     (x, row): (f32, Rect),
     clip: Rect,
 ) {
-    let p = app.palette;
+    let p = &app.palette;
     let Some((added, removed)) = lines else {
         ui_text_small(
             frame,
