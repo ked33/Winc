@@ -1290,7 +1290,17 @@ impl SettingsLayout {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
                 Some(SettingsPart::FontMenu(row.setting))
             }
-            SettingControl::Font | SettingControl::Command | SettingControl::Color => {
+            SettingControl::Color => {
+                let parts = ColorParts::new(row.control);
+                if parts.reset.contains(x, y) {
+                    Some(SettingsPart::Reset(row.setting))
+                } else if parts.field.contains(x, y) || parts.swatch.contains(x, y) {
+                    Some(SettingsPart::Field(row.setting))
+                } else {
+                    None
+                }
+            }
+            SettingControl::Font | SettingControl::Command => {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),

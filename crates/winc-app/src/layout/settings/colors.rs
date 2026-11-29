@@ -55,26 +55,38 @@ pub(super) fn theme_color_sections(index: usize, all: bool) -> Vec<Section> {
     sections
 }
 
-/// 颜色行中的色块和文本框，窄窗口也不会产生负宽度。
+/// 颜色行中的色块、文本框和恢复按钮，三者固定占位且不会互相覆盖。
 #[derive(Debug, Clone, Copy)]
 pub struct ColorParts {
     /// 透明度预览色块。
     pub swatch: Rect,
     /// HEX 文本输入区域。
     pub field: Rect,
+    /// 输入框右侧的单项恢复按钮。
+    pub reset: Rect,
 }
 
 impl ColorParts {
-    /// 按控件宽度划分色块和输入框。
+    /// 按控件宽度划分三部分；窄窗口同步收缩按钮和色块，保留文本输入区域。
     pub fn new(control: Rect) -> Self {
-        let size = 22.0_f32.min(control.h).min(control.w);
-        let gap = 8.0_f32.min((control.w - size).max(0.0));
+        let width = control.w.max(0.0);
+        let reset_width = SETTINGS_BUTTON_W.min(width * 0.36);
+        let reset_gap = 8.0_f32.min((width - reset_width).max(0.0));
+        let input_width = (width - reset_width - reset_gap).max(0.0);
+        let size = 22.0_f32.min(control.h).min(input_width * 0.25);
+        let gap = 8.0_f32.min((input_width - size).max(0.0));
         Self {
             swatch: Rect::new(control.x, control.y + (control.h - size) / 2.0, size, size),
             field: Rect::new(
                 control.x + size + gap,
                 control.y,
-                (control.w - size - gap).max(0.0),
+                (input_width - size - gap).max(0.0),
+                control.h,
+            ),
+            reset: Rect::new(
+                control.x + width - reset_width,
+                control.y,
+                reset_width,
                 control.h,
             ),
         }

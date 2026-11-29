@@ -188,13 +188,24 @@ impl App {
         removed
     }
 
-    /// 恢复当前目标的一项颜色。
+    /// 恢复当前目标的一项颜色；同一字段未确认的草稿直接取消，不先写入配置。
     pub(super) fn settings_reset_color(&mut self, key: ColorKey) {
         let id = self.settings_color_theme().id;
-        self.settings_leave_field();
+        if self
+            .settings
+            .editing
+            .as_ref()
+            .is_some_and(|(setting, _)| *setting == Setting::ThemeColor(key))
+        {
+            self.settings_cancel_field();
+        } else {
+            self.settings_leave_field();
+        }
         self.settings.error = None;
         if self.remove_theme_color(id, key) {
             self.settings_colors_applied();
+        } else {
+            self.request_redraw();
         }
     }
 

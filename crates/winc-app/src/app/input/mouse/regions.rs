@@ -122,6 +122,14 @@ impl App {
         if !self.keeps_key_edit(part) {
             self.cancel_key_edit();
         }
+        // 单项恢复直接放弃该字段草稿；不能先按普通失焦路径提交，否则会短暂写入新颜色，
+        // 并在系统外观恰好变化时失去开始编辑时锁定的目标主题。
+        if let Some(SettingsPart::Reset(setting @ crate::layout::Setting::ThemeColor(_))) = part {
+            self.settings.keyboard = false;
+            self.settings.selected = setting;
+            self.settings_reset(setting);
+            return;
+        }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         if editing.is_some() && part != editing.map(SettingsPart::Field) {
             self.settings_leave_field();

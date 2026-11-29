@@ -362,7 +362,13 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::ThemeList | SettingControl::Product => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            let end = ui_text(frame, app, x, top, row.setting.label(), p.text, clip);
+            let end = if row.setting.control() == SettingControl::Color {
+                let name = ellipsize(frame, row.setting.label(), app.fonts.ui, room);
+                let area = Rect::new(x, top.y, room, top.h).intersect(clip);
+                ui_text(frame, app, x, top, &name, p.text, area)
+            } else {
+                ui_text(frame, app, x, top, row.setting.label(), p.text, clip)
+            };
             draw_reset(app, frame, row.setting, (end, top), clip);
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
@@ -561,7 +567,7 @@ fn draw_reset(
     (end, line): (f32, Rect),
     clip: Rect,
 ) {
-    if !app.settings.changed.contains(&setting) {
+    if matches!(setting, Setting::ThemeColor(_)) || !app.settings.changed.contains(&setting) {
         return;
     }
     let palette = app.palette.clone();
@@ -786,7 +792,34 @@ fn draw_color(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         control: parts.field,
         ..*row
     };
-    draw_field(app, frame, &field, clip)
+    // 输入文字和焦点边框最多画到恢复按钮之前，极窄窗口也不侵入按钮区域。
+    let field_clip = Rect::new(
+        parts.field.x - 1.5,
+        parts.field.y - 1.5,
+        (parts.reset.x - parts.field.x + 1.5).max(0.0),
+        parts.field.h + 3.0,
+    )
+    .intersect(clip);
+    let caret = frame.within(field_clip, |frame| {
+        draw_field(app, frame, &field, field_clip)
+    });
+    let hovered = app.settings.hover == Some(SettingsPart::Reset(row.setting));
+    let label = ellipsize(
+        frame,
+        t!("settings-reset"),
+        app.fonts.ui,
+        (parts.reset.w - 12.0).max(0.0),
+    );
+    draw_action_button(
+        app,
+        frame,
+        parts.reset,
+        &label,
+        ButtonRole::Normal,
+        true,
+        hovered,
+    );
+    caret
 }
 
 /// 绘制字体名和正在输入的格式化命令：平时是右对齐的一段文本（未设置时显示「系统默认」），

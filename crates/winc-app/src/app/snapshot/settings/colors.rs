@@ -168,3 +168,137 @@ fn color_field_uses_its_text_area_and_escape_discards_input() {
     assert!(app.settings.editing_color_theme.is_none());
     assert_eq!(app.focus, Focus::Settings);
 }
+
+/// 点击实际布局中 HEX 输入框右侧的恢复按钮，覆盖坐标命中到鼠标事件的完整路径。
+fn click_color_reset(app: &mut App, key: ColorKey) {
+    let setting = Setting::ThemeColor(key);
+    let layout = app.settings_layout();
+    let row = layout.row(setting).unwrap();
+    let parts = crate::layout::ColorParts::new(row.control);
+    assert!(parts.field.w > 0.0 && parts.reset.w > 0.0);
+    assert!(parts.field.right() <= parts.reset.x);
+    assert!(parts.reset.right() <= row.control.right());
+    let (x, y) = (
+        parts.reset.x + parts.reset.w / 2.0,
+        parts.reset.y + parts.reset.h / 2.0,
+    );
+    assert!(layout.body.contains(x, y));
+    assert_eq!(
+        app.settings_part_at(x, y),
+        Some(SettingsPart::Reset(setting))
+    );
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+}
+
+#[test]
+fn each_color_has_a_separate_reset_button_even_at_its_default_value() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings.motion = None;
+    // 遍历全部类别和颜色，默认值也有独立的按钮，不依赖曾经画出的「恢复默认」链接。
+    for &key in ColorKey::ALL {
+        app.show_setting(Setting::ThemeColor(key));
+        let before = app.store.config_rev;
+        click_color_reset(&mut app, key);
+        assert!(app.config.theme_colors.is_empty(), "{}", key.key());
+        assert_eq!(app.store.config_rev, before, "{}", key.key());
+        assert!(app.settings.editing.is_none(), "{}", key.key());
+    }
+}
+
+#[test]
+fn clicking_a_color_reset_preserves_other_variables_and_other_themes() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings.motion = None;
+    let key = ColorKey::EditorBg;
+    app.settings_set_color_theme(Some("winc-day"));
+    type_color(&mut app, key, "#11223380");
+    let active_theme = app.settings_color_theme().id;
+    app.settings_set_color_theme(Some("sky"));
+    type_color(&mut app, key, "#ABCDEF");
+    type_color(&mut app, ColorKey::Text, "#556677");
+    let mut expected = app.config.theme_colors.clone();
+    expected.get_mut("sky").unwrap().remove(key.key());
+    let before_revision = app.store.config_rev;
+    app.show_setting(Setting::ThemeColor(key));
+    paint(&mut app);
+    click_color_reset(&mut app, key);
+    assert_eq!(app.config.theme_colors, expected);
+    assert_eq!(app.config.theme_colors[active_theme][key.key()], 0x11223380);
+    assert_eq!(app.store.config_rev, before_revision + 1);
+    assert_eq!(
+        app.settings_color_value(key),
+        pack_color(key.get(crate::theme::palette_by_id("sky").unwrap()))
+    );
+    // 恢复后仍保留按钮，再次点击不会保存无意义的配置变更。
+    paint(&mut app);
+    click_color_reset(&mut app, key);
+    assert_eq!(app.config.theme_colors, expected);
+    assert_eq!(app.store.config_rev, before_revision + 1);
+}
+
+#[test]
+fn clicking_reset_discards_drafts_and_uses_the_theme_locked_when_editing_started() {
+    for draft in ["#AABBCC80", "#invalid"] {
+        let mut app = blank_app(false);
+        app.open_settings();
+        app.settings.motion = None;
+        app.set_theme_choice(winc_config::ThemeChoice::Light);
+        let original_theme = app.settings_color_theme().id;
+        let key = ColorKey::EditorBg;
+        type_color(&mut app, key, "#12345680");
+        type_color(&mut app, ColorKey::Text, "#556677");
+        app.settings_set_color_theme(Some("winc-night"));
+        type_color(&mut app, key, "#ABCDEF");
+        app.settings_set_color_theme(None);
+        app.show_setting(Setting::ThemeColor(key));
+        app.settings_start_editing(Setting::ThemeColor(key));
+        app.edit_field(|field| {
+            field.set_text(draft);
+            true
+        });
+        // 模拟外部外观变化：当前配色变暗，编辑目标仍锁定为开始输入时的浅色主题。
+        app.set_theme(winit::window::Theme::Dark);
+        assert!(app.palette.dark);
+        assert_eq!(app.settings.editing_color_theme, Some(original_theme));
+        let mut expected = app.config.theme_colors.clone();
+        expected.get_mut(original_theme).unwrap().remove(key.key());
+        let before_revision = app.store.config_rev;
+        paint(&mut app);
+        click_color_reset(&mut app, key);
+        assert_eq!(app.config.theme_colors, expected, "{draft}");
+        assert_eq!(app.store.config_rev, before_revision + 1, "{draft}");
+        assert!(app.settings.editing.is_none());
+        assert!(app.settings.editing_color_theme.is_none());
+        assert!(app.settings.error.is_none());
+        assert_eq!(app.focus, Focus::Settings);
+    }
+}
+
+#[test]
+fn resetting_an_uncommitted_default_color_does_not_save_the_draft() {
+    for draft in ["#AABBCC80", "#invalid"] {
+        let mut app = blank_app(false);
+        app.open_settings();
+        app.settings.motion = None;
+        let key = ColorKey::EditorBg;
+        app.show_setting(Setting::ThemeColor(key));
+        app.settings_start_editing(Setting::ThemeColor(key));
+        app.edit_field(|field| {
+            field.set_text(draft);
+            true
+        });
+        let before_revision = app.store.config_rev;
+        paint(&mut app);
+        click_color_reset(&mut app, key);
+        assert!(app.config.theme_colors.is_empty(), "{draft}");
+        assert_eq!(app.store.config_rev, before_revision, "{draft}");
+        assert!(app.settings.editing.is_none());
+        assert!(app.settings.editing_color_theme.is_none());
+        assert!(app.settings.error.is_none());
+        assert_eq!(app.focus, Focus::Settings);
+    }
+}

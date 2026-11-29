@@ -21,7 +21,11 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         // 整行都可点击。
         SettingControl::Action | SettingControl::Search => return row,
         // 与「外观」页同一组的模式分段控件同宽。
-        SettingControl::Font | SettingControl::Color => (segmented_width(), SETTINGS_CONTROL_H),
+        SettingControl::Font => (segmented_width(), SETTINGS_CONTROL_H),
+        SettingControl::Color => (
+            segmented_width() + 8.0 + SETTINGS_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        ),
         SettingControl::Choice
             if matches!(
                 setting,

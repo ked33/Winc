@@ -100,8 +100,9 @@ double-click to fit the window again.
 Use **Settings → Appearance** to edit theme colors by category, including the caret, selections,
 search matches, syntax, terminal colors, diffs, and badges. Enter `#RRGGBB`, or `#RRGGBBAA` for
 transparency (`00` is transparent and `FF` is opaque). Each theme stores its own overrides;
-unchanged colors retain the built-in defaults. Reset individual colors or the current theme,
-and switch themes to update the color values and previews. Settings import and export include
+unchanged colors retain the built-in defaults. The Reset button to the right of each HEX field
+restores only that color in the selected theme. You can also reset all colors in that theme.
+Switching themes updates the color values and previews. Settings import and export include
 these overrides.
 
 ## Download
