@@ -392,8 +392,21 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     // 跟随系统时只换那一种外观的主题，现在的配色不变。
     app.set_theme_choice(ThemeChoice::Auto);
     let before = Arc::clone(&app.palette);
+    let current_id = crate::theme::themes(before.dark)[app.theme_slot(before.dark)].id;
+    let target_id = crate::theme::themes(!before.dark)[3].id;
     app.set_named_theme(!before.dark, 3);
-    assert!(Arc::ptr_eq(&app.palette, &before));
+    assert_eq!(app.theme_choice, ThemeChoice::Auto);
+    assert_eq!(app.config.theme, Some(ThemeChoice::Auto));
+    assert_eq!(
+        crate::theme::themes(!before.dark)[app.theme_slot(!before.dark)].id,
+        target_id
+    );
+    assert_eq!(
+        crate::theme::themes(before.dark)[app.theme_slot(before.dark)].id,
+        current_id
+    );
+    // 配色可以重新合成；当前外观和全部颜色槽必须保持原值。
+    assert_palette(&app, &before);
     for _ in 0..10 {
         app.settings_step(false);
     }

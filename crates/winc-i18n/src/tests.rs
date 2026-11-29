@@ -246,6 +246,69 @@ fn calls_in(dir: &Path, calls: &mut Vec<Call>) {
     }
 }
 
+/// 从颜色登记表的实际声明中补上宏生成的无参数调用，不豁免同前缀的其他消息。
+fn color_registry_calls(source: &str, path: &Path, calls: &mut Vec<Call>) {
+    let (_, registry) = source
+        .split_once("\ncolor_keys! {")
+        .expect("找不到 color_keys! 登记表");
+    let (registry, _) = registry.split_once("\n}").expect("颜色登记表没有结束");
+    // 表内只有标识符、字符串键和字段路径；允许注释、空行以及跨行书写的元组。
+    let registry = registry
+        .lines()
+        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut rest = registry.trim();
+    let mut keys = BTreeSet::new();
+    while !rest.is_empty() {
+        let row = rest.strip_prefix('(').expect("颜色条目应为元组");
+        let (_, row) = row.split_once(',').expect("颜色条目缺少枚举名");
+        let row = row
+            .trim_start()
+            .strip_prefix('"')
+            .expect("颜色键应为字符串");
+        let (key, row) = row.split_once('"').expect("颜色键字符串没有结束");
+        assert!(
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'),
+            "不支持的颜色键：{key}"
+        );
+        assert!(keys.insert(key), "重复颜色键：{key}");
+        let row = row
+            .trim_start()
+            .strip_prefix(',')
+            .expect("颜色键后缺少逗号");
+        let (_, row) = row.split_once(',').expect("颜色条目缺少分类");
+        let row = row
+            .trim_start()
+            .strip_prefix('(')
+            .expect("颜色条目缺少字段路径");
+        let (_, row) = row.split_once(')').expect("字段路径没有结束");
+        let row = row
+            .trim_start()
+            .strip_prefix(')')
+            .expect("颜色条目没有结束");
+        let row = row.trim_start();
+        rest = if row.is_empty() {
+            row
+        } else {
+            row.strip_prefix(',')
+                .expect("颜色条目间缺少逗号")
+                .trim_start()
+        };
+        for suffix in ["name", "description"] {
+            calls.push(Call {
+                id: format!("theme-color-{key}-{suffix}"),
+                args: BTreeSet::new(),
+                at: format!("{} ({key})", path.display()),
+            });
+        }
+    }
+    assert!(!keys.is_empty(), "颜色登记表为空");
+}
+
 /// 解析 `t!(` 和 id 的左引号之后的文本 `rest`：消息 id，以及最外层逗号之后的 `名称 =` 参数。
 fn parse_call(rest: &str, at: String) -> Call {
     let end = rest.find('"').unwrap();
@@ -291,9 +354,17 @@ fn source_calls_match_the_catalog() {
             calls_in(&src, &mut calls);
         }
     }
+    let colors = crates.join("winc-app/src/theme/colors.rs");
+    let source = std::fs::read_to_string(&colors).unwrap();
+    color_registry_calls(&source, &colors, &mut calls);
     let catalog: Messages = messages(Locale::SOURCE).into_values().flatten().collect();
+    check_calls(&calls, &catalog, &referenced_messages());
+}
+
+/// 普通调用与登记表生成的调用使用相同的缺失、参数和未使用消息检查。
+fn check_calls(calls: &[Call], catalog: &Messages, referenced: &BTreeSet<String>) {
     let mut used = BTreeSet::new();
-    for call in &calls {
+    for call in calls {
         let mut vars = catalog
             .get(&call.id)
             .unwrap_or_else(|| panic!("{}：语言包中没有消息 {}", call.at, call.id))
@@ -304,12 +375,58 @@ fn source_calls_match_the_catalog() {
         used.insert(call.id.as_str());
     }
     // 只在其他消息中引用的（如各系统叫法不同的 `common-trash`）也算用到。
-    let referenced = referenced_messages();
     let unused: Vec<_> = catalog
         .keys()
         .filter(|id| !used.contains(id.as_str()) && !referenced.contains(*id))
         .collect();
     assert!(unused.is_empty(), "语言包中有未使用的消息：{unused:?}");
+}
+
+#[test]
+fn color_registry_keeps_missing_unused_and_argument_checks() {
+    let source = r#"
+// (Ignored, "ignored", Background, (ignored)),
+color_keys! {
+    // A quoted "comment" is not a declaration.
+    (FrameBg, "frame_bg", Background, (frame_bg)),
+    (AnsiRed,
+        "ansi_red", Terminal, (ansi[1])),
+}
+const OTHER: &str = "unrelated";
+"#;
+    let mut calls = Vec::new();
+    color_registry_calls(source, Path::new("theme/colors.rs"), &mut calls);
+    let ids: Vec<_> = calls.iter().map(|call| call.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "theme-color-frame_bg-name",
+            "theme-color-frame_bg-description",
+            "theme-color-ansi_red-name",
+            "theme-color-ansi_red-description",
+        ]
+    );
+    let catalog: Messages = calls
+        .iter()
+        .map(|call| (call.id.clone(), BTreeSet::new()))
+        .collect();
+    let referenced = BTreeSet::new();
+    check_calls(&calls, &catalog, &referenced);
+
+    let mut missing = catalog.clone();
+    missing.remove("theme-color-ansi_red-description");
+    assert!(std::panic::catch_unwind(|| check_calls(&calls, &missing, &referenced)).is_err());
+
+    let mut unused = catalog.clone();
+    unused.insert("theme-color-undeclared-name".to_owned(), BTreeSet::new());
+    assert!(std::panic::catch_unwind(|| check_calls(&calls, &unused, &referenced)).is_err());
+
+    let mut wrong_args = catalog;
+    wrong_args
+        .get_mut("theme-color-frame_bg-name")
+        .unwrap()
+        .insert("unexpected".to_owned());
+    assert!(std::panic::catch_unwind(|| check_calls(&calls, &wrong_args, &referenced)).is_err());
 }
 
 #[test]
