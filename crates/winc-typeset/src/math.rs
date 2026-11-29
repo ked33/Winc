@@ -111,6 +111,7 @@ impl Cx<'_, '_> {
     /// 排公式 `tex`：正文字号 `size`，`display` 为真时是单独成行的（大运算符更大，上下限放在
     /// 正上下方）。
     pub(crate) fn math(&mut self, tex: &str, size: f32, display: bool, color: Color) -> MathBox {
+        let color = self.colors.math.unwrap_or(color);
         let node = math::parse(tex);
         let level = if display { Level::Display } else { Level::Text };
         let mut m = Math {
@@ -231,8 +232,10 @@ impl Math<'_, '_, '_> {
                 Laid::new(b, Class::Ord)
             }
             Node::Error(text) => {
-                let red = Color::hex(if self.cx.dark { 0xff7b72 } else { 0xcf222e });
-                let env = Env { color: red, ..env };
+                let env = Env {
+                    color: self.cx.colors.math_error,
+                    ..env
+                };
                 Laid::new(self.glyphs(text, Font::Text, env), Class::Ord)
             }
         }

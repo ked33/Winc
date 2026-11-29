@@ -71,6 +71,7 @@ pub(super) fn resolve_layout(
         toggled,
         refold,
     } = input;
+    let recolor = app.preview.markdown.recolor.take();
     let mut still = None;
     let mut before = None;
     let mut changed = true;
@@ -113,11 +114,20 @@ pub(super) fn resolve_layout(
                     && !refold
             });
             // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
-            if old.as_ref().is_none_or(|l| l.source != source) {
+            let same_recolored_source = recolor
+                .as_ref()
+                .is_some_and(|(serial, _)| *serial == source);
+            if old.as_ref().is_none_or(|l| l.source != source) && !same_recolored_source {
                 app.preview.markdown.selection = None;
             }
             if !resumed {
-                app.preview.markdown.find_doc = None;
+                let same_recolored_text = same_recolored_source
+                    && recolor.as_ref().and_then(|(_, live)| live.as_ref()) == live_key
+                    && toggled.is_none()
+                    && !refold;
+                if !same_recolored_text {
+                    app.preview.markdown.find_doc = None;
+                }
                 let clicked = app.preview.markdown.clicked.take();
                 still = old_caret(app, old.as_ref(), source, live_key, clicked);
                 let slide = std::mem::take(&mut app.preview.markdown.slide);

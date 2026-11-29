@@ -35,7 +35,7 @@ impl Cx<'_, '_> {
             font: FontKind::Mono,
             faux: Faux::default(),
             size,
-            color: self.colors.muted.alpha(self.colors.muted.a * 0.6),
+            color: self.colors.code_number,
             span: None,
         });
     }
@@ -171,7 +171,7 @@ impl Cx<'_, '_> {
             font: FontKind::Ui,
             faux: Faux::default(),
             size,
-            color: self.colors.muted,
+            color: self.colors.code_label,
             span: None,
         });
         Rect {

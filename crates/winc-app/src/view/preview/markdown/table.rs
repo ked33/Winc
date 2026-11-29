@@ -90,11 +90,13 @@ pub(super) fn draw_table_fades(
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(left, |f| crate::view::fade(f, edge, p.editor_bg, true));
+            frame.with_opacity(left, |f| crate::view::fade(f, edge, p.markdown_bg(), true));
         }
         if right > 0.0 {
             let edge = Rect::new(table.right() - TABLE_FADE, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(right, |f| crate::view::fade(f, edge, p.editor_bg, false));
+            frame.with_opacity(right, |f| {
+                crate::view::fade(f, edge, p.markdown_bg(), false)
+            });
         }
     });
 }

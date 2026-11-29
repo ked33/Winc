@@ -8,7 +8,7 @@ use winc_render::{Color, Rect, Stroke};
 
 use super::super::math::polyline;
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, draw_shape, mix, palette};
+use super::{Label, Look, bounds, draw_shape, mix};
 
 /// 相邻两层节点之间的水平距离与字号之比。
 const LEVEL_GAP: f32 = 2.6;
@@ -228,7 +228,7 @@ fn box_size(shape: Option<Shape>, tw: f32, th: f32, s: f32) -> (f32, f32) {
 
 /// 分支的颜色；根节点使用强调色。
 fn branch_color(branch: Option<usize>, look: Look) -> Color {
-    branch.map_or(look.title, palette)
+    branch.map_or(look.title, |i| look.series(i))
 }
 
 /// 连线在节点上的接点：`outward` 为真时取右边缘，否则取左边缘；只写文字的节点接在横线的端点。

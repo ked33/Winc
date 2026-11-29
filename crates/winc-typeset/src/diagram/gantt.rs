@@ -9,9 +9,6 @@ use winc_render::{Color, Rect, Stroke};
 use super::super::{Cx, Item};
 use super::{Look, bounds, mix, outline};
 
-/// 关键任务（`crit`）的基准色（红色），与背景混合后得到横条的填充色和边框色。
-const CRIT_TINT: Color = Color::hex(0xe5534b);
-
 /// 时间轴的宽度与字号之比：字号 14 逻辑像素时约 560 逻辑像素，通常能放进正文宽度。
 const AXIS_WIDTH: f32 = 40.0;
 
@@ -226,7 +223,7 @@ fn next_tick(t: i64, step: Step) -> i64 {
 /// 边框较深。
 fn colors(task: &Task, look: Look) -> (Color, Color) {
     let page = look.label_bg;
-    let hue = if task.crit { CRIT_TINT } else { look.title };
+    let hue = if task.crit { look.critical } else { look.title };
     let fill = if task.done {
         mix(page, look.text, if look.dark { 0.2 } else { 0.12 })
     } else if task.active {

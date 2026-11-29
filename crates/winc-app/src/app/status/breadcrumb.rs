@@ -34,10 +34,8 @@ const FOLDER_ICON: f32 = 16.0;
 /// 时按文件类型的颜色染色。图标只有一种颜色加不同的透明度，染色与直接用那个颜色画效果相同。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct FolderIcons {
-    /// 深色配色：文件类型的颜色按它取。
-    dark: bool,
-    /// 目录图标的颜色。
-    folder_color: Color,
+    /// 打开目录菜单时的主题配色。
+    palette: std::sync::Arc<crate::theme::Palette>,
     folder: Image,
     files: Vec<(icons::FileGlyph, Image)>,
 }
@@ -55,7 +53,7 @@ fn tint(image: &Image, color: Color) -> Image {
         .pixels
         .iter()
         .map(|&px| {
-            let a = px >> 24;
+            let a = ((px >> 24) as f32 * color.a).round() as u32;
             (a << 24) | channel(color.r, a) << 16 | channel(color.g, a) << 8 | channel(color.b, a)
         })
         .collect();
@@ -72,14 +70,11 @@ fn folder_icon(name: &str, is_dir: bool) -> Option<Image> {
     FOLDER_ICONS.with_borrow(|icons| {
         let icons = icons.as_ref()?;
         if is_dir {
-            return Some(tint(&icons.folder, icons.folder_color));
+            return Some(tint(&icons.folder, icons.palette.folder));
         }
-        let (glyph, [dark, light]) = crate::theme::file_kind(name);
+        let (glyph, color) = icons.palette.file_icon(name);
         let image = &icons.files.iter().find(|(g, _)| *g == glyph)?.1;
-        Some(tint(
-            image,
-            Color::hex(if icons.dark { dark } else { light }),
-        ))
+        Some(tint(image, color))
     })
 }
 
@@ -359,7 +354,7 @@ impl App {
     /// 用白色画好目录菜单要的图标（见 [`FolderIcons`]）；没有渲染器时为 `None`，菜单没有图标。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn folder_icons(&mut self) -> Option<FolderIcons> {
-        let (dark, folder_color) = (self.palette.dark, self.palette.folder);
+        let palette = std::sync::Arc::clone(&self.palette);
         let renderer = self.frame.renderer.as_mut()?;
         let s = FOLDER_ICON;
         let clip = Rect::new(0.0, 0.0, s, s);
@@ -378,8 +373,7 @@ impl App {
             })
             .collect();
         Some(FolderIcons {
-            dark,
-            folder_color,
+            palette,
             folder,
             files,
         })

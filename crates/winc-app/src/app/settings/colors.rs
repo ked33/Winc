@@ -86,15 +86,14 @@ impl App {
             .unwrap_or(ColorGroup::Background)
     }
 
-    /// 从覆盖项或基础主题读取颜色，不复制整套配置或调色板。
+    /// 从覆盖项或当前目标主题的继承值读取颜色。
     pub(crate) fn settings_color_value(&self, key: ColorKey) -> u32 {
         let theme = self.settings_color_theme();
-        self.config
-            .theme_colors
-            .get(theme.id)
+        let saved = self.config.theme_colors.get(theme.id);
+        saved
             .and_then(|colors| colors.get(key.key()))
             .copied()
-            .unwrap_or_else(|| pack_color(key.get(theme.palette)))
+            .unwrap_or_else(|| pack_color(key.default_color(theme.palette, saved)))
     }
 
     /// 此颜色是否与目标主题的内置值不同。
@@ -104,7 +103,7 @@ impl App {
             .theme_colors
             .get(theme.id)
             .and_then(|colors| colors.get(key.key()))
-            .is_some_and(|&value| value != pack_color(key.get(theme.palette)))
+            .is_some_and(|&value| key.is_inherited() || value != pack_color(key.get(theme.palette)))
     }
 
     /// 选择编辑目标；None 随当前外观选择主题。
@@ -152,8 +151,14 @@ impl App {
             .get(theme.id)
             .and_then(|colors| colors.get(key.key()))
             .copied();
-        let base = pack_color(key.get(theme.palette));
-        let next = (value != base).then_some(value);
+        let saved = self.config.theme_colors.get(theme.id);
+        let base = pack_color(key.default_color(theme.palette, saved));
+        // 打开后原样确认时，保留已经保存的显式覆盖，即使当前碰巧等于继承值。
+        let next = if key.is_inherited() && previous == Some(value) {
+            previous
+        } else {
+            (value != base).then_some(value)
+        };
         self.settings.editing = None;
         self.settings.editing_original = None;
         self.settings.editing_color_theme = None;

@@ -7,7 +7,6 @@ use super::*;
 
 #[test]
 fn every_color_key_is_unique_and_edits_only_its_slot() {
-    assert_eq!(ColorKey::ALL.len(), 109);
     let mut names = HashSet::new();
     let base = super::super::WINC_NIGHT.clone();
     for (index, &key) in ColorKey::ALL.iter().enumerate() {
@@ -21,7 +20,13 @@ fn every_color_key_is_unique_and_edits_only_its_slot() {
             let expected = if other == key {
                 value
             } else {
-                other.get(&base)
+                // 修改基础色可以改变其他槽的继承值，但不能替它们写入覆盖。
+                assert_eq!(other.override_color(&palette), None);
+                if other.is_inherited() {
+                    other.default_color(&palette, None)
+                } else {
+                    other.get(&base)
+                }
             };
             assert_eq!(
                 other.get(&palette),
@@ -76,17 +81,48 @@ fn resolved_colors_are_isolated_by_theme_and_leave_builtins_unchanged() {
         let resolved = app.resolved_theme_palette(theme.id).unwrap();
         assert_eq!(resolved.dark, theme.palette.dark);
         for &key in ColorKey::ALL {
-            let written = app
-                .config
-                .theme_colors
-                .get(theme.id)
-                .and_then(|values| values.get(key.key()));
-            let expected = written.map_or_else(|| key.get(theme.palette), |&v| unpack_color(v));
+            let saved = app.config.theme_colors.get(theme.id);
+            let expected = saved.and_then(|values| values.get(key.key())).map_or_else(
+                || key.default_color(theme.palette, saved),
+                |&v| unpack_color(v),
+            );
             assert_eq!(key.get(&resolved), expected, "{}: {}", theme.id, key.key());
         }
     }
     assert_eq!(base.editor_bg, super::super::WINC_NIGHT.editor_bg);
     assert!(app.resolved_theme_palette("missing-theme").is_none());
+}
+
+#[test]
+fn preview_and_syntax_slots_inherit_the_saved_base_but_can_override_it() {
+    let mut palette = palette_by_id("winc-day").unwrap().clone();
+    let custom = Color::hex(0x723be9);
+    ColorKey::Text.set(&mut palette, custom);
+    ColorKey::EditorBg.set(&mut palette, Color::hex(0x152639));
+    ColorKey::SyntaxBuiltin.set(&mut palette, custom);
+    assert_eq!(ColorKey::MarkdownH1.get(&palette), custom);
+    assert_eq!(palette.markdown_colors().code_block, custom.alpha(0.04));
+    assert_eq!(palette.markdown_bg(), palette.editor_bg);
+    assert_eq!(palette.token(winc_syntax::TokenKind::Type), custom);
+
+    let override_color = Color::hex(0xe0356a);
+    ColorKey::MarkdownH1.set(&mut palette, override_color);
+    ColorKey::MarkdownBg.set(&mut palette, override_color);
+    ColorKey::SyntaxType.set(&mut palette, override_color);
+    ColorKey::IconRust.set(&mut palette, override_color);
+    assert_eq!(palette.markdown_colors().headings[0], Some(override_color));
+    assert_eq!(palette.markdown_colors().headings[1], None);
+    assert_eq!(palette.markdown_bg(), override_color);
+    assert_ne!(palette.editor_bg, override_color);
+    assert_eq!(ColorKey::MermaidLabelBg.get(&palette), override_color);
+    assert_eq!(palette.token(winc_syntax::TokenKind::Type), override_color);
+    assert_eq!(palette.token(winc_syntax::TokenKind::Builtin), custom);
+    assert_eq!(palette.file_icon("main.rs").1, override_color);
+    assert_eq!(
+        palette.language_icon(winc_syntax::find("rust").unwrap()).1,
+        override_color
+    );
+    assert_ne!(palette.file_icon("main.py").1, override_color);
 }
 
 #[test]

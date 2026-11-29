@@ -13,6 +13,9 @@ pub fn theme_color_group_label(group: ColorGroup) -> &'static str {
         ColorGroup::Editor => t!("settings-color-group-editor"),
         ColorGroup::Git => t!("settings-color-group-git"),
         ColorGroup::Syntax => t!("settings-color-group-syntax"),
+        ColorGroup::Markdown => t!("settings-color-group-markdown"),
+        ColorGroup::Mermaid => t!("settings-color-group-mermaid"),
+        ColorGroup::Icons => t!("settings-color-group-icons"),
         ColorGroup::Badges => t!("settings-color-group-badges"),
         ColorGroup::Terminal => t!("settings-color-group-terminal"),
     }

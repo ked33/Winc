@@ -7,35 +7,91 @@ use super::*;
 use FileGlyph::*;
 
 // 图标配色，每种一对：深色配色用的亮色、浅色配色用的暗色，均为 `0xRRGGBB`。
-const GREY: [u32; 2] = [0x9AA0AA, 0x5F6570];
-const DIM: [u32; 2] = [0x80858F, 0x8A8F99];
-const SHELL: [u32; 2] = [0x8CCB84, 0x3D7F35];
-const YELLOW: [u32; 2] = [0xE0BD6A, 0x93700F];
-const ORANGE: [u32; 2] = [0xE68C66, 0xB04F24];
-const BLUE: [u32; 2] = [0x72A8E0, 0x2F68A8];
-const PURPLE: [u32; 2] = [0xB38BE6, 0x7246B5];
-const RED: [u32; 2] = [0xE57373, 0xB23A3A];
-const GREEN: [u32; 2] = [0x7CC38A, 0x2E8540];
-const TEAL: [u32; 2] = [0x5CC6B8, 0x16806F];
-const PINK: [u32; 2] = [0xE38AC0, 0xA83E7F];
-const DOC: [u32; 2] = [0x8FB3D9, 0x44709E];
-const DOCKER: [u32; 2] = [0x5AA9E6, 0x1D63B8];
-const GIT: [u32; 2] = [0xF0806A, 0xC4442E];
-const TOML: [u32; 2] = [0xD89A6A, 0x9A5A25];
-const NPM: [u32; 2] = [0xE57373, 0xC03A3A];
-const RUST: [u32; 2] = [0xE79A6C, 0xB4551E];
-const GO: [u32; 2] = [0x6CC4DC, 0x1C7F99];
-const REACT: [u32; 2] = [0x61D0EC, 0x0E8AA8];
-const PYTHON: [u32; 2] = [0x6CA6E0, 0x2F6FB0];
-const SWIFT: [u32; 2] = [0xF0845E, 0xC4441E];
-const DART: [u32; 2] = [0x5CB8E6, 0x1A78A8];
-const JULIA: [u32; 2] = [0x7FA8D8, 0x3B6AA0];
-const C: [u32; 2] = [0x8FA6D6, 0x4A65A0];
-const DOTNET: [u32; 2] = [0x9B8BE0, 0x5A47B0];
+pub(super) const GREY: [u32; 2] = [0x9AA0AA, 0x5F6570];
+pub(super) const DIM: [u32; 2] = [0x80858F, 0x8A8F99];
+pub(super) const SHELL: [u32; 2] = [0x8CCB84, 0x3D7F35];
+pub(super) const YELLOW: [u32; 2] = [0xE0BD6A, 0x93700F];
+pub(super) const ORANGE: [u32; 2] = [0xE68C66, 0xB04F24];
+pub(super) const BLUE: [u32; 2] = [0x72A8E0, 0x2F68A8];
+pub(super) const PURPLE: [u32; 2] = [0xB38BE6, 0x7246B5];
+pub(super) const RED: [u32; 2] = [0xE57373, 0xB23A3A];
+pub(super) const GREEN: [u32; 2] = [0x7CC38A, 0x2E8540];
+pub(super) const TEAL: [u32; 2] = [0x5CC6B8, 0x16806F];
+pub(super) const PINK: [u32; 2] = [0xE38AC0, 0xA83E7F];
+pub(super) const DOC: [u32; 2] = [0x8FB3D9, 0x44709E];
+pub(super) const DOCKER: [u32; 2] = [0x5AA9E6, 0x1D63B8];
+pub(super) const GIT: [u32; 2] = [0xF0806A, 0xC4442E];
+pub(super) const TOML: [u32; 2] = [0xD89A6A, 0x9A5A25];
+pub(super) const NPM: [u32; 2] = [0xE57373, 0xC03A3A];
+pub(super) const RUST: [u32; 2] = [0xE79A6C, 0xB4551E];
+pub(super) const GO: [u32; 2] = [0x6CC4DC, 0x1C7F99];
+pub(super) const REACT: [u32; 2] = [0x61D0EC, 0x0E8AA8];
+pub(super) const PYTHON: [u32; 2] = [0x6CA6E0, 0x2F6FB0];
+pub(super) const SWIFT: [u32; 2] = [0xF0845E, 0xC4441E];
+pub(super) const DART: [u32; 2] = [0x5CB8E6, 0x1A78A8];
+pub(super) const JULIA: [u32; 2] = [0x7FA8D8, 0x3B6AA0];
+pub(super) const C: [u32; 2] = [0x8FA6D6, 0x4A65A0];
+pub(super) const DOTNET: [u32; 2] = [0x9B8BE0, 0x5A47B0];
 /// 项目文件的颜色：Winc 的蓝色。
-const PROJECT: [u32; 2] = [0x6FA3FF, 0x1769FC];
+pub(super) const PROJECT: [u32; 2] = [0x6FA3FF, 0x1769FC];
 /// 未识别的类型的颜色。
-const PLAIN: [u32; 2] = [0x9AA0AA, 0x6B707A];
+pub(super) const PLAIN: [u32; 2] = [0x9AA0AA, 0x6B707A];
+
+pub(super) const JAVASCRIPT: [u32; 2] = [0xE6C35C, 0x9A7A0E];
+pub(super) const TYPESCRIPT: [u32; 2] = [0x6C9FE0, 0x2D62B0];
+pub(super) const JAVA: [u32; 2] = [0xE08C5A, 0xA9521D];
+pub(super) const PHP: [u32; 2] = [0x8F9BD8, 0x4D5AA0];
+pub(super) const LUA: [u32; 2] = [0x6C8FE0, 0x2A4FB0];
+pub(super) const ARCHIVE: [u32; 2] = [0xC9A06A, 0x8A6420];
+
+pub(super) fn default_icon_color([dark, light]: [u32; 2], use_dark: bool) -> Color {
+    Color::hex(if use_dark { dark } else { light })
+}
+
+impl Palette {
+    /// 返回分类图标在当前主题中的颜色。
+    pub fn icon_color(&self, pair: [u32; 2]) -> Color {
+        use super::colors::ColorKey;
+        let key = match pair {
+            GREY => ColorKey::IconGrey,
+            DIM => ColorKey::IconDim,
+            SHELL => ColorKey::IconShell,
+            YELLOW => ColorKey::IconYellow,
+            ORANGE => ColorKey::IconOrange,
+            BLUE => ColorKey::IconBlue,
+            PURPLE => ColorKey::IconPurple,
+            RED => ColorKey::IconRed,
+            GREEN => ColorKey::IconGreen,
+            TEAL => ColorKey::IconTeal,
+            PINK => ColorKey::IconPink,
+            DOC => ColorKey::IconDoc,
+            DOCKER => ColorKey::IconDocker,
+            GIT => ColorKey::IconGit,
+            TOML => ColorKey::IconToml,
+            NPM => ColorKey::IconNpm,
+            RUST => ColorKey::IconRust,
+            GO => ColorKey::IconGo,
+            REACT => ColorKey::IconReact,
+            PYTHON => ColorKey::IconPython,
+            SWIFT => ColorKey::IconSwift,
+            DART => ColorKey::IconDart,
+            JULIA => ColorKey::IconJulia,
+            C => ColorKey::IconC,
+            DOTNET => ColorKey::IconDotnet,
+            PROJECT => ColorKey::IconProject,
+            PLAIN => ColorKey::IconPlain,
+            JAVASCRIPT => ColorKey::IconJavaScript,
+            TYPESCRIPT => ColorKey::IconTypeScript,
+            JAVA => ColorKey::IconJava,
+            PHP => ColorKey::IconPhp,
+            LUA => ColorKey::IconLua,
+            ARCHIVE => ColorKey::IconArchive,
+            _ => return default_icon_color(pair, self.dark),
+        };
+        key.override_color(self)
+            .unwrap_or_else(|| default_icon_color(pair, self.dark))
+    }
+}
 
 /// 返回文件名对应的类型记号和颜色（深色、浅色配色各一个，均为 `0xRRGGBB`）。
 ///
@@ -199,14 +255,14 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         // 常见语言画缩写；JSX、TSX 与 JS、TS 用同一个缩写，改用青绿色与纯 JS、TS 区分。
         "py" | "pyi" | "pyw" | "pyx" | "ipynb" => (Letters("PY"), PYTHON),
         "rs" => (Letters("RS"), RUST),
-        "js" | "mjs" | "cjs" => (Letters("JS"), [0xE6C35C, 0x9A7A0E]),
+        "js" | "mjs" | "cjs" => (Letters("JS"), JAVASCRIPT),
         "jsx" => (Letters("JS"), REACT),
-        "ts" | "mts" | "cts" => (Letters("TS"), [0x6C9FE0, 0x2D62B0]),
+        "ts" | "mts" | "cts" => (Letters("TS"), TYPESCRIPT),
         "tsx" => (Letters("TS"), REACT),
-        "ets" => (Letters("ETS"), [0x6C9FE0, 0x2D62B0]),
-        "wxs" => (Code, [0xE6C35C, 0x9A7A0E]),
+        "ets" => (Letters("ETS"), TYPESCRIPT),
+        "wxs" => (Code, JAVASCRIPT),
         "go" => (Letters("GO"), GO),
-        "java" => (Java, [0xE08C5A, 0xA9521D]),
+        "java" => (Java, JAVA),
         "kt" | "kts" => (Letters("KT"), PURPLE),
         "scala" | "sc" | "groovy" | "gradle" => (Code, PURPLE),
         "swift" => (Letters("SW"), SWIFT),
@@ -232,8 +288,8 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "sql" | "psql" | "mysql" | "pgsql" => (Database, YELLOW),
         "prisma" | "graphql" | "gql" => (Code, PINK),
         "rb" | "erb" | "rake" | "gemspec" => (Letters("RB"), RED),
-        "php" | "phtml" => (Code, [0x8F9BD8, 0x4D5AA0]),
-        "lua" | "luau" => (Code, [0x6C8FE0, 0x2A4FB0]),
+        "php" | "phtml" => (Code, PHP),
+        "lua" | "luau" => (Code, LUA),
         "dart" => (Code, DART),
         "r" | "rmd" | "jl" => (Code, JULIA),
         "ex" | "exs" | "heex" | "erl" | "hrl" | "gleam" => (Code, PURPLE),
@@ -316,7 +372,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         | "rar" | "br" | "lz" | "lzma" | "zstd" | "tzst" | "tbz" | "z" | "lzh" | "lha" | "cab"
         | "jar" | "war" | "ear" | "whl" | "egg" | "crate" | "gem" | "nupkg" | "vsix" | "apk"
         | "aab" | "ipa" | "xpi" | "deb" | "rpm" | "pkg" | "dmg" | "iso" | "img" | "msi"
-        | "snap" | "appimage" => (Archive, [0xC9A06A, 0x8A6420]),
+        | "snap" | "appimage" => (Archive, ARCHIVE),
 
         // 程序、库、目标文件。
         "exe" | "dll" | "so" | "dylib" | "a" | "lib" | "o" | "obj" | "bin" | "class" | "pyc"

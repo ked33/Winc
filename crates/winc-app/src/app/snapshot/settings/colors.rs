@@ -139,6 +139,27 @@ fn categories_limit_rows_but_search_reaches_every_color() {
 }
 
 #[test]
+fn markdown_colors_show_theme_inheritance_and_reset_to_the_saved_base() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_set_color_theme(Some("winc-day"));
+    type_color(&mut app, ColorKey::EditorBg, "#112233");
+    type_color(&mut app, ColorKey::Text, "#445566");
+    assert_eq!(app.settings_color_value(ColorKey::MarkdownBg), 0x112233ff);
+    assert_eq!(app.settings_color_value(ColorKey::MarkdownH1), 0x445566ff);
+    let key = ColorKey::MarkdownBg;
+    type_color(&mut app, key, "#726354");
+    assert_eq!(app.settings_color_value(key), 0x726354ff);
+    assert_eq!(app.settings_color_value(ColorKey::EditorBg), 0x112233ff);
+    app.settings_set_color_theme(Some("winc-night"));
+    assert_ne!(app.settings_color_value(key), 0x726354ff);
+    app.settings_set_color_theme(Some("winc-day"));
+    app.settings_reset(Setting::ThemeColor(key));
+    assert_eq!(app.settings_color_value(key), 0x112233ff);
+    assert!(!app.config.theme_colors["winc-day"].contains_key(key.key()));
+}
+
+#[test]
 fn color_field_uses_its_text_area_and_escape_discards_input() {
     let mut app = blank_app(false);
     app.open_settings();

@@ -189,6 +189,8 @@ pub struct Palette {
 
     /// 终端的 16 色（黑、红、绿、黄、蓝、品红、青、白，再是各自的亮色）。
     pub ansi: [Color; 16],
+    /// 专用颜色槽的显式覆盖，空项随主题基础色继承。
+    pub(crate) color_overrides: [Option<Color>; colors::ColorKey::INHERITED_COUNT],
 }
 
 /// 差异里一种改动的三层颜色，都是不透明的柔和色，长时间看也不刺眼。
@@ -484,6 +486,7 @@ impl Palette {
             syntax_decorator: t.syntax[7],
             syntax_property: t.syntax[8],
             ansi: t.ansi,
+            color_overrides: [None; colors::ColorKey::INHERITED_COUNT],
         }
     }
 }
@@ -547,33 +550,33 @@ impl Palette {
             TokenKind::Function => self.syntax_function,
             TokenKind::Decorator => self.syntax_decorator,
             TokenKind::Property => self.syntax_property,
-            // 以下类别还没有单独的主题色，借用词法上最接近的一类。
-            TokenKind::Variable => self.syntax_property,
-            TokenKind::Type => self.syntax_builtin,
-            TokenKind::Escape => self.syntax_number,
-            TokenKind::Tag => self.syntax_keyword,
-            TokenKind::Attribute => self.syntax_property,
-            TokenKind::Heading => self.syntax_decorator,
-            TokenKind::Emphasis => self.syntax_builtin,
-            TokenKind::Strong => self.syntax_keyword,
-            TokenKind::Link => self.syntax_function,
-            TokenKind::Inserted => self.syntax_string,
-            TokenKind::Deleted => self.error,
-            TokenKind::Warning => self.warning,
-            TokenKind::Separator => self.text_dim,
+            // 保留未覆盖时的语法类别配色。
+            TokenKind::Variable => colors::ColorKey::SyntaxVariable.get(self),
+            TokenKind::Type => colors::ColorKey::SyntaxType.get(self),
+            TokenKind::Escape => colors::ColorKey::SyntaxEscape.get(self),
+            TokenKind::Tag => colors::ColorKey::SyntaxTag.get(self),
+            TokenKind::Attribute => colors::ColorKey::SyntaxAttribute.get(self),
+            TokenKind::Heading => colors::ColorKey::SyntaxHeading.get(self),
+            TokenKind::Emphasis => colors::ColorKey::SyntaxEmphasis.get(self),
+            TokenKind::Strong => colors::ColorKey::SyntaxStrong.get(self),
+            TokenKind::Link => colors::ColorKey::SyntaxLink.get(self),
+            TokenKind::Inserted => colors::ColorKey::SyntaxInserted.get(self),
+            TokenKind::Deleted => colors::ColorKey::SyntaxDeleted.get(self),
+            TokenKind::Warning => colors::ColorKey::SyntaxWarning.get(self),
+            TokenKind::Separator => colors::ColorKey::SyntaxSeparator.get(self),
         }
     }
 
     /// 返回文件类型图标：纸面上的记号表示大类，颜色表示语言；浅色配色使用较深的颜色。
     pub fn file_icon(&self, name: &str) -> (FileGlyph, Color) {
-        let (glyph, [dark, light]) = file_kind(name);
-        (glyph, Color::hex(if self.dark { dark } else { light }))
+        let (glyph, pair) = file_kind(name);
+        (glyph, self.icon_color(pair))
     }
 
     /// 返回语言 `language` 的图标：这种语言的文件的图标（见 [`language_kind`]）。
     pub fn language_icon(&self, language: &winc_syntax::Language) -> (FileGlyph, Color) {
-        let (glyph, [dark, light]) = language_kind(language);
-        (glyph, Color::hex(if self.dark { dark } else { light }))
+        let (glyph, pair) = language_kind(language);
+        (glyph, self.icon_color(pair))
     }
 }
 

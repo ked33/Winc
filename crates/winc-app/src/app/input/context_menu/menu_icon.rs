@@ -76,8 +76,8 @@ impl App {
         match icon {
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
-            MenuIcon::File(glyph, [dark, light]) => {
-                let color = winc_render::Color::hex(if self.palette.dark { dark } else { light });
+            MenuIcon::File(glyph, colors) => {
+                let color = self.palette.icon_color(colors);
                 // 文件图标 12 × 15。
                 icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
             }

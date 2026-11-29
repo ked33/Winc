@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use winc_preview::markdown::{Block, Markdown};
 use winc_render::Frame;
-use winc_typeset::{Colors, Cx, Drift, Env, LaidBlock, Out, Raw};
+use winc_typeset::{Cx, Drift, Env, LaidBlock, Out, Raw};
 
 use super::Key;
 use crate::app::preview::markdown::LiveLeaf;
@@ -109,9 +109,9 @@ pub(super) fn with_cx<R>(
         frame,
         base: key.base,
         token: &token,
-        surface: p.editor_bg,
+        surface: key.background,
         accent: p.accent,
-        colors: Colors::new(p.text, p.text_muted, p.accent, p.dark),
+        colors: p.markdown_colors(),
         dark: p.dark,
         images: &markdown.images,
         image_path: &image_path,

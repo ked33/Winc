@@ -272,7 +272,7 @@ impl Cx<'_, '_> {
         if right + gap < x + width {
             out.items.push(Item::Fill {
                 rect: Rect::new(right + gap, y, x + width - right - gap, h),
-                color: self.colors.border,
+                color: self.colors.rule,
                 radius: 0.0,
             });
         }
@@ -370,7 +370,7 @@ impl Cx<'_, '_> {
             self.paste(&piece, x + pad + gutter, top, source, out);
             if fence {
                 // 围栏只是标记，以较淡的颜色绘制。
-                let muted = self.colors.muted;
+                let muted = self.colors.code_fence;
                 for item in &mut out[at..] {
                     if let Item::Text { color, .. } = item {
                         *color = muted;

@@ -1141,7 +1141,12 @@ fn draw_body(
         );
 
         if let Some(rect) = current_match_rect {
-            draw_current_match_outline(frame, rect, pane.text);
+            draw_current_match_outline(
+                frame,
+                rect,
+                crate::theme::colors::ColorKey::SearchCurrentOutline.get(&app.palette),
+                pane.text,
+            );
         }
 
         // 光标处字符的位置与宽度；行尾与空行上的光标占一格。

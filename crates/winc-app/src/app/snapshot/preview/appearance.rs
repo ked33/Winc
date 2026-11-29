@@ -5,6 +5,100 @@ use crate::app::snapshot::editor::navigation::press;
 use crate::keymap::KeyCode;
 
 #[test]
+fn markdown_theme_overrides_restyle_cached_content_and_paint_search_and_selection() {
+    let (mut app, dir) = live_doc(
+        "md-custom-theme",
+        "# TitleOne\n\n## TitleTwo\n\n==marked== and `inline`\n\n```py\nprint(1)\n```\n\nneedle and needle\n",
+    );
+    app.config.ui_animations = Some(false);
+    let mut config = app.config.clone();
+    config.theme = Some(winc_config::ThemeChoice::Light);
+    config.light_theme = Some("winc-day".into());
+    config.theme_colors.insert(
+        "winc-day".into(),
+        [
+            ("markdown_bg", 0x102938ff),
+            ("markdown_h1", 0x8654cfff),
+            ("markdown_h2", 0xd14572ff),
+            ("markdown_highlight_bg", 0x456ba5ff),
+            ("markdown_inline_code_bg", 0xa24526ff),
+            ("markdown_code_block_bg", 0x195d71ff),
+            ("markdown_code_label", 0x8a7624ff),
+            ("markdown_selection", 0x3754abff),
+            ("markdown_search_match", 0x297738ff),
+            ("markdown_search_current", 0x833788ff),
+            ("markdown_search_outline", 0xf42a37ff),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect(),
+    );
+    app.adopt_config(config);
+    settle(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(laid.key.background, Color::hex(0x102938));
+    assert_ne!(app.palette.editor_bg, laid.key.background);
+    let items = || laid.blocks.iter().flat_map(|(_, block)| &block.items);
+    for (word, hex) in [
+        ("TitleOne", 0x8654cf),
+        ("TitleTwo", 0xd14572),
+        ("Python", 0x8a7624),
+    ] {
+        assert!(items().any(|item| matches!(item,
+            winc_typeset::Item::Text { text, color, .. } if text.as_ref() == word && *color == Color::hex(hex)
+        )), "{word}");
+    }
+    for hex in [0x456ba5, 0xa24526, 0x195d71] {
+        assert!(
+            items().any(|item| matches!(item,
+                winc_typeset::Item::Fill { color, .. } if *color == Color::hex(hex)
+            )),
+            "{hex:06x}"
+        );
+    }
+
+    // 只读预览的选区和查找按排版偏移绘制。单独去掉当前结果的选区，以核对其底色。
+    app.editor.active_mut().unwrap().set_locked(true);
+    settle(&mut app);
+    let contains_pixel = |app: &App, hex: u32| {
+        let area = app.preview.markdown.area;
+        (0..area.h as usize).any(|dy| {
+            (0..area.w as usize).any(|dx| {
+                near(
+                    pixel(app, (area.x + dx as f32, area.y + dy as f32)),
+                    Color::hex(hex),
+                )
+            })
+        })
+    };
+    app.select_in_markdown(0, 8);
+    paint(&mut app);
+    assert!(contains_pixel(&app, 0x102938));
+    assert!(contains_pixel(&app, 0x3754ab));
+    app.preview.markdown.selection = None;
+    app.open_search(false);
+    app.edit_field(|field| field.insert("needle"));
+    app.preview.markdown.selection = None;
+    paint(&mut app);
+    for hex in [0x297738, 0x833788, 0xf42a37] {
+        assert!(contains_pixel(&app, hex), "{hex:06x}");
+    }
+    let current = app.bars.search.current_match();
+    assert!(current.is_some());
+    let mut config = app.config.clone();
+    config
+        .theme_colors
+        .get_mut("winc-day")
+        .unwrap()
+        .insert("markdown_search_outline".into(), 0x03bcadff);
+    app.adopt_config(config);
+    settle(&mut app);
+    assert_eq!(app.bars.search.current_match(), current);
+    assert!(contains_pixel(&app, 0x03bcad));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn fenced_code_uses_the_active_editor_theme_before_and_after_clicking() {
     let (mut app, dir) = live_doc(
         "md-code-syntax-theme",

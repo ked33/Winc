@@ -56,17 +56,17 @@ use workspace::sidebar::{
 };
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
-/// 为当前查找匹配描边：透明内部保留选区和语法颜色，2 逻辑像素的黄色边框不随主题改变。
+/// 为当前查找匹配描边：透明内部保留选区和语法颜色，2 逻辑像素的边框使用当前场景的配色。
 ///
 /// 水平方向留出笔宽，避免笔画压住首尾字符；裁剪沿用所在文本区，换行的匹配逐段绘制。
-fn draw_current_match_outline(frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+fn draw_current_match_outline(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: Rect) {
     if rect.h <= 0.0 {
         return;
     }
     let rect = Rect::new(rect.x - 1.0, rect.y, rect.w.max(2.0) + 2.0, rect.h);
     let radius = 3.0_f32.min(rect.w / 2.0).min(rect.h / 2.0);
     let shapes = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-    frame.stroke(&shapes, 2.0, Color::hex(0xffff00), clip);
+    frame.stroke(&shapes, 2.0, color, clip);
 }
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。

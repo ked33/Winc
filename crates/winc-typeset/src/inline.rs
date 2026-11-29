@@ -114,10 +114,20 @@ impl Cx<'_, '_> {
             size,
             color: if style.has(Style::SYNTAX) {
                 self.colors.muted
-            } else if style.link != 0 || note {
-                self.colors.link
             } else {
-                para.color
+                let color = if note {
+                    self.colors.footnote_link
+                } else if style.link != 0 {
+                    self.colors.link
+                } else {
+                    para.color
+                };
+                let highlight = style
+                    .has(Style::MARK)
+                    .then_some(self.colors.mark_text)
+                    .flatten();
+                let code = code.then_some(self.colors.code_inline_text).flatten();
+                highlight.or(code).unwrap_or(color)
             },
             flags: style.flags,
             link: style.link,
@@ -574,17 +584,11 @@ impl Cx<'_, '_> {
                     end - start,
                     m.ascent + m.descent + pad * 2.0,
                 );
-                // 高亮底色：深色主题用 30% 不透明的暗黄，浅色主题用浅黄。
-                let color = if self.dark {
-                    Color::hex(0xbb8009).alpha(0.3)
-                } else {
-                    Color::hex(0xfff8c5)
-                };
                 out.insert(
                     group,
                     Item::Fill {
                         rect,
-                        color,
+                        color: self.colors.mark,
                         radius: 2.0,
                     },
                 );

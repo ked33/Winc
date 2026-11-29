@@ -18,11 +18,12 @@ impl Cx<'_, '_> {
         let base = self.base;
         let scale = [2.0, 1.5, 1.4, 1.3, 1.2, 1.1][(level as usize).clamp(1, 6) - 1];
         let size = base * scale;
-        let color = if level == 6 {
-            self.colors.muted
-        } else {
-            env.color
-        };
+        let color =
+            self.colors.headings[(level as usize).clamp(1, 6) - 1].unwrap_or(if level == 6 {
+                self.colors.muted
+            } else {
+                env.color
+            });
         let para = Para {
             size,
             bold: true,
@@ -52,11 +53,11 @@ impl Cx<'_, '_> {
         let inner = x + bar + base;
         let room = (width - bar - base).max(1.0);
         let (bar_color, env) = match alert {
-            Some(alert) => (Colors::alert(self.dark, alert), env),
+            Some(alert) => (self.colors.alert(alert), env),
             None => (
-                self.colors.border,
+                self.colors.quote_line,
                 Env {
-                    color: self.colors.muted,
+                    color: self.colors.quote_text,
                     ..env
                 },
             ),

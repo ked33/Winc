@@ -69,55 +69,88 @@ const PALETTE: [u32; 10] = [
     0xbab0ac,
 ];
 
-/// 第 `k` 种轮流使用的颜色，见 [`PALETTE`]。
-fn palette(k: usize) -> Color {
-    Color::hex(PALETTE[k % PALETTE.len()])
-}
-
-/// 图的配色。
-///
-/// 各颜色由预览的背景色和正文颜色按比例混合得出，不另设色板：深浅主题使用同一组比例，图与
-/// 正文的明暗、色调保持一致；子图标题使用强调色。
-#[derive(Clone, Copy)]
-pub(crate) struct Look {
+/// Mermaid 的颜色覆盖。缺省项沿用图所在段落和当前主题。
+#[derive(Clone, Copy, Default)]
+pub struct DiagramOverrides {
     /// 节点上的文字颜色。
-    text: Color,
+    pub text: Option<Color>,
     /// 连线上的文字颜色：比节点上的文字浅，区分连线说明与节点内容的主次。
-    soft_text: Color,
+    pub soft_text: Option<Color>,
     /// 节点的填充色。
-    fill: Color,
+    pub fill: Option<Color>,
     /// 节点的边框色。
-    border: Color,
+    pub border: Option<Color>,
     /// 连线和箭头的颜色。
-    line: Color,
+    pub line: Option<Color>,
     /// 子图外的连线文字的底色，即预览的背景色；穿过文字的连线在文字处被底色遮住。
     ///
     /// 子图内的连线文字使用子图的填充色 `group_fill`。
-    label_bg: Color,
+    pub label_bg: Option<Color>,
     /// 子图框的填充色；不透明，子图内连线文字的底色与之相同。
-    group_fill: Color,
+    pub group_fill: Option<Color>,
     /// 子图框的边框色。
-    group_border: Color,
+    pub group_border: Option<Color>,
     /// 子图标题的颜色。
-    title: Color,
+    pub title: Option<Color>,
     /// 时序图注释框的填充色。
-    note_fill: Color,
+    pub note_fill: Option<Color>,
     /// 时序图注释框的边框色。
-    note_border: Color,
+    pub note_border: Option<Color>,
     /// 类图、实体关系图方框标题栏的填充色，比节点的填充色略深。
-    head: Color,
-    /// 是否为深色主题：图中按色相区分的颜色（分支、任务状态）与背景混合时据此调整比例。
+    pub head: Option<Color>,
+    /// 饼图扇区、思维导图和 Git 分支的共用序列色。
+    pub series: [Option<Color>; 10],
+    /// 饼图扇区内百分比文字的颜色。
+    pub pie_text: Option<Color>,
+    /// 甘特图关键任务的基准色。
+    pub critical: Option<Color>,
+}
+
+/// Mermaid 的有效配色，未覆盖的值由当前主题和所在段落决定。
+#[derive(Clone, Copy)]
+pub struct DiagramColors {
+    /// 节点上的文字颜色。
+    pub text: Color,
+    /// 连线上的文字颜色：比节点上的文字浅，区分连线说明与节点内容的主次。
+    pub soft_text: Color,
+    /// 节点的填充色。
+    pub fill: Color,
+    /// 节点的边框色。
+    pub border: Color,
+    /// 连线和箭头的颜色。
+    pub line: Color,
+    /// 子图外的连线文字的底色，即预览的背景色；穿过文字的连线在文字处被底色遮住。
+    ///
+    /// 子图内的连线文字使用子图的填充色 `group_fill`。
+    pub label_bg: Color,
+    /// 子图框的填充色；不透明，子图内连线文字的底色与之相同。
+    pub group_fill: Color,
+    /// 子图框的边框色。
+    pub group_border: Color,
+    /// 子图标题的颜色。
+    pub title: Color,
+    /// 时序图注释框的填充色。
+    pub note_fill: Color,
+    /// 时序图注释框的边框色。
+    pub note_border: Color,
+    /// 类图、实体关系图方框标题栏的填充色，比节点的填充色略深。
+    pub head: Color,
+    /// 饼图扇区、思维导图和 Git 分支的共用序列色。
+    pub series: [Color; 10],
+    /// 饼图扇区内百分比文字的颜色。
+    pub pie_text: Color,
+    /// 甘特图关键任务的基准色。
+    pub critical: Color,
     dark: bool,
 }
 
-impl Look {
-    /// 由预览的背景色 `page`、正文颜色 `text`、强调色 `accent` 生成一组颜色；`dark` 表示深色主题。
-    ///
-    /// 混合比例取自调参：节点底色略深于背景，边框、连线依次加深；深色主题下同样比例的节点底色
-    /// 与背景几乎无法区分，因此节点底色和子图填充色混入更多正文颜色。
-    fn new(text: Color, page: Color, accent: Color, dark: bool) -> Look {
+type Look = DiagramColors;
+
+impl DiagramColors {
+    /// 从当前主题的背景、文字和强调色计算图表的继承值。
+    pub fn defaults(text: Color, page: Color, accent: Color, dark: bool) -> Self {
         let ink = |t: f32| mix(page, text, t);
-        Look {
+        Self {
             text,
             soft_text: ink(0.72),
             fill: ink(if dark { 0.07 } else { 0.045 }),
@@ -130,19 +163,45 @@ impl Look {
             note_fill: mix(page, NOTE_TINT, if dark { 0.16 } else { 0.2 }),
             note_border: mix(page, NOTE_TINT, 0.55),
             head: ink(if dark { 0.13 } else { 0.09 }),
+            series: PALETTE.map(Color::hex),
+            pie_text: Color::hex(0x1f1f1f),
+            critical: Color::hex(0xe5534b),
             dark,
         }
     }
-}
 
-impl Look {
-    /// 连线文字的底色：文字在子图内时为子图的填充色，否则为预览的背景色。
+    fn new(text: Color, page: Color, accent: Color, dark: bool, colors: DiagramOverrides) -> Self {
+        let base = Self::defaults(text, page, accent, dark);
+        Self {
+            text: colors.text.unwrap_or(base.text),
+            soft_text: colors.soft_text.unwrap_or(base.soft_text),
+            fill: colors.fill.unwrap_or(base.fill),
+            border: colors.border.unwrap_or(base.border),
+            line: colors.line.unwrap_or(base.line),
+            label_bg: colors.label_bg.unwrap_or(base.label_bg),
+            group_fill: colors.group_fill.unwrap_or(base.group_fill),
+            group_border: colors.group_border.unwrap_or(base.group_border),
+            title: colors.title.unwrap_or(base.title),
+            note_fill: colors.note_fill.unwrap_or(base.note_fill),
+            note_border: colors.note_border.unwrap_or(base.note_border),
+            head: colors.head.unwrap_or(base.head),
+            pie_text: colors.pie_text.unwrap_or(base.pie_text),
+            critical: colors.critical.unwrap_or(base.critical),
+            series: std::array::from_fn(|i| colors.series[i].unwrap_or(base.series[i])),
+            dark,
+        }
+    }
+
     fn behind(&self, route: &Route) -> Color {
         if route.group.is_some() {
             self.group_fill
         } else {
             self.label_bg
         }
+    }
+
+    fn series(&self, index: usize) -> Color {
+        self.series[index % self.series.len()]
     }
 }
 
@@ -386,7 +445,13 @@ impl Cx<'_, '_> {
 
     /// 由正文颜色 `env.color` 和当前配色生成图的颜色。
     fn look(&self, env: Env) -> Look {
-        Look::new(env.color, self.surface, self.accent, self.dark)
+        Look::new(
+            env.color,
+            self.surface,
+            self.accent,
+            self.dark,
+            self.colors.diagram,
+        )
     }
 
     /// 单独排一段图里的文字（`\n` 分行），字号 `size`，最宽 `max`，各行居中。

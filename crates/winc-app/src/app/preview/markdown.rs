@@ -187,6 +187,8 @@ pub(crate) struct MarkdownPreview {
     places: places::Places,
     /// 排版结果，见 [`laid::Laid`]。
     pub layout: Option<crate::app::preview::markdown::laid::Laid>,
+    /// 仅因主题换色丢弃的排版版本，用于保留对应的选区和查找文本。
+    pub(crate) recolor: Option<(u64, Option<laid::LiveKey>)>,
     /// 排版缓存，见 `winc_typeset::Memo`。
     pub memo: crate::app::preview::markdown::laid::Memo,
     /// 结构缩略图的有界缓存，仅启用并显示时生成。
@@ -420,6 +422,7 @@ impl Default for MarkdownPreview {
             scrolls: HashMap::new(),
             places: Default::default(),
             layout: None,
+            recolor: None,
             last_table: None,
             memo: Default::default(),
             minimap: Default::default(),
@@ -489,7 +492,9 @@ impl Default for MarkdownPreview {
 impl MarkdownPreview {
     /// 主题改变后丢弃含旧颜色的排版；保留解析、图片和阅读位置。
     pub(in crate::app) fn clear_colors(&mut self) {
-        self.layout = None;
+        if let Some(laid) = self.layout.take() {
+            self.recolor = Some((laid.source, laid.live));
+        }
         self.memo = Default::default();
         self.minimap.clear();
         self.motion = None;
@@ -564,6 +569,7 @@ impl MarkdownPreview {
         self.pending = None;
         self.cost = None;
         self.layout = None;
+        self.recolor = None;
         self.minimap.clear();
         self.memo = Default::default();
         self.find_doc = None;

@@ -348,7 +348,12 @@ impl Screen<'_> {
             end.min(row.line_end),
             &mut |top, x0, x1| {
                 let rect = Rect::new(x0, top + 1.0, (x1 - x0).max(2.0), self.lh - 2.0);
-                draw_current_match_outline(frame, rect, self.text_rect);
+                draw_current_match_outline(
+                    frame,
+                    rect,
+                    crate::theme::colors::ColorKey::SearchCurrentOutline.get(&self.app.palette),
+                    self.text_rect,
+                );
             },
         );
     }

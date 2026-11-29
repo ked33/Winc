@@ -14,7 +14,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     };
     let area = app.layout.markdown_minimap;
     let p = &app.palette;
-    frame.rect(area, p.editor_bg);
+    frame.rect(area, p.markdown_bg());
     frame.rect(Rect::new(area.x, area.y, 1.0, area.h), p.separator);
     // 滑块先画，保留文字实际颜色及空隙；拖动离开地图时仍保持活动状态。
     let active = app.markdown_minimap_active();

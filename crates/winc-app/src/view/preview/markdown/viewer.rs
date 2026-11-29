@@ -12,8 +12,8 @@ use super::body_size;
 use crate::app::App;
 use crate::app::preview::markdown::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
 use crate::icons;
-use crate::theme::{Palette, RADIUS_POPUP};
-use winc_typeset::{Colors, Cx, Env, Item, Memo};
+use crate::theme::{Palette, RADIUS_POPUP, colors::ColorKey};
+use winc_typeset::{Cx, Env, Item, Memo};
 
 /// 工具栏按钮的边长（逻辑像素），与预览中代码块的复制按钮相同。
 const BUTTON: f32 = 28.0;
@@ -60,7 +60,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = view_area(app);
     let p = &app.palette;
-    frame.rect(area, p.editor_bg);
+    frame.rect(area, p.markdown_bg());
 
     let base = body_size(app);
     let Some(view) = app.preview.markdown.diagram.take() else {
@@ -96,8 +96,8 @@ fn lay_out(
     let (natural, narrow) = match &view.laid {
         Some(laid)
             if laid.key.1 == base
-                && laid.key.2 == p.text
-                && laid.key.3 == p.editor_bg
+                && laid.key.2 == ColorKey::MarkdownText.get(p)
+                && laid.key.3 == p.markdown_bg()
                 && laid.room == room =>
         {
             (laid.natural, laid.narrow)
@@ -119,7 +119,12 @@ fn lay_out(
         }
     };
     view.fit = fit_of(natural).clamp(MIN_ZOOM, FIT_MAX.min(MAX_ZOOM));
-    let key = (view.scale(), base, p.text, p.editor_bg);
+    let key = (
+        view.scale(),
+        base,
+        ColorKey::MarkdownText.get(p),
+        p.markdown_bg(),
+    );
     if view
         .laid
         .as_ref()
@@ -161,9 +166,9 @@ fn lay_diagram(
         frame,
         base,
         token: &token,
-        surface: p.editor_bg,
+        surface: p.markdown_bg(),
         accent: p.accent,
-        colors: Colors::new(p.text, p.text_muted, p.accent, p.dark),
+        colors: p.markdown_colors(),
         dark: p.dark,
         images: &images,
         image_path: &|_| None,

@@ -32,10 +32,11 @@ impl Cx<'_, '_> {
                 first_baseline: None,
             };
         }
+        let head_color = self.colors.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             size: base,
             bold: header,
-            color: env.color,
+            color: if header { head_color } else { env.color },
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
         };

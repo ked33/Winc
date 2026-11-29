@@ -14,7 +14,7 @@ use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
-use crate::theme::Palette;
+use crate::theme::{Palette, colors::ColorKey};
 use crate::view::draw_current_match_outline;
 
 mod layout;
@@ -102,7 +102,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &palette;
-    frame.rect(area, p.editor_bg);
+    let background = p.markdown_bg();
+    frame.rect(area, background);
     app.preview.markdown.area = area;
     // 分栏右侧只是映射出的光标，不能覆盖左侧源码编辑器的主光标动画。
     let owns_caret = area == app.layout.markdown_content() && !app.panes.drawing_background;
@@ -149,8 +150,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let key = Key {
         width,
         base,
-        text: p.text,
-        background: p.editor_bg,
+        text: ColorKey::MarkdownText.get(p),
+        background,
         images: app.preview.markdown.images_version,
         // 代码块内部行号在可编辑、分栏和只读预览中使用同一设置。
         numbers: app.markdown_line_numbers_on(),
@@ -265,6 +266,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.start_markdown_motion(moves);
     }
     let motion = app.preview.markdown.motion.take();
+    let selection_color = ColorKey::MarkdownSelection.get(p);
+    let match_color = ColorKey::MarkdownSearchMatch.get(p);
+    let current_match_color = ColorKey::MarkdownSearchCurrent.get(p);
+    let current_match_outline = ColorKey::MarkdownSearchOutline.get(p);
     // 拖着选文字时不出复制按钮。
     let mouse = if !app.dragging() {
         app.mouse()
@@ -398,7 +403,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             shown.extend(head.items.clone());
             table::cover_header_hits(&mut app.hits, head.rect);
             // 表头底色本身半透明；先铺实色，避免透出下方正文。
-            table::draw_header_background(frame, head.rect, p.editor_bg);
+            table::draw_header_background(frame, head.rect, background);
         } else {
             block.visible(
                 area.y - top - reach,
@@ -417,7 +422,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let source = &leaving.old.items[..leaving.items as usize];
             frame.with_opacity(alpha, |frame| draw_plain(frame, source, (left, at), clip));
         }
-        frame.with_fade(p.editor_bg, opacity, |frame| {
+        frame.with_fade(background, opacity, |frame| {
             for (k, item) in shown
                 .iter()
                 .map(|&k| (k as usize, &block.items[k as usize]))
@@ -472,15 +477,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
                                     let color = if current == Some((a, b)) {
-                                        p.search_current
+                                        current_match_color
                                     } else {
-                                        p.search_match
+                                        match_color
                                     };
                                     mark(a, b, color, current == Some((a, b)));
                                 }
                             }
                             if let Some((a, b)) = selection {
-                                mark(a, b, p.selection, false);
+                                mark(a, b, selection_color, false);
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
@@ -493,9 +498,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let (c0, c1) = (chars(start + first), chars(start + last));
                                 for &(a, b) in search.matches_in(c0, c1.max(c0 + 1)) {
                                     let color = if current == Some((a, b)) {
-                                        p.search_current
+                                        current_match_color
                                     } else {
-                                        p.search_match
+                                        match_color
                                     };
                                     mark(
                                         from + local(byte(a)),
@@ -508,7 +513,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if let Some((a, b)) = live_selection
                                 && span.source.is_some()
                             {
-                                mark(from + local(a), from + local(b), p.selection, false);
+                                mark(from + local(a), from + local(b), selection_color, false);
                             }
                         }
                         frame.text_faux(
@@ -526,7 +531,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             area,
                         );
                         if let Some(rect) = current_match_rect {
-                            draw_current_match_outline(frame, rect, area);
+                            draw_current_match_outline(frame, rect, current_match_outline, area);
                         }
                     }
                     Item::Fill {
@@ -663,7 +668,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         });
         if let Some(head) = overlay {
             let line = Rect::new(head.rect.x, head.rect.bottom() - 1.0, head.rect.w, 1.0);
-            frame.rect_clipped(line, p.border, 0.0, head.rect);
+            let border = ColorKey::MarkdownTableLine
+                .override_color(p)
+                .unwrap_or(p.border);
+            frame.rect_clipped(line, border, 0.0, head.rect);
             if let Some(s) = block.scroller_of(head.item) {
                 let scroller = &block.scrolls[s];
                 let strip = Rect::new(
@@ -846,7 +854,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let pinned = y != point.1;
         let bar = Rect::new(left + x - 1.0, area.y - scroll + y + 1.0, 2.0, h - 2.0);
         let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
-        crate::view::editor::caret_stroke(frame, bar, p.caret, clip);
+        crate::view::editor::caret_stroke(frame, bar, ColorKey::MarkdownCaret.get(p), clip);
     }
     draw_broken_links(app, frame, area);
     draw_toc(app, frame, area, pad);
@@ -1417,7 +1425,7 @@ fn draw_live_caret(
     let bar = |frame: &mut Frame<'_>, (x, y, h): Point| {
         if app.blink.visible {
             let bar = Rect::new(x - 1.0, y + 1.0, 2.0, h - 2.0);
-            crate::view::editor::caret_stroke(frame, bar, p.caret, clip);
+            crate::view::editor::caret_stroke(frame, bar, ColorKey::MarkdownCaret.get(p), clip);
         }
     };
     let font = match shape {
@@ -1441,8 +1449,17 @@ fn draw_live_caret(
     // 光标的高度和基线均按 [`line_box`] 由字号计算。
     let baseline = y + size * 1.05;
     let width = frame.measure_faux(font, faux, size, preedit);
-    frame.rect_clipped(Rect::new(x, y, width, h), p.editor_bg, 0.0, clip);
-    frame.text_faux(font, faux, size, x, baseline, preedit, p.text, clip);
+    frame.rect_clipped(Rect::new(x, y, width, h), p.markdown_bg(), 0.0, clip);
+    frame.text_faux(
+        font,
+        faux,
+        size,
+        x,
+        baseline,
+        preedit,
+        ColorKey::MarkdownText.get(p),
+        clip,
+    );
     frame.rect_clipped(
         Rect::new(x, baseline + 3.0, width, 1.0),
         p.accent,
@@ -1465,7 +1482,7 @@ fn code_button(
     clip: Rect,
     icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
-    frame.rect_clipped(button, p.editor_bg, 6.0, clip);
+    frame.rect_clipped(button, p.markdown_bg(), 6.0, clip);
     frame.rect_clipped(button, p.text.alpha(0.08), 6.0, clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     icon(frame, center, p.text_muted, clip);
@@ -1474,16 +1491,16 @@ fn code_button(
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。
 fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
     if checked {
-        frame.rect_clipped(r, p.accent, 3.0, clip);
+        frame.rect_clipped(r, ColorKey::MarkdownTaskChecked.get(p), 3.0, clip);
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
         let mark = [
             Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
             Stroke::Line(x + w * 0.43, y + h * 0.69, x + w * 0.75, y + h * 0.33),
         ];
-        frame.stroke(&mark, 1.5, p.text_on_accent, clip);
+        frame.stroke(&mark, 1.5, ColorKey::MarkdownTaskTick.get(p), clip);
     } else {
-        frame.rect_clipped(r, p.text_muted.alpha(0.6), 3.0, clip);
-        frame.rect_clipped(r.inset(1.0, 1.0), p.editor_bg, 2.0, clip);
+        frame.rect_clipped(r, ColorKey::MarkdownTaskBorder.get(p), 3.0, clip);
+        frame.rect_clipped(r.inset(1.0, 1.0), p.markdown_bg(), 2.0, clip);
     }
 }
 

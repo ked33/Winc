@@ -8,7 +8,7 @@ use winc_render::{Color, Rect, Stroke};
 
 use super::super::math::polyline;
 use super::super::{Cx, Item};
-use super::{Label, Look, bounds, dashed, mix, palette};
+use super::{Label, Look, bounds, dashed, mix};
 
 impl Cx<'_, '_> {
     /// 排 Git 提交图，返回宽高。
@@ -63,7 +63,7 @@ impl Cx<'_, '_> {
         let end = head + s * 2.4 + (n.saturating_sub(1)) as f32 * step;
         let lane = |b: usize| s * 1.0 + b as f32 * lane_gap;
         let at = |a: f32, c: f32| if across { (a, c) } else { (c, a) };
-        let colors: Vec<Color> = (0..g.branches.len()).map(palette).collect();
+        let colors: Vec<Color> = (0..g.branches.len()).map(|i| look.series(i)).collect();
 
         // 泳道：从分支名标签一直画到最后一次提交之后。
         for (b, name) in names.iter().enumerate() {

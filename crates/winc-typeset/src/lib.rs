@@ -40,6 +40,7 @@ pub enum ImageSlot {
 
 mod block;
 mod code;
+mod colors;
 mod diagram;
 mod inline;
 mod math;
@@ -48,6 +49,8 @@ mod raw;
 mod table;
 
 pub use code::{code_copy_button, token_font};
+pub use colors::Colors;
+pub use diagram::{DiagramColors, DiagramOverrides};
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use table::cell_content;
@@ -584,62 +587,6 @@ impl Item {
     }
 }
 
-/// 排版用到的颜色，由配色推出来，换主题时跟着变。
-///
-/// 边框、底色都是正文色的低不透明度值：深色主题取 20%/12%/5%/3%，浅色主题取
-/// 16%/8%/4%/2.5%。
-#[derive(Clone, Copy)]
-pub struct Colors {
-    /// 正文和标题的颜色。
-    pub text: Color,
-    /// 次要颜色，六级标题、引用正文、提示块的说明用。
-    pub muted: Color,
-    /// 链接颜色，取配色的强调色。
-    link: Color,
-    /// 边框、分隔线、表格线的颜色。
-    border: Color,
-    /// 行内代码的底色。
-    code_inline: Color,
-    /// 代码块的底色，编辑时显示原文的代码框同样使用。
-    code_block: Color,
-    /// 表格表头的底色。
-    table_head: Color,
-    /// 表格外框的颜色：比分隔线（`border`）淡，表格不显得沉重。
-    table_frame: Color,
-    /// 表格行列分隔线的颜色：比外框更淡。
-    table_line: Color,
-}
-
-impl Colors {
-    /// 由正文色 `text`、次要色 `muted`、强调色 `accent` 推出排版用的颜色；`dark` 为深色主题，
-    /// 深色、浅色主题各取一组不透明度。
-    pub fn new(text: Color, muted: Color, accent: Color, dark: bool) -> Colors {
-        Colors {
-            text,
-            muted,
-            link: accent,
-            border: text.alpha(if dark { 0.2 } else { 0.16 }),
-            code_inline: text.alpha(if dark { 0.12 } else { 0.08 }),
-            code_block: text.alpha(if dark { 0.05 } else { 0.04 }),
-            table_head: text.alpha(if dark { 0.06 } else { 0.04 }),
-            table_frame: text.alpha(if dark { 0.14 } else { 0.11 }),
-            table_line: text.alpha(if dark { 0.09 } else { 0.07 }),
-        }
-    }
-
-    /// 提示块（`[!NOTE]` 这类）的竖条和标题颜色，按种类区分。
-    fn alert(dark: bool, alert: Alert) -> Color {
-        let (light, night) = match alert {
-            Alert::Note => (0x0969da, 0x4493f8),
-            Alert::Tip => (0x1a7f37, 0x3fb950),
-            Alert::Important => (0x8250df, 0xab7df8),
-            Alert::Warning => (0x9a6700, 0xd29922),
-            Alert::Caution => (0xd1242f, 0xf85149),
-        };
-        Color::hex(if dark { night } else { light })
-    }
-}
-
 /// 排版时的上下文。
 pub struct Cx<'a, 'f> {
     /// 量字宽、画图用的绘制上下文。
@@ -1057,7 +1004,7 @@ impl Cx<'_, '_> {
                 let h = rule_height(base);
                 out.items.push(Item::Fill {
                     rect: Rect::new(x, y, width, h),
-                    color: self.colors.border,
+                    color: self.colors.rule,
                     radius: 0.0,
                 });
                 // 分隔线上没有文字：点击分隔线及其上下各半个外边距时，光标移到它的原文处。
@@ -1075,7 +1022,7 @@ impl Cx<'_, '_> {
             }
             Block::Footnote(label, blocks) => {
                 let env = Env {
-                    color: self.colors.muted,
+                    color: self.colors.footnote,
                     ..env
                 };
                 let indent = base * 2.0;
@@ -1163,7 +1110,7 @@ impl Cx<'_, '_> {
         let base = self.base;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
         let cx = content_x - base * 0.75;
-        let color = env.color;
+        let color = self.colors.list_marker.unwrap_or(env.color);
         match env.depth {
             0 => {
                 let r = base * 0.17;
@@ -1245,7 +1192,8 @@ impl Cx<'_, '_> {
                 }
                 (None, Some(start)) => {
                     let marker = format!("{}.", start + i as u64);
-                    self.marker(&marker, content_x, top, baseline, env.color, &mut out.items);
+                    let color = self.colors.list_marker.unwrap_or(env.color);
+                    self.marker(&marker, content_x, top, baseline, color, &mut out.items);
                 }
                 (None, None) => self.bullet(content_x, top, baseline, env, &mut out.items),
             }
