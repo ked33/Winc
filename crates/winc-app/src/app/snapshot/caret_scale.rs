@@ -1,10 +1,18 @@
 //! 输入光标在实际物理像素上的宽度：系统缩放、界面缩放、移动动画和输入法共用稳定的笔画。
 
+use std::sync::LazyLock;
+
 use winc_config::SmoothCaret;
 use winc_editor::PreviewMode;
 
 use super::*;
 use crate::app::animation::CARET_MOVE;
+
+// 所有测试共用一份只读测试主题，保持差分可见，不修改应用共享的原始主题。
+static CARET_PALETTE: LazyLock<Palette> = LazyLock::new(|| Palette {
+    caret: Color::hex(0xff00ff),
+    ..*Palette::for_dark(false)
+});
 
 const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";
 // 系统缩放、界面缩放百分比、2 逻辑像素笔画对应的整物理像素宽度。
@@ -38,7 +46,7 @@ fn sample(name: &str, text: &str, preview: bool) -> (App, PathBuf) {
     app.focus = Focus::Editor;
     app.window.focused = true;
     // 让差分中的光标与正文、背景均不同，不依赖具体主题的文本色。
-    app.palette.caret = Color::hex(0xff00ff);
+    app.palette = &CARET_PALETTE;
     paint(&mut app);
     if preview {
         app.set_preview_mode(PreviewMode::Preview);
