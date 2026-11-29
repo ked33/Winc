@@ -90,12 +90,12 @@ fn two_editable_markdown_tabs_restore_browsing_without_following_the_old_caret()
         settle(&mut app);
         assert_offset(&app, first_source, first_offset);
         assert_eq!(app.editor.active().unwrap().selection, first_selection);
-        assert!(app.markdown_live());
+        assert!(app.live_caret_shown());
         switch_to(&mut app, second);
         settle(&mut app);
         assert_offset(&app, second_source, second_offset);
         assert_eq!(app.editor.active().unwrap().selection, second_selection);
-        assert!(app.markdown_live());
+        assert!(app.live_caret_shown());
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

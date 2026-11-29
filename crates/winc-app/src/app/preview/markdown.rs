@@ -1401,11 +1401,14 @@ impl App {
     /// 排版时为 `None`。切换为只看预览时，记录在排版完成后对齐一次（见
     /// [`App::align_markdown_once`]）；光标所在的块在预览上开始编辑后才显示原文。
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
-        self.preview.markdown.cancel_place();
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
-        self.preview.markdown.followed = None;
-        self.preview.markdown.editing = None;
+        // 新标签可能尚未切换预览上下文，旧标签的阅读位置和编辑状态须留到 reset 时保存。
+        if self.preview.markdown.doc == Some(doc.id) {
+            self.preview.markdown.cancel_place();
+            self.preview.markdown.followed = None;
+            self.preview.markdown.editing = None;
+        }
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
             return None;
         }
