@@ -295,7 +295,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     );
     let pending = overview.next < overview.height;
     drop(cache);
-    app.frame.dirty |= pending;
+    if pending {
+        app.request_redraw();
+    }
 }
 
 #[cfg(test)]
