@@ -7,7 +7,8 @@ use winc_editor::DocumentId;
 use winc_i18n::t;
 use winc_preview::markdown::paragraph;
 
-use super::{App, line_text};
+use super::App;
+use super::writing::line_text;
 use crate::app::TextField;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
 use crate::layout::DialogPart;
