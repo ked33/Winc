@@ -66,7 +66,7 @@ fn scale(app: &mut App, system: f32, zoom: u16) {
     settle(app);
 }
 
-/// 读取物理行，避免 snapshot::pixel 固定使用 SCALE=2 的假设。
+/// 读取物理行，避免 `snapshot::pixel` 固定使用 `SCALE=2` 的假设。
 fn physical_row(app: &App, row: usize) -> Vec<u32> {
     let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
     assert!(row < image.height as usize);
