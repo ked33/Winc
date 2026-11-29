@@ -390,7 +390,9 @@ fn fit_preview_shows_the_tail_and_reuses_its_image_while_scrolling() {
     let stride = image.width as usize * 4;
     assert!(
         image.rgba[row * stride..(row + 1) * stride]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|pixel| pixel[3] > 0)
     );
     drop(image);

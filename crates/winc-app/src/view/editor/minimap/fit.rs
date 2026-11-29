@@ -127,7 +127,7 @@ impl Overview {
                     self.read_row(app, doc, row);
                     self.last_row = Some(row);
                 }
-                for (sum, pixel) in self.sums.iter_mut().zip(self.sample.chunks_exact(4)) {
+                for (sum, pixel) in self.sums.iter_mut().zip(self.sample.as_chunks::<4>().0) {
                     let alpha = u32::from(pixel[3]);
                     for channel in 0..3 {
                         sum[channel] += u32::from(pixel[channel]) * alpha;
@@ -141,13 +141,11 @@ impl Overview {
                 total < self.height && row_at_center.fract() >= f64::from(STROKE / MINIMAP_ROW);
             if !gap && count > 0 {
                 let output = &mut self.rgba[y * self.width * 4..(y + 1) * self.width * 4];
-                for (pixel, sum) in output.chunks_exact_mut(4).zip(&self.sums) {
-                    if sum[3] > 0 {
-                        for channel in 0..3 {
-                            pixel[channel] = (sum[channel] / sum[3]) as u8;
-                        }
-                        pixel[3] = (sum[3] / count as u32) as u8;
+                for (pixel, sum) in output.as_chunks_mut::<4>().0.iter_mut().zip(&self.sums) {
+                    for channel in 0..3 {
+                        pixel[channel] = sum[channel].checked_div(sum[3]).unwrap_or(0) as u8;
                     }
+                    pixel[3] = (sum[3] / count as u32) as u8;
                 }
             }
             self.next += 1;
@@ -227,7 +225,7 @@ impl Overview {
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                 let from = ((PAD + cells.start as f32 * CELL) * scale).floor() as usize;
                 let to = (((PAD + cells.end as f32 * CELL) * scale).ceil() as usize).min(width);
-                for pixel in pixels[from.min(to) * 4..to * 4].chunks_exact_mut(4) {
+                for pixel in pixels[from.min(to) * 4..to * 4].as_chunks_mut::<4>().0 {
                     pixel.copy_from_slice(&rgba);
                 }
             },
