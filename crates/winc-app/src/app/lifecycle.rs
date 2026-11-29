@@ -32,7 +32,7 @@ pub(crate) struct FrameState {
     /// 显示器每刷新一次触发一次回调；有动画时据此绘制下一帧（macOS 14 起、Windows）。
     #[cfg(windows)]
     pub(in crate::app) display_link: Option<crate::windows::DisplayLink>,
-    /// 相邻两帧的间隔；动画开始时按窗口所在显示器的刷新率计算。
+    /// 相邻两帧的间隔；窗口创建、显示器变化及界面动画开始时更新，滚轮事件复用缓存。
     pub(in crate::app) frame_interval: Duration,
     /// 测量钩子的状态。
     pub(in crate::app) bench: Bench,

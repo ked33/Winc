@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::animation::{Card, Clock, Kind};
 use std::time::Duration;
+use winc_config::SmoothCaret;
 
 fn pending() -> Clock {
     Clock::stopped(Duration::from_secs(1), Duration::ZERO)
@@ -213,4 +214,154 @@ fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
     app.adopt_config(config);
     assert!(app.motion.caret_motion.is_none());
     assert_eq!(app.smooth_caret(), SmoothCaret::Snappy);
+}
+
+#[test]
+fn the_animations_switch_overrides_the_system_setting() {
+    let dir = sample_folder("settings-animations");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    // 没有设置时跟随系统；测试中系统视为未开启「减弱动态效果」。
+    assert_eq!(app.config.ui_animations, None);
+    assert!(app.animations_on() && app.switch_on(Setting::Animations));
+    assert_eq!(Setting::Animations.page(), SettingsPage::Appearance);
+
+    app.settings_toggle(Setting::Animations);
+    assert_eq!(app.config.ui_animations, Some(false));
+    assert!(!app.animations_on() && !app.switch_on(Setting::Animations));
+    // 关闭后不再创建动画时钟，各处直接显示终态。
+    assert!(app.clock(std::time::Duration::from_millis(100)).is_none());
+
+    app.settings_toggle(Setting::Animations);
+    assert_eq!(app.config.ui_animations, Some(true));
+    assert!(app.animations_on());
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 文档平滑滚动默认关闭，在所有平台上列出；界面和光标动画各自保持独立。
+#[test]
+fn document_smooth_scrolling_is_off_by_default_and_independent() {
+    let dir = sample_folder("settings-smooth-scrolling");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let setting = Setting::SmoothScrolling;
+    assert_eq!(app.config.smooth_scrolling, None);
+    assert!(!app.smooth_scrolling() && !app.switch_on(setting));
+    assert_eq!(setting.page(), SettingsPage::Appearance);
+    assert_eq!(setting.key(), Some("editor.smoothScrolling"));
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    app.settings_toggle(setting);
+    assert_eq!(app.config.smooth_scrolling, Some(true));
+    assert!(app.smooth_scrolling() && app.switch_on(setting));
+    assert!(app.animations_on());
+    assert!(!app.switch_on(Setting::SmoothCaretEnabled));
+
+    app.settings_toggle(Setting::Animations);
+    assert!(!app.animations_on());
+    assert!(app.switch_on(setting));
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    assert!(app.switch_on(Setting::SmoothCaretEnabled));
+    assert!(app.switch_on(setting));
+    app.settings_toggle(setting);
+    assert_eq!(app.config.smooth_scrolling, Some(false));
+    assert!(!app.smooth_scrolling());
+    assert!(!app.animations_on());
+    assert!(app.switch_on(Setting::SmoothCaretEnabled));
+
+    // 继续使用原有配置键，保存、重载和恢复默认均不改动另外两类动画。
+    let mut config = app.config.clone();
+    config.smooth_scrolling = Some(true);
+    let (config, problems) = Config::parse(&config.to_json());
+    assert!(problems.is_empty());
+    app.adopt_config(config);
+    assert!(app.switch_on(setting));
+    assert!(!app.animations_on());
+    assert!(app.switch_on(Setting::SmoothCaretEnabled));
+    app.settings_reset(setting);
+    assert_eq!(app.config.smooth_scrolling, None);
+    assert!(!app.switch_on(setting));
+    assert!(!app.animations_on());
+    assert!(app.switch_on(Setting::SmoothCaretEnabled));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
+#[test]
+fn smooth_caret_movement_lists_its_modes() {
+    let dir = sample_folder("settings-smooth-caret");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.smooth_caret_movement = None;
+    app.config.smooth_caret_enabled = None;
+    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
+    assert!(!app.switch_on(Setting::SmoothCaretEnabled));
+    assert_eq!(Setting::SmoothCaretEnabled.page(), SettingsPage::Editor);
+    assert_eq!(
+        Setting::SmoothCaretEnabled.key(),
+        Some("editor.smoothCaretEnabled")
+    );
+    assert_eq!(
+        Setting::SmoothCaretEnabled.control(),
+        crate::layout::SettingControl::Switch
+    );
+    assert_eq!(Setting::SmoothCaret.page(), SettingsPage::Editor);
+    assert_eq!(
+        Setting::SmoothCaret.control(),
+        crate::layout::SettingControl::Choice
+    );
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(
+        app.settings_layout()
+            .row(Setting::SmoothCaretEnabled)
+            .is_some()
+    );
+    app.settings_open_menu(Setting::SmoothCaret);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::SmoothCaret)
+    );
+    let listed: Vec<_> = menu_commands(&app)
+        .into_iter()
+        .map(|(command, _)| command)
+        .collect();
+    assert_eq!(
+        listed,
+        (1..SmoothCaret::ALL.len())
+            .map(MenuCommand::SmoothCaret)
+            .collect::<Vec<_>>()
+    );
+    assert!(app.menu_checked(MenuCommand::SmoothCaret(1)));
+    assert_eq!(
+        app.menu_label(MenuCommand::SmoothCaret(2)).title,
+        crate::layout::smooth_caret_label(SmoothCaret::Gliding)
+    );
+
+    // 关闭时也能选择「滑行」：只写入样式，不意外开启动画。
+    app.run_menu_command(MenuCommand::SmoothCaret(2));
+    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
+    assert_eq!(app.config.smooth_caret_enabled, Some(false));
+    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
+    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
+    app.settings_open_menu(Setting::SmoothCaret);
+    assert!(app.menu_checked(MenuCommand::SmoothCaret(2)));
+
+    // 重置样式只恢复迅捷，保持开关；再次选择样式仍保持关闭。
+    app.settings_reset(Setting::SmoothCaret);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Snappy);
+    app.settings_toggle(Setting::SmoothCaretEnabled);
+    app.set_smooth_caret(SmoothCaret::Gliding);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
+    assert_eq!(app.config.caret_animation_style(), SmoothCaret::Gliding);
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }

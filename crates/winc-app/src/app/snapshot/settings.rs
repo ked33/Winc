@@ -13,7 +13,6 @@ mod transfer;
 mod vim;
 
 use super::*;
-use winc_config::SmoothCaret;
 #[cfg(unix)]
 use winc_editor::format::{PRESETS, Task};
 
@@ -1108,49 +1107,6 @@ fn turning_off_window_restore_forgets_the_saved_frame() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-#[test]
-fn the_animations_switch_overrides_the_system_setting() {
-    let dir = sample_folder("settings-animations");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    // 没有设置时跟随系统；测试中系统视为未开启「减弱动态效果」。
-    assert_eq!(app.config.ui_animations, None);
-    assert!(app.animations_on() && app.switch_on(Setting::Animations));
-    assert_eq!(Setting::Animations.page(), SettingsPage::Appearance);
-
-    app.settings_toggle(Setting::Animations);
-    assert_eq!(app.config.ui_animations, Some(false));
-    assert!(!app.animations_on() && !app.switch_on(Setting::Animations));
-    // 关闭后不再创建动画时钟，各处直接显示终态。
-    assert!(app.clock(std::time::Duration::from_millis(100)).is_none());
-
-    app.settings_toggle(Setting::Animations);
-    assert_eq!(app.config.ui_animations, Some(true));
-    assert!(app.animations_on());
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 平滑滚动默认开着，可以单独关掉，不影响其他动态效果；只在 macOS 上列出。
-#[test]
-fn smooth_scrolling_switches_off_on_its_own() {
-    let dir = sample_folder("settings-smooth-scrolling");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    assert_eq!(app.config.smooth_scrolling, None);
-    assert!(app.smooth_scrolling() && app.switch_on(Setting::SmoothScrolling));
-    assert_eq!(Setting::SmoothScrolling.page(), SettingsPage::Appearance);
-
-    app.settings_toggle(Setting::SmoothScrolling);
-    assert_eq!(app.config.smooth_scrolling, Some(false));
-    assert!(!app.smooth_scrolling() && app.animations_on());
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
-    let listed =
-        (app.settings_layout().rows.iter()).any(|row| row.setting == Setting::SmoothScrolling);
-    assert_eq!(listed, cfg!(target_os = "macos"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// Markdown 预览缩略图的开关位于预览组，与源码缩略图分别保存和恢复。
 #[test]
 fn markdown_minimap_is_listed_and_toggles_independently() {
@@ -1219,84 +1175,6 @@ fn markdown_toc_is_listed_and_independent_of_the_sidebar_outline() {
     assert_eq!(app.config.markdown_toc, None);
     assert!(!app.switch_on(setting));
     assert!(!app.switch_on(Setting::Outline));
-}
-
-/// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
-#[test]
-fn smooth_caret_movement_lists_its_modes() {
-    let dir = sample_folder("settings-smooth-caret");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.config.smooth_caret_movement = None;
-    app.config.smooth_caret_enabled = None;
-    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
-    assert!(!app.switch_on(Setting::SmoothCaretEnabled));
-    assert_eq!(Setting::SmoothCaretEnabled.page(), SettingsPage::Editor);
-    assert_eq!(
-        Setting::SmoothCaretEnabled.key(),
-        Some("editor.smoothCaretEnabled")
-    );
-    assert_eq!(
-        Setting::SmoothCaretEnabled.control(),
-        crate::layout::SettingControl::Switch
-    );
-    assert_eq!(Setting::SmoothCaret.page(), SettingsPage::Editor);
-    assert_eq!(
-        Setting::SmoothCaret.control(),
-        crate::layout::SettingControl::Choice
-    );
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Editor);
-    assert!(
-        app.settings_layout()
-            .row(Setting::SmoothCaretEnabled)
-            .is_some()
-    );
-    app.settings_open_menu(Setting::SmoothCaret);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::SmoothCaret)
-    );
-    let listed: Vec<_> = menu_commands(&app)
-        .into_iter()
-        .map(|(command, _)| command)
-        .collect();
-    assert_eq!(
-        listed,
-        (1..SmoothCaret::ALL.len())
-            .map(MenuCommand::SmoothCaret)
-            .collect::<Vec<_>>()
-    );
-    assert!(app.menu_checked(MenuCommand::SmoothCaret(1)));
-    assert_eq!(
-        app.menu_label(MenuCommand::SmoothCaret(2)).title,
-        crate::layout::smooth_caret_label(SmoothCaret::Gliding)
-    );
-
-    // 关闭时也能选择「滑行」：只写入样式，不意外开启动画。
-    app.run_menu_command(MenuCommand::SmoothCaret(2));
-    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
-    assert_eq!(app.config.smooth_caret_enabled, Some(false));
-    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
-    app.settings_toggle(Setting::SmoothCaretEnabled);
-    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
-    app.settings_toggle(Setting::SmoothCaretEnabled);
-    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
-    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
-    app.settings_toggle(Setting::SmoothCaretEnabled);
-    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
-    app.settings_open_menu(Setting::SmoothCaret);
-    assert!(app.menu_checked(MenuCommand::SmoothCaret(2)));
-
-    // 重置样式只恢复迅捷，保持开关；再次选择样式仍保持关闭。
-    app.settings_reset(Setting::SmoothCaret);
-    assert_eq!(app.smooth_caret(), SmoothCaret::Snappy);
-    app.settings_toggle(Setting::SmoothCaretEnabled);
-    app.set_smooth_caret(SmoothCaret::Gliding);
-    assert_eq!(app.smooth_caret(), SmoothCaret::Off);
-    assert_eq!(app.config.caret_animation_style(), SmoothCaret::Gliding);
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 「Git」页只在 Git 模块开启时列出，放着 Git 的选项；停在该页时关闭模块，改到模块页。

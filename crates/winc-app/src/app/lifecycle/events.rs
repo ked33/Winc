@@ -185,6 +185,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.frame.renderer = Some(renderer);
         self.measure_fonts();
         self.window.handle = Some(window.clone());
+        self.refresh_frame_interval();
         self.start_setup_intro();
         #[cfg(windows)]
         {
@@ -279,12 +280,10 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(windows)]
         {
             let redraw = window.clone();
-            self.frame.display_link = crate::windows::DisplayLink::new(
-                super::window::frame_interval(&window),
-                move || {
+            self.frame.display_link =
+                crate::windows::DisplayLink::new(self.frame.frame_interval, move || {
                     redraw.request_redraw();
-                },
-            );
+                });
         }
 
         window.request_redraw();
@@ -315,6 +314,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.pointer.title_click = None;
                 self.cancel_touch();
                 self.window_frame_changed();
+                self.refresh_frame_interval();
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cancel_touch();
@@ -323,6 +323,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.note_minimized() {
                     return;
                 }
+                self.refresh_frame_interval();
                 if let Some(renderer) = &mut self.frame.renderer {
                     renderer.resize();
                 }

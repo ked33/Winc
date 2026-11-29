@@ -4,6 +4,9 @@ use super::*;
 
 use crate::app::scroll::set_scroll_line;
 
+#[cfg(test)]
+mod tests;
+
 /// 预览滚动测量中每帧滚动的距离（逻辑像素）。
 ///
 /// 取默认字号下约三行的高度：文本的滚动测量每帧滚动三行。
@@ -83,6 +86,7 @@ impl App {
     /// 全屏；否则先退出全屏，完成后再隐藏（[`App::finish_hiding`]）。
     pub(super) fn hide_window(&mut self) {
         self.window.hidden = true;
+        self.pause_window_frames();
         #[cfg(target_os = "macos")]
         if let Some(window) = (self.window.handle.as_ref()).filter(|w| w.fullscreen().is_some())
             && (self.link.shared.others() || self.link.traffic_lights.is_some())
@@ -135,10 +139,31 @@ impl App {
         self.raise();
     }
 
-    /// 窗口是否完全不可见（见 `occluded`、`minimized`）；测量时为假：窗口透明，系统将其视为
-    /// 不可见，但仍需绘制。
+    /// 窗口是否完全不可见（见 `hidden`、`occluded`、`minimized`）；测量时为假：窗口透明，
+    /// 系统将其视为不可见，但仍需绘制。
     pub(in crate::app) fn unseen(&self) -> bool {
-        (self.window.occluded || self.window.minimized) && !self.frame.bench.silent()
+        (self.window.hidden || self.window.occluded || self.window.minimized)
+            && !self.frame.bench.silent()
+    }
+
+    /// 窗口不可见时取消下一帧的唤醒；保留待重绘标记，恢复显示后再绘制。
+    pub(in crate::app) fn pause_window_frames(&mut self) {
+        self.frame.next_frame = None;
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(link) = &mut self.frame.display_link {
+            link.set_running(false);
+        }
+    }
+
+    /// 窗口创建、移动或缩放后更新显示器刷新间隔；动画每帧使用缓存，不反复查询显示器。
+    pub(in crate::app) fn refresh_frame_interval(&mut self) {
+        if let Some(window) = &self.window.handle {
+            self.frame.frame_interval = frame_interval(window);
+        }
+        #[cfg(windows)]
+        if let Some(link) = &mut self.frame.display_link {
+            link.set_refresh_interval(self.frame.frame_interval);
+        }
     }
 
     /// 窗口尺寸变化后记录窗口是否最小化（见 `WindowState::minimized`），返回是否最小化。
@@ -148,11 +173,8 @@ impl App {
     pub(super) fn note_minimized(&mut self) -> bool {
         let size = (self.window.handle.as_ref()).map(|window| window.inner_size());
         self.window.minimized = size.is_some_and(|size| size.width == 0 || size.height == 0);
-        #[cfg(any(target_os = "macos", windows))]
-        if self.window.minimized
-            && let Some(link) = &mut self.frame.display_link
-        {
-            link.set_running(false);
+        if self.window.minimized {
+            self.pause_window_frames();
         }
         self.window.minimized
     }
@@ -161,6 +183,9 @@ impl App {
     pub(super) fn set_occluded(&mut self, occluded: bool) {
         self.window.occluded = occluded;
         let unseen = self.unseen();
+        if unseen {
+            self.pause_window_frames();
+        }
         if let Some(renderer) = &mut self.frame.renderer {
             renderer.set_occluded(unseen);
         }
@@ -267,6 +292,8 @@ impl App {
         {
             self.window.hide_after_fullscreen = false;
         }
+        // 隐藏期间可能更换了显示器，先更新节拍，再绘制恢复后的第一帧。
+        self.refresh_frame_interval();
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
@@ -856,7 +883,7 @@ impl App {
             && let Some(window) = &self.window.handle
         {
             let size = window.inner_size();
-            let refresh = frame_interval(window);
+            let refresh = self.frame.frame_interval;
             let reclaimed = (self.frame.renderer.as_mut()).map_or(0, Renderer::take_reclaimed);
             let size = (size.width, size.height);
             (self.frame.frame_log).record(elapsed, refresh, size, reclaimed);

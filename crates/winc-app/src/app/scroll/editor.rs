@@ -144,13 +144,20 @@ impl App {
     ///
     /// 距离不小于 [`GLIDE_MIN_ROWS`] 行时按 [`ScrollGlide`] 平滑滚动，否则直接到达目标。
     /// 已在滚动时从屏幕上的当前位置继续滚动，不跳回起点。
-    /// 动态效果关闭或没有窗口时不播放动画。
+    /// 文档平滑滚动关闭或没有窗口时不播放动画。
     pub(in crate::app) fn glide_scroll(&mut self, from: f64) {
         self.glide_scroll_over(from, GLIDE_MIN_ROWS);
     }
 
     /// 同 [`Self::glide_scroll`]，距离不小于 `min` 行时平滑滚动。
     fn glide_scroll_over(&mut self, from: f64, min: f64) {
+        // 明确的键盘、查找定位接管滚动，旧滚轮和触摸惯性不能继续改变目标。
+        self.scroll.wheel.glide = None;
+        self.scroll.fling = None;
+        if !self.smooth_scrolling() || self.unseen() {
+            self.scroll.glide = None;
+            return;
+        }
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -167,12 +174,15 @@ impl App {
             return;
         }
         self.scroll.glide = self
-            .clock(crate::app::animation::SCROLL_GLIDE)
+            .scroll_clock(crate::app::animation::SCROLL_GLIDE)
             .map(|clock| ScrollGlide {
                 doc: id,
                 from: shown,
                 clock,
             });
+        if self.scroll.glide.is_some() {
+            self.request_redraw();
+        }
     }
 
     /// 视口是否正在平滑滚动到当前文档的某一位置（跳转、居中光标）。

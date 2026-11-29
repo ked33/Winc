@@ -94,6 +94,7 @@ impl App {
         let visible = f64::from(self.combined_parts().body.h / self.fonts.line_height);
         if pos < scroll || pos + 1.0 > scroll + visible {
             self.set_combined_scroll((pos - visible / 3.0).max(0.0));
+            self.glide_scroll(scroll);
         }
         self.request_redraw();
     }

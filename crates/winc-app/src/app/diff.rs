@@ -923,12 +923,15 @@ impl App {
             return None;
         }
         let id = self.editor.documents[index].id;
+        let before = self.editor.documents[index].scroll_line;
         let path = view.new.path.clone()?;
         let source = self.diff_source(&path, true)?;
         // 编辑后光标不一定仍在跳转到的那一段，因此清除当前段标记。
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
             view.focus = None;
         }
+        // 源文档的导航有自己的坐标，暂存差异过渡，连续翻页仍从当前显示位置继续。
+        let glide = self.scroll.glide.take();
         self.editor.active = Some(source);
         let result = f(self);
         // `f` 可能关闭了标签：按标识找回差异标签。
@@ -937,6 +940,9 @@ impl App {
             self.relayout();
             self.sync_diff_source(index);
             self.diff_caret_visible(index);
+            // 源文档的滚动位置与差异不同，恢复差异过渡后再计算起点。
+            self.scroll.glide = glide;
+            self.glide_scroll(before);
         }
         self.reset_blink();
         self.request_redraw();
@@ -1089,44 +1095,6 @@ impl App {
     /// 当前标签是否为差异。
     pub(super) fn diff_active(&self) -> bool {
         self.editor.active().is_some_and(|d| d.diff.is_some())
-    }
-
-    /// 处理差异标签中的滚动按键。
-    ///
-    /// `↑` `↓` 滚动一行，翻页键滚动一屏，`⌘↑` `⌘↓`（其他系统为 `Ctrl+Home` `Ctrl+End`）
-    /// 与 `Home` `End` 跳到开头和结尾，`←` `→` 横向滚动。其他按键不处理。
-    pub(super) fn diff_key(&mut self, key: &Key, cmd: bool) {
-        let page = self.visible_lines().saturating_sub(1).max(1) as f64;
-        let cell = self.metrics.cell;
-        let Some(doc) = self.editor.active_mut() else {
-            return;
-        };
-        // 从日志打开的差异：Esc 回到日志，选中的提交和文件列表保持原样。
-        if *key == Key::Named(NamedKey::Escape)
-            && doc.diff.as_ref().is_some_and(|v| v.banner.is_some())
-        {
-            self.git_show_log();
-            return;
-        }
-        let Some(doc) = self.editor.active_mut() else {
-            return;
-        };
-        match key {
-            Key::Named(NamedKey::ArrowUp) if cmd => set_scroll_line(doc, 0.0),
-            Key::Named(NamedKey::ArrowDown) if cmd => set_scroll_line(doc, f64::MAX),
-            Key::Named(NamedKey::Home) => set_scroll_line(doc, 0.0),
-            Key::Named(NamedKey::End) => set_scroll_line(doc, f64::MAX),
-            Key::Named(NamedKey::ArrowUp) => set_scroll_line(doc, doc.scroll_line - 1.0),
-            Key::Named(NamedKey::ArrowDown) => set_scroll_line(doc, doc.scroll_line + 1.0),
-            Key::Named(NamedKey::PageUp) => set_scroll_line(doc, doc.scroll_line - page),
-            Key::Named(NamedKey::PageDown) => set_scroll_line(doc, doc.scroll_line + page),
-            Key::Named(NamedKey::ArrowLeft) => doc.scroll_x -= cell * 4.0,
-            Key::Named(NamedKey::ArrowRight) => doc.scroll_x += cell * 4.0,
-            _ => return,
-        }
-        set_scroll_line(doc, doc.scroll_line.floor());
-        self.clamp_scroll();
-        self.request_redraw();
     }
 
     /// 跳转到第 `hunk` 段改动。

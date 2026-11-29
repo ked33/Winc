@@ -69,7 +69,7 @@ impl App {
     /// 在区域 `target` 的滚动位置从 `from`（逻辑像素）变为当前值后调用，距离较远时启动跳转过渡。
     ///
     /// 距离不小于 [`GLIDE_MIN_ROWS`] 行（按该区域的行高换算）时过渡，否则直接到达；同一区域已在
-    /// 过渡时从屏幕上的当前位置继续。动态效果关闭或没有窗口时不播放动画。
+    /// 过渡时从屏幕上的当前位置继续。对应的动画开关关闭或没有窗口时不播放动画。
     pub(in crate::app) fn glide_pane(&mut self, target: ScrollTarget, from: f32) {
         self.glide_pane_over(target, from, GLIDE_MIN_ROWS as f32);
     }
@@ -84,6 +84,19 @@ impl App {
             .pane_glides
             .iter()
             .position(|g| g.target == target);
+        let enabled = if target.is_document() {
+            self.scroll.wheel.glide = None;
+            self.scroll.fling = None;
+            self.smooth_scrolling() && !self.unseen()
+        } else {
+            self.animations_on()
+        };
+        if !enabled {
+            if let Some(i) = existing {
+                self.scroll.pane_glides.swap_remove(i);
+            }
+            return;
+        }
         let shown = existing.map_or(from, |i| {
             let glide = &self.scroll.pane_glides[i];
             glide.clock.between(glide.from, from)
@@ -92,7 +105,15 @@ impl App {
             // 距离较近时直接到达；进行中的过渡保留，继续滚向新目标。
             return;
         }
-        let Some(clock) = self.clock(SCROLL_GLIDE) else {
+        let clock = if target.is_document() {
+            self.scroll_clock(SCROLL_GLIDE)
+        } else {
+            self.clock(SCROLL_GLIDE)
+        };
+        let Some(clock) = clock else {
+            if let Some(i) = existing {
+                self.scroll.pane_glides.swap_remove(i);
+            }
             return;
         };
         if let Some(i) = existing {
@@ -154,6 +175,8 @@ impl App {
     ///
     /// 在按下鼠标、开始触摸、拖动滚动条时调用，使命中测试与屏幕上看到的内容一致。
     pub(in crate::app) fn settle_glides(&mut self) {
+        self.scroll.wheel.glide = None;
+        self.scroll.fling = None;
         self.settle_editor_glide();
         while let Some(glide) = self.scroll.pane_glides.first().map(|g| g.target) {
             self.settle_glide_of(glide);

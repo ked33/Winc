@@ -116,7 +116,7 @@ pub struct Config {
     pub whole_lines: Option<bool>,
     /// 在编辑区右侧显示缩略图，默认为否。
     pub minimap: Option<bool>,
-    /// 鼠标滚轮每滚一格平滑地滑到位，而不是立即跳到，默认为是。
+    /// 文档平滑滚动：鼠标滚轮、翻页和查找跳转平滑地到位，独立于界面和光标动画；默认关闭。
     pub smooth_scrolling: Option<bool>,
     /// 是否播放光标移动动画；没写时沿用旧版样式配置，默认关闭。
     pub smooth_caret_enabled: Option<bool>,

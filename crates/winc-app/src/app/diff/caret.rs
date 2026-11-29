@@ -5,6 +5,46 @@ use super::*;
 use crate::app::scroll::set_scroll_line;
 
 impl App {
+    /// 处理差异标签中的滚动按键。
+    ///
+    /// `↑` `↓` 滚动一行，翻页键滚动一屏，`⌘↑` `⌘↓`（其他系统为 `Ctrl+Home` `Ctrl+End`）
+    /// 与 `Home` `End` 跳到开头和结尾，`←` `→` 横向滚动。其他按键不处理。
+    pub(in crate::app) fn diff_key(&mut self, key: &Key, cmd: bool) {
+        let page = self.visible_lines().saturating_sub(1).max(1) as f64;
+        let cell = self.metrics.cell;
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        // 从日志打开的差异：Esc 回到日志，选中的提交和文件列表保持原样。
+        if *key == Key::Named(NamedKey::Escape)
+            && doc.diff.as_ref().is_some_and(|v| v.banner.is_some())
+        {
+            self.git_show_log();
+            return;
+        }
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        let before = doc.scroll_line;
+        match key {
+            Key::Named(NamedKey::ArrowUp) if cmd => set_scroll_line(doc, 0.0),
+            Key::Named(NamedKey::ArrowDown) if cmd => set_scroll_line(doc, f64::MAX),
+            Key::Named(NamedKey::Home) => set_scroll_line(doc, 0.0),
+            Key::Named(NamedKey::End) => set_scroll_line(doc, f64::MAX),
+            Key::Named(NamedKey::ArrowUp) => set_scroll_line(doc, doc.scroll_line - 1.0),
+            Key::Named(NamedKey::ArrowDown) => set_scroll_line(doc, doc.scroll_line + 1.0),
+            Key::Named(NamedKey::PageUp) => set_scroll_line(doc, doc.scroll_line - page),
+            Key::Named(NamedKey::PageDown) => set_scroll_line(doc, doc.scroll_line + page),
+            Key::Named(NamedKey::ArrowLeft) => doc.scroll_x -= cell * 4.0,
+            Key::Named(NamedKey::ArrowRight) => doc.scroll_x += cell * 4.0,
+            _ => return,
+        }
+        set_scroll_line(doc, doc.scroll_line.floor());
+        self.clamp_scroll();
+        self.glide_scroll(before);
+        self.request_redraw();
+    }
+
     /// 当前标签是差异且两侧都没有光标时，把只读光标放在窗口顶部一行的行首，返回是否已放置。
     ///
     /// 右侧有内容时放在右侧，否则放在左侧。
@@ -74,8 +114,10 @@ impl App {
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(pos);
         let cell = winc_core::text::col_to_cell(text.line(line), col, tab_width);
-        set_scroll_line(doc, (doc.scroll_line + lines).max(0.0));
+        let before = doc.scroll_line;
+        set_scroll_line(doc, (before + lines).max(0.0));
         self.diff_scroll_to(index, side, (line, col), cell);
+        self.glide_scroll(before);
         self.request_redraw();
     }
 }

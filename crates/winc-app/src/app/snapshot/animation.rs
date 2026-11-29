@@ -55,6 +55,62 @@ fn finished_animations_are_settled_before_the_last_frame() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 界面总开关和文档滚动互不覆盖；关闭文档开关时保留目标，不停在过渡中途。
+#[test]
+fn document_scroll_is_independent_and_finishes_at_its_target() {
+    use crate::app::animation::SCROLL_GLIDE;
+    use crate::app::scroll::{PaneGlide, ScrollGlide, ScrollTarget};
+
+    let dir = sample_folder("scroll-animation-switches");
+    let text: String = (0..120).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), text).unwrap();
+    let mut app = app_with(&dir.join("long.txt"), false);
+    app.config.smooth_scrolling = Some(true);
+    app.config.ui_animations = Some(false);
+    app.set_active_scroll(80.0);
+    let clock = Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE);
+    app.scroll.glide = Some(ScrollGlide {
+        doc: app.editor.active().unwrap().id,
+        from: 0.0,
+        clock,
+    });
+    for target in [ScrollTarget::Pdf, ScrollTarget::Tree] {
+        app.scroll.pane_glides.push(PaneGlide {
+            target,
+            from: 0.0,
+            clock,
+        });
+    }
+    app.preview.pdf.scroll = 400.0;
+    app.settle_animations();
+    assert!(app.scroll.glide.is_some());
+    assert_eq!(app.scroll.pane_glides.len(), 1);
+    assert_eq!(app.scroll.pane_glides[0].target, ScrollTarget::Pdf);
+    let frame = app.begin_scroll_frame();
+    assert!(app.editor.active().unwrap().scroll_line < 80.0);
+    assert!(app.preview.pdf.scroll < 400.0);
+    app.end_scroll_frame(frame);
+
+    app.config.smooth_scrolling = Some(false);
+    app.settle_animations();
+    assert!(app.scroll.glide.is_none());
+    assert!(app.scroll.pane_glides.is_empty());
+    assert_eq!(app.editor.active().unwrap().scroll_line, 80.0);
+    assert_eq!(app.preview.pdf.scroll, 400.0);
+
+    // 反过来只关闭文档滚动，列表原有的界面过渡仍继续。
+    app.config.ui_animations = Some(true);
+    app.scroll.pane_glides.push(PaneGlide {
+        target: ScrollTarget::Tree,
+        from: 0.0,
+        clock,
+    });
+    app.settle_animations();
+    assert_eq!(app.scroll.pane_glides.len(), 1);
+    assert_eq!(app.scroll.pane_glides[0].target, ScrollTarget::Tree);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn places_popup_slides_in_and_fades_out() {
     let dir = super::editor::navigation::navigation_folder("places-fade");
@@ -284,6 +340,7 @@ fn a_jump_out_of_view_keeps_the_caret_animation() {
     let text: String = (0..120).map(|i| format!("line {i}\n")).collect();
     std::fs::write(dir.join("long.txt"), text).unwrap();
     let mut app = app_with(&dir.join("long.txt"), false);
+    app.config.smooth_scrolling = Some(true);
     app.config.smooth_caret_movement = Some(SmoothCaret::Gliding);
     app.focus = Focus::Editor;
     app.window.focused = true;

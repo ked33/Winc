@@ -42,6 +42,7 @@ fn opening_another_tab_does_not_glide() {
         });
     }
     let (mut app, dir) = long_file("scroll-glide-tab");
+    app.config.smooth_scrolling = Some(true);
     std::fs::write(dir.join("src/other.rs"), "fn other() {}\n").unwrap();
 
     app.open_path_then(&dir.join("src/long.rs"), jump);
@@ -57,6 +58,7 @@ fn opening_another_tab_does_not_glide() {
 #[test]
 fn far_jumps_glide_and_near_ones_do_not() {
     let (mut app, dir) = long_file("scroll-glide");
+    app.config.smooth_scrolling = Some(true);
 
     // 跳转到第 200 行（居中）：距离超过一屏，滚动需要一段动画。
     // 没有窗口时不做动画，滚动位置直接等于目标。
@@ -337,6 +339,7 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     let code = "let x = 1;\n".repeat(500);
     std::fs::write(dir.join("long.rs"), code).unwrap();
     let mut app = app_with(&dir.join("long.rs"), false);
+    app.config.smooth_scrolling = Some(true);
     paint(&mut app);
     let text = app.layout.text;
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
@@ -367,6 +370,162 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     assert!(app.scroll.wheel.glide.is_none());
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 反向滚轮立即从显示位置往回走，不先消耗上一次同方向的剩余距离。
+#[test]
+fn reversing_the_wheel_discards_the_previous_direction() {
+    let (mut app, dir) = long_file("wheel-reverse");
+    let text = app.layout.text;
+    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
+    app.set_active_scroll(100.0);
+    let lh = app.fonts.line_height;
+    let length = Duration::from_millis(100);
+    app.start_wheel_glide((0.0, -40.0 * lh), Clock::stopped(length, length / 2));
+    app.advance_wheel_glide();
+    let shown = scroll(&app);
+    assert!(shown > 100.0 && shown < 140.0);
+    app.start_wheel_glide((0.0, 4.0 * lh), Clock::stopped(length, length));
+    app.advance_wheel_glide();
+    assert!((scroll(&app) - (shown - 4.0)).abs() < 0.01);
+    assert!(app.scroll.wheel.glide.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 关闭开关结算已接收的位移，设置浮层不会把原文档误认成新的滚动目标。
+#[test]
+fn disabling_wheel_smoothing_finishes_the_original_document() {
+    let (mut app, dir) = long_file("wheel-finish");
+    let text = app.layout.text;
+    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
+    let lh = app.fonts.line_height;
+    let length = Duration::from_millis(100);
+    app.config.smooth_scrolling = Some(true);
+    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    app.advance_wheel_glide();
+    assert!(scroll(&app) > 0.0 && scroll(&app) < 20.0);
+    app.settings.open = true;
+    app.config.smooth_scrolling = Some(false);
+    app.finish_disabled_scroll_animations();
+    assert!((scroll(&app) - 20.0).abs() < 0.01);
+    assert!(app.scroll.wheel.glide.is_none());
+    app.finish_wheel_glide();
+    assert!((scroll(&app) - 20.0).abs() < 0.01);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 结算也能回到原来的后台窗格；标签换掉后则丢弃，不能把余量应用到新文件。
+#[test]
+fn finishing_wheel_smoothing_preserves_pane_and_document_ownership() {
+    let (mut app, dir) = long_file("wheel-finish-pane");
+    app.run_action(crate::keymap::Action::SplitRight);
+    paint(&mut app);
+    let left = app.panes.rects[0];
+    let focused = app.editor.panes.focused;
+    app.pointer.mouse = (left.editor.x + 100.0, left.editor.y + 100.0);
+    let lh = app.fonts.line_height;
+    let length = Duration::from_millis(100);
+    app.with_pane(left.id, |app| {
+        app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    });
+    app.advance_wheel_glide();
+    app.finish_wheel_glide();
+    assert_eq!(app.editor.panes.focused, focused);
+    assert_eq!(scroll(&app), 0.0);
+    assert!((app.with_pane(left.id, |app| scroll(app)) - 20.0).abs() < 0.01);
+
+    let text = app.layout.text;
+    app.pointer.mouse = (text.x + 100.0, text.y + 100.0);
+    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    app.advance_wheel_glide();
+    let old = app.scroll.wheel.glide.take();
+    app.open_path(&dir.join("short.rs"));
+    app.scroll.wheel.glide = old;
+    app.finish_wheel_glide();
+    assert_eq!(scroll(&app), 0.0);
+    assert!(app.scroll.wheel.glide.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 触控板或拖动滚动条接管后，旧滚轮过渡不能在后续帧再推动视口。
+#[test]
+fn direct_scroll_input_cancels_the_wheel_remainder() {
+    let (mut app, dir) = long_file("wheel-takeover");
+    app.config.smooth_scrolling = Some(true);
+    let text = app.layout.text;
+    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
+    let lh = app.fonts.line_height;
+    let length = Duration::from_millis(100);
+    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    app.advance_wheel_glide();
+    let before = scroll(&app);
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0,
+        f64::from(lh * SCALE),
+    )));
+    assert!(app.scroll.wheel.glide.is_none());
+    assert!((scroll(&app) - (before - 1.0)).abs() < 0.01);
+    let taken = scroll(&app);
+    app.advance_wheel_glide();
+    assert_eq!(scroll(&app), taken);
+
+    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    app.advance_wheel_glide();
+    let editor = app.layout.editor;
+    app.on_mouse_move(editor.right() - 4.0, editor.y + editor.h / 2.0);
+    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Editor));
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.scroll.wheel.glide.is_none());
+    let grabbed = scroll(&app);
+    app.advance_wheel_glide();
+    assert_eq!(scroll(&app), grabbed);
+    app.on_mouse_up(MouseButton::Left);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 零位移与已经到达的上下边界不创建空转动画，途中到达边界也立即结束。
+#[test]
+fn wheel_glides_stop_at_document_edges() {
+    let (mut app, dir) = long_file("wheel-edge");
+    let text = app.layout.text;
+    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
+    let lh = app.fonts.line_height;
+    let length = Duration::from_millis(100);
+    let half = Clock::stopped(length, length / 2);
+    app.start_wheel_glide((0.0, 0.0), half);
+    assert!(app.scroll.wheel.glide.is_none());
+    app.start_wheel_glide((0.0, lh), half);
+    assert!(app.scroll.wheel.glide.is_none());
+    let end = app.max_scroll_line();
+    app.set_active_scroll(end - 1.0);
+    app.start_wheel_glide((0.0, -100.0 * lh), half);
+    app.advance_wheel_glide();
+    assert_eq!(scroll(&app), end);
+    assert!(app.scroll.wheel.glide.is_none());
+    app.start_wheel_glide((0.0, -lh), half);
+    assert!(app.scroll.wheel.glide.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 该开关默认关闭且只影响文档；没有显示链接和真实窗口时即使开启也直接滚动。
+#[test]
+fn document_wheel_smoothing_is_opt_in_and_requires_a_display_link() {
+    let (mut app, dir) = long_file("wheel-opt-in");
+    assert_eq!(app.config.smooth_scrolling, None);
+    assert!(!app.smooth_scrolling());
+    let text = app.layout.text;
+    app.on_mouse_move(text.x + 100.0, text.y + 100.0);
+    app.config.smooth_scrolling = Some(true);
+    app.config.ui_animations = Some(false);
+    assert!(app.smooth_scrolling());
+    let step = f64::from(app.wheel_step().1 / app.fonts.line_height);
+    app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+    assert!((scroll(&app) - step).abs() < 0.01);
+    assert!(app.scroll.wheel.glide.is_none());
+    let side = app.layout.sidebar;
+    app.on_mouse_move(side.x + 20.0, side.y + 80.0);
+    assert!(!app.wheel_glides(MouseScrollDelta::LineDelta(0.0, -1.0)));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -501,6 +660,7 @@ fn the_wheel_with_the_command_key_steps_the_font_size() {
 #[test]
 fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
     let (mut app, dir) = long_file("glide-click");
+    app.config.smooth_scrolling = Some(true);
     let target = 300.0;
     app.set_active_scroll(target);
     let glide = ScrollGlide {
@@ -530,6 +690,7 @@ fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
 #[test]
 fn wheeling_the_sidebar_leaves_the_editor_glide_running() {
     let (mut app, dir) = long_file("glide-sidebar");
+    app.config.smooth_scrolling = Some(true);
     app.set_active_scroll(300.0);
     app.scroll.glide = Some(ScrollGlide {
         doc: app.editor.active().unwrap().id,

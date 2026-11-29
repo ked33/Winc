@@ -96,6 +96,8 @@ pub struct WheelGlide {
     pub(crate) shift: bool,
     /// 开始时的前台窗格：在其他窗格上滚动时临时换到前台的那个。
     pub(crate) pane: winc_editor::panes::PaneId,
+    /// 开始时的文档；换了标签之后余量不再作用于新文档。
+    document: Option<DocumentId>,
 }
 
 impl WheelGlide {
@@ -176,12 +178,20 @@ impl App {
             }
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
         };
+        let line = matches!(delta, MouseScrollDelta::LineDelta(..));
+        // 触控板直接接管显示位置；旧鼠标滚轮余量不能在后续帧把它拉回。
+        if !line {
+            self.scroll.wheel.glide = None;
+        }
+        if !dx.is_finite() || !dy.is_finite() || (dx, dy) == (0.0, 0.0) {
+            return;
+        }
         // 鼠标位于全屏查看的图上时，滚动用于平移或缩放图，不再传给被遮住的预览。
         if self.diagram_view_wheel(dx, dy) {
+            self.scroll.wheel.glide = None;
             self.pace_wheel_frame();
             return;
         }
-        let line = matches!(delta, MouseScrollDelta::LineDelta(..));
         if !line {
             self.scroll.wheel.input_at = Some(Instant::now());
         }
@@ -205,10 +215,11 @@ impl App {
             .wheel_glides(delta)
             .then(|| self.next_wheel_glide())
             .flatten()
-            .and_then(|length| self.clock(length));
+            .and_then(|length| self.scroll_clock(length));
         match glide {
             Some(clock) => self.start_wheel_glide((dx, dy), clock),
             None => {
+                self.scroll.wheel.glide = None;
                 let shift = self.wheel_shift(dx, line);
                 self.scroll_target_by(target, origin, shift, (dx, dy));
             }
@@ -226,14 +237,14 @@ impl App {
 
     /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
     ///
-    /// 不足一格的滚动来自高精度设备，例如 Windows 的高精度触控板，事件已足够密集。鼠标位于终端时
-    /// 不使用过渡：终端把每格滚动转换为发给程序的按键，不可拆分。
+    /// 不足一格的滚动来自高精度设备，例如 Windows 的高精度触控板，事件已足够密集。
+    /// 仅文档及其预览使用过渡；侧栏、菜单和终端保持直接滚动。
     pub(in crate::app) fn wheel_glides(&self, delta: MouseScrollDelta) -> bool {
         let MouseScrollDelta::LineDelta(x, y) = delta else {
             return false;
         };
         let (mouse_x, mouse_y) = self.pointer.mouse;
-        (x.abs() >= 1.0 || y.abs() >= 1.0) && !self.layout.terminal.contains(mouse_x, mouse_y)
+        (x.abs() >= 1.0 || y.abs() >= 1.0) && self.scroll_target_at(mouse_x, mouse_y).is_document()
     }
 
     /// 鼠标滚轮滚动一格的距离（逻辑像素），依次为横向和竖直。
@@ -272,9 +283,8 @@ impl App {
     /// 返回本格鼠标滚轮滚动的过渡时长（见 [`wheel_glide_length`]），并记录本格的时刻；不使用
     /// 过渡时返回 `None`，直接滚动。
     ///
-    /// 只有 macOS 上存在显示链接、并且开着平滑滚动（`editor.smoothScrolling`）时使用过渡。
-    /// Windows 上每格立即滚动；其他系统上按计时器绘制，帧与屏幕刷新不同步，过渡只增加绘制量
-    /// 而不会更平滑。
+    /// macOS、Windows 上存在显示链接且显式开启平滑滚动时使用过渡。
+    /// 没有显示链接时直接滚动，避免用不同步的计时器重复绘制。
     fn next_wheel_glide(&mut self) -> Option<Duration> {
         let now = Instant::now();
         let interval = self
@@ -283,45 +293,104 @@ impl App {
             .at
             .replace(now)
             .map(|at| now.duration_since(at));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let follows_refresh = self.frame.display_link.is_some();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let follows_refresh = false;
         (follows_refresh && self.smooth_scrolling()).then(|| wheel_glide_length(interval))
     }
 
-    /// 鼠标滚轮是否平滑滚动（`editor.smoothScrolling`，没写时为是）。
+    /// 文档是否平滑滚动（`editor.smoothScrolling`，默认关闭）。
     pub(in crate::app) fn smooth_scrolling(&self) -> bool {
-        self.config.smooth_scrolling != Some(false)
+        self.config.smooth_scrolling == Some(true)
     }
 
     /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素），按 `clock` 重新计时。
     ///
-    /// 进行中的过渡滚动同一区域时，未完成的距离计入新的总距离；滚动其他区域时，未完成的距离
-    /// 立即作用于原来的区域，原来的区域在另一个窗格里时丢掉。
+    /// 同方向合并尚未完成的距离；反向或换轴时从已经显示的位置开始。切换区域时，原区域的
+    /// 余量先结算到原窗格、原文档，已关闭或替换的文档则丢弃。
     pub(in crate::app) fn start_wheel_glide(&mut self, delta: (f32, f32), clock: Clock) {
+        if !delta.0.is_finite() || !delta.1.is_finite() || delta == (0.0, 0.0) {
+            return;
+        }
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let shift = self.wheel_shift(delta.0, true);
-        let mut rest = (0.0, 0.0);
         let pane = self.editor.panes.focused;
-        if let Some(glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
-            if glide.target == target && glide.shift == shift {
-                rest = glide.rest();
+        let document = self.editor.active().map(|doc| doc.id);
+        let mut total = delta;
+        if let Some(glide) = self.scroll.wheel.glide.take() {
+            if glide.pane == pane && glide.target == target && glide.document == document {
+                if glide.shift == shift {
+                    let rest = glide.rest();
+                    let keep = |rest: f32, next: f32| if rest * next > 0.0 { rest } else { 0.0 };
+                    total = (
+                        delta.0 + keep(rest.0, delta.0),
+                        delta.1 + keep(rest.1, delta.1),
+                    );
+                }
             } else {
-                self.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
+                self.finish_wheel_in_pane(glide);
             }
         }
+        if self.wheel_at_edge(target, shift, total)
+            || matches!(
+                target,
+                ScrollTarget::Blocked | ScrollTarget::Nothing | ScrollTarget::Settings(false)
+            )
+        {
+            return;
+        }
         self.scroll.wheel.glide = Some(WheelGlide {
-            total: (rest.0 + delta.0, rest.1 + delta.1),
+            total,
             done: 0.0,
             clock,
             target,
             origin,
             shift,
             pane,
+            document,
         });
         self.request_redraw();
+    }
+
+    /// 关闭平滑滚动时将已接收的滚轮余量一次结算到目标，且不作用于后来切换的文档。
+    pub(in crate::app) fn finish_wheel_glide(&mut self) {
+        if let Some(glide) = self.scroll.wheel.glide.take() {
+            self.finish_wheel_in_pane(glide);
+        }
+    }
+
+    fn finish_wheel_in_pane(&mut self, glide: WheelGlide) {
+        let finish = |app: &mut App| {
+            // 设置浮层可能盖住原点；结算依据原窗格、原文档身份，不按浮层重新选择目标。
+            if app.editor.panes.focused == glide.pane
+                && app.editor.active().map(|doc| doc.id) == glide.document
+            {
+                app.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
+            }
+        };
+        if glide.pane == self.editor.panes.focused {
+            finish(self);
+        } else if self.panes.rects.iter().any(|rect| rect.id == glide.pane) {
+            self.with_pane(glide.pane, finish);
+        }
+    }
+
+    /// 普通编辑区竖直滚动到达边界时不再空转；其他视图可能有局部滚动或量化，保留其处理。
+    fn wheel_at_edge(&self, target: ScrollTarget, shift: bool, delta: (f32, f32)) -> bool {
+        if shift || delta.0 != 0.0 || delta.1 == 0.0 {
+            return false;
+        }
+        let ScrollTarget::Editor(id) = target else {
+            return false;
+        };
+        self.editor.active().is_some_and(|doc| {
+            doc.id == id
+                && doc.diff.is_none()
+                && ((delta.1 > 0.0 && doc.scroll_line <= 0.0)
+                    || (delta.1 < 0.0 && doc.scroll_line >= self.max_scroll_line()))
+        })
     }
 
     /// 应用本帧对应的滚动距离，绘制前调用；时钟结束时清除过渡状态。
@@ -350,17 +419,22 @@ impl App {
             return;
         };
         let (target, origin, shift) = (glide.target, glide.origin, glide.shift);
+        let document = glide.document;
         let progress = glide.clock.progress();
         let step = progress - glide.done;
         glide.done = progress;
         let delta = (glide.total.0 * step, glide.total.1 * step);
         let done = glide.clock.done();
-        let gone = self.scroll_target_at(origin.0, origin.1) != target;
+        let gone = self.scroll_target_at(origin.0, origin.1) != target
+            || self.editor.active().map(|doc| doc.id) != document;
         if done || gone {
             self.scroll.wheel.glide = None;
         }
         if !gone {
             self.scroll_target_by(target, origin, shift, delta);
+            if self.wheel_at_edge(target, shift, delta) {
+                self.scroll.wheel.glide = None;
+            }
         }
     }
 

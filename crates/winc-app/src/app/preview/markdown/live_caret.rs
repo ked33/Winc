@@ -920,13 +920,19 @@ impl App {
         let covered = laid
             .sticky_header(md.area, md.scroll(), md.motion.as_ref())
             .map_or(0.0, |head| head.rect.bottom() - md.area.y);
-        let md = &mut self.preview.markdown;
         let (scroll, view) = (md.scroll(), md.area.h);
         let margin = if keyed { h.min(view / 4.0) } else { 0.0 };
-        if y - margin < scroll + covered {
-            md.scroll_to(y - margin - covered);
+        let to = if y - margin < scroll + covered {
+            y - margin - covered
         } else if y + h + margin > scroll + view {
-            md.scroll_to(y + h + margin - view);
+            y + h + margin - view
+        } else {
+            return;
+        };
+        if keyed {
+            self.glide_pane_to(ScrollTarget::Markdown, to);
+        } else {
+            self.preview.markdown.scroll_to(to);
         }
     }
 }

@@ -65,6 +65,14 @@ pub(crate) enum ScrollTarget {
 }
 
 impl ScrollTarget {
+    /// 是否为文档正文或预览，使用独立的文档平滑滚动开关。
+    pub(in crate::app) fn is_document(self) -> bool {
+        matches!(
+            self,
+            Self::Editor(_) | Self::Markdown | Self::Pdf | Self::Picture | Self::Table
+        )
+    }
+
     /// 是否为滚动后鼠标下方的行随之变化、需要重新判断悬停目标的列表。
     fn moves_rows(self) -> bool {
         matches!(

@@ -372,6 +372,16 @@ impl App {
         Some(Clock::new(duration))
     }
 
+    /// 文档滚动独立于界面及光标动画；关闭或窗口不可见时直接采用目标位置。
+    pub(in crate::app) fn scroll_clock(&self, duration: Duration) -> Option<Clock> {
+        if !self.smooth_scrolling() || self.unseen() {
+            return None;
+        }
+        self.window.handle.as_ref()?;
+        // 窗口创建、移动和尺寸变化时已更新刷新间隔；滚轮事件中复用缓存。
+        Some(Clock::new(duration))
+    }
+
     /// 创建指定类别的动画；关闭时调用方直接采用目标状态。
     pub(crate) fn motion_clock(&mut self, kind: Kind, duration: Duration) -> Option<Clock> {
         if !self.animation_on(kind) {
@@ -519,19 +529,17 @@ impl App {
             self.preview.pdf.tools.motion = None;
         }
         if master {
-            // 光标移动由独立开关控制，界面过渡关闭时保留其动画。
+            // 文档滚动与光标移动由独立开关控制；这里只结束面板、列表的跳转。
+            self.scroll.pane_glides.retain(|g| g.target.is_document());
+        }
+    }
+
+    /// 关闭文档平滑滚动时采用已保存的目标位置；配置重载同样在下一帧生效。
+    pub(in crate::app) fn finish_disabled_scroll_animations(&mut self) {
+        if !self.smooth_scrolling() {
             self.scroll.glide = None;
-            self.scroll.pane_glides.clear();
-            if let Some(glide) = &mut self.scroll.wheel.glide {
-                glide.clock.start = Instant::now()
-                    .checked_sub(glide.clock.duration)
-                    .unwrap_or_else(Instant::now);
-                #[cfg(test)]
-                {
-                    glide.clock.frozen = Some(glide.clock.duration);
-                }
-            }
-            self.advance_wheel_glide();
+            self.scroll.pane_glides.retain(|g| !g.target.is_document());
+            self.finish_wheel_glide();
         }
     }
 
@@ -540,6 +548,7 @@ impl App {
     /// 每帧绘制之前调用，使动画的最后一帧按终点状态绘制。
     pub(super) fn settle_animations(&mut self) {
         self.finish_disabled_animations();
+        self.finish_disabled_scroll_animations();
         fn settle<T>(slot: &mut Option<T>, clock: impl Fn(&T) -> Clock) {
             if slot.as_ref().is_some_and(|m| clock(m).done()) {
                 *slot = None;
@@ -657,9 +666,15 @@ impl App {
     /// 存在显示链接时，由显示链接在下一次屏幕刷新时唤醒界面；否则按计时器，
     /// 在本帧开始时刻 `started` 之后经过一个 `frame_interval` 唤醒。
     pub(super) fn schedule_frame(&mut self, started: Instant) {
+        if self.unseen() {
+            self.pause_window_frames();
+            return;
+        }
         let animating = self.animating();
         #[cfg(any(target_os = "macos", windows))]
         if let Some(link) = &mut self.frame.display_link {
+            #[cfg(windows)]
+            link.set_refresh_interval(self.frame.frame_interval);
             link.set_running(animating);
             self.frame.next_frame = None;
             return;
@@ -673,8 +688,14 @@ impl App {
     /// 显示链接没有回调时（窗口被遮挡），由计时器在两个 `frame_interval` 后重试，
     /// 绘制成功后 [`Self::schedule_frame`] 会取消该计时器。
     pub(super) fn retry_frame(&mut self, started: Instant) {
+        if self.unseen() {
+            self.pause_window_frames();
+            return;
+        }
         #[cfg(any(target_os = "macos", windows))]
         if let Some(link) = &mut self.frame.display_link {
+            #[cfg(windows)]
+            link.set_refresh_interval(self.frame.frame_interval);
             link.set_running(true);
             self.frame.next_frame = Some(started + self.frame.frame_interval * 2);
             return;
