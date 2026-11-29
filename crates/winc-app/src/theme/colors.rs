@@ -65,7 +65,7 @@ macro_rules! color_keys {
             $(#[doc = concat!("`", $key, "`")] $variant,)+
         }
 
-        static COLOR_INFO: &[ColorInfo] = &[
+        static COLOR_INFO: [ColorInfo; ColorKey::ALL.len()] = [
             $(ColorInfo {
                 key: $key,
                 group: ColorGroup::$group,

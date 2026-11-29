@@ -473,6 +473,19 @@ fn round_trips_through_json() {
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
         dark_theme: Some("ember".to_string()),
+        theme_colors: BTreeMap::from([
+            (
+                "paper".to_owned(),
+                BTreeMap::from([("editor_bg".to_owned(), 0xF0F1F2FF)]),
+            ),
+            (
+                "ember".to_owned(),
+                BTreeMap::from([
+                    ("accent".to_owned(), 0x123456FF),
+                    ("shadow".to_owned(), 0xABCDEF80),
+                ]),
+            ),
+        ]),
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
