@@ -16,7 +16,7 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        let scale = [2.0, 1.5, 1.25, 1.0, 0.875, 0.85][(level as usize).clamp(1, 6) - 1];
+        let scale = [2.0, 1.5, 1.4, 1.3, 1.2, 1.1][(level as usize).clamp(1, 6) - 1];
         let size = base * scale;
         let color = if level == 6 {
             self.colors.muted
