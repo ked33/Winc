@@ -519,7 +519,7 @@ impl App {
             self.preview.pdf.tools.motion = None;
         }
         if master {
-            self.motion.caret_motion = None;
+            // 光标移动由独立开关控制，界面过渡关闭时保留其动画。
             self.scroll.glide = None;
             self.scroll.pane_glides.clear();
             if let Some(glide) = &mut self.scroll.wheel.glide {

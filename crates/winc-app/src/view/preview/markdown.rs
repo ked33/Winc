@@ -751,7 +751,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let target = Rect::new(x, y, 2.0, h);
         let visible = target.intersect(clip);
         let animated = (owns_caret
-            && app.animations_on()
             && app.smooth_caret() != winc_config::SmoothCaret::Off
             && app.preedit_at(Focus::Editor).is_empty()
             && app.preview.markdown.motion.is_none()

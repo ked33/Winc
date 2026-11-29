@@ -645,14 +645,13 @@ impl Screen<'_> {
 
     /// 主光标是否播放移动动画。
     ///
-    /// 开关打开、界面没有关闭动态效果时播放。有选区（拖动选择、Shift 单击、双击选词、行号栏
+    /// 由平滑光标的独立开关控制。有选区（拖动选择、Shift 单击、双击选词、行号栏
     /// 选行）、有多个光标、输入法正在组字或正在播放折叠动画时不播放，直接画在目标处。多个
     /// 光标一起移动时全部直接到位：只让主光标滑动会让其余光标显得不同步。单击留下的是点选区，
     /// 按下期间也会播放。
     fn caret_animates(&self) -> bool {
         self.focused
             && self.app.smooth_caret() != SmoothCaret::Off
-            && self.app.animations_on()
             // 有选区时（拖动、Shift 单击、双击选词、行号栏选行）光标跟随指针；单击留下
             // 点选区，仍从旧位置滑过去。
             && self.doc.selection.is_empty()

@@ -387,32 +387,63 @@ fn mouse_clicks_animate_the_caret() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 关闭「动态效果」时，平滑光标也直接到位。
+/// 关闭界面动态效果不禁用独立的平滑光标，普通文本仍绘制完整的移动过程。
 #[test]
-fn the_animations_switch_disables_the_caret_slide() {
+fn the_ui_animation_switch_keeps_the_independent_caret_slide() {
     let dir = sample_folder("caret-animations-off");
-    std::fs::write(dir.join("lines.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(dir.join("lines.txt"), "a\n\n\n\n\n").unwrap();
     let mut app = app_with(&dir.join("lines.txt"), false);
+    app.config.smooth_caret_enabled = Some(true);
     app.config.smooth_caret_movement = Some(SmoothCaret::Gliding);
     app.config.ui_animations = Some(false);
     app.focus = Focus::Editor;
+    app.window.focused = true;
+    app.blink.visible = true;
     paint(&mut app);
 
     let start = app.ime.cursor.expect("光标在第一行");
-    app.press_editor_key(winit::keyboard::NamedKey::ArrowDown);
+    app.select(5, 5);
     paint(&mut app);
-    assert!(!app.animating(), "关闭动态效果后不应播放动画");
-    let target = app.ime.cursor.expect("光标在第二行");
+    let target = app.ime.cursor.expect("光标在第五行");
+    assert_eq!(target.x, start.x);
     let caret = app.palette.caret;
-    assert!(
-        near(pixel(&app, caret_point(&app, target)), caret),
-        "应直接画在新行"
-    );
-    assert!(
-        !near(pixel(&app, caret_point(&app, start)), caret),
-        "旧行应没有光标"
-    );
+    app.motion
+        .caret_motion
+        .as_mut()
+        .unwrap()
+        .freeze(Duration::ZERO);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.animations_on());
+    assert!(app.animating(), "独立光标动画仍请求后续帧");
+    assert!(near(pixel(&app, caret_point(&app, start)), caret));
+    assert!(!near(pixel(&app, caret_point(&app, target)), caret));
+    assert_eq!(app.ime.cursor, Some(target));
 
+    app.motion
+        .caret_motion
+        .as_mut()
+        .unwrap()
+        .freeze(CARET_MOVE / 2);
+    app.settle_animations();
+    paint(&mut app);
+    let progress = ease(SmoothCaret::Gliding, 0.5);
+    let middle = Rect::new(
+        start.x,
+        start.y + (target.y - start.y) * progress,
+        target.w,
+        target.h,
+    );
+    assert!(near(pixel(&app, caret_point(&app, middle)), caret));
+    assert!(app.animating());
+    assert_eq!(app.ime.cursor, Some(target));
+
+    app.motion.caret_motion.as_mut().unwrap().freeze(CARET_MOVE);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(near(pixel(&app, caret_point(&app, target)), caret));
+    assert!(!near(pixel(&app, caret_point(&app, middle)), caret));
+    assert!(!app.animating());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

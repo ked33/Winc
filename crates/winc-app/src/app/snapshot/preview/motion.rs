@@ -11,8 +11,8 @@ const TEXT: &str = "aaaa\n\nbbbb\n\ncccc\n\ndddd\n";
 
 fn animated_preview(name: &str, text: &str) -> (App, PathBuf) {
     let (mut app, dir) = live_doc(name, text);
-    app.config.ui_animations = Some(true);
-    // 关闭文档重排动画不应影响独立的输入光标动画。
+    // 界面动画总开关和预览重排分类都关闭时，独立光标动画仍完整播放。
+    app.config.ui_animations = Some(false);
     app.config.ui_preview_animations = Some(false);
     app.config.smooth_caret_enabled = Some(true);
     app.config.smooth_caret_movement = Some(SmoothCaret::Gliding);
@@ -31,6 +31,8 @@ fn freeze(app: &mut App, at: Duration) {
         .as_mut()
         .expect("有光标动画")
         .freeze(at);
+    // 与真实重绘循环一致，先收尾界面过渡；总开关关闭不能清除独立光标。
+    app.settle_animations();
     paint(app);
 }
 
@@ -81,7 +83,7 @@ fn editable_preview_caret_glides_but_ime_anchor_stays_at_the_input_position() {
 
 #[test]
 fn preview_caret_switches_selection_and_ime_stop_motion_immediately() {
-    for reason in ["switch", "master", "selection", "ime", "multiple"] {
+    for reason in ["switch", "selection", "ime", "multiple"] {
         let (mut app, dir) = animated_preview("md-caret-static", TEXT);
         let end = TEXT.len() - 1;
         app.select(end, end);
@@ -89,7 +91,6 @@ fn preview_caret_switches_selection_and_ime_stop_motion_immediately() {
         freeze(&mut app, CARET_MOVE / 2);
         match reason {
             "switch" => app.config.smooth_caret_enabled = Some(false),
-            "master" => app.config.ui_animations = Some(false),
             "selection" => app.select(4, end),
             "ime" => app.ime.preedit = "输入".into(),
             "multiple" => app.toggle_cursor(4),

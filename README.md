@@ -40,9 +40,9 @@ last tab closes (enabled by default). Settings → Appearance provides separate 
 preview animation switches under the master animation switch. Settings → Editor → Cursor also provides
 an independent smooth cursor switch and Snappy/Gliding styles, shared by plain text, Markdown source,
 and editable Markdown preview. Turning it off preserves the style; existing cursor preferences are
-retained, and the master animation switch still applies. Settings → Markdown provides an independent
-Preview Structure Minimap switch (off by default). In full Markdown preview it shows a compact document
-overview with click and drag navigation; narrow windows hide it automatically while keeping the saved
+retained. UI animation switches do not affect smooth cursor movement. Settings → Markdown provides an
+independent Preview Structure Minimap switch (off by default). In full Markdown preview it shows a compact
+document overview with click and drag navigation; narrow windows hide it automatically while keeping the saved
 preference. It uses bounded layout summaries, without decoding extra images or laying out the full
 preview again for the minimap.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor

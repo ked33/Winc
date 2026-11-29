@@ -129,7 +129,7 @@ fn quitting_on_last_tab_close_defaults_on_and_is_configurable() {
     assert_eq!(app.config.quit_on_last_tab_close, Some(true));
 }
 
-/// UI 开关、配置重载和样式更改都立即结束正在进行的光标动画，不等待下一帧绘制。
+/// 光标开关与界面动画独立；仅光标偏好变化立即结束正在进行的光标动画。
 #[test]
 fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
     use crate::app::animation::CaretTarget;
@@ -137,7 +137,9 @@ fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
     use winc_render::Rect;
 
     let mut app = blank_app(false);
+    app.config.ui_animations = Some(true);
     app.config.smooth_caret_movement = Some(SmoothCaret::Gliding);
+    app.settle_animations();
     assert!(app.switch_on(Setting::SmoothCaretEnabled));
     let moving = |app: &mut App| {
         for (pos, x) in [(0, 10.0), (1, 40.0)] {
@@ -155,6 +157,38 @@ fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
             .freeze(Duration::ZERO);
     };
     moving(&mut app);
+    // 运行中关闭界面动画：面板与提示过渡结束，独立光标继续移动。
+    app.settings.motion = Some((false, pending()));
+    app.panels.outline.motion = Some((25.0, pending()));
+    app.preview.markdown.toc_pin = Some((true, pending()));
+    app.settings_toggle(Setting::Animations);
+    assert!(!app.animations_on());
+    assert!(app.settings.motion.is_none());
+    assert!(app.panels.outline.motion.is_none());
+    assert!(app.preview.markdown.toc_pin.is_none());
+    assert!(app.motion.caret_motion.is_some());
+    assert!(app.animating());
+    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
+
+    // 外部配置重载同样只改变界面过渡，不抹掉正在移动的光标。
+    let mut config = app.config.clone();
+    config.ui_animations = Some(true);
+    app.adopt_config(config);
+    app.settle_animations();
+    assert!(app.motion.caret_motion.is_some());
+    app.settings.motion = Some((false, pending()));
+    app.panels.outline.motion = Some((25.0, pending()));
+    app.preview.markdown.toc_pin = Some((true, pending()));
+    let mut config = app.config.clone();
+    config.ui_animations = Some(false);
+    app.adopt_config(config);
+    app.settle_animations();
+    assert!(app.settings.motion.is_none());
+    assert!(app.panels.outline.motion.is_none());
+    assert!(app.preview.markdown.toc_pin.is_none());
+    assert!(app.motion.caret_motion.is_some());
+    assert!(app.animating());
+
     app.settings_toggle(Setting::SmoothCaretEnabled);
     assert!(app.motion.caret_motion.is_none());
     assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
