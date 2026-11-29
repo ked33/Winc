@@ -6,7 +6,6 @@
 //! 名字，代码符号保留种类图标；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
 //! 底色。可点击的位置在绘制时记入 `OutlineState::hits`。
 
-use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 
 use winc_editor::symbols::SymbolKind;
@@ -219,14 +218,25 @@ fn draw_rows(
             right = x - 8.0;
         }
         let room = (right - label_x).max(0.0);
-        // Markdown 用固定两个字符的 h1～h6 表示级别，避免深层标题的标记挤占名字空间。
-        let label = if symbol.heading == 0 {
-            Cow::Borrowed(symbol.name.as_str())
-        } else {
-            Cow::Owned(format!("h{} {}", symbol.heading, symbol.name))
-        };
-        let name = ellipsize(frame, &label, app.fonts.ui, room);
-        ui_text(frame, app, label_x, row, &name, p.text, clip);
+        let label_clip = Rect::new(label_x, row.y, room, row.h).intersect(clip);
+        let mut name_x = label_x;
+        // 级别标记单独绘制，与左侧缩进竖线共用主题颜色；标题名字保留正文颜色。
+        if symbol.heading > 0 {
+            let marker = format!("h{} ", symbol.heading);
+            name_x += frame.measure(FontKind::Ui, app.fonts.ui, &marker);
+            let marker = ellipsize(frame, &marker, app.fonts.ui, room);
+            ui_text(
+                frame,
+                app,
+                label_x,
+                row,
+                &marker,
+                p.indent_guide,
+                label_clip,
+            );
+        }
+        let name = ellipsize(frame, &symbol.name, app.fonts.ui, (right - name_x).max(0.0));
+        ui_text(frame, app, name_x, row, &name, p.text, label_clip);
         hits.push((band, OutlineTarget::Row(i)));
     }
     let scroll = app.panels.outline.scroll;
