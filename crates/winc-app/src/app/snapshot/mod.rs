@@ -19,6 +19,7 @@ use crate::layout::{
 };
 
 mod animation;
+mod caret_scale;
 mod editor;
 #[cfg(unix)]
 mod git;
