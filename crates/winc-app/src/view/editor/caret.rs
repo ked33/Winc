@@ -8,6 +8,16 @@ pub(in crate::view) fn caret_rect(x: f32, y: f32, line_height: f32) -> Rect {
     Rect::new(x, y, 2.0, line_height)
 }
 
+/// 绘制宽 2 逻辑像素的光标竖线，在最终缩放比例下保持固定的整数物理像素宽度。
+///
+/// 只对绘制位置做像素对齐；动画目标与输入法候选框继续使用原来的逻辑坐标。
+pub(in crate::view) fn caret_stroke(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: Rect) {
+    let scale = frame.scale();
+    let width = (2.0 * scale).round().max(1.0) / scale;
+    let bar = Rect::new((rect.x * scale).round() / scale, rect.y, width, rect.h);
+    frame.rect_clipped(bar, color, (width / 2.0).min(1.0), clip);
+}
+
 /// 返回 `y` 处开始、共 `rows` 段的一行中与 `clip` 相交的段（左闭右开）；`lh` 是行高。
 ///
 /// `y` 为 `f64`：长行的第一段可在屏幕之外数亿像素处，`f32` 分辨不出其中的各段。
@@ -528,8 +538,8 @@ pub(in crate::view) fn draw_extra_caret(
 /// 在一行的顶边 `y` 处、横坐标 `x` 绘制一道光标竖线；处于闪烁周期的熄灭阶段时不绘制。
 pub(in crate::view) fn caret_bar(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, clip: Rect) {
     if app.blink.visible {
-        let bar = Rect::new(x.round(), y + 1.0, 2.0, app.fonts.line_height - 2.0);
-        frame.rect_clipped(bar, app.palette.caret, 1.0, clip);
+        let bar = Rect::new(x, y + 1.0, 2.0, app.fonts.line_height - 2.0);
+        caret_stroke(frame, bar, app.palette.caret, clip);
     }
 }
 

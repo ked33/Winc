@@ -627,7 +627,7 @@ impl Screen<'_> {
         {
             let (part, x) = self.place(row, pos);
             let bar = caret_rect(x, row.y + part as f32 * lh, lh);
-            frame.rect_clipped(bar, app.palette.caret, 1.0, text_rect);
+            caret_stroke(frame, bar, app.palette.caret, text_rect);
         }
         // 其余光标与主光标同步闪烁；输入法组字只显示在主光标处。
         if self.focused {

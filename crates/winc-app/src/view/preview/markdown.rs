@@ -809,14 +809,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(point) = mirrored.filter(|_| app.blink.visible) {
         let (x, y, h) = displayed(point);
         let pinned = y != point.1;
-        let bar = Rect::new(
-            (left + x).round() - 1.0,
-            area.y - scroll + y + 1.0,
-            2.0,
-            h - 2.0,
-        );
+        let bar = Rect::new(left + x - 1.0, area.y - scroll + y + 1.0, 2.0, h - 2.0);
         let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
-        frame.rect_clipped(bar, p.caret, 1.0, clip);
+        crate::view::editor::caret_stroke(frame, bar, p.caret, clip);
     }
     draw_broken_links(app, frame, area);
     draw_toc(app, frame, area, pad);
@@ -1353,8 +1348,8 @@ fn draw_live_caret(
     let preedit = app.preedit_at(Focus::Editor);
     let bar = |frame: &mut Frame<'_>, (x, y, h): Point| {
         if app.blink.visible {
-            let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
-            frame.rect_clipped(bar, p.caret, 1.0, clip);
+            let bar = Rect::new(x - 1.0, y + 1.0, 2.0, h - 2.0);
+            crate::view::editor::caret_stroke(frame, bar, p.caret, clip);
         }
     };
     let font = match shape {
