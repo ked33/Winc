@@ -769,8 +769,8 @@ impl Renderer {
     /// [`Self::base_next_frame`] 声明的底色矩形，再调用 `paint`，最后呈现（离屏渲染时只写入内存
     /// 图像）。
     ///
-    /// 呈现缓冲都被合成器占用、无法取得空闲缓冲时不绘制（不调用 `paint`），返回 `false`：调用方
-    /// 在下一次屏幕刷新时重试。绘制完成时返回 `true`。
+    /// 无法取得可用缓冲时不调用 `paint`，返回 `false`；呈现提交失败也返回 `false`，调用方
+    /// 在下一次屏幕刷新时重试。绘制并提交成功时返回 `true`，不代表合成器已经显示该帧。
     pub fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> bool {
         let (w, h) = self.logical_size();
         let bounds = Rect::new(0.0, 0.0, w, h);

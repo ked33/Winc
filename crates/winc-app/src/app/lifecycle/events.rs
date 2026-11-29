@@ -269,6 +269,8 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(windows)]
         {
             self.sync_window_input();
+            // GDI 需要可见 HWND 才能填满客户区；DWM 遮蔽让首帧提交前的窗口不露到桌面。
+            self.window.first_frame = crate::windows::FirstFrame::arm(&window);
             if frame.is_some_and(|frame| frame.maximized) {
                 window.set_maximized(true);
             }
@@ -287,7 +289,12 @@ impl ApplicationHandler<UserEvent> for App {
             self.enter_fullscreen();
         }
         #[cfg(windows)]
-        self.redraw_after_show();
+        {
+            self.redraw_after_show();
+            if self.first_frame_failed(event_loop) {
+                return;
+            }
+        }
 
         // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
         #[cfg(target_os = "macos")]
@@ -463,10 +470,29 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::DroppedFile(path) => self.drop_file(&path),
             _ => {}
         }
+        #[cfg(windows)]
+        self.first_frame_failed(_event_loop);
     }
 }
 
 impl App {
+    /// 解除首帧遮蔽连续失败时放弃本窗口；其他窗口照常运行。
+    #[cfg(windows)]
+    fn first_frame_failed(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        if !self
+            .window
+            .first_frame
+            .as_ref()
+            .is_some_and(crate::windows::FirstFrame::failed)
+        {
+            return false;
+        }
+        eprintln!("winc: DWM 无法显示窗口，终止本窗口启动");
+        self.window.first_frame = None;
+        self.give_up_window(event_loop);
+        true
+    }
+
     /// 窗口获得或失去焦点时的处理：光标闪烁、检查磁盘上的改动、自动保存等。
     pub(in crate::app) fn focus_changed(&mut self, focused: bool) {
         self.window.focused = focused;

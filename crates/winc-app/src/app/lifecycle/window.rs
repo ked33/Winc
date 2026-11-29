@@ -859,7 +859,7 @@ impl App {
     ///
     /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
     /// 并安排下一帧。
-    pub(super) fn redraw(&mut self) {
+    pub(in crate::app) fn redraw(&mut self) {
         // 看不见时不画（`dirty` 留着），又看得见时再画。
         if self.unseen() {
             return;
@@ -894,6 +894,19 @@ impl App {
         let drawn = self.draw_scrolled(&mut renderer);
         let elapsed = started.elapsed();
         self.frame.renderer = Some(renderer);
+        #[cfg(windows)]
+        if let Some(mut first_frame) = self.window.first_frame.take() {
+            // 正常路径在 GDI 提交后解除遮蔽；渲染失败时也尝试显示主题底色并重试。
+            // DWM 暂时失败则保留守卫，按帧间隔重试；达到上限由事件处理终止窗口启动。
+            if !first_frame.presented() {
+                self.window.first_frame = Some(first_frame);
+                self.retry_frame(started);
+                return;
+            }
+            if !drawn {
+                eprintln!("winc: 首帧呈现失败，恢复普通窗口显示并重试绘制");
+            }
+        }
         if !drawn {
             self.frame.frame_log.frame_skipped();
             self.retry_frame(started);
@@ -1072,6 +1085,9 @@ pub struct WindowState {
     /// 系统擦除客户区时的主题底色，与原生窗口的生命周期独立。
     #[cfg(windows)]
     pub(in crate::app) background: Option<crate::windows::WindowBackground>,
+    /// 仅启动期间遮蔽原生窗口，首帧提交后释放。
+    #[cfg(windows)]
+    pub(in crate::app) first_frame: Option<crate::windows::FirstFrame>,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     pub(in crate::app) focused: bool,
@@ -1101,6 +1117,8 @@ impl Default for WindowState {
             handle: None,
             #[cfg(windows)]
             background: None,
+            #[cfg(windows)]
+            first_frame: None,
             controls: false,
             focused: true,
             hidden: false,

@@ -412,7 +412,13 @@ fn jumps_wait_until_the_file_is_read() {
     let id = load.0;
     // 还在读：标签是空的，不显示「只读」，跳转先记下。
     assert!(app.editor.active().unwrap().is_pending());
-    assert!(app.holding_frame(Instant::now()).is_some());
+    // 首帧没有旧画面可保留；已经提交画面后才允许短暂保留上一帧。
+    assert_eq!(app.frame.presented, 0);
+    let started = app.disk.loads.since.unwrap().1;
+    assert!(app.holding_frame(started).is_none());
+    app.redraw();
+    assert_eq!(app.frame.presented, 1);
+    assert!(app.holding_frame(started).is_some());
     app.jump_to(42, 2, 0);
     assert_eq!(app.disk.loads.then.len(), 1);
 

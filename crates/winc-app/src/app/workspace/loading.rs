@@ -428,8 +428,12 @@ impl App {
         Some(now + PROGRESS_STEP)
     }
 
-    /// 当前标签正在读取、且尚未到 [`HOLD`] 时，返回可以跳过绘制的截止时刻。
+    /// 已有上一帧、当前标签正在读取且尚未到 [`HOLD`] 时，返回可以跳过绘制的截止时刻。
     pub(in crate::app) fn holding_frame(&self, now: Instant) -> Option<Instant> {
+        // 启动时还没有画面可保留，必须立即画出当前主题和读取状态。
+        if self.frame.presented == 0 {
+            return None;
+        }
         let (id, since) = self.disk.loads.since?;
         let active = self.editor.active()?;
         let until = since + HOLD;

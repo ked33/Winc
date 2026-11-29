@@ -32,7 +32,7 @@ pub(crate) struct Presenter {
     width: u32,
     /// 窗口客户区高度（物理像素），不小于 1。
     height: u32,
-    /// 最近一次呈现的时刻；表面已释放或尚未呈现时为 `None`。
+    /// 最近一次成功提交的时刻；表面已释放或尚未提交时为 `None`。
     presented: Option<Instant>,
     /// 空闲时能否释放表面：Wayland 上为 `false`（见模块文档）。
     releasable: bool,
@@ -67,12 +67,17 @@ impl Presenter {
 
     /// 更新窗口尺寸（物理像素，小于 1 的按 1 处理）；参数 `_scale` 不使用。
     ///
-    /// 表面已释放时只记下尺寸，重建时使用。
+    /// 表面已释放时只记下尺寸，重建时使用；调整失败时丢弃表面，下一帧重新创建。
     pub(crate) fn resize(&mut self, width: u32, height: u32, _scale: f64) {
         self.width = width.max(1);
         self.height = height.max(1);
-        if let Some(surface) = &mut self.surface {
-            let _ = surface.resize(nonzero(self.width), nonzero(self.height));
+        if let Some(surface) = &mut self.surface
+            && surface
+                .resize(nonzero(self.width), nonzero(self.height))
+                .is_err()
+        {
+            self.surface = None;
+            self.presented = None;
         }
     }
 
@@ -81,36 +86,54 @@ impl Presenter {
         (self.width, self.height)
     }
 
-    /// 把 `paint` 画进 `softbuffer` 的窗口缓冲并呈现；表面已释放时先重建，取不到缓冲时跳过
-    /// 本帧。
+    /// 把 `paint` 画进 `softbuffer` 的窗口缓冲并提交；表面已释放时先重建。
     ///
-    /// 总是返回 `true`：这里不等待缓冲，取不到时在下一次屏幕刷新时重试也取不到。`paint` 直接
-    /// 画进窗口缓冲（行距等于画面宽度），不另备一块同样大的像素缓冲再整块拷贝。
+    /// 只有调用了 `paint` 且提交成功才返回 `true`，不表示画面已经被桌面合成器显示。失败时返回
+    /// `false`，由调用方按帧间隔重试，此处不循环等待。`paint` 直接画进窗口缓冲（行距等于
+    /// 画面宽度），不另备一块同样大的像素缓冲再整块拷贝。
     pub(crate) fn frame(&mut self, paint: impl FnOnce(Canvas<'_>)) -> bool {
         let (width, height) = (self.width as usize, self.height as usize);
         if self.surface.is_none() {
             let Ok(mut surface) = softbuffer::Surface::new(&self.context, self.window.clone())
             else {
-                return true;
+                return false;
             };
-            let _ = surface.resize(nonzero(self.width), nonzero(self.height));
+            if surface
+                .resize(nonzero(self.width), nonzero(self.height))
+                .is_err()
+            {
+                return false;
+            }
             self.surface = Some(surface);
         }
-        let Some(Ok(mut buffer)) = self.surface.as_mut().map(|s| s.buffer_mut()) else {
-            return true;
+        let submitted = {
+            let Some(Ok(mut buffer)) = self.surface.as_mut().map(|s| s.buffer_mut()) else {
+                return false;
+            };
+            // 总像素数相同也可能有不同的宽高；按错误的行距绘制会损坏整帧。
+            if buffer.width().get() != self.width
+                || buffer.height().get() != self.height
+                || buffer.len() < width * height
+            {
+                false
+            } else {
+                paint(Canvas {
+                    px: &mut buffer[..],
+                    width,
+                    height,
+                    stride: width,
+                });
+                let submitted = buffer.present().is_ok();
+                // 提交报错前也可能已排队部分复制，释放或改写缓冲前仍须完成这些调用。
+                let copied = flush_copies();
+                submitted && copied
+            }
         };
-        // 调整尺寸失败时缓冲还是原来的大小，装不下这一帧，跳过。
-        if buffer.len() < width * height {
-            return true;
+        if !submitted {
+            self.surface = None;
+            self.presented = None;
+            return false;
         }
-        paint(Canvas {
-            px: &mut buffer[..],
-            width,
-            height,
-            stride: width,
-        });
-        let _ = buffer.present();
-        flush_copies();
         self.presented = Some(Instant::now());
         true
     }
@@ -145,17 +168,19 @@ impl Presenter {
 /// 执行当前线程排队的 GDI 调用，使呈现时的 `BitBlt` 在改写或释放窗口缓冲之前复制完。
 ///
 /// GDI 按线程攒批执行返回 `BOOL` 的绘制调用；窗口缓冲是 DIB 区块，直接读写其像素之前须调用
-/// `GdiFlush`（见 `CreateDIBSection` 的说明）。
+/// `GdiFlush`（见 `CreateDIBSection` 的说明）。批处理中的调用失败时返回 `false`。
 #[cfg(windows)]
 // 本函数只有对 `GdiFlush` 的一次调用需要 `unsafe`，因此只在此处放开 `unsafe_code`。
 #[allow(unsafe_code)]
-fn flush_copies() {
+fn flush_copies() -> bool {
     // SAFETY: `GdiFlush` 没有参数和前置条件，只作用于调用线程排队的 GDI 调用。
-    unsafe { windows_sys::Win32::Graphics::Gdi::GdiFlush() };
+    unsafe { windows_sys::Win32::Graphics::Gdi::GdiFlush() != 0 }
 }
 
 #[cfg(not(windows))]
-fn flush_copies() {}
+fn flush_copies() -> bool {
+    true
+}
 
 /// 把不小于 1 的尺寸转为 `NonZeroU32`。
 fn nonzero(value: u32) -> NonZeroU32 {
