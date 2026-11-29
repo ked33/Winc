@@ -761,6 +761,15 @@ impl App {
         self.preview.markdown.editing = self.editor.active().map(|d| d.id);
     }
 
+    /// 普通插行后清除旧的水平移动目标，并在可编辑预览中显示新行光标。
+    pub(in crate::app) fn finish_live_line_insertion(&mut self) {
+        if self.markdown_live() {
+            self.preview.markdown.goal = None;
+            self.preview.markdown.line_end = None;
+            self.start_live_editing();
+        }
+    }
+
     /// 记下可编辑预览中的查找跳转，排版后按匹配的真实位置居中；其他视图返回 `false`。
     ///
     /// 查询自动选中首个结果、回车再次命中同一个结果都必须重新定位，不能依赖光标位置变化。

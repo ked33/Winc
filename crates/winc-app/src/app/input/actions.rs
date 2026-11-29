@@ -329,11 +329,7 @@ impl App {
                         below: action == InsertLineBelow,
                     },
                 );
-                if self.markdown_live() {
-                    self.preview.markdown.goal = None;
-                    self.preview.markdown.line_end = None;
-                    self.start_live_editing();
-                }
+                self.finish_live_line_insertion();
             }
             ScrollToCenter => self.recenter_caret(),
             IndentLines => editing(self, Command::IndentLines),
