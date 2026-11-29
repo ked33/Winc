@@ -1,21 +1,23 @@
-//! 预览结构概览：有界的块摘要与固定分辨率场景缓存，不绘制文字或解码图片。
+//! 预览缩略图：复用排版项的真实几何和颜色，缓存有界，滚动只查询当前窗口。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use winc_render::Rect;
-use winc_typeset::{Item, LaidBlock};
+use winc_render::{Color, Frame, Rect};
+use winc_typeset::LaidBlock;
 
 use super::laid::Key;
 use crate::app::{App, Drag, ScrollTarget};
 
-const COLUMNS: usize = 48;
-const ROWS: usize = 512;
-const BLOCKS_MAX: usize = 4096;
-const MARKS_MAX: usize = 16384;
-const BLOCK_MARKS: usize = 64;
+mod fallback;
+mod mapping;
+mod outline;
+pub(crate) use mapping::Mapping;
 
-/// 概览中的语义类别，不依赖配色；主题切换只重新着色。
+const BLOCKS_MAX: usize = 4096;
+pub(crate) const MARKS_MAX: usize = 65536;
+const BLOCK_MARKS: usize = 8192;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
     Text,
@@ -25,7 +27,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    /// 远处块已释放细节时仍保留代码、表格或图片的语义颜色。
     pub(crate) fn of(block: &winc_preview::markdown::Block) -> Self {
         use winc_preview::markdown::Block;
         match block {
@@ -35,35 +36,14 @@ impl Kind {
             _ => Self::Text,
         }
     }
-
-    fn slot(self) -> usize {
-        match self {
-            Self::Text => 0,
-            Self::Code => 1,
-            Self::Table => 2,
-            Self::Image => 3,
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Mark {
     pub(crate) rect: Rect,
+    pub(crate) color: Color,
     pub(crate) kind: Kind,
-}
-
-pub(crate) enum Summary {
-    Kept(Arc<[Mark]>),
-    Simple(Mark),
-}
-
-impl Summary {
-    fn marks(&self) -> &[Mark] {
-        match self {
-            Self::Kept(marks) => marks,
-            Self::Simple(mark) => std::slice::from_ref(mark),
-        }
-    }
+    pub(crate) outline: bool,
 }
 
 struct Cached {
@@ -73,15 +53,18 @@ struct Cached {
     generation: u64,
 }
 
-/// 当前文档的缓存。只在重排时更新摘要和场景，滚动只读取已压缩的场景。
+/// 摘要与场景各至多保留 `MARKS_MAX` 项；临时摘要也有上限，不随文档长度增长。
 #[derive(Default)]
 pub(crate) struct Minimap {
     key: Option<Key>,
     cached: HashMap<u64, Cached>,
     marks: usize,
+    blocks: usize,
+    swept: bool,
     generation: u64,
     scene: Vec<Mark>,
-    /// 已合成场景的次数；也可用于回归检查滚动没有重新扫描整篇。
+    /// 按 y 排序后的最大底边索引，跨整个大块的竖线不会迫使每帧扫描全部文字。
+    bottoms: Vec<f32>,
     pub(crate) revision: u64,
 }
 
@@ -90,151 +73,103 @@ impl Minimap {
         *self = Self::default();
     }
 
-    pub(crate) fn begin(&mut self, key: Key) {
+    pub(crate) fn begin(&mut self, key: Key, blocks: usize) {
         if self.key != Some(key) {
             self.cached.clear();
             self.marks = 0;
             self.key = Some(key);
         }
+        self.blocks = blocks;
+        self.swept = false;
+        self.scene.clear();
+        self.bottoms.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// 在远处块释放绘制项之前抽取摘要；最多查看 128 项，不扫描大表格的全部文字。
-    pub(crate) fn summarize(&mut self, hash: u64, block: &Arc<LaidBlock>, kind: Kind) -> Summary {
-        if let Some(kept) = self.cached.get_mut(&hash)
+    /// 均分全篇预算。即使块数超过预算，也均匀抽块，不能把文档后半截全部丢掉。
+    fn quota(&self, index: usize) -> usize {
+        if self.blocks == 0 {
+            return 0;
+        }
+        let before = index as u128 * MARKS_MAX as u128 / self.blocks as u128;
+        let after = (index as u128 + 1) * MARKS_MAX as u128 / self.blocks as u128;
+        ((after - before) as usize).min(BLOCK_MARKS)
+    }
+
+    /// 在 shed 释放绘制项之前提取摘要，并立即写入有界场景。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add(
+        &mut self,
+        index: usize,
+        hash: u64,
+        top: f32,
+        block: &Arc<LaidBlock>,
+        kind: Kind,
+        frame: &mut Frame<'_>,
+    ) {
+        let quota = self.quota(index);
+        if quota == 0 || block.height <= 0.0 {
+            return;
+        }
+        let marks = if let Some(kept) = self.cached.get_mut(&hash)
             && kept.height == block.height
             && (block.is_shed() || kept.block.ptr_eq(&Arc::downgrade(block)))
         {
             kept.generation = self.generation;
-            return Summary::Kept(Arc::clone(&kept.marks));
-        }
-        let fallback = || {
-            Summary::Simple(Mark {
-                rect: Rect::new(
-                    0.0,
-                    0.0,
-                    self.key.map_or(1.0, |key| key.width) * 0.72,
-                    block.height,
-                ),
-                kind,
-            })
-        };
-        if self.cached.len() >= BLOCKS_MAX || self.marks >= MARKS_MAX || block.is_shed() {
-            return fallback();
-        }
-        let mut marks = Vec::new();
-        let count = block.items.len();
-        let stride = count.div_ceil(BLOCK_MARKS * 2).max(1);
-        for item in block.items.iter().step_by(stride) {
-            let mark = match item {
-                Item::Text {
-                    x,
-                    baseline,
-                    size,
-                    span,
-                    text,
-                    ..
-                } if !text.is_empty() => {
-                    // 概览只需近似行长；不重复排字或逐个累加很长的字宽数组。
-                    let chars = span
-                        .as_ref()
-                        .map_or_else(|| text.len().min(100), |s| s.advances.len());
-                    Mark {
-                        rect: Rect::new(
-                            *x,
-                            baseline - size * 0.8,
-                            chars as f32 * size * 0.55,
-                            size * 0.6,
-                        ),
-                        kind: Kind::Text,
-                    }
-                }
-                Item::Code { rect, .. } => Mark {
-                    rect: *rect,
-                    kind: Kind::Code,
-                },
-                Item::Table { rect, .. } => Mark {
-                    rect: *rect,
-                    kind: Kind::Table,
-                },
-                Item::Image { rect, .. } => Mark {
-                    rect: *rect,
-                    kind: Kind::Image,
-                },
-                _ => continue,
+            Arc::clone(&kept.marks)
+        } else {
+            let Some(key) = self.key else { return };
+            let marks = if block.is_shed() {
+                fallback::summarize(block, kind, key, quota)
+            } else {
+                outline::summarize(block, kind, key, quota, |font, faux, size, c| {
+                    frame.advance_faux(font, faux, size, c)
+                })
             };
-            if mark.rect.w > 0.0 && mark.rect.h > 0.0 {
-                marks.push(mark);
-            }
-            if marks.len() == BLOCK_MARKS {
-                break;
-            }
-        }
-        if marks.is_empty() && block.height > 0.0 {
-            return fallback();
-        }
-        let marks: Arc<[Mark]> = marks.into();
-        if self.marks + marks.len() <= MARKS_MAX {
             if let Some(old) = self.cached.remove(&hash) {
                 self.marks -= old.marks.len();
             }
-            self.marks += marks.len();
-            self.cached.insert(
-                hash,
-                Cached {
-                    block: Arc::downgrade(block),
-                    height: block.height,
-                    marks: Arc::clone(&marks),
-                    generation: self.generation,
-                },
-            );
+            if !self.swept
+                && (self.cached.len() >= BLOCKS_MAX || self.marks + marks.len() > MARKS_MAX)
+            {
+                self.cached
+                    .retain(|_, cached| cached.generation == self.generation);
+                self.marks = self.cached.values().map(|cached| cached.marks.len()).sum();
+                self.swept = true;
+            }
+            if self.cached.len() < BLOCKS_MAX && self.marks + marks.len() <= MARKS_MAX {
+                self.marks += marks.len();
+                self.cached.insert(
+                    hash,
+                    Cached {
+                        block: Arc::downgrade(block),
+                        height: block.height,
+                        marks: Arc::clone(&marks),
+                        generation: self.generation,
+                    },
+                );
+            }
+            marks
+        };
+        let count = marks.len().min(quota);
+        for i in 0..count {
+            let mut mark = marks[outline::sample(i, count, marks.len())];
+            mark.rect.y += top;
+            self.scene.push(mark);
         }
-        Summary::Kept(marks)
     }
 
-    /// 合成 48×512 的结构栅格，每行每类只保留一个范围，最终绘制不超过 2048 个小矩形。
-    pub(crate) fn finish(&mut self, blocks: Vec<(f32, Summary)>, width: f32, height: f32) {
-        let mut grid = vec![[None::<(usize, usize)>; 4]; ROWS];
-        for (top, marks) in blocks {
-            for mark in marks.marks() {
-                let rect = mark.rect;
-                let left = (rect.x / width.max(1.0) * COLUMNS as f32)
-                    .floor()
-                    .clamp(0.0, COLUMNS as f32) as usize;
-                let right = (rect.right() / width.max(1.0) * COLUMNS as f32)
-                    .ceil()
-                    .clamp(0.0, COLUMNS as f32) as usize;
-                let first = ((top + rect.y) / height.max(1.0) * ROWS as f32)
-                    .floor()
-                    .clamp(0.0, ROWS as f32) as usize;
-                let end = ((top + rect.bottom()) / height.max(1.0) * ROWS as f32)
-                    .ceil()
-                    .clamp(0.0, ROWS as f32) as usize;
-                if left >= right {
-                    continue;
-                }
-                for row in &mut grid[first..end] {
-                    let range = &mut row[mark.kind.slot()];
-                    *range =
-                        Some(range.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
-                }
-            }
+    pub(crate) fn finish(&mut self) {
+        self.scene
+            .sort_unstable_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+        let leaves = self.scene.len().next_power_of_two();
+        self.bottoms.clear();
+        self.bottoms.resize(leaves * 2, f32::NEG_INFINITY);
+        for (index, mark) in self.scene.iter().enumerate() {
+            self.bottoms[leaves + index] = mark.rect.bottom();
         }
-        self.scene.clear();
-        for (y, row) in grid.into_iter().enumerate() {
-            for (slot, range) in row.into_iter().enumerate() {
-                if let Some((left, right)) = range {
-                    self.scene.push(Mark {
-                        rect: Rect::new(
-                            left as f32 / COLUMNS as f32,
-                            y as f32 / ROWS as f32,
-                            (right - left) as f32 / COLUMNS as f32,
-                            1.0 / ROWS as f32,
-                        ),
-                        kind: [Kind::Text, Kind::Code, Kind::Table, Kind::Image][slot],
-                    });
-                }
-            }
+        for node in (1..leaves).rev() {
+            self.bottoms[node] = self.bottoms[node * 2].max(self.bottoms[node * 2 + 1]);
         }
         self.cached
             .retain(|_, cached| cached.generation == self.generation);
@@ -242,51 +177,98 @@ impl Minimap {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// 启用概览后正文宽度可能没变，直接借现有布局初始化，远处空块不重新排版。
+    /// 正文宽度没变时可直接用现有布局初始化，不解析或重新排版。
     pub(crate) fn ensure(
         &mut self,
         laid: &super::laid::Laid,
         parsed: &winc_preview::markdown::Markdown,
+        frame: &mut Frame<'_>,
     ) {
         if self.revision != 0 {
             return;
         }
-        self.begin(laid.key);
-        let blocks = laid
+        self.begin(laid.key, laid.blocks.len());
+        for (index, (((hash, block), &top), source)) in laid
             .blocks
             .iter()
             .zip(&laid.tops)
             .zip(&parsed.blocks)
-            .filter(|(((_, block), _), _)| block.height > 0.0)
-            .map(|(((hash, block), &top), source)| {
-                (top, self.summarize(*hash, block, Kind::of(source)))
-            })
-            .collect();
-        self.finish(blocks, laid.key.width, laid.height);
+            .enumerate()
+        {
+            self.add(index, *hash, top, block, Kind::of(source), frame);
+        }
+        self.finish();
     }
 
+    #[cfg(test)]
     pub(crate) fn scene(&self) -> &[Mark] {
         &self.scene
+    }
+
+    pub(crate) fn visible(&self, first: f32, last: f32) -> impl Iterator<Item = &Mark> {
+        let end = self.scene.partition_point(|mark| mark.rect.y < last);
+        let leaves = self.bottoms.len() / 2;
+        let mut visible = Visible {
+            map: self,
+            first,
+            end,
+            // 65,536 叶子的树至多 17 层；固定栈避免滚动时分配。
+            pending: [(0, 0, 0); 32],
+            len: usize::from(leaves > 0),
+        };
+        visible.pending[0] = (1, 0, leaves);
+        visible
+    }
+}
+
+struct Visible<'a> {
+    map: &'a Minimap,
+    first: f32,
+    end: usize,
+    pending: [(usize, usize, usize); 32],
+    len: usize,
+}
+
+impl<'a> Iterator for Visible<'a> {
+    type Item = &'a Mark;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.len > 0 {
+            self.len -= 1;
+            let (node, from, to) = self.pending[self.len];
+            if from >= self.end || self.map.bottoms[node] <= self.first {
+                continue;
+            }
+            if to - from == 1 {
+                return self.map.scene.get(from);
+            }
+            let middle = from + (to - from) / 2;
+            self.pending[self.len] = (node * 2 + 1, middle, to);
+            self.pending[self.len + 1] = (node * 2, from, middle);
+            self.len += 2;
+        }
+        None
     }
 }
 
 impl App {
-    /// 当前预览概览中的视口滑块；整篇已在屏幕内时铺满概览。
-    pub(crate) fn markdown_minimap_view(&self) -> Option<Rect> {
+    pub(crate) fn markdown_minimap_mapping(&self) -> Option<Mapping> {
         let area = self.layout.markdown_minimap;
-        if area.w <= 0.0 || area.h <= 0.0 || self.preview.markdown.layout.is_none() {
+        let laid = self.preview.markdown.layout.as_ref()?;
+        if area.w <= 0.0 || area.h <= 0.0 {
             return None;
         }
-        let viewport = self.layout.markdown_content().h;
-        let content = self.preview.markdown.height.max(viewport).max(1.0);
-        let height = (area.h * viewport / content).clamp(12.0f32.min(area.h), area.h);
-        let max = (content - viewport).max(0.0);
-        let y = if max > 0.0 {
-            self.preview.markdown.scroll().clamp(0.0, max) / max * (area.h - height)
-        } else {
-            0.0
-        };
-        Some(Rect::new(area.x, area.y + y, area.w, height))
+        Some(Mapping::new(
+            area,
+            self.preview.markdown.height,
+            self.layout.markdown_content().h,
+            self.preview.markdown.scroll(),
+            laid.key.base,
+        ))
+    }
+
+    pub(crate) fn markdown_minimap_view(&self) -> Option<Rect> {
+        self.markdown_minimap_mapping().map(|map| map.slider)
     }
 
     pub(crate) fn press_markdown_minimap(&mut self, y: f32) {
@@ -304,23 +286,89 @@ impl App {
     }
 
     pub(crate) fn drag_markdown_minimap(&mut self, y: f32, grab: f32) {
-        let Some(slider) = self.markdown_minimap_view() else {
+        let Some(map) = self.markdown_minimap_mapping() else {
             return;
         };
-        let area = self.layout.markdown_minimap;
-        let room = area.h - slider.h;
-        if room > 0.0 {
-            // 手动滚动优先于尚未绘制的光标移动；保留编辑状态，后续输入仍正常跟随。
-            if self.markdown_live() {
-                self.live_editing();
-                self.preview.markdown.followed = self
-                    .live_caret_source()
-                    .zip(self.editor.active())
-                    .map(|(source, doc)| (doc.id, source, doc.revision));
-            }
-            let max = self.preview.markdown.max_scroll();
-            self.scroll_markdown_to(((y - area.y - grab) / room).clamp(0.0, 1.0) * max);
-            self.request_redraw();
+        // 手动滚动消费旧的光标跟随；后续输入仍正常跟随编辑位置。
+        if self.markdown_live() {
+            self.live_editing();
+            self.preview.markdown.followed = self
+                .live_caret_source()
+                .zip(self.editor.active())
+                .map(|(source, doc)| (doc.id, source, doc.revision));
         }
+        self.scroll_markdown_to(map.scroll_at(y, grab));
+        self.request_redraw();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budgets_cover_the_tail_even_when_there_are_more_blocks_than_marks() {
+        for blocks in [1, 900, 4097, MARKS_MAX, MARKS_MAX * 3] {
+            let map = Minimap {
+                blocks,
+                ..Default::default()
+            };
+            let total: usize = (0..blocks).map(|i| map.quota(i)).sum();
+            assert!(total <= MARKS_MAX);
+            assert!(map.quota(blocks - 1) > 0);
+            assert!((blocks / 2..blocks).any(|i| map.quota(i) > 0));
+        }
+    }
+
+    #[test]
+    fn visible_query_includes_images_that_cross_the_window_top() {
+        let mark = |y, h| Mark {
+            rect: Rect::new(0.0, y, 20.0, h),
+            color: Color::hex(0xffffff),
+            kind: Kind::Image,
+            outline: true,
+        };
+        let mut map = Minimap {
+            scene: vec![
+                mark(10.0, 300.0),
+                mark(100.0, 10.0),
+                mark(210.0, 10.0),
+                mark(400.0, 10.0),
+            ],
+            ..Default::default()
+        };
+        map.finish();
+        let found: Vec<_> = map.visible(200.0, 250.0).map(|m| m.rect.y).collect();
+        assert_eq!(found, [10.0, 210.0]);
+        assert_eq!(map.visible(500.0, 600.0).count(), 0);
+    }
+
+    #[test]
+    fn huge_spanning_border_does_not_hide_the_last_row_or_overflow_the_query_stack() {
+        let mut map = Minimap {
+            scene: (0..MARKS_MAX)
+                .map(|index| Mark {
+                    rect: Rect::new(
+                        0.0,
+                        index as f32 * 24.0,
+                        1.0,
+                        if index == 0 {
+                            MARKS_MAX as f32 * 24.0
+                        } else {
+                            12.0
+                        },
+                    ),
+                    color: Color::hex(0xffffff),
+                    kind: Kind::Text,
+                    outline: false,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        map.finish();
+        let last = (MARKS_MAX - 1) as f32 * 24.0;
+        assert_eq!(map.visible(last, last + 12.0).count(), 2);
+        assert_eq!(map.visible(-100.0, -1.0).count(), 0);
+        assert_eq!(map.visible(0.0, last + 12.0).count(), MARKS_MAX);
     }
 }

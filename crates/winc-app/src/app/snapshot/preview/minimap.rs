@@ -5,7 +5,7 @@ use std::time::Duration;
 use winc_config::SmoothCaret;
 
 use super::*;
-use crate::app::preview::markdown::minimap::Kind;
+use crate::app::preview::markdown::minimap::{Kind, MARKS_MAX};
 
 fn paragraphs(count: usize) -> String {
     (0..count)
@@ -41,7 +41,9 @@ fn clicking_and_dragging_the_preview_minimap_scrolls_without_changing_the_docume
     assert!(max > app.preview.markdown.area.h);
 
     // 单击滑块外的中部，视口移到指针下；静止的移动事件或松开不会再次跳动。
-    let y = map.y + map.h / 2.0;
+    let mapping = app.markdown_minimap_mapping().unwrap();
+    let occupied = (app.preview.markdown.height * mapping.scale).min(map.h);
+    let y = map.y + occupied / 2.0;
     app.on_mouse_move(x, y);
     assert_eq!(app.pointer.hover, Hover::MarkdownMinimap);
     app.on_mouse_down(MouseButton::Left);
@@ -63,7 +65,7 @@ fn clicking_and_dragging_the_preview_minimap_scrolls_without_changing_the_docume
     app.on_mouse_move(x, grabbed);
     app.on_mouse_down(MouseButton::Left);
     assert!((app.preview.markdown.scroll() - max).abs() < 0.1);
-    app.on_mouse_move(x, map.y + map.h / 2.0);
+    app.on_mouse_move(x, map.y + occupied / 2.0);
     assert!(app.preview.markdown.scroll() > 0.0 && app.preview.markdown.scroll() < max);
     app.on_mouse_move(x, map.y - 20.0);
     assert_eq!(app.preview.markdown.scroll(), 0.0);
@@ -236,27 +238,22 @@ fn long_preview_minimap_reuses_its_overview_while_nearby_blocks_are_rebuilt() {
     };
     assert!(shed(&app), "样本必须进入长文释放绘制项的路径");
     let minimap = &app.preview.markdown.minimap;
-    assert!(!minimap.scene().is_empty() && minimap.scene().len() <= 2048);
-    assert!(minimap.scene().iter().any(|mark| mark.rect.y > 0.9));
+    assert!(!minimap.scene().is_empty() && minimap.scene().len() <= MARKS_MAX);
+    let height = app.preview.markdown.layout.as_ref().unwrap().height;
+    assert!(
+        minimap
+            .scene()
+            .iter()
+            .any(|mark| mark.rect.y > height * 0.9)
+    );
     let revision = minimap.revision;
-    let scene: Vec<_> = minimap
-        .scene()
-        .iter()
-        .map(|mark| (mark.rect, mark.kind))
-        .collect();
+    let scene = minimap.scene().to_vec();
     let max = app.preview.markdown.max_scroll();
     for share in [1.0, 0.5, 0.0, 0.75, 0.0] {
         app.scroll_markdown_to(max * share);
         paint(&mut app);
         assert_eq!(app.preview.markdown.minimap.revision, revision);
-        let now: Vec<_> = app
-            .preview
-            .markdown
-            .minimap
-            .scene()
-            .iter()
-            .map(|mark| (mark.rect, mark.kind))
-            .collect();
+        let now = app.preview.markdown.minimap.scene().to_vec();
         assert_eq!(now, scene, "滚动只复用结构场景，不应重扫整篇");
         assert!(shed(&app));
     }
@@ -296,5 +293,70 @@ fn preview_remains_editable_with_smooth_caret_when_the_minimap_is_enabled() {
         app.palette.caret
     ));
     assert!(app.layout.markdown_minimap.w > 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cold_long_minimap_keeps_shed_blocks_and_covers_the_document_tail() {
+    let (mut app, dir) = live_doc("md-minimap-cold-long", &paragraphs(900));
+    app.config.markdown_text_width = Some(winc_config::TextWidth::Standard);
+    resize(&mut app, 1800.0);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let width = laid.key.width;
+    let last = laid
+        .blocks
+        .iter()
+        .rposition(|(_, block)| block.is_shed())
+        .unwrap();
+    let kept = std::sync::Arc::clone(&laid.blocks[last].1);
+    enable(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(laid.key.width, width);
+    assert!(
+        std::sync::Arc::ptr_eq(&kept, &laid.blocks[last].1),
+        "冷启概览不应强制恢复整篇排版项"
+    );
+    let map = &app.preview.markdown.minimap;
+    assert!(map.scene().len() <= MARKS_MAX);
+    assert!(
+        map.scene()
+            .iter()
+            .any(|mark| mark.rect.y > laid.height * 0.95)
+    );
+    assert!(
+        map.scene()
+            .iter()
+            .all(|mark| mark.rect.h < laid.key.base * 2.0)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn minimap_scroll_moves_its_window_without_rescaling_the_content() {
+    let (mut app, dir) = live_doc("md-minimap-fixed-scale", &paragraphs(900));
+    enable(&mut app);
+    let before = app.markdown_minimap_mapping().unwrap();
+    let revision = app.preview.markdown.minimap.revision;
+    assert_eq!(before.first, 0.0);
+    let max = app.preview.markdown.max_scroll();
+    app.scroll_markdown_to(max);
+    paint(&mut app);
+    let after = app.markdown_minimap_mapping().unwrap();
+    assert_eq!(before.scale, after.scale);
+    assert_eq!(before.slider.h, after.slider.h);
+    assert!(after.first > 0.0);
+    assert!((after.slider.bottom() - app.layout.markdown_minimap.bottom()).abs() < 0.1);
+    assert_eq!(app.preview.markdown.minimap.revision, revision);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let visible = app
+        .preview
+        .markdown
+        .minimap
+        .visible(
+            after.first - laid.pad,
+            after.first - laid.pad + after.visible,
+        )
+        .count();
+    assert!(visible > 0 && visible < app.preview.markdown.minimap.scene().len());
     let _ = std::fs::remove_dir_all(&dir);
 }

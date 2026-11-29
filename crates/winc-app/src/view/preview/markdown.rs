@@ -208,7 +208,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         },
     );
     if app.layout.markdown_minimap.w > 0.0 {
-        app.preview.markdown.minimap.ensure(&laid, &parsed);
+        app.preview.markdown.minimap.ensure(&laid, &parsed, frame);
     }
     laid.left = left;
     if laid.pad != pad {
@@ -837,15 +837,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     draw_toc(app, frame, area, pad);
     minimap::draw(app, frame);
 
-    // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
+    // 滚动条位于整块预览最右侧；缩略图独立占一列，不改变正文排版宽度。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
     let content = app.preview.markdown.height;
+    let track = app.layout.markdown_scrollbar(area);
     crate::view::draw_scrollbar(
         app,
         frame,
         ScrollArea::Markdown,
         owner,
-        area,
+        track,
         scroll,
         content,
     );

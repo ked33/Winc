@@ -1,10 +1,10 @@
-//! 滚动条自动隐藏的测试：滚动与悬停时显示、切换文档后隐藏，以及 `Shift` 只影响滚轮的水平滚动。
+//! 滚动条常驻显示、切换文档后的溢出判断，以及 `Shift` 只影响滚轮的水平滚动。
 
 use super::*;
 use crate::app::ScrollArea;
 
 #[test]
-fn scrollbars_show_while_scrolling_or_hovered() {
+fn scrollbars_stay_visible_while_content_overflows() {
     let dir = sample_folder("scrollbar-reveal");
     // 400 行远超一屏高度，竖直滚动条有可显示的滑块。
     let long: String = (0..400).map(|i| format!("line {i}\n")).collect();
@@ -16,25 +16,25 @@ fn scrollbars_show_while_scrolling_or_hovered() {
     app.on_mouse_move(editor.x + editor.w / 2.0, editor.y + editor.h / 2.0);
     paint(&mut app);
 
-    // 打开文件后没有滚动过，滚动条不显示。
-    assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 0.0);
+    // 内容超出一屏时，打开文件即显示滚动条。
+    assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 1.0);
 
-    // 滚动后显示。
+    // 滚动后继续显示。
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0, -200.0,
     )));
     paint(&mut app);
     assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 1.0);
 
-    // 切换到另一个文档不算滚动：新文档的滚动条不显示。
+    // 切换到另一篇长文档时，新文档的滚动条也立即显示。
     app.open_path(&dir.join("a.txt"));
     paint(&mut app);
     std::fs::write(dir.join("b.txt"), "x\n".repeat(400)).unwrap();
     app.open_path(&dir.join("b.txt"));
     paint(&mut app);
-    assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 0.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 1.0);
 
-    // 鼠标移到编辑区右边缘的滚动条位置时显示，移开后先保持显示，随后淡出。
+    // 鼠标移到编辑区右边缘或移开，都不影响滑块可见性。
     app.on_mouse_move(editor.right() - 4.0, editor.y + editor.h / 2.0);
     paint(&mut app);
     assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 1.0);

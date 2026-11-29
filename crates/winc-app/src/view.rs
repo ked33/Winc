@@ -995,7 +995,7 @@ fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
 
 /// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
 ///
-/// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。
+/// 内容超出区域时滚动条常驻显示，按 [`App::scrollbar_look`] 变色，`owner` 的含义见该方法。
 /// 内容高度不超过 `track` 时没有滑块，不绘制。
 fn draw_scrollbar(
     app: &mut App,

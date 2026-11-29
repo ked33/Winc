@@ -1,49 +1,64 @@
-//! 预览缩略图只绘制缓存的结构色块与视口滑块，不读取文档或加载图片。
+//! 预览缩略图只绘制当前窗口内缓存的真实内容轮廓，不读取文档或加载图片。
 
 use winc_render::{Frame, Rect};
 
 use crate::app::preview::markdown::minimap::Kind;
-use crate::app::{App, Hover};
+use crate::app::{App, Drag, Hover};
 
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
-    let area = app.layout.markdown_minimap;
-    if area.w <= 0.0 || area.h <= 0.0 {
+    let Some(map) = app.markdown_minimap_mapping() else {
         return;
-    }
+    };
     let Some(laid) = &app.preview.markdown.layout else {
         return;
     };
+    let area = app.layout.markdown_minimap;
     let p = &app.palette;
     frame.rect(area, p.editor_bg);
     frame.rect(Rect::new(area.x, area.y, 1.0, area.h), p.separator);
-    let width = (area.w - 10.0).max(1.0);
-    let total = app.preview.markdown.height.max(area.h).max(1.0);
-    let origin = area.y + laid.pad / total * area.h;
-    let height = laid.height / total * area.h;
-    for mark in app.preview.markdown.minimap.scene() {
-        let color = match mark.kind {
-            Kind::Text => p.text_muted.alpha(0.45),
-            Kind::Code => p.syntax_keyword.alpha(0.4),
-            Kind::Table => p.accent.alpha(0.4),
-            Kind::Image => p.syntax_string.alpha(0.5),
-        };
+    // 滑块先画，保留文字实际颜色及空隙；拖动离开地图时仍保持活动状态。
+    let active = app.pointer.hover == Hover::MarkdownMinimap
+        || matches!(app.pointer.drag, Drag::MarkdownMinimap { .. });
+    let color = if active { p.selected_inactive } else { p.hover };
+    frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
+    frame.rect_clipped(
+        Rect::new(map.slider.x, map.slider.y, 2.0, map.slider.h),
+        p.accent.alpha(p.accent.a * 0.65),
+        0.0,
+        area,
+    );
+
+    let scale_x = map
+        .scale
+        .min((area.w - 8.0).max(1.0) / laid.key.width.max(1.0));
+    let first = map.first - laid.pad;
+    for mark in app
+        .preview
+        .markdown
+        .minimap
+        .visible(first, first + map.visible)
+    {
         let rect = Rect::new(
-            area.x + 5.0 + mark.rect.x * width,
-            origin + mark.rect.y * height,
-            mark.rect.w * width,
-            (mark.rect.h * height).max(0.5),
+            area.x + 4.0 + mark.rect.x * scale_x,
+            area.y + (mark.rect.y - first) * map.scale,
+            mark.rect.w * scale_x,
+            (mark.rect.h * map.scale).max(0.5),
         );
-        frame.rect_clipped(rect, color, 0.0, area);
-    }
-    if let Some(slider) = app.markdown_minimap_view() {
-        let active = app.pointer.hover == Hover::MarkdownMinimap;
-        let color = if active { p.selected_inactive } else { p.hover };
-        frame.rect_clipped(slider, color.alpha(0.6), 2.0, area);
-        frame.rect_clipped(
-            Rect::new(slider.x, slider.y, 2.0, slider.h),
-            p.accent.alpha(0.65),
-            0.0,
-            area,
-        );
+        let opacity = if mark.kind == Kind::Image { 0.55 } else { 0.75 };
+        let color = mark.color.alpha(mark.color.a * opacity);
+        if mark.outline {
+            // 图片、公式和图形仅保留边界，不解码也不生成离屏纹理。
+            let edge = 0.75f32.min(rect.w / 2.0).min(rect.h / 2.0);
+            for line in [
+                Rect::new(rect.x, rect.y, rect.w, edge),
+                Rect::new(rect.x, rect.bottom() - edge, rect.w, edge),
+                Rect::new(rect.x, rect.y, edge, rect.h),
+                Rect::new(rect.right() - edge, rect.y, edge, rect.h),
+            ] {
+                frame.rect_clipped(line, color, 0.0, area);
+            }
+        } else {
+            frame.rect_clipped(rect, color, 0.0, area);
+        }
     }
 }

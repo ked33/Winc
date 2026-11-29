@@ -172,7 +172,10 @@ impl App {
             ScrollTarget::TerminalStrip
         } else if self.terminal_contains(x, y) {
             ScrollTarget::Terminal
-        } else if self.preview.markdown.area.contains(x, y) || l.markdown_minimap.contains(x, y) {
+        } else if l
+            .markdown_scrollbar(self.preview.markdown.area)
+            .contains(x, y)
+        {
             ScrollTarget::Markdown
         } else if self.preview.pdf.strip.contains(x, y) {
             ScrollTarget::PdfStrip
@@ -267,8 +270,9 @@ impl App {
             ScrollTarget::Terminal => self.terminal_wheel(dy),
             ScrollTarget::Markdown => {
                 // 横向滚动落在比正文宽的表格上时滚动该表格，其余按竖直方向滚动预览。
-                let table =
-                    sx != 0.0 && crate::app::preview::markdown::laid::scroll_table(self, x, y, sx);
+                let table = sx != 0.0
+                    && self.preview.markdown.area.contains(x, y)
+                    && crate::app::preview::markdown::laid::scroll_table(self, x, y, sx);
                 if !table && !self.scroll_toc((x, y), dy) {
                     self.scroll_pane_by(target, dy);
                 }

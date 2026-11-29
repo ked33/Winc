@@ -100,7 +100,7 @@ pub(super) fn draw_table_fades(
 }
 
 /// 画表格 `chosen`（表格、滚动位置、是否因鼠标所在而选中）的水平滚动条，与其他区域的滚动条
-/// 一致：平时隐藏，滚动、鼠标移到底边或拖动时显示（见 `App::scrollbar_look`），可以拖动。
+/// 一致：内容超出区域时常驻显示，悬停或拖动时加深（见 `App::scrollbar_look`）。
 pub(super) fn draw_table_scrollbar(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -115,7 +115,7 @@ pub(super) fn draw_table_scrollbar(
         app.preview.markdown.last_table = Some(bar.key);
     }
     let thumb = crate::layout::hscrollbar_thumb(bar.track, off, bar.content);
-    // 滚动条状态的所属对象按表格区分：换到另一个表格时立即隐藏上一个表格的滚动条。
+    // 滚动条状态按表格区分：换到另一个表格时不沿用上一个表格的高亮过渡。
     let owner = ((bar.key.0 as u64) << 32) | bar.key.1 as u64;
     let look = app.scrollbar_look(
         ScrollArea::MarkdownTable,

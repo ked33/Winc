@@ -190,7 +190,7 @@ fn pdf_files_render_only_the_pages_in_view() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// PDF 预览有可以拖动的滚动条：滚动后显示，按住滑块拖到底即滚到结尾，途中不选中任何内容。
+/// PDF 预览有常驻的滚动条：按住滑块拖到底即滚到结尾，途中不选中任何内容。
 #[cfg(any(target_os = "macos", windows))]
 #[test]
 fn the_pdf_preview_scrolls_by_its_scrollbar() {
@@ -203,9 +203,9 @@ fn the_pdf_preview_scrolls_by_its_scrollbar() {
     let area = app.preview.pdf.area;
     assert!(app.preview.pdf.max_scroll() > area.h);
 
-    // 滚动后滚动条显示。
+    // 内容溢出时滚动条即显示，滚动后仍保持。
     app.on_mouse_move(area.x + area.w / 2.0, area.y + area.h / 2.0);
-    assert_eq!(app.scrollbar_shown(ScrollArea::Pdf), 0.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::Pdf), 1.0);
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0, -200.0,
     )));

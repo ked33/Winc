@@ -814,6 +814,7 @@ impl App {
 
         // 预览（分栏时位于右侧，仅预览时占满编辑区）先于编辑区判断，仅预览时两者重叠。
         let preview = self.preview.markdown.area;
+        let preview_track = self.layout.markdown_scrollbar(preview);
         // 标题列表覆盖在预览之上，先于预览判断；图钉按钮所在的位置不属于滚动条。
         let list = &self.preview.markdown.toc_list;
         let pin = crate::app::preview::markdown::TocTarget::Pin;
@@ -826,9 +827,10 @@ impl App {
             let thumb = scrollbar_thumb(list.track, scroll, content)?;
             return Some((Scrollbar::MarkdownToc, grab(y, thumb.y, thumb.h)));
         }
-        if preview.contains(x, y) {
+        if preview_track.contains(x, y) {
             // 比正文宽的表格的水平滚动条：位于表格显示区域的底边。
-            if let Some(bar) = self.hits.markdown_table_bar
+            if preview.contains(x, y)
+                && let Some(bar) = self.hits.markdown_table_bar
                 && bar.track.contains(x, y)
                 && y >= bar.track.bottom() - SCROLLBAR_HIT
                 && let Some(thumb) =
@@ -836,11 +838,11 @@ impl App {
             {
                 return Some((Scrollbar::MarkdownTable, grab(x, thumb.x, thumb.w)));
             }
-            if x < preview.right() - SCROLLBAR_HIT {
+            if x < preview_track.right() - SCROLLBAR_HIT {
                 return None;
             }
             let scroll = self.preview.markdown.scroll();
-            let thumb = scrollbar_thumb(preview, scroll, self.preview.markdown.height)?;
+            let thumb = scrollbar_thumb(preview_track, scroll, self.preview.markdown.height)?;
             return Some((Scrollbar::Markdown, grab(y, thumb.y, thumb.h)));
         }
 

@@ -728,16 +728,16 @@ fn tables_larger_than_the_view_scroll_by_their_scrollbars() {
     let (body, max) = (layout.body, layout.max_scroll);
     assert!(max.0 > 0.0 && max.1 > 0.0);
 
-    // 没有滚动过时不显示；滚动后显示。
+    // 有溢出内容即显示；滚动后两个方向的滑块都保留。
     app.on_mouse_move(body.x + body.w / 2.0, body.y + body.h / 2.0);
     paint(&mut app);
-    assert_eq!(app.scrollbar_shown(ScrollArea::Table), 0.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::Table), 1.0);
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0, -200.0,
     )));
     paint(&mut app);
     assert_eq!(app.scrollbar_shown(ScrollArea::Table), 1.0);
-    assert_eq!(app.scrollbar_shown(ScrollArea::TableHorizontal), 0.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::TableHorizontal), 1.0);
 
     // 按住竖直的滑块拖到底：滚动到最后一行。
     let x = body.right() - 4.0;

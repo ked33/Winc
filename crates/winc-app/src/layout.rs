@@ -76,7 +76,7 @@ pub struct Layout {
     pub text: Rect,
     /// 编辑区右侧的缩略图；没有显示时宽度为 0。
     pub minimap: Rect,
-    /// 完整 Markdown 预览右侧的独立结构缩略图；隐藏时为空。
+    /// 完整 Markdown 预览右侧的独立结构缩略图；最右侧另留滚动条，隐藏时为空。
     pub markdown_minimap: Rect,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
@@ -112,6 +112,17 @@ impl Layout {
             )
         } else {
             self.editor
+        }
+    }
+
+    /// 预览竖向滚动条的范围；完整预览有缩略图时延伸到编辑区最右侧。
+    ///
+    /// 正文视口仍由 `markdown_content` 保持原来的排版宽度，分栏及隐藏缩略图时不变。
+    pub(crate) fn markdown_scrollbar(&self, preview: Rect) -> Rect {
+        if self.markdown_minimap.w > 0.0 && preview == self.markdown_content() {
+            self.editor
+        } else {
+            preview
         }
     }
 

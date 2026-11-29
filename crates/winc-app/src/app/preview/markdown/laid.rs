@@ -454,11 +454,10 @@ pub(crate) fn lay_out(
     let overview_on = app.layout.markdown_minimap.w > 0.0;
     let mut overview = std::mem::take(&mut app.preview.markdown.minimap);
     if overview_on {
-        overview.begin(key);
+        overview.begin(key, parsed.blocks.len());
     } else {
         overview.clear();
     }
-    let mut overview_blocks = Vec::new();
     // 光标所在顶层块现在的原文，和叶子块在其中的范围。
     let raw = live_raw(app, parsed, live);
     let sections = parsed.sections();
@@ -531,11 +530,11 @@ pub(crate) fn lay_out(
                 }
                 Arc::new(lay_block(cx, block, key.width, env, raw))
             });
-            // 在 shed 丢弃绘制项之前取得限额摘要；超出全局缓存上限时只记录结构色块。
-            let summary = overview_on.then(|| {
+            // 在 shed 丢弃绘制项之前保存真实内容轮廓；按全篇块数公平分配有界预算。
+            if overview_on {
                 use super::minimap::Kind;
-                overview.summarize(hash, &laid, Kind::of(block))
-            });
+                overview.add(i, hash, top, &laid, Kind::of(block), cx.frame);
+            }
             // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
             let far = near
                 .as_ref()
@@ -552,9 +551,6 @@ pub(crate) fn lay_out(
                 y += f32::max(below, margin_top);
             }
             tops.push(y);
-            if let Some(summary) = summary {
-                overview_blocks.push((y, summary));
-            }
             y += laid.height;
             below = Some(margin_bottom);
             blocks.push((hash, laid));
@@ -567,7 +563,7 @@ pub(crate) fn lay_out(
         app.request_markdown_image(&path, &url);
     }
     if overview_on {
-        overview.finish(overview_blocks, key.width, y);
+        overview.finish();
     }
     app.preview.markdown.minimap = overview;
     Laid {

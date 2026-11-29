@@ -813,7 +813,7 @@ fn a_row_that_does_not_fit_stays_above_the_tree_scrollbar() {
     let tree = app.layout.tree;
     let gutter = tree.right() - 4.0;
 
-    // 从行内移到右边缘：这一行优先，也不唤出滚动条。
+    // 从行内移到右边缘：这一行优先，仍盖住常驻的滚动条。
     let row = row_of(&app, "z05");
     let top = app.tree_row_top(row);
     app.on_mouse_move(tree.x + 60.0, top + TREE_ROW / 2.0);
@@ -822,7 +822,7 @@ fn a_row_that_does_not_fit_stays_above_the_tree_scrollbar() {
     app.on_mouse_move(gutter, top + TREE_ROW / 2.0);
     paint(&mut app);
     assert_eq!(app.pointer.hover, Hover::TreeRow(row));
-    assert_eq!(app.scrollbar_shown(ScrollArea::Tree), 0.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::Tree), 1.0);
 
     // 沿边缘移到下一行：那一行还没展开，滚动条接管，拿得到。
     app.on_mouse_move(gutter, top + TREE_ROW * 1.5);

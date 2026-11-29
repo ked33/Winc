@@ -20,6 +20,7 @@ mod pdf;
 #[cfg(any(target_os = "macos", windows))]
 mod pdf_places;
 mod reading;
+mod scrollbar;
 mod tables;
 mod toc;
 mod writing;

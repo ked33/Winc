@@ -703,7 +703,7 @@ impl App {
         self.frame.next_frame = Some(started + self.frame.frame_interval);
     }
 
-    /// 是否有动画正在进行，包括滚动条的淡入、淡出和变色。
+    /// 是否有动画正在进行，包括滚动条的交互颜色过渡。
     pub(super) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()

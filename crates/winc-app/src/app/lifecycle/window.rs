@@ -588,8 +588,12 @@ impl App {
             && !self.combined_active()
         {
             let area = self.layout.editor;
-            self.layout.markdown_minimap =
-                Rect::new(area.right() - MINIMAP_W, area.y, MINIMAP_W, area.h);
+            self.layout.markdown_minimap = Rect::new(
+                area.right() - MINIMAP_W,
+                area.y,
+                MINIMAP_W - SCROLLBAR_HIT,
+                area.h,
+            );
         } else {
             self.preview.markdown.minimap.clear();
         }

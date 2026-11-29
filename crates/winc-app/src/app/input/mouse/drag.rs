@@ -22,7 +22,6 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.pointer.mouse = (x, y);
-        self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
@@ -373,7 +372,7 @@ impl App {
                 bar: Scrollbar::Markdown,
                 grab,
             } => {
-                let area = self.preview.markdown.area;
+                let area = self.layout.markdown_scrollbar(self.preview.markdown.area);
                 let content = self.preview.markdown.height;
                 if let Some(thumb) = scrollbar_thumb(area, 0.0, content) {
                     let max = content - area.h;

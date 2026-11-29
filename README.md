@@ -43,10 +43,12 @@ preview animation switches under the master animation switch. Settings → Edito
 an independent smooth cursor switch and Snappy/Gliding styles, shared by plain text, Markdown source,
 and editable Markdown preview. Turning it off preserves the style; existing cursor preferences are
 retained. UI animation switches do not affect smooth cursor movement. Settings → Markdown provides an
-independent Preview Structure Minimap switch (off by default). In full Markdown preview it shows a compact
-document overview with click and drag navigation; narrow windows hide it automatically while keeping the saved
-preference. It uses bounded layout summaries, without decoding extra images or laying out the full
-preview again for the minimap.
+independent Preview Minimap switch (off by default). It preserves text, code and table outlines from
+the existing preview layout, with a fixed line scale and a moving overview for long documents.
+The vertical scrollbar sits to its right, matching source mode. Click and drag navigate the document;
+narrow windows hide the minimap while keeping the saved preference. Bounded cached summaries avoid
+extra image decoding, repeated layout and full-document scans while scrolling. Scrollbars remain
+visible whenever their content can scroll, with hover and drag highlighting and no idle hide timer.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
 through column sizing and text wrapping, with separators between rows and columns. Their floating
