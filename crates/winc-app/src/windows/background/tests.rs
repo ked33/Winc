@@ -173,10 +173,6 @@ fn native_background_is_per_window_updates_and_releases_callback_state() {
     memory.erase(&first, 0x00cd_ab89);
     memory.erase(&second, 0x00ba_dcfe);
 
-    // 重复安装不能替换或泄漏原引用，也不能改变颜色。
-    assert!(WindowBackground::install(first.0, Color::hex(0)).is_none());
-    memory.erase(&first, 0x00cd_ab89);
-
     // 先销毁窗口：回调引用应立即释放，应用句柄仍可安全更新。
     drop(first);
     assert_eq!(Arc::strong_count(&dark.0), 1);

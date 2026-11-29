@@ -13,9 +13,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CLR_INVALID, DC_BRUSH, FillRect, GetStockObject, HDC, SetDCBrushColor,
 };
-use windows_sys::Win32::UI::Shell::{
-    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
-};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_ERASEBKGND, WM_NCDESTROY};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -31,7 +29,7 @@ pub struct WindowBackground(Arc<AtomicU32>);
 impl WindowBackground {
     /// 在首次显示之前，为当前事件循环线程创建的窗口安装主题背景；安装失败时返回 `None`。
     ///
-    /// 同一窗口只安装一次；不会修改窗口类或其他窗口的背景。
+    /// 每个窗口创建时只调用一次；不会修改窗口类或其他窗口的背景。
     pub fn new(window: &Window, color: Color) -> Option<Self> {
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
@@ -39,13 +37,10 @@ impl WindowBackground {
         Self::install(handle.hwnd.get() as _, color)
     }
 
-    /// 为当前线程上存活的 `hwnd` 安装回调；已经安装时不替换原有数据。
+    /// 为当前线程上存活、尚未安装本回调的 `hwnd` 安装回调。
     fn install(hwnd: HWND, color: Color) -> Option<Self> {
-        let mut existing = 0;
-        // SAFETY: `hwnd` 是当前线程上存活的窗口，输出参数指向可写的栈变量。
-        if unsafe { GetWindowSubclass(hwnd, Some(window_proc), 1, &raw mut existing) } != 0 {
-            return None;
-        }
+        // App::resumed 保证每个窗口只初始化一次，无需查询已有子类。GetWindowSubclass
+        // 按名称导入需要 Common Controls v6；无 v6 清单的程序会在进入 main 前加载失败。
         let state = Arc::new(AtomicU32::new(colorref(color)));
         let data = Arc::into_raw(state.clone());
         // SAFETY: 句柄属于当前线程且仍存活；`data` 转交给回调，在 `WM_NCDESTROY` 释放。

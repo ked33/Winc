@@ -119,6 +119,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo xtask icons "target/$env:TARGET/release/bundle/icons"
 
+      # Linking alone cannot detect unavailable DLL entry points. --version exits
+      # before loading user configuration or creating a window; piping waits for
+      # the GUI-subsystem executable in PowerShell as well.
+      - name: Verify Windows executable startup
+        timeout-minutes: 1
+        run: |
+          & "target/$env:TARGET/release/winc.exe" --version | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "winc startup failed: $LASTEXITCODE" }
+
       # These Linux helpers are dependencies inside the Windows ZIP: SSH uploads a
       # server to the remote host, and WSL uses the watcher. No Linux app is packaged.
       - name: Compile bundled SSH servers
