@@ -107,6 +107,8 @@ cmd-markdown-image = Markdown：插入图片
 cmd-markdown-focus-mode = Markdown：切换专注模式
 cmd-markdown-typewriter-mode = Markdown：切换打字机模式
 cmd-markdown-paste-plain = Markdown：粘贴为纯文本
+cmd-insert-line-below = 在下方插入行
+cmd-insert-line-above = 在上方插入行
 cmd-delete-line = 删除行
 cmd-delete-all-left = 删除到行首
 cmd-cursor-left = 光标左移
@@ -369,6 +371,9 @@ cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
 ## 「快捷键」页：命令的生效范围和分组
 
 cmd-when-editor = 编辑区
+cmd-when-editor-text = 编辑区正文
+cmd-when-markdown-table = Markdown 表格
+cmd-when-find-input = 查找和替换框
 cmd-when-markdown = Markdown 预览
 cmd-when-editor-or-find = 编辑区、查找栏
 cmd-when-replace-input = 替换框

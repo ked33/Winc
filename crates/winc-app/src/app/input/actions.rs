@@ -22,7 +22,10 @@ impl App {
         use Action::*;
 
         // 表格结构可刚被编辑过：先同步局部解析，再判断光标是否仍在可编辑表格中。
-        if action.markdown_table_op().is_some() && self.markdown_live() {
+        if (action.markdown_table_op().is_some()
+            || matches!(action, InsertLineAbove | InsertLineBelow))
+            && self.markdown_live()
+        {
             self.parse_markdown_inline();
         }
         if !self.action_available(action) {
@@ -319,6 +322,19 @@ impl App {
             CutToLineEnd => self.cut_to_line_end(),
             TransposeLetters => editing(self, Command::TransposeChars),
             InsertLineBreak => editing(self, Command::LineBreakInsert),
+            InsertLineAbove | InsertLineBelow => {
+                editing(
+                    self,
+                    Command::OpenLine {
+                        below: action == InsertLineBelow,
+                    },
+                );
+                if self.markdown_live() {
+                    self.preview.markdown.goal = None;
+                    self.preview.markdown.line_end = None;
+                    self.start_live_editing();
+                }
+            }
             ScrollToCenter => self.recenter_caret(),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
@@ -713,8 +729,11 @@ impl App {
                     return false;
                 }
             }
+            Action::InsertLineAbove | Action::InsertLineBelow if self.markdown_table_context() => {
+                return false;
+            }
             action if action.markdown_table_op().is_some() => {
-                if !self.markdown_live() || !self.live_leaf().is_some_and(|leaf| leaf.table) {
+                if !self.markdown_table_context() {
                     return false;
                 }
             }

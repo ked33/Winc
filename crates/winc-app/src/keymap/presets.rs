@@ -190,12 +190,7 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["shift+cmd+1"],
         &["ctrl+shift+1"],
     ),
-    row(
-        SelectAllMatches,
-        EditorOrFind,
-        &["alt+enter"],
-        &["alt+enter"],
-    ),
+    row(SelectAllMatches, FindInput, &["alt+enter"], &["alt+enter"]),
     row(ClearTerminal, Terminal, &["cmd+k"], &["ctrl+shift+k"]),
     row(
         TerminalPaste,
@@ -203,6 +198,8 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["cmd+v"],
         &["ctrl+v", "ctrl+shift+v", "shift+insert"],
     ),
+    row(InsertLineBelow, EditorText, &["cmd+enter"], &["ctrl+enter"]),
+    row(InsertLineAbove, EditorText, &["alt+enter"], &["alt+enter"]),
     // Markdown 的写作命令：两套方案都按专门的 Markdown 编辑器的默认键。
     row(MarkdownHeading1, Markdown, &["cmd+1"], &["ctrl+1"]),
     row(MarkdownHeading2, Markdown, &["cmd+2"], &["ctrl+2"]),
@@ -211,16 +208,16 @@ pub(super) const COMMON: &[PresetRow] = &[
     row(MarkdownHeading5, Markdown, &["cmd+5"], &["ctrl+5"]),
     row(MarkdownHeading6, Markdown, &["cmd+6"], &["ctrl+6"]),
     row(MarkdownParagraph, Markdown, &["cmd+0"], &["ctrl+0"]),
-    row(MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+t"]),
+    row(Action::MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+t"]),
     row(
         MarkdownTableInsertRow,
-        Markdown,
+        When::MarkdownTable,
         &["cmd+enter"],
         &["ctrl+enter"],
     ),
     row(
         MarkdownTableDeleteRow,
-        Markdown,
+        When::MarkdownTable,
         &["shift+cmd+backspace"],
         &["ctrl+shift+backspace"],
     ),

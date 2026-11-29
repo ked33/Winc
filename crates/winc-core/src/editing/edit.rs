@@ -324,6 +324,38 @@ pub fn newline(text: &impl Lines, selection: Selection, options: &EditOptions<'_
     transaction
 }
 
+/// 在光标所在逻辑行的上方或下方插入空行，保留原行和选区内的文字。
+///
+/// 下方沿用行末回车的语言缩进规则；上方复制当前行的缩进。光标落在新行的缩进后，撤销时
+/// 恢复原选区（包括方向）。自动换行的显示行和选区的另一端不影响插入位置。
+pub fn open_line(
+    text: &impl Lines,
+    selection: Selection,
+    below: bool,
+    options: &EditOptions<'_>,
+) -> Transaction {
+    let line = text.pos_to_line_col(selection.head).0;
+    let mut transaction = if below {
+        newline(text, Selection::point(text.line_end(line)), options)
+    } else {
+        let start = text.line_start(line);
+        let content = text.line_content(line);
+        let mut inserted: String = content
+            .slice()
+            .chars()
+            .take_while(|&c| c == ' ' || c == '\t')
+            .collect();
+        let after = Selection::point(start + inserted.chars().count());
+        inserted.push_str(options.line_ending);
+        let mut transaction =
+            replace_selection(text, Selection::point(start), &inserted, EditKind::Other);
+        transaction.after = after;
+        transaction
+    };
+    transaction.before = selection;
+    transaction
+}
+
 /// 不需要结束标签的 HTML 空元素：其后换行不多缩进。
 ///
 /// 依据 HTML 规范中不允许有内容、因此省略结束标签的元素列表。

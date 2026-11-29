@@ -70,6 +70,50 @@ fn newline_and_tab_keep_each_cursors_indentation() {
 }
 
 #[test]
+fn opening_lines_deduplicates_each_head_line_but_keeps_adjacent_lines() {
+    for (below, expected, after) in [
+        (true, "    ab\n    \n\tcd\n\t\nlast", [11, 17]),
+        (false, "    \n    ab\n\t\n\tcd\nlast", [4, 13]),
+    ] {
+        let original = "    ab\n\tcd\nlast";
+        let mut d = doc(original, &[4, 5, 9]);
+        let before = d.selections();
+        run(&mut d, Command::OpenLine { below });
+        assert_eq!(text(&d), expected);
+        assert_eq!(heads(&d), after);
+        assert_eq!(d.selection, Selection::point(after[1]));
+        run(&mut d, Command::Undo);
+        assert_eq!(text(&d), original);
+        assert_eq!(d.selections(), before);
+        assert!(!d.is_dirty());
+        run(&mut d, Command::Redo);
+        assert_eq!(text(&d), expected);
+        assert_eq!(heads(&d), after);
+    }
+}
+
+#[test]
+fn opening_lines_groups_heads_without_expanding_spanning_selections() {
+    for (below, expected, caret) in [
+        (true, "zero\none two\n\nthree\nfour", 13),
+        (false, "zero\n\none two\nthree\nfour", 5),
+    ] {
+        let original = "zero\none two\nthree\nfour";
+        let mut d = doc(original, &[0]);
+        // 两个选区向相反方向跨行，head 均在第二行；不可改为整个覆盖范围的行首/行末。
+        d.set_selections(vec![Selection::new(1, 6), Selection::new(15, 10)], 0);
+        let before = d.selections();
+        run(&mut d, Command::OpenLine { below });
+        assert_eq!(text(&d), expected);
+        assert_eq!(heads(&d), [caret]);
+        assert!(!d.has_cursors());
+        run(&mut d, Command::Undo);
+        assert_eq!(text(&d), original);
+        assert_eq!(d.selections(), before);
+    }
+}
+
+#[test]
 fn backspace_removes_the_empty_pair_at_every_caret() {
     let mut d = doc("() []", &[1, 4]);
     run(&mut d, Command::Backspace { word: false });

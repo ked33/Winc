@@ -206,7 +206,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
             )])
         );
         assert_eq!(
-            MenuCommand::Table(op).shortcut(Context::Markdown),
+            MenuCommand::Table(op).shortcut(Context::MarkdownTable),
             Some(stroke)
         );
         assert_eq!(MenuCommand::Table(op).shortcut(Context::Editor), None);
@@ -221,11 +221,16 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
             command() | Mods::ALT | Mods::SHIFT,
         );
         assert_eq!(
-            crate::keymap::lookup(&crate::keymap::current(), stroke, None, Context::Markdown),
+            crate::keymap::lookup(
+                &crate::keymap::current(),
+                stroke,
+                None,
+                Context::MarkdownTable
+            ),
             Lookup::Run(vec![action])
         );
         assert_eq!(
-            MenuCommand::Table(op).shortcut(Context::Markdown),
+            MenuCommand::Table(op).shortcut(Context::MarkdownTable),
             Some(stroke)
         );
 
@@ -236,14 +241,17 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
         app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
         assert!(app.current_keys(action).is_empty());
         assert_eq!(app.config.shortcuts.get(&action.id()), Some(&Vec::new()));
-        assert_eq!(MenuCommand::Table(op).shortcut(Context::Markdown), None);
+        assert_eq!(
+            MenuCommand::Table(op).shortcut(Context::MarkdownTable),
+            None
+        );
 
         show_row(&mut app, action);
         click_part(&mut app, SettingsPart::KeyReset(action));
         assert!(!app.shortcut_customized(action));
         assert_eq!(app.current_keys(action), defaults[index]);
         assert_eq!(
-            MenuCommand::Table(op).shortcut(Context::Markdown),
+            MenuCommand::Table(op).shortcut(Context::MarkdownTable),
             defaults[index].first().map(|&(stroke, _)| stroke)
         );
     }
@@ -280,7 +288,12 @@ fn unbound_table_shortcuts_preserve_other_scopes() {
             Lookup::Run(vec![Action::ReplaceAllInFiles])
         );
         assert_eq!(
-            crate::keymap::lookup(&crate::keymap::current(), stroke, None, Context::Markdown),
+            crate::keymap::lookup(
+                &crate::keymap::current(),
+                stroke,
+                None,
+                Context::MarkdownTable
+            ),
             Lookup::Run(vec![action])
         );
         app.remove_shortcuts(action);

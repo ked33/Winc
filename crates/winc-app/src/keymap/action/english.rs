@@ -106,6 +106,8 @@ impl Action {
             MarkdownFocusMode => "Markdown: Toggle Focus Mode",
             MarkdownTypewriterMode => "Markdown: Toggle Typewriter Mode",
             MarkdownPastePlain => "Markdown: Paste as Plain Text",
+            InsertLineBelow => "Insert Line Below",
+            InsertLineAbove => "Insert Line Above",
             DeleteLine => "Delete Line",
             DeleteAllLeft => "Delete All Left",
             CursorLeft => "Cursor Left",

@@ -269,6 +269,16 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &[],
     ),
     (
+        InsertLineBelow,
+        &["EditorStartNewLine"],
+        &["editor.action.insertLineAfter"],
+    ),
+    (
+        InsertLineAbove,
+        &["EditorStartNewLineBefore"],
+        &["editor.action.insertLineBefore"],
+    ),
+    (
         DeleteLine,
         &["EditorDeleteLine"],
         &["editor.action.deleteLines"],

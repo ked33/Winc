@@ -96,6 +96,11 @@ pub enum Command {
     InsertLinesAbove(String),
     /// 回车：沿用当前行缩进，必要时多缩进一级。
     Newline,
+    /// 在光标所在逻辑行的上方或下方插入空行，保留原行文字，光标移到新行缩进后。
+    OpenLine {
+        /// 是否插到当前行下方；为假时插到上方。
+        below: bool,
+    },
     /// 退格：有选区时删除选区，否则删除前一个字素或一个词（`word` 为真时按词）。
     Backspace {
         /// 是否按词删除，而不是按字素。
@@ -493,6 +498,7 @@ impl Document {
                 &normalize_newlines(s, line_ending),
             )),
             Command::Newline => Some(edit::newline(text, sel, &options)),
+            &Command::OpenLine { below } => Some(edit::open_line(text, sel, below, &options)),
             &Command::Backspace { word } => {
                 if !word && inside_empty_pair(text, sel, language) {
                     edit::delete_pair(text, sel)

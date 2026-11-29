@@ -209,10 +209,15 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
                 if let Some(stroke) = expected {
                     assert_eq!(own[0].first, stroke);
                     assert_eq!(own[0].second, None);
-                    assert_eq!(own[0].when, When::Markdown);
-                    let found = lookup(&table, stroke, None, Context::Markdown);
+                    assert_eq!(own[0].when, When::MarkdownTable);
+                    let found = lookup(&table, stroke, None, Context::MarkdownTable);
                     assert!(matches!(found, Lookup::Run(ref a) if a.first() == Some(&action)));
-                    for context in [Context::Editor, Context::Other, Context::Replace] {
+                    for context in [
+                        Context::Editor,
+                        Context::Markdown,
+                        Context::Other,
+                        Context::Replace,
+                    ] {
                         let found = lookup(&table, stroke, None, context);
                         assert!(!matches!(found, Lookup::Run(ref a) if a.contains(&action)));
                     }
@@ -223,7 +228,7 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
                     .filter(|row| row.action == action)
                     .collect();
                 assert_eq!(own.len(), 1);
-                assert_eq!(own[0].when, When::Markdown);
+                assert_eq!(own[0].when, When::MarkdownTable);
                 assert_eq!(own[0].keys.len(), usize::from(expected.is_some()));
                 assert!(row_matches(own[0], "Markdown Table", os, false));
                 assert!(row_matches(own[0], action.title(), os, false));
@@ -233,7 +238,7 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
     assert_eq!(Action::MarkdownTable.markdown_table_op(), None);
 }
 
-/// 没有默认键的表格操作也只绑定到 Markdown；配置读写和移除默认键后保持这个范围。
+/// 没有默认键的表格操作也只绑定到 Markdown 表格；配置读写和移除默认键后保持这个范围。
 #[test]
 fn markdown_table_custom_keys_round_trip_and_unbind() {
     for os in ALL_OS {
@@ -257,17 +262,18 @@ fn markdown_table_custom_keys_round_trip_and_unbind() {
                     mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
                 };
                 assert_eq!(
-                    lookup(&table, stroke, None, Context::Markdown),
+                    lookup(&table, stroke, None, Context::MarkdownTable),
                     Lookup::Run(vec![action])
                 );
                 assert!(
                     table
                         .iter()
                         .filter(|b| b.action == action)
-                        .all(|b| b.when == When::Markdown)
+                        .all(|b| b.when == When::MarkdownTable)
                 );
                 for context in [
                     Context::Editor,
+                    Context::Markdown,
                     Context::Other,
                     Context::Replace,
                     Context::Terminal,
@@ -299,7 +305,7 @@ fn unbound_markdown_table_actions_preserve_replace_shortcuts() {
             custom.set(action, vec![keys]);
             let table = custom.apply(preset, Os::Mac);
             assert_eq!(
-                lookup(&table, keys.0, None, Context::Markdown),
+                lookup(&table, keys.0, None, Context::MarkdownTable),
                 Lookup::Run(vec![action])
             );
             assert_eq!(
@@ -728,6 +734,8 @@ fn edits_in_diff_matches_the_diff_command_list() {
         Paste,
         SelectAll,
         ToggleComment,
+        InsertLineBelow,
+        InsertLineAbove,
         DeleteLine,
         DeleteAllLeft,
         CursorLineStart,
@@ -1111,5 +1119,168 @@ fn control_letters_follow_each_editor_on_macos() {
             Context::Editor
         ),
         Lookup::Run(vec![SelectAll])
+    );
+}
+
+/// 普通文本、预览表格和查找输入各自拥有回车组合键，表格仍继承 Markdown 格式命令。
+#[test]
+fn insert_line_defaults_are_separate_from_tables_and_find_inputs() {
+    assert!(!When::EditorText.overlaps(When::MarkdownTable));
+    assert!(!When::EditorText.overlaps(When::FindInput));
+    for when in [
+        When::Editor,
+        When::Markdown,
+        When::EditorOrFind,
+        When::Global,
+    ] {
+        assert!(when.covers(Context::MarkdownTable));
+    }
+    for os in ALL_OS {
+        let cmd = if os == Os::Mac {
+            Mods::META
+        } else {
+            Mods::CTRL
+        };
+        let below = Stroke {
+            key: KeyCode::Enter,
+            mods: cmd,
+        };
+        let above = Stroke {
+            key: KeyCode::Enter,
+            mods: Mods::ALT,
+        };
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            for context in [Context::Editor, Context::Markdown] {
+                assert_eq!(
+                    lookup(&table, below, None, context),
+                    Lookup::Run(vec![Action::InsertLineBelow])
+                );
+                assert_eq!(
+                    lookup(&table, above, None, context),
+                    Lookup::Run(vec![Action::InsertLineAbove])
+                );
+            }
+            assert_eq!(
+                lookup(&table, below, None, Context::MarkdownTable),
+                Lookup::Run(vec![Action::MarkdownTableInsertRow])
+            );
+            assert_eq!(
+                lookup(&table, above, None, Context::MarkdownTable),
+                Lookup::None
+            );
+            for context in [Context::Find, Context::Replace] {
+                assert_eq!(
+                    lookup(&table, above, None, context),
+                    Lookup::Run(vec![Action::SelectAllMatches])
+                );
+            }
+            for context in [Context::Other, Context::Terminal] {
+                assert_eq!(lookup(&table, below, None, context), Lookup::None);
+                assert_eq!(lookup(&table, above, None, context), Lookup::None);
+            }
+            let bold = Stroke {
+                key: KeyCode::Char('b'),
+                mods: cmd,
+            };
+            assert!(
+                matches!(lookup(&table, bold, None, Context::MarkdownTable), Lookup::Run(a) if a.first() == Some(&Action::MarkdownBold))
+            );
+        }
+    }
+}
+
+/// 两个命令先后自定义同一个键、保存再重载均共存；清除表格绑定不回落为普通插行。
+#[test]
+fn line_and_table_shortcuts_share_keys_across_customization_and_reload() {
+    for os in ALL_OS {
+        let mods = if os == Os::Mac {
+            Mods::META
+        } else {
+            Mods::CTRL
+        };
+        let keys = (
+            Stroke {
+                key: KeyCode::Enter,
+                mods,
+            },
+            None,
+        );
+        for preset in Preset::ALL {
+            for line in [Action::InsertLineBelow, Action::InsertLineAbove] {
+                for order in [
+                    [line, Action::MarkdownTableInsertRow],
+                    [Action::MarkdownTableInsertRow, line],
+                ] {
+                    let mut custom = Custom::default();
+                    for action in order {
+                        custom.set(action, vec![keys]);
+                    }
+                    let config = custom.to_config(os);
+                    assert_eq!(config.len(), 2);
+                    let (restored, problems) = Custom::from_config(&config);
+                    assert!(problems.is_empty(), "{problems:?}");
+                    assert_eq!(restored, custom);
+                    let table = restored.apply(preset, os);
+                    for context in [Context::Editor, Context::Markdown] {
+                        assert_eq!(
+                            lookup(&table, keys.0, None, context),
+                            Lookup::Run(vec![line])
+                        );
+                    }
+                    assert_eq!(
+                        lookup(&table, keys.0, None, Context::MarkdownTable),
+                        Lookup::Run(vec![Action::MarkdownTableInsertRow])
+                    );
+                    custom.set(Action::MarkdownTableInsertRow, Vec::new());
+                    let table = custom.apply(preset, os);
+                    assert_eq!(
+                        lookup(&table, keys.0, None, Context::MarkdownTable),
+                        Lookup::None
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 移除默认键后仍保留受限范围；同一普通编辑范围内的冲突仍按原规则由后者取代。
+#[test]
+fn unbound_line_actions_keep_their_scope_and_real_conflicts_still_replace() {
+    let mut custom = Custom::default();
+    for action in [
+        Action::InsertLineBelow,
+        Action::InsertLineAbove,
+        Action::MarkdownTableInsertRow,
+    ] {
+        custom.set(action, Vec::new());
+    }
+    let table = custom.apply(Preset::Idea, Os::Windows);
+    for (action, expected) in [
+        (Action::InsertLineBelow, When::EditorText),
+        (Action::InsertLineAbove, When::EditorText),
+        (Action::MarkdownTableInsertRow, When::MarkdownTable),
+    ] {
+        let rows = page::rows(&table, Os::Windows);
+        let row = rows
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .find(|row| row.action == action)
+            .unwrap();
+        assert_eq!(row.when, expected);
+        assert!(row.keys.is_empty());
+        assert_eq!(action.unbound_scope(), expected);
+    }
+    let keys = parse_spec("alt+enter").unwrap();
+    custom.set(Action::InsertLineBelow, vec![keys]);
+    custom.set(Action::InsertLineAbove, vec![keys]);
+    let table = custom.apply(Preset::Idea, Os::Windows);
+    assert_eq!(
+        lookup(&table, keys.0, None, Context::Editor),
+        Lookup::Run(vec![Action::InsertLineAbove])
+    );
+    assert_eq!(
+        lookup(&table, keys.0, None, Context::Find),
+        Lookup::Run(vec![Action::SelectAllMatches])
     );
 }

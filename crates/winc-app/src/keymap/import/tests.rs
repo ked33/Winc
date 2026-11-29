@@ -161,3 +161,23 @@ fn idea_sources_keep_the_newest_version_of_each_product() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 两种编辑器的上下插行命令导入为独立动作，保留用户原有的按键。
+#[test]
+fn insert_line_command_ids_are_recognized() {
+    for (action, idea, vscode) in [
+        (
+            Action::InsertLineBelow,
+            "EditorStartNewLine",
+            "editor.action.insertLineAfter",
+        ),
+        (
+            Action::InsertLineAbove,
+            "EditorStartNewLineBefore",
+            "editor.action.insertLineBefore",
+        ),
+    ] {
+        assert_eq!(ids::from_idea(idea), Some(action));
+        assert_eq!(ids::from_vscode(vscode), Some(action));
+    }
+}

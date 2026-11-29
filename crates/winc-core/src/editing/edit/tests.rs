@@ -130,6 +130,68 @@ fn newline_between_braces() {
 }
 
 #[test]
+fn opening_below_keeps_the_whole_line_and_uses_the_head() {
+    let input = "if x:\n    call(a,\ntail";
+    for (selection, expected, caret) in [
+        (
+            Selection::new(2, 12),
+            "if x:\n    call(a,\n        \ntail",
+            26,
+        ),
+        (Selection::new(12, 2), "if x:\n    \n    call(a,\ntail", 10),
+    ] {
+        let (out, after, _) = run(input, selection, |t, s| {
+            let transaction = open_line(t, s, true, &OPTIONS);
+            assert_eq!(transaction.before, selection);
+            assert!(transaction.changes.iter().all(|c| c.removed.is_empty()));
+            Some(transaction)
+        });
+        assert_eq!(out, expected);
+        assert_eq!(after, Selection::point(caret));
+    }
+}
+
+#[test]
+fn opening_above_copies_the_full_indent_with_tabs_and_crlf() {
+    let options = EditOptions {
+        line_ending: "\r\n",
+        indent_unit: "\t",
+        ..OPTIONS
+    };
+    // 光标在缩进之前，也复制完整缩进；非空选区和原行保持完整。
+    let selection = Selection::new(9, 3);
+    let (out, after, _) = run("a\r\n\t  value", selection, |t, s| {
+        let transaction = open_line(t, s, false, &options);
+        assert_eq!(transaction.before, selection);
+        Some(transaction)
+    });
+    assert_eq!(out, "a\r\n\t  \r\n\t  value");
+    assert_eq!(after, Selection::point(6));
+}
+
+#[test]
+fn opening_lines_preserves_blank_lines_and_handles_document_edges() {
+    for (input, pos, below, expected, caret) in [
+        ("", 0, false, "\n", 0),
+        ("", 0, true, "\n", 1),
+        ("a\n", 2, false, "a\n\n", 2),
+        ("a\n", 2, true, "a\n\n", 3),
+        (" \t ", 1, false, " \t \n \t ", 3),
+        (" \t ", 1, true, " \t \n \t ", 7),
+        ("    \nnext", 2, true, "    \n    \nnext", 9),
+        ("abc", 1, false, "\nabc", 0),
+        ("abc", 1, true, "abc\n", 4),
+        ("甲乙", 1, true, "甲乙\n", 3),
+    ] {
+        let (out, after, _) = run(input, Selection::point(pos), |t, s| {
+            Some(open_line(t, s, below, &OPTIONS))
+        });
+        assert_eq!(out, expected, "input={input:?}, below={below}");
+        assert_eq!(after, Selection::point(caret));
+    }
+}
+
+#[test]
 fn outdent_in_a_tab_indented_file_removes_a_tab_worth_of_spaces() {
     let tabs = EditOptions {
         indent_unit: "\t",

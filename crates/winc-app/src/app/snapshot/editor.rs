@@ -9,6 +9,7 @@ pub(super) mod editing;
 mod find_highlight;
 pub(super) mod folding;
 mod hex;
+mod line_insertion;
 mod links;
 mod menu;
 mod scratch;

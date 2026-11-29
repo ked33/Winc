@@ -107,6 +107,8 @@ cmd-markdown-image = Markdown: Insert Image
 cmd-markdown-focus-mode = Markdown: Toggle Focus Mode
 cmd-markdown-typewriter-mode = Markdown: Toggle Typewriter Mode
 cmd-markdown-paste-plain = Markdown: Paste as Plain Text
+cmd-insert-line-below = Insert Line Below
+cmd-insert-line-above = Insert Line Above
 cmd-delete-line = Delete Line
 cmd-delete-all-left = Delete to Line Start
 cmd-cursor-left = Cursor Left
@@ -369,6 +371,9 @@ cmd-cli-event-loop-failed = Couldn’t create the event loop: { $error }
 ## Keyboard Shortcuts page: command scopes and groups
 
 cmd-when-editor = Editor
+cmd-when-editor-text = Editor Text
+cmd-when-markdown-table = Markdown Table
+cmd-when-find-input = Find and Replace Inputs
 cmd-when-markdown = Markdown preview
 cmd-when-editor-or-find = Editor, Find Bar
 cmd-when-replace-input = Replace Field

@@ -76,6 +76,26 @@ impl App {
         true
     }
 
+    /// 命令回车是否有 Markdown 专用含义，供通用插行快捷键让出给原有的按键处理。
+    pub(in crate::app) fn live_command_enter_available(&self) -> bool {
+        if !self.markdown_live() {
+            return false;
+        }
+        if self.live_fenced().is_some_and(|fenced| fenced.closed) {
+            return true;
+        }
+        let Some((first, last, _)) = self.selected_lines() else {
+            return false;
+        };
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return false;
+        };
+        (first..=last).any(|line| {
+            winc_preview::markdown::enter::task_box(&super::writing::line_text(rope, line))
+                .is_some()
+        })
+    }
+
     /// 切换选中的各行（没有选区时是光标所在的一行）中任务项的勾选框：有未勾选的项时全部
     /// 勾选，否则全部取消，一次撤销即可恢复。其中没有任务项时返回 `false`。
     fn live_toggle_tasks(&mut self) -> bool {

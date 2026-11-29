@@ -184,6 +184,7 @@ impl App {
     /// 返回当前焦点对应的键位上下文，键位表按它划分适用范围。
     pub(in crate::app) fn key_context(&self) -> Context {
         match self.focus {
+            Focus::Editor if self.markdown_table_context() => Context::MarkdownTable,
             Focus::Editor if self.markdown_keys() => Context::Markdown,
             // Git 面板中的日志沿用编辑区的键位：日志的命令（如 `F2` 编辑说明）绑定在编辑区上。
             // 编辑文字的命令在面板中不可用，见 `App::action_available`。
@@ -200,6 +201,11 @@ impl App {
             focus if focus.in_panel() => Context::Panel,
             _ => Context::Other,
         }
+    }
+
+    /// 光标是否位于可直接编辑的 Markdown 表格中；其结构操作与普通文本插行互斥。
+    pub(in crate::app) fn markdown_table_context(&self) -> bool {
+        self.markdown_live() && self.live_leaf().is_some_and(|leaf| leaf.table)
     }
 
     /// 将一次按键转换为 [`Stroke`]，参数含义见 [`Stroke::from_event`]。
@@ -249,6 +255,10 @@ impl App {
     }
 
     pub(in crate::app) fn on_shortcut(&mut self, stroke: Stroke) -> bool {
+        // 表格结构刚被编辑过时，按最新解析结果选择作用范围，避免同键误落入普通插行。
+        if self.focus == Focus::Editor && self.markdown_live() {
+            self.parse_markdown_inline();
+        }
         let table = keymap::current();
 
         // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
@@ -301,9 +311,23 @@ impl App {
             {
                 true
             }
-            Lookup::Run(actions) => actions
-                .into_iter()
-                .any(|a| self.run_action(self.keyboard_action(a))),
+            Lookup::Run(actions) => {
+                // 新增的通用插行让出 Markdown 原有的命令回车；用户另绑的命令和组合键照常执行。
+                let command = if cfg!(target_os = "macos") {
+                    keymap::Mods::META
+                } else {
+                    keymap::Mods::CTRL
+                };
+                let native_enter = actions.contains(&Action::InsertLineBelow)
+                    && self.focus == Focus::Editor
+                    && stroke.key == keymap::KeyCode::Enter
+                    && stroke.mods == command
+                    && self.live_command_enter_available();
+                actions.into_iter().any(|action| {
+                    !(native_enter && action == Action::InsertLineBelow)
+                        && self.run_action(self.keyboard_action(action))
+                })
+            }
             Lookup::Chord => {
                 let chord = PendingChord::new(stroke);
                 let until = chord.until;

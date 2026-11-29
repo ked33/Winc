@@ -148,6 +148,10 @@ pub enum Action {
     MarkdownTypewriterMode,
     /// Markdown 中粘贴为纯文本。
     MarkdownPastePlain,
+    /// 在光标所在行下方插入一行，不拆开原行。
+    InsertLineBelow,
+    /// 在光标所在行上方插入一行，不拆开原行。
+    InsertLineAbove,
     DeleteLine,
     DeleteAllLeft,
     /// 与方向键、`Home` `End`、`⌫` `⌦` 相同的命令：macOS 上两套方案按各自编辑器的默认键位绑定
@@ -593,6 +597,8 @@ impl Action {
             MarkdownFocusMode => t!("cmd-markdown-focus-mode"),
             MarkdownTypewriterMode => t!("cmd-markdown-typewriter-mode"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
+            InsertLineBelow => t!("cmd-insert-line-below"),
+            InsertLineAbove => t!("cmd-insert-line-above"),
             DeleteLine => t!("cmd-delete-line"),
             DeleteAllLeft => t!("cmd-delete-all-left"),
             CursorLeft => t!("cmd-cursor-left"),
@@ -890,6 +896,8 @@ impl Action {
             | MarkdownFocusMode
             | MarkdownTypewriterMode
             | MarkdownPastePlain
+            | InsertLineBelow
+            | InsertLineAbove
             | DeleteLine
             | DeleteAllLeft
             | CursorLeft
@@ -1154,6 +1162,19 @@ impl Action {
             Action::MarkdownTableDeleteColumn => Some("delete-column"),
             Action::MarkdownTableDelete => Some("delete"),
             _ => None,
+        }
+    }
+
+    /// 没有绑定时设置页和自定义快捷键采用的范围，避免清除默认键后扩大命令的生效区域。
+    pub(crate) fn unbound_scope(self) -> When {
+        if self.markdown_table_op().is_some() {
+            When::MarkdownTable
+        } else if matches!(self, Action::InsertLineBelow | Action::InsertLineAbove) {
+            When::EditorText
+        } else if self == Action::SelectAllMatches {
+            When::FindInput
+        } else {
+            When::Global
         }
     }
 

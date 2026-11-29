@@ -358,6 +358,8 @@ pub enum Context {
     /// 编辑 Markdown：可编辑的预览，以及 `markdown.shortcuts` 开着时 Markdown 文件的源代码。
     /// 编辑区的绑定在这里同样生效，另有写作命令的绑定。
     Markdown,
+    /// 光标位于可编辑的 Markdown 预览表格中。
+    MarkdownTable,
     /// 提交视图的更改列表。
     Changes,
 }
@@ -378,6 +380,7 @@ impl Context {
             Context::Terminal => 128,
             Context::Markdown => 256,
             Context::Changes => 512,
+            Context::MarkdownTable => 1024,
         }
     }
 }
@@ -389,6 +392,12 @@ pub enum When {
     Global,
     /// 编辑区。
     Editor,
+    /// 编辑普通文本和 Markdown 正文，不含预览中的表格。
+    EditorText,
+    /// 光标位于可编辑的 Markdown 预览表格中。
+    MarkdownTable,
+    /// 查找条的查找和替换输入框。
+    FindInput,
     /// 编辑 Markdown（见 [`Context::Markdown`]）：范围小于 [`When::Editor`]，同一个键优先执行
     /// 这里的绑定。
     Markdown,
@@ -423,7 +432,8 @@ impl When {
     }
 
     fn mask(self) -> u16 {
-        const MARKDOWN: u16 = Context::Markdown.bit();
+        const TABLE: u16 = Context::MarkdownTable.bit();
+        const MARKDOWN: u16 = Context::Markdown.bit() | TABLE;
         // 编辑 Markdown 属于编辑区：覆盖编辑区的范围都覆盖它。
         const EDITOR: u16 = Context::Editor.bit() | MARKDOWN;
         const FIND: u16 = Context::Find.bit();
@@ -440,6 +450,9 @@ impl When {
             // 判断条件在 `lookup` 中。
             When::Global => EDITOR | FIND | REPLACE | PANEL | TREE | OTHER | TERMINAL,
             When::Editor => EDITOR,
+            When::EditorText => EDITOR & !TABLE,
+            When::MarkdownTable => TABLE,
+            When::FindInput => FIND | REPLACE,
             When::Markdown => MARKDOWN,
             When::EditorOrFind => EDITOR | FIND | REPLACE,
             When::ReplaceInput => REPLACE,
@@ -470,6 +483,9 @@ impl When {
         match self {
             When::Global => None,
             When::Editor => Some(t!("cmd-when-editor")),
+            When::EditorText => Some(t!("cmd-when-editor-text")),
+            When::MarkdownTable => Some(t!("cmd-when-markdown-table")),
+            When::FindInput => Some(t!("cmd-when-find-input")),
             When::Markdown => Some(t!("cmd-when-markdown")),
             When::EditorOrFind => Some(t!("cmd-when-editor-or-find")),
             When::ReplaceInput => Some(t!("cmd-when-replace-input")),
@@ -702,7 +718,10 @@ pub fn shortcut(action: Action) -> Option<String> {
 pub fn editor_binding(stroke: Stroke) -> Option<Binding> {
     let table = current();
     let editor = |b: &&Binding| {
-        b.first == stroke && (b.when.covers(Context::Editor) || b.when.covers(Context::Markdown))
+        b.first == stroke
+            && [Context::Editor, Context::Markdown, Context::MarkdownTable]
+                .into_iter()
+                .any(|context| b.when.covers(context))
     };
     let mut found = table.iter().filter(editor);
     let single = found.clone().find(|b| b.second.is_none());

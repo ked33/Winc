@@ -131,6 +131,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownFocusMode,
         MarkdownTypewriterMode,
         MarkdownPastePlain,
+        InsertLineBelow,
+        InsertLineAbove,
         DeleteLine,
         DeleteAllLeft,
         CursorLeft,

@@ -936,6 +936,9 @@ impl App {
         // 编辑 Markdown 时取 Markdown 的键位（「粘贴为纯文本」只在这里有键）。
         let context = match &target {
             MenuTarget::Tree(_) => Context::Tree,
+            MenuTarget::Editor(_) | MenuTarget::Markdown if self.markdown_table_context() => {
+                Context::MarkdownTable
+            }
             MenuTarget::Editor(_) | MenuTarget::Markdown if self.markdown_keys() => {
                 Context::Markdown
             }

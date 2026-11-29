@@ -5,6 +5,7 @@ use super::*;
 /// 返回多光标下编辑命令 `command` 的作用方式；`all` 是全部选区（按位置排序）。
 pub(super) fn scope_of(command: &Command, all: &[Selection]) -> Scope {
     match command {
+        Command::OpenLine { .. } => Scope::CaretLines,
         Command::Indent if all.iter().all(Selection::is_empty) => Scope::Each,
         Command::Indent
         | Command::IndentLines
@@ -34,7 +35,7 @@ fn member_after(command: &Command, selection: Selection, transaction: &Transacti
             let moved = |pos: usize| pos.saturating_add_signed(delta);
             Selection::new(moved(selection.anchor), moved(selection.head))
         }
-        Command::DeleteLine => transaction.after,
+        Command::DeleteLine | Command::OpenLine { .. } => transaction.after,
         _ => shift_selection(selection, &transaction.changes),
     }
 }

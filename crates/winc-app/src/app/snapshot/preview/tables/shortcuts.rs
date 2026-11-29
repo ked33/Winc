@@ -294,7 +294,11 @@ fn custom_table_shortcuts_require_an_editable_preview_table() {
 #[test]
 fn table_bindings_preserve_command_enter_in_fenced_blocks_and_tasks() {
     for cleared in [false, true] {
-        for (source, needle) in [("```rust\ncode\n```\n", "code"), ("- [ ] task\n", "task")] {
+        for (source, needle) in [
+            ("```rust\ncode\n```\n", "code"),
+            ("$$\nx + y\n$$\n", "x + y"),
+            ("- [ ] task\n", "task"),
+        ] {
             use_vscode_keys();
             let (mut app, dir) = live_doc("md-table-key-fallback", source);
             app.config.keymap = Some("vscode".into());
@@ -310,14 +314,105 @@ fn table_bindings_preserve_command_enter_in_fenced_blocks_and_tasks() {
                 }
             ));
             settle(&mut app);
-            if needle == "code" {
-                assert!(doc_text(&app).contains("```rust\ncode\n```"));
-                assert_eq!(doc_text(&app).len(), source.len() + 2);
-                assert!(app.live_caret_source().unwrap() > source.rfind("```").unwrap() + 3);
-            } else {
+            if needle == "task" {
                 assert_eq!(doc_text(&app), "- [x] task\n");
+            } else {
+                assert!(doc_text(&app).starts_with(source.trim_end()));
+                assert_eq!(doc_text(&app).len(), source.len() + 2);
+                assert!(app.live_caret_source().unwrap() > source.trim_end().len());
             }
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+}
+
+#[test]
+fn table_and_text_insertions_share_a_saved_key_in_either_order_and_after_reload() {
+    let actions = [Action::InsertLineBelow, Action::MarkdownTableInsertRow];
+    let key = Stroke {
+        key: KeyCode::Enter,
+        mods: command(),
+    };
+    for table_first in [false, true] {
+        use_vscode_keys();
+        let (mut app, dir) = live_doc("md-table-shared-insert-key", SOURCE);
+        app.config.keymap = Some("vscode".into());
+        let config_path = dir.join("config.json");
+        app.store.config_path = Some(config_path.clone());
+        // 先移除默认键，覆盖没有有效绑定时恢复命令范围的路径。
+        for action in actions {
+            save_binding(&mut app, action, None);
+        }
+        let order = if table_first {
+            [actions[1], actions[0]]
+        } else {
+            actions
+        };
+        for action in order {
+            app.open_settings();
+            app.settings_show_page(SettingsPage::Keys);
+            app.click_keys_part(SettingsPart::KeyRow(action));
+            app.key_edit_stroke(key);
+            assert!(app.key_edit_conflicts().is_empty());
+            app.click_keys_part(SettingsPart::KeySave);
+            assert!(app.settings.key_edit.is_none());
+            app.close_settings();
+            settle(&mut app);
+        }
+        let spec = vec![crate::keymap::binding_spec(
+            key,
+            None,
+            crate::keymap::Os::CURRENT,
+        )];
+        for action in actions {
+            assert_eq!(app.current_keys(action), [(key, None)]);
+            assert_eq!(app.config.shortcuts.get(&action.id()), Some(&spec));
+        }
+
+        for reload in [false, true] {
+            if reload {
+                let (config, problems) = Config::load_from(&config_path);
+                assert!(problems.is_empty(), "{problems:?}");
+                for action in actions {
+                    assert_eq!(config.shortcuts.get(&action.id()), Some(&spec));
+                }
+                // 先丢掉运行中的键位，确保行为来自磁盘保存的配置。
+                crate::keymap::install(Preset::Idea, &Default::default());
+                assert!(crate::keymap::install_from(&config).is_empty());
+                app.config = config;
+            }
+
+            put_caret(&mut app, "中间", true);
+            let before = app.editor.active().unwrap().selection;
+            assert!(press_key(&mut app, key));
+            settle(&mut app);
+            assert_eq!(shape(&app), Some((5, 3)));
+            assert_eq!(doc_text(&app).lines().count(), SOURCE.lines().count() + 1);
+            assert!(press(&mut app, &["cmd"], KeyCode::Char('z')));
+            settle(&mut app);
+            assert_eq!(doc_text(&app), SOURCE);
+            assert_eq!(app.editor.active().unwrap().selection, before);
+
+            put_caret(&mut app, "后文", true);
+            assert!(press_key(&mut app, key));
+            settle(&mut app);
+            assert_eq!(doc_text(&app), format!("{SOURCE}\n"));
+            assert_eq!(shape(&app), Some((4, 3)));
+            assert!(press(&mut app, &["cmd"], KeyCode::Char('z')));
+            settle(&mut app);
+            assert_eq!(doc_text(&app), SOURCE);
+        }
+
+        // 表格命令解绑后，普通插行仍存在，但不能在单元格内插入裸换行。
+        save_binding(&mut app, Action::MarkdownTableInsertRow, None);
+        assert_eq!(app.current_keys(Action::InsertLineBelow), [(key, None)]);
+        put_caret(&mut app, "中间", true);
+        let before = app.editor.active().unwrap().selection;
+        assert!(!press_key(&mut app, key));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), SOURCE);
+        assert_eq!(app.editor.active().unwrap().selection, before);
+        assert_eq!(shape(&app), Some((4, 3)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

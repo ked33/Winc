@@ -213,10 +213,37 @@ fn paste_normalizes_line_endings() {
 }
 
 #[test]
+fn opening_a_line_uses_document_options_and_undo_restores_the_selection() {
+    for (below, expected, caret) in [
+        (true, "\tif ready:\r\n\t\t\r\nnext", 14),
+        (false, "\t\r\n\tif ready:\r\nnext", 1),
+    ] {
+        let original = "\tif ready:\r\nnext";
+        let mut d = doc("a.py", original, 3);
+        d.line_ending = winc_core::LineEnding::CrLf;
+        d.use_indent(true, 4);
+        let before = Selection::new(7, 3);
+        d.selection = before;
+        d.execute(Command::OpenLine { below }, 10, 4);
+        assert_eq!(text(&d), expected);
+        assert_eq!(d.selection, Selection::point(caret));
+        d.execute(Command::Undo, 10, 4);
+        assert_eq!(text(&d), original);
+        assert_eq!(d.selection, before);
+        assert!(!d.is_dirty());
+        d.execute(Command::Redo, 10, 4);
+        assert_eq!(text(&d), expected);
+        assert_eq!(d.selection, Selection::point(caret));
+    }
+}
+
+#[test]
 fn readonly_rejects_edits_but_moves() {
     let mut d = doc("a.py", "abc", 0);
     d.readonly = true;
     d.execute(Command::Insert("x".into()), 10, 4);
+    d.execute(Command::OpenLine { below: true }, 10, 4);
+    d.execute(Command::OpenLine { below: false }, 10, 4);
     d.execute(
         Command::MoveRight {
             word: false,

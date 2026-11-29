@@ -92,6 +92,8 @@ enum Scope {
     Each,
     /// 按行操作：行范围重叠或相邻的选区并成一组，每组执行一次。
     Lines,
+    /// 按光标所在逻辑行操作：同一行只执行一次，相邻行分别执行。
+    CaretLines,
     /// 作用于整个文件或只对主选区有意义：只在主选区上执行一次，其余选区随修改移动。
     Once,
 }
@@ -663,7 +665,8 @@ impl Document {
         for unit in order {
             let members = unit.members.clone();
             let selections = &current.selections;
-            self.selection = if members.len() == 1 {
+            self.selection = if members.len() == 1 || scope == Scope::CaretLines {
+                // 按光标行插入时保留真实的 head；整组选区的覆盖范围可能跨越其他逻辑行。
                 selections[members.start]
             } else {
                 self.line_span(selections[members.clone()].iter().copied())
@@ -755,13 +758,19 @@ impl Document {
             Scope::Once => vec![Unit {
                 members: primary..primary + 1,
             }],
-            Scope::Lines => {
+            Scope::Lines | Scope::CaretLines => {
                 // 行范围重叠的选区并成一组；相邻的也并成一组，使移动行、复制行时整块一起移动。
-                // 合并行例外：相邻的几组各自合并。
-                let touching = usize::from(!matches!(command, Command::JoinLines));
+                // 合并行例外：相邻的几组各自合并；按光标行插入也只合并同一行。
+                let touching =
+                    usize::from(scope == Scope::Lines && !matches!(command, Command::JoinLines));
                 let mut units: Vec<(usize, Unit)> = Vec::new();
                 for (i, &selection) in all.iter().enumerate() {
-                    let (first, last) = selected_lines(&self.text, selection);
+                    let (first, last) = if scope == Scope::CaretLines {
+                        let line = self.text.pos_to_line_col(selection.head).0;
+                        (line, line)
+                    } else {
+                        selected_lines(&self.text, selection)
+                    };
                     match units.last_mut() {
                         Some((end, unit)) if first <= *end + touching => {
                             *end = (*end).max(last);
