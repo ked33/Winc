@@ -3276,6 +3276,7 @@ dependencies = [
  "roxmltree",
  "winc-backend",
  "winc-i18n",
+ "winc-syntax",
  "windows",
  "zeno",
  "zune-jpeg",

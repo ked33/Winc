@@ -578,14 +578,23 @@ impl App {
             return;
         }
         let selection = doc.selection;
-        let whole_line = selection.is_empty();
+        let code = self.live_selected_code();
+        if code == Some("") {
+            return;
+        }
+        let whole_line = selection.is_empty() && code.is_none();
         let range = if whole_line {
             doc.text().line_span(doc.text().line_of(selection.head))
         } else {
             selection.range()
         };
 
-        let Some(mut content) = doc.text_range(range.start, range.end) else {
+        let content = match code {
+            Some(code) => (doc.text().byte_len(range.start, range.end) <= COPY_LIMIT)
+                .then(|| code.replace('\n', doc.line_ending.as_str())),
+            None => doc.text_range(range.start, range.end),
+        };
+        let Some(mut content) = content else {
             self.flash(t!(
                 "editor-selection-too-large-to-copy",
                 size = COPY_LIMIT >> 20
@@ -748,6 +757,11 @@ impl App {
             return;
         }
 
+        if matches!(command, Command::SelectAll) && self.live_select_code() {
+            return;
+        }
+        self.preview.markdown.code_selection = None;
+
         // Vim 的替换模式下键入的文字覆盖已有的字符，由 Vim 层执行。
         if self.vim.is_some() && self.vim_overtype(&command) {
             return;
@@ -809,6 +823,7 @@ impl App {
 
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
+        self.preview.markdown.code_selection = None;
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;

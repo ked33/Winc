@@ -40,7 +40,7 @@ fn lay_in(
         let mut cx = Cx {
             frame,
             base: 16.0,
-            token: &|_| TOKEN,
+            token: &|kind| if kind == TokenKind::Text { TEXT } else { TOKEN },
             surface: Color::hex(0xffffff),
             accent,
             colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
@@ -494,6 +494,23 @@ fn code_blocks_keep_their_text_and_are_highlighted() {
 }
 
 #[test]
+fn fenced_aliases_highlight_code_and_preserve_multiline_lexer_state() {
+    let markdown = "```{.js #sample}\nconst a = 1; /* first\nsecond */\n```\n\n~~~bash\ncat <<-'END'\n\tEND\n# outside\n~~~\n\n```unknown\nconst a = 1;\n```\n";
+    let laid = lay(markdown, 600.0);
+    let has = |block: usize, word: &str, color: Color, font: FontKind| {
+        laid[block].0.items.iter().any(|item| {
+            matches!(item, Item::Text { text, color: actual, font: face, span: Some(_), .. }
+                if text.as_ref() == word && *actual == color && *face == font)
+        })
+    };
+    assert!(has(0, "const", TOKEN, FontKind::Mono));
+    assert!(has(0, "second */", TOKEN, FontKind::MonoItalic));
+    // Shell 的 <<- 只接受以制表符缩进的结束行；下一行已经恢复为普通注释。
+    assert!(has(1, "# outside", TOKEN, FontKind::MonoItalic));
+    assert!(has(2, "const a = 1;", TEXT, FontKind::Mono));
+}
+
+#[test]
 fn the_code_of_a_fenced_block_is_the_text_between_its_fences() {
     assert_eq!(
         fenced_code("```rust\nfn a() {}\n\nfn b() {}\n```"),
@@ -503,6 +520,67 @@ fn the_code_of_a_fenced_block_is_the_text_between_its_fences() {
     assert_eq!(fenced_code("```\nlet x = 1;"), "let x = 1;");
     for empty in ["```", "```\n```", "```\n"] {
         assert_eq!(fenced_code(empty), "", "{empty:?}");
+    }
+}
+
+#[test]
+fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
+    let renderer =
+        Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let long = "测试语言".repeat(100);
+    for (name, width, expected) in [
+        ("py", 400.0, Some("Python")),
+        ("", 400.0, Some("Plain Text")),
+        ("my-dialect", 400.0, Some("my-dialect")),
+        (long.as_str(), 72.0, None),
+        ("py", 1.0, None),
+    ] {
+        let markdown = format!("~~~{name}\n123456789\n~~~\n");
+        let laid = lay(&markdown, width);
+        let items = &laid[0].0.items;
+        let rect = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Code { rect, text, .. } if &**text == "123456789" => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        let label = items.iter().find_map(|item| match item {
+            Item::Text {
+                x,
+                baseline,
+                text,
+                font: FontKind::Ui,
+                size,
+                span: None,
+                ..
+            } => Some((*x, *baseline, text.as_ref(), *size)),
+            _ => None,
+        });
+        if width == 1.0 {
+            assert!(label.is_none());
+            continue;
+        }
+        let (x, baseline, label, size) = label.unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(label, expected);
+        } else {
+            assert!(label.ends_with('…'));
+        }
+        let metrics = renderer.metrics(FontKind::Ui, size);
+        assert!(baseline - metrics.ascent >= code_copy_button(rect).bottom());
+        assert!(baseline + metrics.descent <= rect.bottom());
+        assert!(x >= rect.x && x + renderer.measure(FontKind::Ui, size, label) <= rect.right());
+        for item in items {
+            if let Item::Text {
+                span: Some(_),
+                baseline: code,
+                ..
+            } = item
+            {
+                assert!(*code < baseline - metrics.ascent);
+            }
+        }
     }
 }
 

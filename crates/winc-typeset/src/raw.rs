@@ -55,6 +55,17 @@ impl Cx<'_, '_> {
                         _ => RawState::Skip,
                     };
                 }
+                // 代码正文已有逐行原文映射。光标在其中时沿用同一份排版，引用前缀、列表缩进
+                // 和围栏不进入分词、复制或显示；编辑围栏、等待新解析时仍显示当前原文。
+                if let Block::Code { lang, text, map } = block
+                    && lang != "mermaid"
+                    && !text.is_empty()
+                    && !raw.pending
+                    && let Some((first, last)) = map.source(0).zip(map.source(text.len()))
+                    && (first..=last).contains(&raw.caret)
+                {
+                    return RawState::Laid;
+                }
                 // 结构编辑后，当前文字可能先于后台解析增加/减少了行列。此时保持有效的
                 // 表格排版，等新解析结果更新结构；不要把解析延迟显示成整表源码闪帧。
                 if let Block::Table(_, rows, _) = block {
@@ -100,7 +111,14 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
-        let flow = self.raw(x, y, width, &mut out.items);
+        // 缩进代码块没有开围栏供原文识别。沿用解析出的块类型，当前文字仍逐行映射到原文。
+        let indented = matches!(block, Block::Code { .. })
+            && self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Plain);
+        let flow = if indented {
+            self.raw_box("", x, y, width, &mut out.items)
+        } else {
+            self.raw(x, y, width, &mut out.items)
+        };
         let boxed = self
             .raw
             .as_ref()
@@ -194,7 +212,7 @@ impl Cx<'_, '_> {
         for line in text.split('\n') {
             let source = u32::try_from(start).unwrap_or(0);
             start += line.len() + 1;
-            let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
+            let piece = self.code_piece(line, source, language, &mut state, row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
             self.paste(&piece, x, top, source, out);
             top += piece.height;
@@ -234,7 +252,7 @@ impl Cx<'_, '_> {
         let language = winc_syntax::find("markdown");
         let mut state = winc_syntax::LineState::default();
         let source = u32::try_from(leaf.start).unwrap_or(0);
-        let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
+        let piece = self.code_piece(line, source, language, &mut state, row);
         let first = out.items.len();
         self.paste(
             &piece,
@@ -284,7 +302,13 @@ impl Cx<'_, '_> {
         let fenced = matches!(raw.kind, RawKind::Fenced(_));
         let blanks = blanks(raw);
         let text = block.get(leaf.clone()).unwrap_or_default();
-        let text = &text[..text.trim_end().len()];
+        let indented = raw.kind == RawKind::Plain;
+        let text = if indented {
+            text.trim_end_matches(['\r', '\n'])
+        } else {
+            text.trim_end()
+        };
+        let code = indented || (fenced && !text.trim_start().starts_with("$$"));
         let pad = self.base;
         let size = self.base * 0.95;
         let m = self.frame.metrics(FontKind::Mono, size);
@@ -301,7 +325,7 @@ impl Cx<'_, '_> {
             ascent: m.ascent,
             descent: m.descent,
         };
-        let language = winc_syntax::find(lang);
+        let language = winc_syntax::fence_language(lang);
         let markdown = winc_syntax::find("markdown");
         let mut state = language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
         let bg_at = out.len();
@@ -314,6 +338,8 @@ impl Cx<'_, '_> {
             let source = u32::try_from(start).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
             start += line.len() + 1;
+            // 原文位置包含完整 CRLF，词法分析和排版使用不含行尾的文字。
+            let line = line.strip_suffix('\r').unwrap_or(line);
             // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
             let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(line)));
             if fence && !here {
@@ -321,9 +347,9 @@ impl Cx<'_, '_> {
             }
             let piece = if fence {
                 let mut fence_state = winc_syntax::LineState::default();
-                self.code_piece(line, source, "markdown", markdown, &mut fence_state, row)
+                self.code_piece(line, source, markdown, &mut fence_state, row)
             } else {
-                self.code_piece(line, source, lang, language, &mut state, row)
+                self.code_piece(line, source, language, &mut state, row)
             };
             let baseline = top + piece.first_baseline.unwrap_or(0.0);
             first_baseline.get_or_insert(baseline);
@@ -353,8 +379,15 @@ impl Cx<'_, '_> {
             }
             top += piece.height;
         }
-        let height = top + pad - y;
-        let rect = Rect::new(x, y, width, height);
+        let body = Rect::new(x, y, width, top - y);
+        let rect = if code {
+            self.code_footer(lang, language, body, out)
+        } else {
+            Rect {
+                h: body.h + pad,
+                ..body
+            }
+        };
         out.insert(
             bg_at,
             Item::Fill {
@@ -372,10 +405,10 @@ impl Cx<'_, '_> {
             });
         }
         let mut blank_out = Out::default();
-        let extra = self.blank_lines(&blanks, x, y + height, width, &mut blank_out);
+        let extra = self.blank_lines(&blanks, x, rect.bottom(), width, &mut blank_out);
         out.append(&mut blank_out.items);
         Flow {
-            height: height + extra,
+            height: rect.h + extra,
             first_baseline,
         }
     }

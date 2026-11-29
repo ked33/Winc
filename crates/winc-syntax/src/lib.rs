@@ -15,7 +15,7 @@ use winc_core::text::{Lines, MAX_LINE_BYTES};
 
 pub use lang::{
     BlockEscapes, BlockString, Heredocs, Interpolation, Language, Markup, RawStrings, Variables,
-    detect, detect_with_first_line, find, languages,
+    detect, detect_with_first_line, fence_language, fence_name, find, languages,
 };
 pub use lexer::{LineState, Token, TokenKind, highlight_line};
 

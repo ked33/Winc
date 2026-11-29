@@ -4,7 +4,7 @@
 //! 上面的标题文字要看下一行才能确定，不着色。
 
 use super::{Lexer, LineState, TokenKind, compact, expand, language_at, scan, starts_with};
-use crate::lang::fence_language;
+use crate::lang::{fence_language, language_index};
 
 impl Lexer<'_> {
     /// 处理 Markdown 代码块的开始行、内部行和结束行，返回下一行开头的状态。
@@ -62,11 +62,9 @@ impl Lexer<'_> {
         let language = fence_language(&info);
         Some(LineState::Fence {
             tilde: marker == Some('~'),
-            language: language.unwrap_or(u8::MAX),
+            language: language.and_then(language_index).unwrap_or(u8::MAX),
             // Astro 代码块的首行 `---` 同样开始 frontmatter。
-            inner: language
-                .and_then(language_at)
-                .map_or(0, |language| compact(language.start_state())),
+            inner: language.map_or(0, |language| compact(language.start_state())),
         })
     }
 

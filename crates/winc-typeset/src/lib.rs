@@ -47,6 +47,7 @@ mod memo;
 mod raw;
 mod table;
 
+pub use code::{code_copy_button, token_font};
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use table::cell_content;
@@ -818,7 +819,7 @@ impl Raw {
         }
         if let Some(info) = ["```", "~~~"].iter().find_map(|f| line.strip_prefix(f)) {
             let info = info.trim_start_matches(['`', '~']).trim();
-            let lang = info.split_whitespace().next().unwrap_or_default();
+            let lang = winc_syntax::fence_name(info);
             return RawKind::Fenced(lang.into());
         }
         if line.starts_with("$$") {
@@ -1283,7 +1284,7 @@ impl Cx<'_, '_> {
         };
         let gap = if before.is_empty() { 0.0 } else { size };
         let source = u32::try_from(source).unwrap_or(0);
-        let piece = self.code_piece("", source, "markdown", language, &mut state, row);
+        let piece = self.code_piece("", source, language, &mut state, row);
         self.paste(&piece, x, y + gap, source, &mut out.items);
         gap + piece.height
     }

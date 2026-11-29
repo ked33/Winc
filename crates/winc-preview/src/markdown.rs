@@ -42,6 +42,8 @@ pub struct LeafRange {
     pub prose: bool,
     /// 是否为表格：可编辑的预览中按单元格编辑。
     pub table: bool,
+    /// 源文档里的代码块，包括缩进代码；元数据和 HTML 生成的代码框不属于此类。
+    pub code: bool,
 }
 
 /// 解析完成的 Markdown 文档。
@@ -896,6 +898,7 @@ impl Builder<'_> {
                 range,
                 prose,
                 table,
+                code: matches!(block, Block::Code { .. }) && !self.front,
             });
         }
         self.place(block);
@@ -1062,11 +1065,7 @@ impl Builder<'_> {
             Tag::CodeBlock(kind) => {
                 self.finish_inline();
                 let lang = match kind {
-                    CodeBlockKind::Fenced(info) => info
-                        .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned(),
+                    CodeBlockKind::Fenced(info) => winc_syntax::fence_name(&info).to_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
                 self.code = Some((lang, String::new()));
@@ -1161,9 +1160,13 @@ impl Builder<'_> {
                         text.pop();
                     }
                     // front matter 是简单的「键: 值」时显示成一张表。
-                    let table = std::mem::take(&mut self.front)
-                        .then(|| front::table(&text))
-                        .flatten();
+                    let table = self.front.then(|| front::table(&text)).flatten();
+                    if tag == TagEnd::CodeBlock && self.code_map.is_empty() && text.is_empty() {
+                        // 空围栏也有可定位的代码区，位于开围栏后的行首。
+                        let body = &self.source[self.start..self.end];
+                        let at = body.find('\n').map_or(self.end, |i| self.start + i + 1);
+                        self.code_map.push(0, at, 0);
+                    }
                     let block = match table {
                         Some(table) => table,
                         // 语言为 math 的围栏代码块是单独成行的公式。
@@ -1175,6 +1178,7 @@ impl Builder<'_> {
                         },
                     };
                     self.push_block(block);
+                    self.front = false;
                 }
             }
             TagEnd::HtmlBlock => {
@@ -1189,6 +1193,7 @@ impl Builder<'_> {
                     range: self.start..self.end,
                     prose: false,
                     table: false,
+                    code: false,
                 });
             }
             TagEnd::List(_) => {

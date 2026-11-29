@@ -80,6 +80,7 @@ impl Markdown {
             range: starts[l]..starts[l],
             prose: true,
             table: false,
+            code: false,
         });
         self.leaves.extend(empty);
         self.leaves.sort_by_key(|l| l.range.start);

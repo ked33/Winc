@@ -86,8 +86,7 @@ impl Cx<'_, '_> {
                             let row = raw_row(w - pad_x * 2.0, self);
                             let source = u32::try_from(source).unwrap_or(0);
                             let mut state = winc_syntax::LineState::default();
-                            let piece =
-                                self.code_piece("", source, "markdown", None, &mut state, row);
+                            let piece = self.code_piece("", source, None, &mut state, row);
                             self.paste(&piece, cell_x + pad_x, top + pad_y, source, out);
                             Flow {
                                 height: piece.height,

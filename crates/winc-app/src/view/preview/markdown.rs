@@ -642,7 +642,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
                         if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
-                            let button = copy_button(r);
+                            let button = winc_typeset::code_copy_button(r);
                             code_button(frame, p, button, area, icons::copy);
                             app.hits.markdown_links.push((button, COPY.to_owned()));
                             app.hits.markdown_copy = Some(text.clone());
@@ -1469,14 +1469,6 @@ fn code_button(
     frame.rect_clipped(button, p.text.alpha(0.08), 6.0, clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     icon(frame, center, p.text_muted, clip);
-}
-
-/// 返回代码块 `code`（屏幕坐标，逻辑像素）右上角的复制按钮。
-///
-/// 边长 28 逻辑像素，离代码块右边和上边各 6 逻辑像素（取自调参）。
-pub(crate) fn copy_button(code: Rect) -> Rect {
-    const SIZE: f32 = 28.0;
-    Rect::new(code.right() - SIZE - 6.0, code.y + 6.0, SIZE, SIZE)
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

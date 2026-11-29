@@ -44,6 +44,27 @@ fn dockerfile_directives_are_keywords_only_for_dockerfile() {
 }
 
 #[test]
+fn fence_tags_resolve_to_the_same_languages_as_source_files() {
+    for (info, name, id) in [
+        ("JS {1,3}", "JS", "javascript"),
+        ("{#sample .ts .numberLines}", "ts", "typescript"),
+        ("py", "py", "python"),
+        ("bash", "bash", "shell"),
+        ("pwsh", "pwsh", "powershell"),
+        ("rust,ignore", "rust", "rust"),
+    ] {
+        assert_eq!(fence_name(info), name);
+        assert_eq!(fence_language(info).map(|language| language.id), Some(id));
+    }
+    for info in ["", "{1,3}", "{#example}"] {
+        assert!(fence_name(info).is_empty());
+        assert!(fence_language(info).is_none());
+    }
+    assert_eq!(fence_name("unrecognized {1}"), "unrecognized");
+    assert!(fence_language("unrecognized {1}").is_none());
+}
+
+#[test]
 fn finds_by_id_or_name_ignoring_case() {
     assert_eq!(find("json").map(|l| l.name), Some("JSON"));
     assert_eq!(find("C++").map(|l| l.id), Some("cpp"));

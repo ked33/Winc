@@ -219,6 +219,45 @@ fn editable_code_blocks_keep_their_own_line_numbers_when_clicked() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn code_language_labels_survive_fence_and_content_edits_without_entering_preview_text() {
+    let source = "前文\n\n~~~js\nconst first = 1;\n~~~\n\n    second\n\n后文\n";
+    let (mut app, dir) = live_doc("md-code-language-labels", source);
+    let labels = |app: &App| {
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| block.items.iter())
+            .filter_map(|item| match item {
+                winc_typeset::Item::Text {
+                    text,
+                    font: winc_render::FontKind::Ui,
+                    span: None,
+                    ..
+                } => Some(text.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for needle in ["first", "js", "second", "后文"] {
+        put_caret(&mut app, needle, true);
+        assert_eq!(labels(&app), ["JavaScript", "Plain Text"]);
+        let shown = full_text(&app).unwrap();
+        assert!(!shown.contains("JavaScript") && !shown.contains("Plain Text"));
+    }
+    // 改写围栏语言，底部名称随原文切换。
+    let from = source[..source.find("js").unwrap()].chars().count();
+    app.select(from, from + 2);
+    app.run(winc_editor::Command::Paste("py".into()));
+    settle(&mut app);
+    assert_eq!(labels(&app), ["Python", "Plain Text"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 只读的预览（分栏的右侧）中代码块从 1 起编行号；行号不是正文的一部分，全选复制时不带出。
 /// 行号由单独的设置控制：编辑区的行号设置不影响预览；在预览的右键菜单中关闭后不再编号，菜单项
 /// 随之取消打勾。

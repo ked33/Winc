@@ -707,16 +707,33 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
     ("console", "shell"),
 ];
 
-/// 返回 Markdown 代码块信息字符串（```` ```rust ````、```` ```js {1,3} ````）指明的语言在
-/// [`languages`] 中的下标；认不出时返回 `None`。
+/// Markdown 围栏信息字符串中的语言标识，保留作者使用的拼写；属性和行号不属于语言名。
+pub fn fence_name(info: &str) -> &str {
+    let info = info.trim_start();
+    if let Some(attrs) = info.strip_prefix('{') {
+        return attrs
+            .split('}')
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .find_map(|attr| attr.strip_prefix('.').filter(|name| !name.is_empty()))
+            .unwrap_or_default();
+    }
+    info.split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('.')
+}
+
+/// 返回 Markdown 代码块信息字符串（```` ```rust ````、```` ```js {1,3} ````）指明的语言。
 ///
-/// 取信息字符串的第一个单词，依次按语言 id 或名字、[`FENCE_ALIASES`] 中的常用写法、扩展名查找。
-pub(crate) fn fence_language(info: &str) -> Option<u8> {
-    let word = info
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
-        .find(|w| !w.is_empty())?
-        .trim_start_matches('.');
-    let language = find(word)
+/// 由 [`fence_name`] 提取标识，依次按语言 id 或名字、常用别名、扩展名查找。
+pub fn fence_language(info: &str) -> Option<&'static Language> {
+    let word = fence_name(info);
+    if word.is_empty() {
+        return None;
+    }
+    find(word)
         .or_else(|| {
             FENCE_ALIASES
                 .iter()
@@ -726,9 +743,12 @@ pub(crate) fn fence_language(info: &str) -> Option<u8> {
         .or_else(|| {
             let language = detect(&format!("x.{word}"));
             (!std::ptr::eq(language, &PLAIN)).then_some(language)
-        })?;
-    let index = ALL.iter().position(|l| std::ptr::eq(*l, language))?;
-    u8::try_from(index).ok()
+        })
+}
+
+/// 围栏词法状态用一个字节保存语言编号。
+pub(crate) fn language_index(language: &'static Language) -> Option<u8> {
+    u8::try_from(ALL.iter().position(|l| std::ptr::eq(*l, language))?).ok()
 }
 
 /// 返回 [`languages`] 中下标为 `index` 的语言；超出范围时返回 `None`。

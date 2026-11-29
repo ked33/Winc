@@ -5,6 +5,85 @@ use crate::app::snapshot::editor::navigation::press;
 use crate::keymap::KeyCode;
 
 #[test]
+fn fenced_code_uses_the_active_editor_theme_before_and_after_clicking() {
+    let (mut app, dir) = live_doc(
+        "md-code-syntax-theme",
+        "前文\n\n```js\nconst answer = 42;\n```\n",
+    );
+    let keyword = |app: &App| {
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .flat_map(|(_, block)| &block.items)
+            .find_map(|item| match item {
+                winc_typeset::Item::Text {
+                    text,
+                    color,
+                    span: Some(_),
+                    ..
+                } if text.as_ref() == "const" => Some(*color),
+                _ => None,
+            })
+    };
+    assert_eq!(keyword(&app), Some(app.palette.syntax_keyword));
+    // 只改关键字颜色，已缓存的代码块也要随主题更新。
+    let mut config = app.config.clone();
+    config.theme = Some(winc_config::ThemeChoice::Light);
+    config.light_theme = Some("winc-day".into());
+    config
+        .theme_colors
+        .entry("winc-day".into())
+        .or_default()
+        .insert("syntax_keyword".into(), 0x123456ff);
+    app.adopt_config(config);
+    settle(&mut app);
+    let expected = Some(winc_render::Color::hex(0x123456));
+    assert_eq!(keyword(&app), expected);
+
+    let text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let at = text[..text.find("answer").unwrap()].chars().count();
+    let point = point_of(&app, at);
+    click(&mut app, point);
+    settle(&mut app);
+    assert!(app.live_caret_shown());
+    assert_eq!(keyword(&app), expected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn clicking_quoted_code_keeps_container_prefixes_out_of_the_code() {
+    let (mut app, dir) = live_doc(
+        "md-quoted-code-rendering",
+        "前文\n\n> ```js\n> const a = 1;\n> const b = 2;\n> ```\n",
+    );
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let at = shown[..shown.find("b = 2").unwrap()].chars().count();
+    let point = point_of(&app, at);
+    click(&mut app, point);
+    settle(&mut app);
+    assert!(app.live_caret_shown());
+    assert_eq!(
+        crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+        shown
+    );
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let copied = laid
+        .blocks
+        .iter()
+        .flat_map(|(_, block)| &block.items)
+        .find_map(|item| match item {
+            winc_typeset::Item::Code { text, .. } => Some(text.as_ref()),
+            _ => None,
+        });
+    assert_eq!(copied, Some("const a = 1;\nconst b = 2;"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn clicking_and_editing_formatted_content_keeps_markup_hidden() {
     for (source, needle, marker) in [
         ("## 标题尾文\n\n后文\n", "标题", "##"),

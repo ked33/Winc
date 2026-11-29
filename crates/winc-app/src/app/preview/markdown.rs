@@ -43,6 +43,7 @@ mod paste;
 mod places;
 pub(crate) mod resize;
 mod scroll;
+mod select_code;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 pub(crate) mod table_insert;
@@ -266,6 +267,8 @@ pub(crate) struct MarkdownPreview {
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
     pub selection: Option<(usize, usize)>,
+    /// 最近一次全选代码的文档、版本与原文选区，用于空块的二次全选及复制纯代码。
+    pub(in crate::app) code_selection: Option<(DocumentId, u64, winc_core::Selection)>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
     /// 恢复为作用于文字。
     pub focused: bool,
@@ -452,6 +455,7 @@ impl Default for MarkdownPreview {
             area: winc_render::Rect::default(),
             height: 0.0,
             selection: None,
+            code_selection: None,
             focused: false,
             menu_source: None,
             find_doc: None,
@@ -550,6 +554,7 @@ impl MarkdownPreview {
         self.leave_place();
         self.leave_book();
         self.doc = doc;
+        self.code_selection = None;
         self.enter_place();
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
@@ -801,6 +806,11 @@ impl App {
     /// 解析不超过该预算时解析全文。输入、点击、移动光标之后的排版和按键处理都依据当前文字的
     /// 结构，不显示按上一版结构推算的中间帧。正在后台解析的旧版本作废。
     pub(crate) fn parse_markdown_inline(&mut self) -> bool {
+        self.refresh_live_parse(false)
+    }
+
+    /// 全选必须知道当前代码块的真实范围；按键后旧结构尚未更新时，允许这次显式命令完成解析。
+    fn refresh_live_parse(&mut self, required: bool) -> bool {
         if !self.markdown_live() {
             return false;
         }
@@ -833,7 +843,7 @@ impl App {
             md.checked = Some(revision);
             return true;
         }
-        if md.cost.is_none_or(|c| c > INLINE_PARSE) {
+        if !required && md.cost.is_none_or(|c| c > INLINE_PARSE) {
             return false;
         }
         let started = std::time::Instant::now();

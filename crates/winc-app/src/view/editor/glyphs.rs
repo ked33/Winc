@@ -1,6 +1,7 @@
 //! 字形：按语法着色绘制一行文字，以及自动换行的分段与显示列的计算。
 
 use winc_config::RenderWhitespace;
+use winc_typeset::token_font;
 
 use super::*;
 
@@ -17,14 +18,6 @@ pub(super) fn draw_deleted_mark(
         let h = (half - i as f32) * 2.0;
         let column = Rect::new(x + i as f32, y - h / 2.0, 1.0, h);
         frame.rect_clipped(column, color, 0.0, clip);
-    }
-}
-
-/// 返回代码中 `kind` 类文字使用的字体：注释用斜体，其余用正体。
-fn token_font(kind: TokenKind) -> FontKind {
-    match kind {
-        TokenKind::Comment => FontKind::MonoItalic,
-        _ => FontKind::Mono,
     }
 }
 
