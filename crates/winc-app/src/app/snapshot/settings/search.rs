@@ -69,11 +69,15 @@ fn search_finds_settings_on_every_page() {
         ]
     );
     assert_eq!(titles, ["编辑器"]);
-    // 页名也参与匹配：搜到该页的全部设置项，以及说明中提到 Markdown 的文档滚动和光标开关。
+    // 页名也参与匹配：搜到该页全部设置项，以及说明中提到 Markdown 的缩略图、滚动和光标项。
     search(&mut app, "markdown");
     let (rows, titles) = listed(&app);
     let page = SettingsPage::Markdown.sections(&Default::default());
-    let mut all = vec![Setting::SmoothScrolling, Setting::SmoothCaretEnabled];
+    let mut all = vec![
+        Setting::MinimapMode,
+        Setting::SmoothScrolling,
+        Setting::SmoothCaretEnabled,
+    ];
     all.extend(page.into_iter().flat_map(|section| section.items));
     assert_eq!(rows, all);
     assert_eq!(titles, ["外观", "编辑器", "Markdown"]);
