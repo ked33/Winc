@@ -190,6 +190,9 @@ impl Slash {
             Slash::Heading(_) => Action::MarkdownHeading3,
             Slash::Bullet => Action::MarkdownBulletList,
             Slash::Ordered => Action::MarkdownOrderedList,
+            Slash::Task => Action::MarkdownTaskList,
+            Slash::Contents => Action::MarkdownContents,
+            Slash::Divider => Action::MarkdownDivider,
             Slash::Quote => Action::MarkdownQuote,
             Slash::Code => Action::MarkdownCodeBlock,
             Slash::Math => Action::MarkdownMathBlock,
@@ -285,6 +288,14 @@ impl App {
             return;
         };
         let caret = doc.selection.head;
+        // 表格先询问尺寸；确认前不删除触发文本，取消也不产生文档修改。
+        if command == Slash::Table && self.markdown_live() {
+            self.open_markdown_table_dialog(Some(start..caret));
+            return;
+        }
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
         doc.selection = winc_core::Selection::new(start, caret);
         self.run(winc_editor::Command::Insert(String::new()));
         let Some((line, _, _)) = self.selected_lines() else {

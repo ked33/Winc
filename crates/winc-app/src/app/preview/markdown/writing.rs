@@ -49,6 +49,11 @@ impl App {
                     | Action::MarkdownHighlight
                     | Action::MarkdownCode
                     | Action::MarkdownLink
+                    | Action::MarkdownCodeBlock
+                    | Action::MarkdownQuote
+                    | Action::MarkdownOrderedList
+                    | Action::MarkdownBulletList
+                    | Action::MarkdownTaskList
             )
         {
             return false;
@@ -64,13 +69,21 @@ impl App {
         }
         let from = doc.selection.from().min(rope.len_chars());
         let to = doc.selection.to().min(rope.len_chars());
-        if rope.char_to_line(from) != rope.char_to_line(to) {
+        let block = matches!(
+            action,
+            Action::MarkdownCodeBlock
+                | Action::MarkdownQuote
+                | Action::MarkdownOrderedList
+                | Action::MarkdownBulletList
+                | Action::MarkdownTaskList
+        );
+        if !block && rope.char_to_line(from) != rope.char_to_line(to) {
             return false;
         }
         if self.markdown_live()
-            && self
-                .live_leaf()
-                .is_some_and(|leaf| !leaf.prose && (action == Action::MarkdownLink || !leaf.table))
+            && self.live_leaf().is_some_and(|leaf| {
+                !leaf.prose && (block || action == Action::MarkdownLink || !leaf.table)
+            })
         {
             return false;
         }
@@ -89,6 +102,11 @@ impl App {
             Action::MarkdownHighlight => self.live_format("=="),
             Action::MarkdownCode => self.live_format("`"),
             Action::MarkdownLink => self.markdown_link(false),
+            Action::MarkdownCodeBlock => self.markdown_fenced("```"),
+            Action::MarkdownQuote => self.markdown_paragraph(Kind::Quote),
+            Action::MarkdownOrderedList => self.markdown_paragraph(Kind::Ordered),
+            Action::MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
+            Action::MarkdownTaskList => self.markdown_task_list(),
             _ => {}
         }
     }
@@ -101,11 +119,14 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+        let Some(selection) = self.markdown_format_selection() else {
+            return false;
+        };
+        if selection.is_empty() {
             return false;
         }
-        let from = doc.selection.from().min(rope.len_chars());
-        let to = doc.selection.to().min(rope.len_chars());
+        let from = selection.from().min(rope.len_chars());
+        let to = selection.to().min(rope.len_chars());
         let line = rope.char_to_line(from);
         if rope.char_to_line(to) != line {
             return false;
@@ -127,6 +148,21 @@ impl App {
             _ => return false,
         };
         winc_preview::markdown::format::active(text, from..to, mark)
+    }
+
+    /// 显式选区优先；预览中只有光标时，复用查找的完整取词范围，未命中则仍在光标处插入。
+    pub(in crate::app) fn markdown_format_selection(&self) -> Option<winc_core::Selection> {
+        let doc = self.editor.active()?;
+        if !doc.extra_selections().is_empty() {
+            return None;
+        }
+        if self.markdown_live()
+            && doc.selection.is_empty()
+            && let Some((from, to)) = self.search_word_range()
+        {
+            return Some(winc_core::Selection::new(from, to));
+        }
+        Some(doc.selection)
     }
 
     /// 可编辑的预览中光标在代码块、公式、表格等按原文显示的块里，写作命令不改动它。
@@ -171,7 +207,7 @@ impl App {
     }
 
     /// 把选中的各行放进 `fence` 围起的块里（代码块、公式块）；光标在空行上、没有选区时插入
-    /// 一个空的块。见 [`paragraph::fenced`]。
+    /// 一个空的块。预览中未选中文字时，先尝试把查找规则命中的词改为代码块。
     pub(in crate::app) fn markdown_fenced(&mut self, fence: &str) {
         if self.in_raw_block() {
             return;
@@ -184,6 +220,18 @@ impl App {
         };
         let content: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
         let content = content.join("\n");
+        if fence == "```"
+            && caret.is_some()
+            && self.markdown_live()
+            && let Some((from, to)) = self.search_word_range()
+        {
+            let start = rope.line_to_byte(first);
+            let word = rope.char_to_byte(from) - start..rope.char_to_byte(to) - start;
+            if let Some((text, at)) = paragraph::fenced_word(&content, word) {
+                self.replace_lines(first, last, &text, at..at);
+            }
+            return;
+        }
         // 光标在有字的一行上、没有选区时，块插在这一行下面。
         if caret.is_some() && !content.trim().is_empty() {
             let (block, at) = paragraph::fenced(fence, "");
@@ -199,22 +247,15 @@ impl App {
         self.replace_lines(first, last, &text, at..at);
     }
 
-    /// 插入两列的表格：光标在空行上时换掉这一行，否则插在这一行下面。
+    /// 预览中先填写行列数；源码沿用直接插入两行两列，空行替换、正文后另起表格。
     pub(in crate::app) fn markdown_table(&mut self) {
         if self.in_raw_block() {
             return;
         }
-        let Some((first, _, _)) = self.selected_lines() else {
-            return;
-        };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
-            return;
-        };
-        let (table, at) = paragraph::table();
-        if line_text(rope, first).trim().is_empty() {
-            self.replace_lines(first, first, &table, at..at);
+        if self.markdown_live() {
+            self.open_markdown_table_dialog(None);
         } else {
-            self.insert_below(first, &table, at);
+            self.insert_markdown_table(2, 2, None);
         }
     }
 
@@ -225,6 +266,9 @@ impl App {
             return;
         }
         let url = self.clipboard_text().filter(|t| is_url(t.trim()));
+        let Some(selection) = self.markdown_format_selection() else {
+            return;
+        };
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -235,10 +279,7 @@ impl App {
             return;
         }
         let chars = rope.len_chars();
-        let (from, to) = (
-            doc.selection.from().min(chars),
-            doc.selection.to().min(chars),
-        );
+        let (from, to) = (selection.from().min(chars), selection.to().min(chars));
         let text = rope.slice(from..to).to_string();
         if text.contains('\n') {
             return;
@@ -313,6 +354,53 @@ impl App {
         let text = format!("{}\n\n{block}", line_text(rope, line));
         let head = text.len() - block.len();
         self.replace_lines(line, line, &text, head + at..head + at);
+    }
+
+    /// 空行插入任务项前缀，有文字时沿用段落命令的任务列表切换及一次撤销。
+    pub(in crate::app) fn markdown_task_list(&mut self) {
+        if self.in_raw_block() {
+            return;
+        }
+        let Some((first, last, caret)) = self.selected_lines() else {
+            return;
+        };
+        if first == last && caret.is_some() {
+            let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+                return;
+            };
+            let line = line_text(rope, first);
+            if line.trim().is_empty() {
+                let text = format!("{line}- [ ] ");
+                self.replace_lines(first, last, &text, text.len()..text.len());
+                return;
+            }
+        }
+        self.markdown_paragraph(Kind::Task);
+    }
+
+    /// 插入独立的目录或分隔线，并把光标放到后面的空行；空行之前补足段落边界，避免 Setext 标题。
+    pub(in crate::app) fn markdown_insert_block(&mut self, block: &str) {
+        if self.in_raw_block() {
+            return;
+        }
+        let Some((_, last, _)) = self.selected_lines() else {
+            return;
+        };
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return;
+        };
+        if line_text(rope, last).trim().is_empty() {
+            let gap = if last > 0 && !line_text(rope, last - 1).trim().is_empty() {
+                "\n"
+            } else {
+                ""
+            };
+            let text = format!("{gap}{block}\n\n");
+            self.replace_lines(last, last, &text, text.len()..text.len());
+        } else {
+            let text = format!("{block}\n\n");
+            self.insert_below(last, &text, text.len());
+        }
     }
 
     /// 写作命令改完之后：选中 `select`（字符位置），可编辑的预览中显示光标所在块的原文。

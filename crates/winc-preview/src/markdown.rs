@@ -992,6 +992,12 @@ impl Builder<'_> {
                     self.push_block(Block::Math(text.trim().to_owned(), self.start));
                 }
             }
+            Event::InlineHtml(html) if self.html.is_none() => {
+                // 紧凑列表没有 Paragraph 事件：先建立叶子，原文范围才能包含开头的 HTML
+                // 样式标签。否则进入编辑后只解析标签里的文字，遗漏 <u> 等开标签的样式。
+                self.inline();
+                self.html(&html, false);
+            }
             Event::Html(html) | Event::InlineHtml(html) => match &mut self.html {
                 Some(block) => block.push_str(&html),
                 None => self.html(&html, false),

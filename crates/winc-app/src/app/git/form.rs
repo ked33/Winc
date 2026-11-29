@@ -49,6 +49,8 @@ pub(crate) enum FormKind {
     AddRepository,
     /// 给窗口中的这组目录起名。
     RenameGroup,
+    /// Markdown 预览插入表格：行数、列数及打开时的文档位置。
+    MarkdownTable(crate::app::preview::markdown::table_insert::TableInsert),
     /// 交互式变基。
     Rebase(Box<RebaseForm>),
     /// 连接远端主机：主机、端口，见 [`crate::app::remote`]。
@@ -112,6 +114,7 @@ impl FormKind {
             FormKind::LogPath => Some(QuestionView::log_path()),
             FormKind::AddRepository => Some(QuestionView::add_repository()),
             FormKind::RenameGroup => Some(QuestionView::rename_group()),
+            FormKind::MarkdownTable(_) => Some(QuestionView::markdown_table()),
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone
@@ -424,6 +427,7 @@ impl App {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
             FormKind::Connect => self.connect_plan(dialog),
+            FormKind::MarkdownTable(form) => self.markdown_table_plan(dialog, form),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
             FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
                 let revision = dialog.name.text().trim();
@@ -638,6 +642,10 @@ impl App {
             self.answer_git_question();
             return;
         }
+        if matches!(dialog.kind, FormKind::MarkdownTable(_)) {
+            self.submit_markdown_table();
+            return;
+        }
         if matches!(dialog.kind, FormKind::Connect) {
             self.submit_connect();
             return;
@@ -702,6 +710,7 @@ impl App {
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup
+            | FormKind::MarkdownTable(_)
             | FormKind::LogPath
             | FormKind::AddRepository => {}
             FormKind::Clone => self.submit_clone(),

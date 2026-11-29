@@ -20,6 +20,48 @@ pub struct Toggle {
     pub select: Range<usize>,
 }
 
+/// 返回退格时应越过的隐藏行内标记之前的位置（字节偏移）。
+///
+/// 只在光标前紧贴格式符号时解析当前行；用预览自身的原文映射区分真实标记和转义、
+/// 未闭合标记、代码里的字面符号。普通文字删除不解析，调用方仍负责删除前一字素或合并段落。
+pub fn before_hidden_marks(line: &str, caret: usize) -> Option<usize> {
+    let before = line.get(..caret)?;
+    let marks = before
+        .bytes()
+        .rev()
+        .take_while(|b| matches!(b, b'*' | b'_' | b'~' | b'`' | b'='))
+        .count();
+    if marks == 0 {
+        return None;
+    }
+    let mut start = caret - marks;
+    let prefix = super::enter::parse(line);
+    let base = line.len() - prefix.rest.len();
+    if start < base {
+        return None;
+    }
+    let block = super::reveal::reveal(prefix.rest, None, None);
+    let inline = match &block {
+        super::Block::Paragraph(inline) | super::Block::Heading(_, inline) => inline,
+        _ => return None,
+    };
+    if inline.text.is_empty() || inline.map.is_empty() {
+        return None;
+    }
+    // 只跳过最后一个可见字符之后的标记；紧邻格式的字面符号仍由本次退格删除。
+    // 嵌套或相邻格式之间的一串隐藏标记可以一次越过。
+    for anchor in &inline.map.0 {
+        let from = base + anchor.source as usize;
+        let to = from + anchor.len as usize;
+        if from < caret && to > start {
+            start = to.min(caret);
+        } else if anchor.len == 0 && (start..caret).contains(&from) {
+            return None;
+        }
+    }
+    (start < caret).then_some(start)
+}
+
 /// `line` 中的选区 `selection` 是否已有标记 `mark`，即 [`toggle`] 会移除标记。
 pub fn active(line: &str, selection: Range<usize>, mark: &str) -> bool {
     if selection.is_empty() {

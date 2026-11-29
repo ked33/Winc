@@ -177,3 +177,11 @@ preview-tool-strike = Strikethrough
 preview-tool-code = Inline Code
 preview-tool-highlight = Highlight
 preview-tool-link = Link
+
+preview-table-insert-title = Insert Table
+preview-table-insert-description = Rows include the header. Maximum 100 rows, 32 columns, and 1000 cells in total.
+preview-table-insert-rows = Rows
+preview-table-insert-columns = Columns
+preview-table-insert-confirm = Insert
+preview-table-insert-invalid = Enter 1–100 rows and 1–32 columns, up to 1000 cells in total
+preview-table-insert-stale = The document or insertion point changed. Close and try again.

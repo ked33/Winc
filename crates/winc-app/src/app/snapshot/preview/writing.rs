@@ -102,7 +102,7 @@ fn open_format_menu(app: &mut App, preview: bool) {
             .iter()
             .filter(|row| matches!(row, PopupRow::Item { .. }))
             .count(),
-        6
+        11
     );
     assert_eq!(app.editor.active().unwrap().selection, selection);
 }
@@ -1043,7 +1043,7 @@ fn markdown_format_submenus_edit_the_selected_text() {
                         matches!(c, MenuCommand::MarkdownFormat(_)) && *enabled
                     })
                     .count(),
-                6
+                11
             );
             click_format(&mut app, action);
             assert_eq!(
@@ -1063,6 +1063,76 @@ fn markdown_format_submenus_edit_the_selected_text() {
             assert_eq!(doc_text(&app), text, "一次撤销 {action:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 块格式从真实子菜单执行，跨行内容保持完整，一次撤销恢复。
+#[test]
+fn markdown_format_submenus_apply_block_formats_to_selected_lines() {
+    let text = "前文\n\n第一行\n第二行\n";
+    for (action, formatted) in [
+        (Action::MarkdownCodeBlock, "```\n第一行\n第二行\n```"),
+        (Action::MarkdownQuote, "> 第一行\n> 第二行"),
+        (Action::MarkdownOrderedList, "1. 第一行\n2. 第二行"),
+        (Action::MarkdownBulletList, "- 第一行\n- 第二行"),
+        (Action::MarkdownTaskList, "- [ ] 第一行\n- [ ] 第二行"),
+    ] {
+        let (mut app, dir) = live_doc("md-format-block-menu", text);
+        select_for_format(&mut app, "第一行\n第二行");
+        open_format_menu(&mut app, true);
+        click_format(&mut app, action);
+        assert_eq!(
+            doc_text(&app),
+            text.replace("第一行\n第二行", formatted),
+            "{action:?}"
+        );
+        app.run(winc_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), text, "一次撤销 {action:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// 插入命令支持源码和预览空行，目录与分隔线隔开段落，并保留一次撤销。
+#[test]
+fn markdown_insert_commands_keep_standalone_blocks_and_task_prefixes() {
+    for preview in [false, true] {
+        for (action, text, expected) in [
+            (Action::MarkdownTaskList, "", "- [ ] "),
+            (Action::MarkdownTaskList, "    ", "    - [ ] "),
+            (Action::MarkdownTaskList, "测试文本", "- [ ] 测试文本"),
+            (Action::MarkdownContents, "", "[toc]\n\n"),
+            (Action::MarkdownDivider, "正文\n", "正文\n\n---\n\n"),
+            (Action::MarkdownDivider, "正文", "正文\n\n---\n\n"),
+        ] {
+            let (mut app, dir) = if preview {
+                live_doc("md-insert-commands-live", text)
+            } else {
+                source_doc("md-insert-commands-source", text)
+            };
+            let end = text.chars().count();
+            app.select(end, end);
+            if preview {
+                app.start_live_editing();
+            }
+            settle(&mut app);
+            assert!(app.run_action(action), "{action:?}");
+            settle(&mut app);
+            assert_eq!(doc_text(&app), expected, "{action:?}, preview={preview}");
+            if action == Action::MarkdownDivider {
+                let parsed = winc_preview::markdown::parse(&doc_text(&app));
+                assert!(
+                    parsed
+                        .blocks
+                        .iter()
+                        .any(|block| matches!(block, winc_preview::markdown::Block::Rule(_)))
+                );
+            }
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), text, "一次撤销 {action:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
 
@@ -1099,7 +1169,7 @@ fn markdown_format_menu_edits_fenced_source_in_both_source_views() {
     }
 }
 
-/// 只读、分栏阅读侧、跨行选区和原始代码块都不能通过菜单误改文档。
+/// 只读、分栏阅读侧和原始代码块不能通过菜单误改文档；跨行选区仅启用块格式。
 #[test]
 fn markdown_format_menu_disables_unsupported_editing_contexts() {
     let text = "前文\n\n要强调的文字\n下一行\n";
@@ -1108,7 +1178,7 @@ fn markdown_format_menu_disables_unsupported_editing_contexts() {
             .into_iter()
             .filter(|(c, _)| matches!(c, MenuCommand::MarkdownFormat(_)))
             .collect();
-        assert_eq!(formats.len(), 6);
+        assert_eq!(formats.len(), 11);
         assert!(formats.iter().all(|(_, enabled)| !enabled));
         let before = doc_text(app);
         app.run_menu_command(MenuCommand::MarkdownFormat(Action::MarkdownBold));
@@ -1128,7 +1198,22 @@ fn markdown_format_menu_disables_unsupported_editing_contexts() {
         app.editor.active_mut().unwrap().set_locked(false);
         select_for_format(&mut app, "强调的文字\n下一行");
         open_format_menu(&mut app, preview);
-        assert_disabled(&mut app);
+        for (command, enabled) in menu_commands(&app) {
+            if let MenuCommand::MarkdownFormat(action) = command {
+                let block = matches!(
+                    action,
+                    Action::MarkdownCodeBlock
+                        | Action::MarkdownQuote
+                        | Action::MarkdownOrderedList
+                        | Action::MarkdownBulletList
+                        | Action::MarkdownTaskList
+                );
+                assert_eq!(enabled, block, "{action:?}");
+            }
+        }
+        let before = doc_text(&app);
+        app.run_menu_command(MenuCommand::MarkdownFormat(Action::MarkdownBold));
+        assert_eq!(doc_text(&app), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
     let (mut app, dir) = source_doc("md-format-menu-split", text);

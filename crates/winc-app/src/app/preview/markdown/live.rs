@@ -215,7 +215,7 @@ impl App {
             .map(|(a, _)| a.len_utf8())
             .sum::<usize>();
         self.preview.markdown.slide = true;
-        if !self.apply_live_table_edit(
+        if !self.apply_live_edit(
             start + prefix..start + old.len() - suffix,
             new[prefix..new.len() - suffix].to_owned(),
             winc_core::Selection::point(after),
@@ -227,8 +227,8 @@ impl App {
         true
     }
 
-    /// 表格结构修改使用真正的用户选区记录撤销历史，而不是替换片段的临时选区。
-    fn apply_live_table_edit(
+    /// 预览结构修改使用真正的用户选区记录撤销历史，而不是替换片段的临时选区。
+    fn apply_live_edit(
         &mut self,
         range: std::ops::Range<usize>,
         inserted: String,
@@ -348,7 +348,7 @@ impl App {
                 |byte: usize| pos + row[..byte - at].replace('\n', ending).chars().count();
             let after = winc_core::Selection::new(char_at(select.start), char_at(select.end));
             // 行尾 | 后的内部插入点不属于任何单元格；Undo/Redo 应恢复原选区/目标单元格。
-            if !self.apply_live_table_edit(insert..insert, inserted, after) {
+            if !self.apply_live_edit(insert..insert, inserted, after) {
                 return true;
             }
         } else if let Some(doc) = self.editor.active_mut()
@@ -378,7 +378,7 @@ impl App {
     /// 列表项或引用中时返回 `false`，由调用方按普通方式换行。
     pub(super) fn live_enter(&mut self, shift: bool, source: bool) -> bool {
         use winc_preview::markdown::enter;
-        if !source && !shift && self.live_fence() {
+        if !source && !shift && (self.live_rule_enter() || self.live_fence()) {
             return true;
         }
         if !source && self.live_leaf().is_some_and(|l| !l.prose) {
@@ -479,6 +479,53 @@ impl App {
         if source {
             self.ensure_caret_visible();
         } else {
+            self.start_live_editing();
+        }
+        true
+    }
+
+    /// 分隔线后的第一个空行只是排版分隔；一次回车直接进入可编辑的下一段，保留整条分隔线。
+    fn live_rule_enter(&mut self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let md = &self.preview.markdown;
+        // 按解析类型判定，Setext 标题下划线和围栏代码内的 --- 不能当成分隔线。
+        if md.checked != Some(doc.revision) {
+            return false;
+        }
+        let Some(live) = self.live_leaf().filter(|live| !live.prose && !live.table) else {
+            return false;
+        };
+        let (Some(rope), Some(parsed)) = (doc.text().rope(), md.parsed.as_ref()) else {
+            return false;
+        };
+        // 嵌套引用和列表继续使用各自的回车规则；这里只处理独立的顶层分隔线。
+        let Some(winc_preview::markdown::Block::Rule(Some(at))) = parsed.blocks.get(live.block)
+        else {
+            return false;
+        };
+        let line = rope.char_to_line(doc.selection.head.min(rope.len_chars()));
+        let start = rope.line_to_byte(line);
+        let end = rope.char_to_byte(line_end(rope, line));
+        let at = parsed.ranges[live.block].start + at;
+        if !(start..end).contains(&at) {
+            return false;
+        }
+        // 下方已有空行时复用行尾的完整换行；后面紧跟正文则留出独立空段，不移入后文。
+        let reuse = end < rope.len_bytes()
+            && line + 1 < rope.len_lines()
+            && super::writing::line_text(rope, line + 1).trim().is_empty();
+        let ending = doc.line_ending.as_str();
+        let inserted = ending.repeat(if reuse { 1 } else { 2 });
+        let after =
+            winc_core::Selection::point(rope.byte_to_char(end) + ending.chars().count() * 2);
+        if self.apply_live_edit(end..end, inserted, after) {
+            self.preview.markdown.goal = None;
+            self.preview.markdown.line_end = None;
             self.start_live_editing();
         }
         true
@@ -660,7 +707,59 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        if self.live_table_backspace() {
+        let before_marks = self.live_backspace_before_marks();
+        if self.live_backspace_from(before_marks) {
+            return true;
+        }
+        let Some(caret) = before_marks else {
+            return false;
+        };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let to = rope.byte_to_char(caret);
+        let from = winc_core::movement::prev_grapheme(doc.text(), to);
+        if from == to {
+            // 文首只有隐藏开标记：保留原光标与标记，不把无操作交给普通退格破坏格式。
+            return true;
+        }
+        let range = rope.char_to_byte(from)..caret;
+        if self.apply_live_edit(range, String::new(), winc_core::Selection::point(from)) {
+            self.preview.markdown.goal = None;
+            self.start_live_editing();
+        }
+        true
+    }
+
+    /// 点击格式文字的左缘时原文光标在开标记之后；删除边界须移到标记前，标记本身保留。
+    fn live_backspace_before_marks(&self) -> Option<usize> {
+        let doc = self.editor.active()?;
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let line = rope.byte_to_line(caret);
+        let start = rope.line_to_byte(line);
+        // 常规退格只检查前一个字节，不复制或解析所在行。
+        if caret == start || !matches!(rope.byte(caret - 1), b'*' | b'_' | b'~' | b'`' | b'=') {
+            return None;
+        }
+        if self.live_leaf().is_some_and(|leaf| !leaf.prose) {
+            return None;
+        }
+        let text = rope.line(line).to_string();
+        let text = text.trim_end_matches(['\n', '\r']);
+        winc_preview::markdown::format::before_hidden_marks(text, caret - start)
+            .map(|at| start + at)
+    }
+
+    /// 使用真实光标或隐藏标记前的删除边界，仍沿用表格和块边界的保护规则。
+    fn live_backspace_from(&mut self, before_marks: Option<usize>) -> bool {
+        if self.live_table_backspace(before_marks) {
             return true;
         }
         if let Some(done) = self.live_fenced_backspace() {
@@ -678,7 +777,8 @@ impl App {
         if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
             return false;
         }
-        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let caret = before_marks
+            .unwrap_or_else(|| rope.char_to_byte(doc.selection.head.min(rope.len_chars())));
         let line = rope.byte_to_line(caret);
         let start = rope.line_to_byte(line);
         let before = rope.byte_slice(start..caret).to_string();
@@ -751,12 +851,11 @@ impl App {
                 }
                 from
             };
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = winc_core::Selection::new(from, to);
+            let range = rope.char_to_byte(from)..rope.char_to_byte(to);
+            if self.apply_live_edit(range, String::new(), winc_core::Selection::point(from)) {
+                self.preview.markdown.goal = None;
+                self.start_live_editing();
             }
-            self.run(winc_editor::Command::Insert(String::new()));
-            self.preview.markdown.goal = None;
-            self.start_live_editing();
             return true;
         };
         let (a, b) = (
@@ -774,7 +873,7 @@ impl App {
 
     /// 从表格后的空行或段首退格时进入末格，避免光标落在尾部 `|` 外而显示整表源码。
     /// 多余空段仍逐行删除；后方有正文时保留必要的分隔空行，不能把正文并入表格。
-    fn live_table_backspace(&mut self) -> bool {
+    fn live_table_backspace(&mut self, before_marks: Option<usize>) -> bool {
         use winc_preview::markdown::cells;
         let Some(doc) = self.editor.active() else {
             return false;
@@ -785,7 +884,8 @@ impl App {
         if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
             return false;
         }
-        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let caret = before_marks
+            .unwrap_or_else(|| rope.char_to_byte(doc.selection.head.min(rope.len_chars())));
         let line = rope.byte_to_line(caret);
         let start = rope.line_to_byte(line);
         if line == 0
@@ -873,7 +973,7 @@ impl App {
         };
         if let Some(range) = remove {
             // 用真实的空行光标与目标单元格记录历史，撤销/重做不暴露内部删除选区。
-            if !self.apply_live_table_edit(range, String::new(), after) {
+            if !self.apply_live_edit(range, String::new(), after) {
                 return true;
             }
         } else if let Some(doc) = self.editor.active_mut() {
@@ -1217,6 +1317,9 @@ impl App {
         if self.markdown_live() && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
             return;
         }
+        let Some(selection) = self.markdown_format_selection() else {
+            return;
+        };
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -1227,10 +1330,7 @@ impl App {
             return;
         }
         let chars = rope.len_chars();
-        let (from, to) = (
-            doc.selection.from().min(chars),
-            doc.selection.to().min(chars),
-        );
+        let (from, to) = (selection.from().min(chars), selection.to().min(chars));
         let line = rope.char_to_line(from);
         if rope.char_to_line(to) != line {
             return;

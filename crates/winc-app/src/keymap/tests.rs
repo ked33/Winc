@@ -167,6 +167,78 @@ fn filtered_bindings_do_not_reserve_a_chord_prefix() {
 
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
+/// 新增插入命令在设置中可见但不占用默认键；自定义后只在 Markdown 编辑上下文生效。
+#[test]
+fn markdown_insert_commands_are_configurable_without_global_bindings() {
+    let actions = [
+        Action::MarkdownTaskList,
+        Action::MarkdownContents,
+        Action::MarkdownDivider,
+    ];
+    for os in ALL_OS {
+        for preset in Preset::ALL {
+            let defaults = preset.bindings(os);
+            let rows = page::rows(&defaults, os);
+            let mut custom = Custom::default();
+            for (index, action) in actions.into_iter().enumerate() {
+                assert!(action.markdown_only());
+                assert!(!action.edits_in_diff());
+                assert_eq!(Action::from_id(&action.id()), Some(action));
+                assert!(!defaults.iter().any(|binding| binding.action == action));
+                let own: Vec<_> = rows
+                    .iter()
+                    .flat_map(|(_, rows)| rows)
+                    .filter(|row| row.action == action)
+                    .collect();
+                assert_eq!(own.len(), 1);
+                assert_eq!(own[0].when, When::Markdown);
+                assert!(own[0].keys.is_empty());
+                assert!(row_matches(own[0], action.title(), os, false));
+                let stroke = Stroke {
+                    key: KeyCode::F(index as u8 + 8),
+                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+                };
+                custom.set(action, vec![(stroke, None)]);
+            }
+            let (restored, problems) = Custom::from_config(&custom.to_config(os));
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(restored, custom);
+            let table = restored.apply(preset, os);
+            for (index, action) in actions.into_iter().enumerate() {
+                let stroke = Stroke {
+                    key: KeyCode::F(index as u8 + 8),
+                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+                };
+                for context in [Context::Markdown, Context::MarkdownTable] {
+                    assert_eq!(
+                        lookup(&table, stroke, None, context),
+                        Lookup::Run(vec![action])
+                    );
+                }
+                for context in [
+                    Context::Editor,
+                    Context::Find,
+                    Context::Replace,
+                    Context::Terminal,
+                    Context::Other,
+                ] {
+                    let found = lookup(&table, stroke, None, context);
+                    assert!(
+                        !matches!(found, Lookup::Run(ref actions) if actions.contains(&action))
+                    );
+                }
+                custom.set(action, Vec::new());
+            }
+            let removed = custom.apply(preset, os);
+            assert!(
+                !removed
+                    .iter()
+                    .any(|binding| actions.contains(&binding.action))
+            );
+        }
+    }
+}
+
 /// 表格结构操作共享的动作与工具标识；新建整张表格不属于这五项。
 const TABLE_ACTIONS: [(Action, &str); 5] = [
     (Action::MarkdownTableInsertRow, "row"),

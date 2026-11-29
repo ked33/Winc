@@ -173,3 +173,11 @@ preview-tool-strike = 删除线
 preview-tool-code = 行内代码
 preview-tool-highlight = 高亮
 preview-tool-link = 链接
+
+preview-table-insert-title = 插入表格
+preview-table-insert-description = 行数包含表头。最多 100 行、32 列，总计不超过 1000 个单元格。
+preview-table-insert-rows = 行数
+preview-table-insert-columns = 列数
+preview-table-insert-confirm = 插入
+preview-table-insert-invalid = 请输入有效尺寸：1–100 行、1–32 列，最多 1000 个单元格
+preview-table-insert-stale = 文档或插入位置已改变，请关闭后重新插入

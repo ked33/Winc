@@ -5,7 +5,7 @@ use winc_i18n::t;
 
 use super::*;
 
-/// Markdown 的六种行内格式；菜单只描述动作，可用性由当前编辑上下文决定。
+/// Markdown 的行内和块级格式；菜单只描述动作，可用性由当前编辑上下文决定。
 pub(super) fn markdown_format_menu(available: impl Fn(Action) -> bool) -> Vec<MenuEntry> {
     use Action::*;
     use MenuEntry::{Item, Separator};
@@ -18,6 +18,12 @@ pub(super) fn markdown_format_menu(available: impl Fn(Action) -> bool) -> Vec<Me
         item(MarkdownHighlight),
         Separator,
         item(MarkdownCode),
+        item(MarkdownCodeBlock),
+        Separator,
+        item(MarkdownQuote),
+        item(MarkdownOrderedList),
+        item(MarkdownBulletList),
+        item(MarkdownTaskList),
         Separator,
         item(MarkdownLink),
     ]

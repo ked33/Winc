@@ -160,9 +160,130 @@ pub fn fenced(fence: &str, content: &str) -> (String, usize) {
     (text, caret)
 }
 
+/// 把一行中命中的词单独改成代码块，保留其前后文字和引用、列表容器。
+///
+/// `word` 是这一行内的字节范围。完整包围该词的行内格式一并移除；词只占一个格式范围的
+/// 部分、位于链接或公式内时返回 `None`，避免把配对标记拆到不同的块中。
+pub fn fenced_word(line: &str, word: std::ops::Range<usize>) -> Option<(String, usize)> {
+    let content = line.get(word.clone())?;
+    if content.is_empty() {
+        return None;
+    }
+    let whole = standalone_word(line, word)?;
+    let prefix = parse(line);
+    let (_, body) = heading(prefix.rest);
+    let start = line.len() - body.len();
+    if whole.start < start {
+        return None;
+    }
+    let container = &line[..line.len() - prefix.rest.len()];
+    let continuation = match prefix.marker.as_ref() {
+        Some(_) => super::enter::line_break(line)[1..].to_owned(),
+        None => container.to_owned(),
+    };
+    let before = &line[start..whole.start];
+    let after = &line[whole.end..];
+    let task = prefix.marker.as_ref().is_some_and(|marker| marker.task);
+    let mut text = if before.is_empty() && !task {
+        container.to_owned()
+    } else {
+        format!("{}\n{continuation}\n{continuation}", &line[..whole.start])
+    };
+    text.push_str("```");
+    let caret = text.len();
+    text.push_str(&format!("\n{continuation}{content}\n{continuation}```"));
+    if !after.is_empty() {
+        text.push_str(&format!("\n{continuation}\n{continuation}{after}"));
+    }
+    Some((text, caret))
+}
+
+/// 仅去掉完整包围词的已解析行内标记，不猜测跨行或部分嵌套格式的边界。
+fn standalone_word(line: &str, word: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    let mut whole = word.clone();
+    let paired = |range: &std::ops::Range<usize>| {
+        let left = line.get(range.start..word.start)?;
+        let right = line.get(word.end..range.end)?;
+        (left.bytes().all(|b| b"*_~=`".contains(&b)) && left.bytes().eq(right.bytes().rev()))
+            .then_some(())
+    };
+    let mut literal = Vec::new();
+    for (event, range) in Parser::new_ext(line, super::options()).into_offset_iter() {
+        let overlaps = range.start < word.end && word.start < range.end;
+        match event {
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) | Event::Code(_)
+                if overlaps =>
+            {
+                paired(&range)?;
+                whole.start = whole.start.min(range.start);
+                whole.end = whole.end.max(range.end);
+            }
+            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::InlineHtml(_)
+            | Event::Html(_) => {
+                if overlaps {
+                    return None;
+                }
+                literal.push(range);
+            }
+            Event::Code(_) => literal.push(range),
+            _ => {}
+        }
+    }
+    for [open, close] in super::mark::pairs(line, |at| {
+        literal.iter().any(|range| range.contains(&at)) || super::mark::escaped(line, at)
+    }) {
+        if open.start < word.end && word.start < close.end {
+            let range = open.start..close.end;
+            paired(&range)?;
+            whole.start = whole.start.min(range.start);
+            whole.end = whole.end.max(range.end);
+        }
+    }
+    // 相邻的未配对标记可能在其他行闭合，此时不拆分原文。
+    let before = line[..whole.start].bytes().next_back();
+    let after = line[whole.end..].bytes().next();
+    let unmatched = |b: u8| b"*_~=`[]()<>$\\".contains(&b);
+    if before.is_some_and(unmatched) || after.is_some_and(unmatched) {
+        return None;
+    }
+    Some(whole)
+}
+
 /// 两列的表格：表头一行和一行内容，单元格都空着；光标在第一个单元格里。
 pub fn table() -> (String, usize) {
     ("|  |  |\n| --- | --- |\n|  |  |".to_owned(), 2)
+}
+
+/// 单次插入表格允许的最大总行数（含表头）。
+pub const MAX_TABLE_ROWS: usize = 100;
+/// 单次插入表格允许的最大列数。
+pub const MAX_TABLE_COLUMNS: usize = 32;
+/// 单次插入表格允许的最大单元格数。
+pub const MAX_TABLE_CELLS: usize = 1000;
+
+/// 指定总行数和列数的空表格，第一行是表头，光标在第一个单元格里。
+///
+/// 尺寸必须为正且不超过上述上限；先校验再分配，避免误输入导致巨量排版。
+pub fn table_size(rows: usize, columns: usize) -> Option<(String, usize)> {
+    if !(1..=MAX_TABLE_ROWS).contains(&rows)
+        || !(1..=MAX_TABLE_COLUMNS).contains(&columns)
+        || rows.checked_mul(columns)? > MAX_TABLE_CELLS
+    {
+        return None;
+    }
+    let row = format!("|{}", "  |".repeat(columns));
+    let rule = format!("|{}", " --- |".repeat(columns));
+    let mut text = format!("{row}\n{rule}");
+    for _ in 1..rows {
+        text.push('\n');
+        text.push_str(&row);
+    }
+    Some((text, 2))
 }
 
 /// 链接或图片（`image`）的原文：文字是 `text`，地址是 `url`。

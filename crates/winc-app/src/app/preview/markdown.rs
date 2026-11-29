@@ -45,6 +45,7 @@ pub(crate) mod resize;
 mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
+pub(crate) mod table_insert;
 mod targets;
 mod viewer;
 mod writing;

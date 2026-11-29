@@ -61,6 +61,27 @@ const OTHER_CONFIRM_LINES: usize = 8;
 const HOST_KEY_LINES: usize = 1;
 
 impl QuestionView {
+    /// Markdown 表格尺寸：两项正整数，行数包含表头。
+    pub(super) fn markdown_table() -> Self {
+        Self {
+            title: t!("preview-table-insert-title").to_owned(),
+            message: Some(t!("preview-table-insert-description").to_owned()),
+            message_lines: 2,
+            values: Vec::new(),
+            inputs: vec![
+                QuestionInput {
+                    label: t!("preview-table-insert-rows"),
+                    placeholder: "2",
+                },
+                QuestionInput {
+                    label: t!("preview-table-insert-columns"),
+                    placeholder: "2",
+                },
+            ],
+            confirm: t!("preview-table-insert-confirm"),
+        }
+    }
+
     /// 返回「转到提交号、分支或标签」对话框的内容：一个输入框。
     pub(super) fn go_to_revision() -> Self {
         Self {

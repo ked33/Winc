@@ -866,6 +866,18 @@ impl App {
 
     /// 处理对话框自身响应的按键（见 [`App::on_key_dialog`]）；按键须交给名称输入框时返回 `false`。
     pub(in crate::app) fn dialog_key(&mut self, key: &Key, base: &str, cmd: bool) -> bool {
+        // 数字输入的候选确认/取消先交给输入法，不能关闭表格对话框后把 Commit 写进文档。
+        if !self.ime.field_preedit.is_empty()
+            && self.overlays.form_dialog.as_ref().is_some_and(|dialog| {
+                matches!(
+                    dialog.kind,
+                    crate::app::git::form::FormKind::MarkdownTable(_)
+                )
+            })
+            && matches!(key, Key::Named(NamedKey::Enter | NamedKey::Escape))
+        {
+            return true;
+        }
         let on_name = self.overlays.form_dialog.as_ref().is_none_or(|d| {
             matches!(
                 d.focus,

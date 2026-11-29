@@ -95,6 +95,20 @@ impl App {
         usable_seed(range, selection, |from, to| doc.text_range(from, to))
     }
 
+    /// 没有选区时可用作查找的词范围（字符偏移），供预览格式命令共用取词规则。
+    ///
+    /// 只读取命中的词，不读取全文；空白、标点和过长的词与查找预填一样忽略。
+    pub(in crate::app) fn search_word_range(&self) -> Option<(usize, usize)> {
+        let doc = self.editor.active()?;
+        let selection = doc.selection;
+        if !selection.is_empty() {
+            return None;
+        }
+        let range = seed_range(doc.text(), selection);
+        usable_seed(range, selection, |from, to| doc.text_range(from, to))?;
+        Some(range)
+    }
+
     /// 固定或取消光标下的词；查找条、选区和滚动位置保持原样。
     pub(in crate::app) fn toggle_word_highlight(&mut self) -> bool {
         if !self.ime.preedit.is_empty() {

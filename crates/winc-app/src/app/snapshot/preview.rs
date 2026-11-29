@@ -6,8 +6,10 @@ use winc_editor::PreviewMode;
 use super::*;
 
 mod appearance;
+mod backspace_marks;
 mod blank_lines;
 mod epub;
+mod format_targets;
 mod images;
 mod latex;
 mod live;
@@ -21,10 +23,13 @@ mod pdf;
 mod pdf_places;
 mod places;
 mod reading;
+mod rule_enter;
 mod scrollbar;
 mod table_boundaries;
+mod table_insert;
 mod tables;
 mod toc;
+mod underline;
 mod writing;
 
 /// 覆盖常用 Markdown 写法的 README 样本。

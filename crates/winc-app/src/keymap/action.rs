@@ -122,6 +122,12 @@ pub enum Action {
     MarkdownOrderedList,
     /// Markdown 中选中的各行改为无序列表，或去掉列表记号。
     MarkdownBulletList,
+    /// Markdown 中切换任务列表；空行插入未勾选的任务项。
+    MarkdownTaskList,
+    /// Markdown 中插入文档目录占位。
+    MarkdownContents,
+    /// Markdown 中插入水平分割线。
+    MarkdownDivider,
     /// Markdown 中把选中的各行放进代码块，或插入一个空的代码块。
     MarkdownCodeBlock,
     /// Markdown 中把选中的各行放进公式块，或插入一个空的公式块。
@@ -584,6 +590,9 @@ impl Action {
             MarkdownQuote => t!("cmd-markdown-quote"),
             MarkdownOrderedList => t!("cmd-markdown-ordered-list"),
             MarkdownBulletList => t!("cmd-markdown-bullet-list"),
+            MarkdownTaskList => t!("cmd-markdown-task-list"),
+            MarkdownContents => t!("cmd-markdown-contents"),
+            MarkdownDivider => t!("cmd-markdown-divider"),
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),
@@ -883,6 +892,9 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownTaskList
+            | MarkdownContents
+            | MarkdownDivider
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
@@ -1137,6 +1149,9 @@ impl Action {
                 | MarkdownQuote
                 | MarkdownOrderedList
                 | MarkdownBulletList
+                | MarkdownTaskList
+                | MarkdownContents
+                | MarkdownDivider
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
@@ -1169,6 +1184,11 @@ impl Action {
     pub(crate) fn unbound_scope(self) -> When {
         if self.markdown_table_op().is_some() {
             When::MarkdownTable
+        } else if matches!(
+            self,
+            Action::MarkdownTaskList | Action::MarkdownContents | Action::MarkdownDivider
+        ) {
+            When::Markdown
         } else if matches!(self, Action::InsertLineBelow | Action::InsertLineAbove) {
             When::EditorText
         } else if self == Action::SelectAllMatches {
@@ -1239,6 +1259,9 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownTaskList
+            | MarkdownContents
+            | MarkdownDivider
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable

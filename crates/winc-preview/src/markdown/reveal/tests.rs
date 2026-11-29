@@ -173,3 +173,67 @@ fn generated_text_keeps_its_source_anchor_without_showing_markup() {
         assert_eq!(inline.char_source_of("中".len()), Some(0));
     }
 }
+
+#[test]
+fn list_leaf_ranges_keep_opening_inline_html_styles_when_revealed() {
+    for source in [
+        "<u>中文 English</u>\n",
+        "- <u>中文 English</u>\n- 后文\n",
+        "+ <u>中文 English</u>\n+ 后文\n",
+        "* <u>中文 English</u>\n* 后文\n",
+        "- <u>中文 English</u>\n\n- 后文\n",
+        "- 父项\n  - <u>中文 English</u>\n",
+        "> - <u>中文 English</u>\n",
+        "- <u><b>中文 English</b></u>\n",
+    ] {
+        let parsed = parse(source);
+        let start = source.find("中文").unwrap();
+        let leaf = parsed
+            .leaves
+            .iter()
+            .find(|leaf| leaf.range.contains(&start))
+            .unwrap();
+        assert!(leaf.prose, "{source}");
+        assert_eq!(leaf.range.start, source.find("<u>").unwrap(), "{source}");
+        let text = &source[leaf.range.clone()];
+        for caret in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+            let Block::Paragraph(inline) = reveal(text, Some(caret), None) else {
+                panic!("段落应保持排版：{source}");
+            };
+            assert_eq!(inline.text, "中文 English", "{source}");
+            for word in ["中文", "English"] {
+                let at = inline.text.find(word).unwrap();
+                assert_eq!(inline.source_of(at), text.find(word), "{source}");
+                let (_, style) = inline
+                    .runs()
+                    .find(|(range, _)| range.contains(&at))
+                    .unwrap();
+                assert!(style.has(Style::UNDERLINE), "光标 {caret}：{source}");
+                if source.contains("<b>") {
+                    assert!(style.has(Style::STRONG));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_inline_html_tags_do_not_add_visible_list_paragraphs() {
+    for source in ["- <u></u>\n- 后文\n", "- <a id=\"anchor\"></a>\n- 后文\n"] {
+        let parsed = parse(source);
+        let [Block::List(_, items)] = parsed.blocks.as_slice() else {
+            panic!();
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].blocks.len(), 1, "空列表项保留一个光标锚点");
+        let Block::Paragraph(inline) = &items[0].blocks[0] else {
+            panic!();
+        };
+        assert!(inline.text.is_empty());
+        let Block::Paragraph(inline) = &items[1].blocks[0] else {
+            panic!();
+        };
+        assert_eq!(inline.text, "后文");
+        assert!(!inline.runs().any(|(_, style)| style.has(Style::UNDERLINE)));
+    }
+}

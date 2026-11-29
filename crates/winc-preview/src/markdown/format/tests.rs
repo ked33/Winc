@@ -76,3 +76,32 @@ fn active_marks_are_the_ones_toggle_would_remove() {
     assert!(active(line, at("**b**"), "**"));
     assert!(!active(line, at("e"), "**"));
 }
+
+#[test]
+fn backspace_skips_only_markers_hidden_by_the_preview() {
+    for (text, expected) in [
+        ("**|测试**", Some(0)),
+        ("*|测试*", Some(0)),
+        ("__|测试__", Some(0)),
+        ("~~|测试~~", Some(0)),
+        ("==|测试==", Some(0)),
+        ("`|测试`", Some(0)),
+        ("***==|测试==***", Some(0)),
+        ("前**|测试**", Some("前".len())),
+        ("**前文**==|测试==", Some("**前文".len())),
+        ("- **|测试**", Some(2)),
+        ("> **|测试**", Some(2)),
+        ("## **|测试**", Some(3)),
+        ("**|未闭合", None),
+        ("`==|字面==`", None),
+        ("`**|字面**`", None),
+        (r"\*|字面", None),
+        ("==测试|==", None),
+        ("|==测试==", None),
+        ("****|", None),
+    ] {
+        let caret = text.find('|').unwrap();
+        let line = text.replace('|', "");
+        assert_eq!(before_hidden_marks(&line, caret), expected, "{text}");
+    }
+}

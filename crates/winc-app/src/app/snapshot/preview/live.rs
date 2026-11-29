@@ -769,7 +769,7 @@ fn enter_in_an_ordered_list_renumbers_the_items_below() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 行内格式的命令只在可编辑的预览中可用：选中的文字加上、去掉标记，没有选区时插入一对标记；
+/// 行内格式的命令只在可编辑的预览中可用：选中的文字加上、去掉标记，没有选区时作用于当前词；
 /// 代码块中不修改。
 #[test]
 fn format_commands_toggle_inline_marks_in_the_live_preview() {
@@ -802,7 +802,7 @@ fn format_commands_toggle_inline_marks_in_the_live_preview() {
     assert!(doc_text(&app).starts_with("正文 粗体 字\n"));
     put_caret(&mut app, "字", true);
     assert!(app.run_action(Action::MarkdownCode));
-    assert_eq!(with_caret(&app), "正文 粗体 字`|`\n\n```\ncode\n```\n");
+    assert_eq!(doc_text(&app), "正文 粗体 `字`\n\n```\ncode\n```\n");
     app.run(winc_editor::Command::Undo);
     put_caret(&mut app, "code", false);
     let before = doc_text(&app);

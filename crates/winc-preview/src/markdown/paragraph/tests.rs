@@ -65,6 +65,53 @@ fn blocks_and_links_place_the_caret_where_typing_continues() {
 }
 
 #[test]
+fn a_word_becomes_a_fenced_block_without_consuming_its_neighbours() {
+    for (line, expected) in [
+        ("测试文本", "```\n测试文本\n```"),
+        ("前文 测试文本 后文", "前文 \n\n```\n测试文本\n```\n\n 后文"),
+        ("**测试文本**", "```\n测试文本\n```"),
+        ("***测试文本***", "```\n测试文本\n```"),
+        ("==**测试文本**==", "```\n测试文本\n```"),
+        ("**==测试文本==**", "```\n测试文本\n```"),
+        ("~~测试文本~~", "```\n测试文本\n```"),
+        ("`测试文本`", "```\n测试文本\n```"),
+        ("> 测试文本", "> ```\n> 测试文本\n> ```"),
+        ("- 测试文本", "- ```\n  测试文本\n  ```"),
+        ("> 12. 测试文本", "> 12. ```\n>     测试文本\n>     ```"),
+        (
+            "- [x] 测试文本",
+            "- [x] \n      \n      ```\n      测试文本\n      ```",
+        ),
+        ("## 测试文本", "```\n测试文本\n```"),
+    ] {
+        let start = line.find("测试文本").unwrap();
+        let (actual, caret) = fenced_word(line, start..start + "测试文本".len()).unwrap();
+        assert_eq!(actual, expected, "{line}");
+        assert!(actual[..caret].ends_with("```"));
+    }
+}
+
+#[test]
+fn extracting_a_word_does_not_split_partial_or_unsupported_inline_syntax() {
+    for line in [
+        "**前文 测试文本 后文**",
+        "==前文 测试文本 后文==",
+        "`前文 测试文本 后文`",
+        "[测试文本](https://example.com)",
+        "$测试文本$",
+        "**测试文本",
+        "测试文本**",
+    ] {
+        let start = line.find("测试文本").unwrap();
+        assert_eq!(
+            fenced_word(line, start..start + "测试文本".len()),
+            None,
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn link_targets_are_found_while_typing_a_path() {
     assert_eq!(link_target("见 [文档]("), Some((13, Target::File)));
     assert_eq!(link_target("![图](img/a"), Some((7, Target::Image)));

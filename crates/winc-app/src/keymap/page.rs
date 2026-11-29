@@ -58,7 +58,7 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                 if mine.len() == 1
                     && group.implies_scope()
                     && action.markdown_table_op().is_none()
-                    && mine[0].when != When::EditorText
+                    && !matches!(mine[0].when, When::EditorText | When::Markdown)
                 {
                     mine[0].when = When::Global;
                 }
