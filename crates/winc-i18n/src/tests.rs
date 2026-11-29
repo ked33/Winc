@@ -252,7 +252,7 @@ fn color_registry_calls(source: &str, path: &Path, calls: &mut Vec<Call>) {
         .split_once("\ncolor_keys! {")
         .expect("找不到 color_keys! 登记表");
     let (registry, _) = registry.split_once("\n}").expect("颜色登记表没有结束");
-    // 表内只有标识符、字符串键和字段路径；允许注释、空行以及跨行书写的元组。
+    // 登记表分为直接字段与派生色两段；两段都以元组声明键和分类。
     let registry = registry
         .lines()
         .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
@@ -261,6 +261,10 @@ fn color_registry_calls(source: &str, path: &Path, calls: &mut Vec<Call>) {
     let mut rest = registry.trim();
     let mut keys = BTreeSet::new();
     while !rest.is_empty() {
+        if let Some(derived) = rest.strip_prefix(';') {
+            rest = derived.trim_start();
+            continue;
+        }
         let row = rest.strip_prefix('(').expect("颜色条目应为元组");
         let (_, row) = row.split_once(',').expect("颜色条目缺少枚举名");
         let row = row
@@ -281,16 +285,20 @@ fn color_registry_calls(source: &str, path: &Path, calls: &mut Vec<Call>) {
             .strip_prefix(',')
             .expect("颜色键后缺少逗号");
         let (_, row) = row.split_once(',').expect("颜色条目缺少分类");
-        let row = row
-            .trim_start()
-            .strip_prefix('(')
-            .expect("颜色条目缺少字段路径");
-        let (_, row) = row.split_once(')').expect("字段路径没有结束");
-        let row = row
-            .trim_start()
-            .strip_prefix(')')
+        // 第四列是字段路径或默认色表达式，函数调用中的括号不结束外层元组。
+        let mut depth = 1;
+        let end = row
+            .char_indices()
+            .find_map(|(i, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => return None,
+                }
+                (depth == 0).then_some(i)
+            })
             .expect("颜色条目没有结束");
-        let row = row.trim_start();
+        let row = row[end + 1..].trim_start();
         rest = if row.is_empty() {
             row
         } else {

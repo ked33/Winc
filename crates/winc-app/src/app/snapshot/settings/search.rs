@@ -69,15 +69,31 @@ fn search_finds_settings_on_every_page() {
         ]
     );
     assert_eq!(titles, ["编辑器"]);
-    // 页名也参与匹配：搜到该页全部设置项，以及说明中提到 Markdown 的缩略图、滚动和光标项。
+    // 页名和颜色分类也参与匹配，同时搜到提及 Markdown 的源码词法色和编辑设置。
     search(&mut app, "markdown");
     let (rows, titles) = listed(&app);
     let page = SettingsPage::Markdown.sections(&Default::default());
-    let mut all = vec![
+    use crate::theme::colors::{ColorGroup, ColorKey};
+    let mut all = [
+        ColorKey::SyntaxHeading,
+        ColorKey::SyntaxEmphasis,
+        ColorKey::SyntaxStrong,
+        ColorKey::SyntaxLink,
+    ]
+    .into_iter()
+    .chain(
+        ColorKey::ALL
+            .iter()
+            .copied()
+            .filter(|key| key.group() == ColorGroup::Markdown),
+    )
+    .map(Setting::ThemeColor)
+    .collect::<Vec<_>>();
+    all.extend([
         Setting::MinimapMode,
         Setting::SmoothScrolling,
         Setting::SmoothCaretEnabled,
-    ];
+    ]);
     all.extend(page.into_iter().flat_map(|section| section.items));
     assert_eq!(rows, all);
     assert_eq!(titles, ["外观", "编辑器", "Markdown"]);
