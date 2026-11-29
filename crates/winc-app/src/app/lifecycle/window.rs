@@ -282,7 +282,7 @@ impl App {
 
     /// 重新显示隐藏的窗口，并让它成为前台窗口；窗口没有隐藏时不做任何事。
     ///
-    /// 先在隐藏的窗口上画好一帧（开始页）再显示，不会先显示关闭前的画面。
+    /// Windows 上显示后立即提交新画面，避免隐藏 HWND 的 GDI 裁剪；其他平台先画再显示。
     pub(in crate::app) fn show_window(&mut self) {
         if !self.window.hidden {
             return;
@@ -294,15 +294,35 @@ impl App {
         }
         // 隐藏期间可能更换了显示器，先更新节拍，再绘制恢复后的第一帧。
         self.refresh_frame_interval();
-        // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
+        // 关着时系统当它看不见；恢复绘制不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
         self.request_redraw();
+        #[cfg(not(windows))]
         self.redraw();
         if let Some(window) = &self.window.handle {
             window.set_visible(true);
             focus_window(window);
         }
+        #[cfg(windows)]
+        self.redraw_after_show();
+    }
+
+    /// Windows 显示窗口后按实际尺寸与 DPI 同步绘制，不等待已排队的大小变化和重画事件。
+    ///
+    /// 显示、最大化或全屏可能改变客户区；首帧之前由每窗口的主题背景处理系统擦除。
+    #[cfg(windows)]
+    pub(super) fn redraw_after_show(&mut self) {
+        if self.note_minimized() {
+            return;
+        }
+        self.refresh_frame_interval();
+        if let Some(renderer) = &mut self.frame.renderer {
+            renderer.resize();
+        }
+        self.relayout();
+        self.ensure_caret_visible();
+        self.redraw();
     }
 
     /// 把窗口左上角的三个控制按钮放进顶栏并垂直居中（见 `crate::macos::TrafficLights`），
@@ -1049,6 +1069,9 @@ fn focus_window(window: &Window) {
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
+    /// 系统擦除客户区时的主题底色，与原生窗口的生命周期独立。
+    #[cfg(windows)]
+    pub(in crate::app) background: Option<crate::windows::WindowBackground>,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     pub(in crate::app) focused: bool,
@@ -1076,6 +1099,8 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             handle: None,
+            #[cfg(windows)]
+            background: None,
             controls: false,
             focused: true,
             hidden: false,

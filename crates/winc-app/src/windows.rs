@@ -2,6 +2,7 @@
 //! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，以及文件拖进拖出时的鼠标位置、鼠标下的
 //! 窗口和系统拖放。
 
+mod background;
 #[cfg_attr(test, allow(dead_code))]
 mod clipboard;
 mod display_link;
@@ -14,6 +15,7 @@ mod pointer;
 mod reveal;
 mod touch;
 
+pub(crate) use background::WindowBackground;
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use clipboard::{clipboard_bitmap, clipboard_has_image};
 pub use display_link::DisplayLink;

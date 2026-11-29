@@ -59,7 +59,12 @@ impl ApplicationHandler<UserEvent> for App {
             .with_theme(theme)
             .with_visible(false);
         if let (Some(frame), Some(placed)) = (frame, placed) {
-            attributes = attributes.with_maximized(frame.maximized);
+            // winit 0.30 的 Windows 后端即使 visible=false 也会在最大化时短暂显示窗口。
+            // Windows 延后到主题背景与渲染器就绪后再最大化，避免初始化期间露出空白窗口。
+            #[cfg(not(windows))]
+            {
+                attributes = attributes.with_maximized(frame.maximized);
+            }
             if let Some(at) = placed.position {
                 attributes = attributes.with_position(window_position(at, frame.scale));
             }
@@ -128,6 +133,11 @@ impl ApplicationHandler<UserEvent> for App {
         // macOS、Windows 上没有固定主题时，窗口建好后才能查询系统外观。
         let theme = theme.or_else(|| window.theme()).unwrap_or(Theme::Dark);
         self.palette = self.theme_palette(theme == Theme::Dark);
+        #[cfg(windows)]
+        {
+            self.window.background =
+                crate::windows::WindowBackground::new(&window, self.palette.frame_bg);
+        }
 
         let [mono, ui, terminal] = self.font_specs();
 
@@ -252,10 +262,17 @@ impl ApplicationHandler<UserEvent> for App {
         self.relayout();
         self.ensure_caret_visible();
 
-        // 先在尚未显示的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
+        // Windows 的隐藏 HWND 会裁剪 GDI 呈现；只在显示后的最终尺寸上绘制一次。
+        // 其他平台仍先提交第一帧，再显示窗口。
+        #[cfg(not(windows))]
         self.redraw();
         #[cfg(windows)]
-        self.sync_window_input();
+        {
+            self.sync_window_input();
+            if frame.is_some_and(|frame| frame.maximized) {
+                window.set_maximized(true);
+            }
+        }
 
         #[cfg(target_os = "macos")]
         if self.frame.bench.silent() {
@@ -269,6 +286,8 @@ impl ApplicationHandler<UserEvent> for App {
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
         }
+        #[cfg(windows)]
+        self.redraw_after_show();
 
         // 显示链接绑定窗口所在的屏幕，因此在窗口显示之后才创建。
         #[cfg(target_os = "macos")]

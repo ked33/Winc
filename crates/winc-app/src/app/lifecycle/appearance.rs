@@ -160,6 +160,10 @@ impl App {
     /// 切到 `theme`：换成对应的主题，终端跟着换配色，并重新摆放标题栏按钮。
     pub(in crate::app) fn set_theme(&mut self, theme: Theme) {
         self.palette = self.theme_palette(theme == Theme::Dark);
+        #[cfg(windows)]
+        if let Some(background) = &self.window.background {
+            background.set_color(self.palette.frame_bg);
+        }
         // 系统标题栏的深浅。
         #[cfg(all(unix, not(target_os = "macos")))]
         if let Some(window) = &self.window.handle {
