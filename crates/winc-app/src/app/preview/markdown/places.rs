@@ -162,7 +162,8 @@ impl App {
         let Some(y) = saved.anchor.scroll(laid) else {
             return false;
         };
-        md.scroll_to(y);
+        // 恢复本身不取消锚点，后续图片加载和分帧排版仍需跟随同一内容。
+        md.set_scroll(y.clamp(0.0, md.max_scroll()));
         md.places.applied = true;
         true
     }

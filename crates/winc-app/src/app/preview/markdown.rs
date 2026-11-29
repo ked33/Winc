@@ -518,14 +518,15 @@ impl MarkdownPreview {
         (self.height - self.area.h).max(0.0)
     }
 
-    /// 滚动到 `y`（逻辑像素），限制在内容范围内。
+    /// 滚动到 `y`（逻辑像素），限制在内容范围内，并取消先前的阅读位置恢复。
     pub fn scroll_to(&mut self, y: f32) {
+        self.cancel_place();
         self.set_scroll(y.clamp(0.0, self.max_scroll()));
     }
 
     /// 把当前文档预览的滚动位置设为 `y`（逻辑像素），不限制范围。
     ///
-    /// 供绘制前后换入、恢复过渡中的位置使用；其他情况用 [`Self::scroll_to`]。
+    /// 供绘制前后换入过渡位置及自动排版补偿使用，不取消阅读锚点；主动滚动用 [`Self::scroll_to`]。
     pub(crate) fn set_scroll(&mut self, y: f32) {
         if let Some(id) = self.doc {
             self.scrolls.insert(id, y);
