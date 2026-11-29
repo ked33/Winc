@@ -304,6 +304,7 @@ fn wrapped_lines_fill_their_rows_in_the_minimap() {
     let path = dir.join("wrap.txt");
     std::fs::write(&path, format!("{}\nend\n", "word ".repeat(2000))).unwrap();
     let mut app = app_with(&path, false);
+    app.config.minimap_mode = Some(winc_config::MinimapMode::Fixed);
     app.settings_toggle(Setting::Minimap);
     app.settings_toggle(Setting::WordWrap);
     let mut filled = 0;
@@ -338,6 +339,7 @@ fn the_minimap_shows_the_later_rows_of_long_wrapped_lines() {
     let count = winc_editor::LARGE_FILE as usize / line.len() + 2;
     std::fs::write(&path, line.repeat(count)).unwrap();
     let mut app = app_with(&path, false);
+    app.config.minimap_mode = Some(winc_config::MinimapMode::Fixed);
     app.settings_toggle(Setting::Minimap);
     app.settings_toggle(Setting::WordWrap);
     paint(&mut app);

@@ -6,6 +6,7 @@ mod colors;
 mod editor;
 #[cfg(unix)]
 mod format;
+mod minimap;
 mod motion;
 mod search;
 mod shortcuts;

@@ -1378,6 +1378,14 @@ impl App {
         }
     }
 
+    /// 设置源码和排版预览共用的缩略图缩放方式，保留各自的显示开关。
+    pub(in crate::app) fn set_minimap_mode(&mut self, mode: winc_config::MinimapMode) {
+        self.config.minimap_mode = Some(mode);
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 设置光标移动的动画方式并保留独立开关状态，写回配置。
     pub(in crate::app) fn set_smooth_caret(&mut self, style: winc_config::SmoothCaret) {
         self.config.smooth_caret_enabled = Some(self.config.caret_animations_enabled());

@@ -1,4 +1,4 @@
-//! 预览缩略图只绘制当前窗口内缓存的真实内容轮廓，不读取文档或加载图片。
+//! 预览缩略图绘制缓存的窗口轮廓或全文聚合图片，不读取文档或加载图片。
 
 use winc_render::{Frame, Rect};
 
@@ -21,8 +21,18 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>) {
     let color = if active { p.selected_inactive } else { p.hover };
     frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
 
+    if map.fit {
+        let image = app
+            .preview
+            .markdown
+            .minimap
+            .fit_image(area, &map, laid.pad, frame.scale());
+        frame.pixels_scaled(area, image.width, image.height, &image.rgba, area);
+        return;
+    }
+
     let scale_x = map
-        .scale
+        .width_scale
         .min((area.w - 8.0).max(1.0) / laid.key.width.max(1.0));
     let first = map.first - laid.pad;
     for mark in app

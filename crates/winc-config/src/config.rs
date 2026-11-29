@@ -118,6 +118,8 @@ pub struct Config {
     pub whole_lines: Option<bool>,
     /// 在编辑区右侧显示缩略图，默认为否。
     pub minimap: Option<bool>,
+    /// 源码与排版预览共用的缩略图缩放模式，默认适应全篇；不影响各自的显示开关。
+    pub minimap_mode: Option<MinimapMode>,
     /// 文档平滑滚动：鼠标滚轮、翻页和查找跳转平滑地到位，独立于界面和光标动画；默认关闭。
     pub smooth_scrolling: Option<bool>,
     /// 是否播放光标移动动画；没写时沿用旧版样式配置，默认关闭。
@@ -671,6 +673,38 @@ impl CursorStyle {
         CursorStyle::Block,
         CursorStyle::Underline,
     ];
+}
+
+/// 源码和排版预览共用的缩略图缩放方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MinimapMode {
+    /// 保持固定缩放，长文档只显示跟随视口移动的一段。
+    Fixed,
+    /// 把全篇内容压缩到缩略图的可用高度内。
+    #[default]
+    Fit,
+}
+
+impl MinimapMode {
+    /// 全部选项，顺序与设置菜单一致。
+    pub const ALL: [Self; 2] = [Self::Fixed, Self::Fit];
+
+    /// 返回配置文件中的写法。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Fit => "fit",
+        }
+    }
+
+    /// 读取配置值；不认识时返回 `None`。
+    pub fn from_value(value: &str) -> Option<Self> {
+        match value {
+            "fixed" => Some(Self::Fixed),
+            "fit" => Some(Self::Fit),
+            _ => None,
+        }
+    }
 }
 
 /// 光标移动的动画方式。

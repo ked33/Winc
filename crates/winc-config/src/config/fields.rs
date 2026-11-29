@@ -264,6 +264,20 @@ const EDITOR: &[Field] = &[
     bool_field!("alignColumns", align_columns),
     bool_field!("wholeLines", whole_lines),
     bool_field!("minimap", minimap),
+    Field {
+        key: "minimapMode",
+        read: |config, value, name, problems| {
+            config.minimap_mode = value.as_str().and_then(MinimapMode::from_value);
+            if config.minimap_mode.is_none() {
+                problems.push(t!("config-minimap-mode-invalid", name = name));
+            }
+        },
+        write: |config| {
+            config
+                .minimap_mode
+                .map(|mode| Json::String(mode.as_str().into()))
+        },
+    },
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("smoothScrolling", smooth_scrolling),
     bool_field!("smoothCaretEnabled", smooth_caret_enabled),

@@ -1,6 +1,8 @@
-//! 预览缩略图：复用排版项的真实几何和颜色，缓存有界，滚动只查询当前窗口。
+//! 预览缩略图：复用排版项的真实几何和颜色；固定模式查询窗口，全文模式复用聚合位图。
 
+use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
 use winc_render::{Color, Frame, Rect};
@@ -10,6 +12,7 @@ use super::laid::Key;
 use crate::app::{App, Drag, Hover, ScrollTarget};
 
 mod fallback;
+mod fit;
 mod mapping;
 mod outline;
 pub(crate) use mapping::Mapping;
@@ -63,8 +66,10 @@ pub(crate) struct Minimap {
     swept: bool,
     generation: u64,
     scene: Vec<Mark>,
+    scene_stamp: u64,
     /// 按 y 排序后的最大底边索引，跨整个大块的竖线不会迫使每帧扫描全部文字。
     bottoms: Vec<f32>,
+    fit: RefCell<fit::Cache>,
     pub(crate) revision: u64,
 }
 
@@ -174,7 +179,24 @@ impl Minimap {
         self.cached
             .retain(|_, cached| cached.generation == self.generation);
         self.marks = self.cached.values().map(|cached| cached.marks.len()).sum();
-        self.revision = self.revision.wrapping_add(1);
+        // 光标移动也可能触发原文块重排；轮廓未变化时不让全文图片缓存跟着失效。
+        let mut stamp = std::collections::hash_map::DefaultHasher::new();
+        self.scene.len().hash(&mut stamp);
+        for mark in &self.scene {
+            let rect = mark.rect;
+            let color = mark.color;
+            [
+                rect.x, rect.y, rect.w, rect.h, color.r, color.g, color.b, color.a,
+            ]
+            .map(f32::to_bits)
+            .hash(&mut stamp);
+            (mark.kind as u8, mark.outline).hash(&mut stamp);
+        }
+        let stamp = stamp.finish();
+        if self.revision == 0 || self.scene_stamp != stamp {
+            self.revision = self.revision.wrapping_add(1);
+            self.scene_stamp = stamp;
+        }
     }
 
     /// 正文宽度没变时可直接用现有布局初始化，不解析或重新排版。
@@ -218,6 +240,38 @@ impl Minimap {
         };
         visible.pending[0] = (1, 0, leaves);
         visible
+    }
+
+    /// 全文模式把摘要聚合到一张有界图片；滚动和光标闪烁只复用它。
+    pub(crate) fn fit_image(
+        &self,
+        area: Rect,
+        mapping: &Mapping,
+        pad: f32,
+        pixel_scale: f32,
+    ) -> Ref<'_, fit::Image> {
+        let width = self.key.map_or(1.0, |key| key.width);
+        let mut cache = self.fit.borrow_mut();
+        cache.prepare(
+            &self.scene,
+            self.revision,
+            fit::Geometry {
+                area,
+                scale_x: mapping
+                    .width_scale
+                    .min((area.w - 8.0).max(1.0) / width.max(1.0)),
+                scale_y: mapping.scale,
+                pad,
+                pixel_scale,
+            },
+        );
+        drop(cache);
+        Ref::map(self.fit.borrow(), |cache| &cache.image)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fit_revision(&self) -> u64 {
+        self.fit.borrow().builds
     }
 }
 
@@ -270,6 +324,7 @@ impl App {
             self.layout.markdown_content().h,
             self.preview.markdown.scroll(),
             laid.key.base,
+            self.config.minimap_mode.unwrap_or_default(),
         ))
     }
 
@@ -376,5 +431,37 @@ mod tests {
         assert_eq!(map.visible(last, last + 12.0).count(), 2);
         assert_eq!(map.visible(-100.0, -1.0).count(), 0);
         assert_eq!(map.visible(0.0, last + 12.0).count(), MARKS_MAX);
+    }
+
+    #[test]
+    fn identical_content_after_relayout_keeps_the_cached_fit_image() {
+        let mut map = Minimap {
+            scene: vec![Mark {
+                rect: Rect::new(0.0, 10.0, 40.0, 12.0),
+                color: Color::hex(0xffffff),
+                kind: Kind::Text,
+                outline: false,
+            }],
+            ..Default::default()
+        };
+        map.finish();
+        let mapping = Mapping::new(
+            Rect::new(0.0, 0.0, 72.0, 600.0),
+            2000.0,
+            600.0,
+            0.0,
+            15.0,
+            winc_config::MinimapMode::Fit,
+        );
+        drop(map.fit_image(Rect::new(0.0, 0.0, 72.0, 600.0), &mapping, 32.0, 1.0));
+        let scene_revision = map.revision;
+        map.finish();
+        assert_eq!(map.revision, scene_revision);
+        drop(map.fit_image(Rect::new(0.0, 0.0, 72.0, 600.0), &mapping, 32.0, 1.0));
+        assert_eq!(map.fit_revision(), 1);
+        map.scene[0].color = Color::hex(0xff8800);
+        map.finish();
+        drop(map.fit_image(Rect::new(0.0, 0.0, 72.0, 600.0), &mapping, 32.0, 1.0));
+        assert_eq!(map.fit_revision(), 2, "轮廓颜色变化必须重建");
     }
 }

@@ -124,6 +124,8 @@ pub enum Setting {
     WholeLines,
     /// 编辑区右侧的缩略图。
     Minimap,
+    /// 源码与预览共用的缩略图缩放模式（`editor.minimapMode`）。
+    MinimapMode,
     /// 文件视图底部的大纲。
     Outline,
     /// 显示行号。
@@ -380,6 +382,7 @@ impl Setting {
             | S::PopupAnimations
             | S::PreviewAnimations
             | S::SmoothScrolling
+            | S::MinimapMode
             | S::SystemTitleBar => SettingsPage::Appearance,
             S::BackgroundImage | S::BackgroundFit | S::BackgroundOpacity => {
                 SettingsPage::Appearance
@@ -492,6 +495,7 @@ impl Setting {
             S::AlignColumns => "editor.alignColumns",
             S::WholeLines => "editor.wholeLines",
             S::Minimap => "editor.minimap",
+            S::MinimapMode => "editor.minimapMode",
             S::RenderLineEndings => "editor.renderLineEndings",
             S::Outline => "editor.outline",
             S::LineNumbers => "editor.lineNumbers",
@@ -629,6 +633,7 @@ impl Setting {
             Setting::AlignColumns => t!("settings-align-columns"),
             Setting::WholeLines => t!("settings-whole-lines"),
             Setting::Minimap => t!("settings-minimap"),
+            Setting::MinimapMode => t!("settings-minimap-mode"),
             Setting::RenderLineEndings => t!("settings-render-line-endings"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
@@ -777,6 +782,7 @@ impl Setting {
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
+            Setting::MinimapMode => Some(t!("settings-minimap-mode-desc")),
             Setting::RenderLineEndings => Some(t!("settings-render-line-endings-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),

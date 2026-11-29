@@ -453,3 +453,123 @@ fn wrapped_lines_move_by_screen_row_and_home_end_by_segment() {
 }
 
 mod measure;
+
+#[test]
+fn layout_generation_tracks_equal_sized_folds_and_filters() {
+    let mut d = doc("a\nb\nc\nd\ne\nf\n");
+    let revision = d.revision;
+    let original = d.folds().generation();
+    d.fold_lines(0, 1);
+    let first = d.folds().generation();
+    let rows = d.row_count();
+    assert_ne!(first, original);
+    d.unfold_at(0);
+    d.fold_lines(3, 4);
+    assert_eq!(d.row_count(), rows);
+    assert_ne!(d.folds().generation(), first);
+    assert_eq!(d.revision, revision);
+
+    d.run_fold(FoldCommand::UnfoldAll, 4);
+    d.filter_lines(Some(&[1, 3]), usize::MAX);
+    let first = d.folds().generation();
+    d.filter_lines(Some(&[2, 4]), usize::MAX);
+    let second = d.folds().generation();
+    assert_eq!(d.row_count(), 2);
+    assert_ne!(first, second);
+    // 重复采用同一筛选，以及滚动和移动光标，不改变可见行布局。
+    d.filter_lines(Some(&[2, 4]), usize::MAX);
+    d.scroll_line = 1.0;
+    d.selection = Selection::point(d.text().line_start(4));
+    assert_eq!(d.folds().generation(), second);
+    d.filter_lines(None, usize::MAX);
+    assert_ne!(d.folds().generation(), second);
+    let cleared = d.folds().generation();
+    d.filter_lines(None, usize::MAX);
+    assert_eq!(d.folds().generation(), cleared);
+}
+
+#[test]
+fn layout_generation_ignores_nested_folds_that_remain_hidden() {
+    let mut d = doc("a\nb\nc\nd\ne\nf\n");
+    d.fold_lines(0, 5);
+    let outer = d.folds().generation();
+    d.fold_lines(2, 4);
+    assert_eq!(d.folds().generation(), outer);
+    d.unfold_at(2);
+    assert_eq!(d.folds().generation(), outer);
+    d.unfold_at(0);
+    assert_ne!(d.folds().generation(), outer);
+}
+
+#[test]
+fn layout_generation_restores_parked_wrap_without_churning() {
+    let mut d = doc("abcdefghij\nklmnopqrst\n");
+    d.ensure_wrap(Some(6), 4);
+    let first = d.folds().generation();
+    let rows = d.row_count();
+    for _ in 0..3 {
+        let parked = d.folds.take_wrap();
+        d.folds.put_wrap(parked);
+        d.ensure_wrap(Some(6), 4);
+        assert_eq!(d.folds().generation(), first);
+    }
+    // 行数相同但断点不同，也必须刷新缩略图；换回原窗格时仍可复用它的缓存。
+    let first_wrap = d.folds.take_wrap();
+    d.ensure_wrap(Some(8), 4);
+    let second = d.folds().generation();
+    assert_eq!(d.row_count(), rows);
+    assert_ne!(second, first);
+    let second_wrap = d.folds.take_wrap();
+    d.folds.put_wrap(first_wrap);
+    assert_eq!(d.folds().generation(), first);
+    let first_wrap = d.folds.take_wrap();
+    d.folds.put_wrap(second_wrap);
+    assert_eq!(d.folds().generation(), second);
+    // 暂存期间折叠发生变化，恢复旧断行结果也不能恢复旧组合代号。
+    d.fold_lines(0, 1);
+    let _ = d.folds.take_wrap();
+    d.folds.put_wrap(first_wrap);
+    assert_ne!(d.folds().generation(), first);
+}
+
+#[test]
+fn layout_generation_changes_when_wrapped_rows_move() {
+    let mut d = doc("abcdefgh\nx\n");
+    d.ensure_wrap(Some(4), 4);
+    let generation = d.folds().generation();
+    let rows = d.row_count();
+    d.selection = Selection::new(0, d.text().end_pos());
+    d.execute(Command::Insert("abcd\nxxxxx\n".into()), 10, 4);
+    assert_eq!(d.row_count(), rows);
+    assert_ne!(d.folds().generation(), generation);
+    assert_eq!(d.folds().line_and_part(2), (1, 1));
+}
+
+#[test]
+fn cloned_layouts_get_distinct_generations_after_diverging() {
+    let mut d = doc("a\nb\nc\nd\ne\nf\n");
+    d.fold_lines(0, 1);
+    let mut other = d.folds.clone();
+    let common = d.folds().generation();
+    d.fold_lines(2, 3);
+    other.insert([Fold::new(d.text(), 4, 5)]);
+    assert_ne!(d.folds().generation(), common);
+    assert_ne!(other.generation(), common);
+    assert_ne!(d.folds().generation(), other.generation());
+}
+
+#[test]
+fn showing_a_whole_line_refreshes_layout_without_an_extra_row() {
+    let mut d = doc(&"x".repeat(MAX_LINE_CHARS + 1));
+    d.ensure_wrap(Some(MAX_LINE_CHARS + 2), 4);
+    let generation = d.folds().generation();
+    let revision = d.revision;
+    let rows = d.row_count();
+    d.show_whole_line(0);
+    assert_eq!(d.row_count(), rows);
+    assert_eq!(d.revision, revision);
+    assert_ne!(d.folds().generation(), generation);
+    let shown = d.folds().generation();
+    d.show_whole_line(0);
+    assert_eq!(d.folds().generation(), shown);
+}

@@ -1,7 +1,7 @@
 //! 编辑区右侧的缩略图：每行代码绘制为一道彩色小块，半透明的滑块标出当前显示的范围。
 //!
-//! 只绘制缩略图容纳得下的行；文档长于缩略图时，缩略图随滚动位置按比例移动。自动换行时每个显示行
-//! 各占一道；按整行断开的长行只读取缩略图范围内的若干段。
+//! 默认把全篇聚合为有界缓存位图；固定缩放模式只绘制容纳得下的行，随正文移动窗口。
+//! 自动换行按显示行映射，按整行断开的长行通过行内索引读取所需的段。
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
@@ -10,6 +10,8 @@ use winc_syntax::Token;
 
 use super::*;
 use crate::theme::MINIMAP_ROW;
+
+mod fit;
 
 /// 一列字符的宽度（逻辑像素）。
 ///
@@ -38,6 +40,15 @@ const COMMENT_OPACITY: f32 = 0.4;
 pub(crate) struct MinimapRows {
     key: Option<RowsKey>,
     rows: HashMap<usize, CachedRow>,
+    /// 每个窗格各保留一张全篇图，切换标签时替换；滚动只合成现有像素。
+    fit: HashMap<winc_editor::panes::PaneId, fit::Overview>,
+}
+
+#[cfg(test)]
+impl MinimapRows {
+    pub(crate) fn fit_stats(&self, pane: winc_editor::panes::PaneId) -> Option<(usize, bool)> {
+        self.fit.get(&pane).map(fit::Overview::stats)
+    }
 }
 
 /// [`MinimapRows`] 的有效条件：（文档，版本号，列数，Tab 宽度，语言的标识）。
@@ -64,6 +75,10 @@ const ROWS_MAX: usize = 4096;
 pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let area = app.layout.minimap;
     if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    if app.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit {
+        fit::draw(app, frame, index);
         return;
     }
     let p = &app.palette;

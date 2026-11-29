@@ -124,6 +124,58 @@ fn markdown_minimap_is_optional_and_independent_of_the_editor_minimap() {
     assert!(!problems.is_empty());
 }
 
+/// 未写模式的旧配置默认适应全篇；模式读写与两个显示开关互不影响。
+#[test]
+fn minimap_mode_defaults_to_fit_and_round_trips_both_modes() {
+    assert_eq!(MinimapMode::default(), MinimapMode::Fit);
+    for source in [
+        "{}",
+        r#"{"editor":{"minimap":true},"markdown":{"minimap":true}}"#,
+    ] {
+        let (config, problems) = Config::parse(source);
+        assert!(problems.is_empty());
+        assert_eq!(config.minimap_mode, None);
+        assert_eq!(config.minimap_mode.unwrap_or_default(), MinimapMode::Fit);
+        assert!(!config.to_json().contains("minimapMode"));
+    }
+    for mode in MinimapMode::ALL {
+        for enabled in [false, true] {
+            let source = format!(
+                r#"{{"editor":{{"minimapMode":"{}","minimap":{enabled}}},"markdown":{{"minimap":{preview}}}}}"#,
+                mode.as_str(),
+                preview = !enabled,
+            );
+            let (mut config, problems) = Config::parse(&source);
+            assert!(problems.is_empty());
+            assert_eq!(config.minimap_mode, Some(mode));
+            assert_eq!(config.minimap, Some(enabled));
+            assert_eq!(config.markdown_minimap, Some(!enabled));
+            assert!(config.is_set("editor.minimapMode"));
+            let (restored, problems) = Config::parse(&config.to_json());
+            assert!(problems.is_empty());
+            assert_eq!(restored, config);
+            config.unset("editor.minimapMode");
+            assert_eq!(config.minimap_mode, None);
+            assert_eq!(config.minimap_mode.unwrap_or_default(), MinimapMode::Fit);
+            assert_eq!(config.minimap, Some(enabled));
+            assert_eq!(config.markdown_minimap, Some(!enabled));
+        }
+    }
+}
+
+#[test]
+fn invalid_minimap_modes_report_the_key_and_fall_back_to_fit() {
+    for value in [r#""unknown""#, r#""Fit""#, "true", "42", "null", "{}"] {
+        let source = format!(r#"{{"editor":{{"minimapMode":{value}}}}}"#);
+        let (config, problems) = Config::parse(&source);
+        assert_eq!(config.minimap_mode, None);
+        assert_eq!(config.minimap_mode.unwrap_or_default(), MinimapMode::Fit);
+        assert_eq!(problems.len(), 1, "{value}: {problems:?}");
+        assert!(problems[0].contains("editor.minimapMode"));
+        assert!(!config.to_json().contains("minimapMode"));
+    }
+}
+
 /// 浮动大纲默认关闭，独立于侧栏大纲，并按布尔值保存和恢复。
 #[test]
 fn markdown_toc_is_optional_and_independent_of_the_sidebar_outline() {
@@ -462,6 +514,7 @@ fn round_trips_through_json() {
         align_columns: Some(false),
         whole_lines: Some(true),
         minimap: Some(true),
+        minimap_mode: Some(MinimapMode::Fixed),
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
         diff_inline: Some(true),

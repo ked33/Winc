@@ -487,6 +487,7 @@ impl App {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::SmoothCaret
+            | Setting::MinimapMode
             | Setting::Zoom
             | Setting::BackgroundImage
             | Setting::BackgroundFit
@@ -516,6 +517,7 @@ impl App {
                     Setting::AutoSave => MenuTarget::AutoSave,
                     Setting::CursorStyle => MenuTarget::CursorStyle,
                     Setting::SmoothCaret => MenuTarget::SmoothCaret,
+                    Setting::MinimapMode => MenuTarget::MinimapMode,
                     Setting::Zoom => MenuTarget::Zoom,
                     Setting::BackgroundImage => MenuTarget::BackgroundImage,
                     Setting::BackgroundFit => MenuTarget::BackgroundFit,

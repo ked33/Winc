@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use winc_config::SmoothCaret;
+use winc_config::{MinimapMode, SmoothCaret};
 
 use super::*;
 use crate::app::preview::markdown::minimap::{Kind, MARKS_MAX};
@@ -14,6 +14,7 @@ fn paragraphs(count: usize) -> String {
 }
 
 fn enable(app: &mut App) {
+    app.config.minimap_mode = Some(MinimapMode::Fixed);
     app.settings_toggle(Setting::MarkdownMinimap);
     settle(app);
     assert!(app.layout.markdown_minimap.w > 0.0);
@@ -358,5 +359,133 @@ fn minimap_scroll_moves_its_window_without_rescaling_the_content() {
         )
         .count();
     assert!(visible > 0 && visible < app.preview.markdown.minimap.scene().len());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn enable_fit(app: &mut App) {
+    app.config.minimap_mode = None;
+    app.settings_toggle(Setting::MarkdownMinimap);
+    settle(app);
+    assert!(app.markdown_minimap_mapping().unwrap().fit);
+}
+
+#[test]
+fn fit_preview_shows_the_tail_and_reuses_its_image_while_scrolling() {
+    let (mut app, dir) = live_doc("md-minimap-fit-cache", &paragraphs(900));
+    enable_fit(&mut app);
+    let area = app.layout.markdown_minimap;
+    let map = app.markdown_minimap_mapping().unwrap();
+    assert_eq!(map.first, 0.0);
+    assert!(map.scale < map.width_scale);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!((laid.height + laid.pad * 2.0) * map.scale <= area.h + 0.1);
+    let last = app.preview.markdown.minimap.scene().last().unwrap();
+    let tail_y = ((last.rect.y + laid.pad) * map.scale).clamp(0.0, area.h - 1.0);
+    let image = app
+        .preview
+        .markdown
+        .minimap
+        .fit_image(area, &map, laid.pad, SCALE);
+    let row = (tail_y / area.h * image.height as f32) as usize;
+    let stride = image.width as usize * 4;
+    assert!(
+        image.rgba[row * stride..(row + 1) * stride]
+            .chunks_exact(4)
+            .any(|pixel| pixel[3] > 0)
+    );
+    drop(image);
+    let builds = app.preview.markdown.minimap.fit_revision();
+    let scene_revision = app.preview.markdown.minimap.revision;
+    let max = app.preview.markdown.max_scroll();
+    for share in [1.0, 0.5, 0.0, 0.75, 0.0] {
+        app.scroll_markdown_to(max * share);
+        paint(&mut app);
+        let map = app.markdown_minimap_mapping().unwrap();
+        assert_eq!(map.first, 0.0);
+        assert_eq!(app.preview.markdown.minimap.fit_revision(), builds);
+        assert_eq!(app.preview.markdown.minimap.revision, scene_revision);
+    }
+    app.blink.visible = !app.blink.visible;
+    paint(&mut app);
+    assert_eq!(app.preview.markdown.minimap.fit_revision(), builds);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fit_preview_rebuilds_after_edit_resize_and_heading_fold() {
+    let text = format!("# Fold\n\n{}# Tail\n\nEnding\n", paragraphs(100));
+    let (mut app, dir) = live_doc("md-minimap-fit-invalidation", &text);
+    enable_fit(&mut app);
+    put_caret(&mut app, "Ending", true);
+    settle(&mut app);
+    let before_edit = app.preview.markdown.minimap.fit_revision();
+    app.run(winc_editor::Command::Insert(" changed".into()));
+    settle(&mut app);
+    assert!(app.preview.markdown.minimap.fit_revision() > before_edit);
+
+    let before_resize = app.preview.markdown.minimap.fit_revision();
+    app.frame.renderer = Some(
+        Renderer::offscreen(
+            SIZE.0,
+            SIZE.1 - 120.0,
+            SCALE,
+            app.palette.frame_bg,
+            None,
+            None,
+        )
+        .unwrap(),
+    );
+    app.relayout();
+    app.clamp_scroll();
+    settle(&mut app);
+    assert!(app.preview.markdown.minimap.fit_revision() > before_resize);
+
+    let before_fold = app.preview.markdown.minimap.fit_revision();
+    app.toggle_heading_fold("fold");
+    settle(&mut app);
+    assert!(app.preview.markdown.minimap.fit_revision() > before_fold);
+    let map = app.markdown_minimap_mapping().unwrap();
+    assert_eq!(map.first, 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fit_preview_small_thumb_reaches_both_document_ends() {
+    let (mut app, dir) = live_doc("md-minimap-fit-thumb", &paragraphs(900));
+    enable_fit(&mut app);
+    let area = app.layout.markdown_minimap;
+    let max = app.preview.markdown.max_scroll();
+    let slider = app.markdown_minimap_view().unwrap();
+    assert!(slider.h >= 12.0 && slider.h < area.h / 10.0);
+    let x = area.x + area.w / 2.0;
+    app.on_mouse_move(x, slider.y + slider.h / 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x, area.bottom() + 20.0);
+    assert!((app.preview.markdown.scroll() - max).abs() < 0.1);
+    app.on_mouse_move(x, area.y - 20.0);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    app.on_mouse_up(MouseButton::Left);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fit_preview_caret_movement_without_content_changes_reuses_the_image() {
+    let (mut app, dir) = live_doc(
+        "md-minimap-fit-caret",
+        "alpha beta gamma\n\nsecond paragraph\n",
+    );
+    enable_fit(&mut app);
+    app.start_live_editing();
+    put_caret(&mut app, "alpha", false);
+    let revision = app.preview.markdown.minimap.revision;
+    let builds = app.preview.markdown.minimap.fit_revision();
+    app.run(winc_editor::Command::MoveRight {
+        word: false,
+        extend: false,
+    });
+    settle(&mut app);
+    assert_eq!(app.editor.active().unwrap().selection.head, 1);
+    assert_eq!(app.preview.markdown.minimap.revision, revision);
+    assert_eq!(app.preview.markdown.minimap.fit_revision(), builds);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -13,6 +13,7 @@ mod hex;
 mod line_insertion;
 mod links;
 mod menu;
+mod minimap_modes;
 mod scratch;
 mod text_drag;
 // 格式化的测试用 sh 脚本冒充格式化工具。

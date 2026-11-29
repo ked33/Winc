@@ -15,9 +15,9 @@ mod version;
 
 pub use config::{
     AiProtocol, AutoSave, BackgroundFit, Backup, Config, CursorStyle, FolderDrop, Imported,
-    LogPlacement, OptionAsMeta, PullMode, RenderWhitespace, Saved, SearchStyle, SmoothCaret,
-    TerminalRightClick, TextWidth, ThemeChoice, VimClipboard, VimMapMode, VimMapping, WorktreeOpen,
-    config_path, export_config, format_theme_color, import_config, parse_theme_color,
+    LogPlacement, MinimapMode, OptionAsMeta, PullMode, RenderWhitespace, Saved, SearchStyle,
+    SmoothCaret, TerminalRightClick, TextWidth, ThemeChoice, VimClipboard, VimMapMode, VimMapping,
+    WorktreeOpen, config_path, export_config, format_theme_color, import_config, parse_theme_color,
 };
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use json::Json;

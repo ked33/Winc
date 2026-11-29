@@ -48,6 +48,8 @@ impl App {
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
         let images = old.markdown_remote_images != new.markdown_remote_images;
         let minimap = old.minimap != new.minimap
+            || old.minimap_mode != new.minimap_mode
+            || old.markdown_minimap != new.markdown_minimap
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar;
         let compact = old.compact_folders != new.compact_folders;

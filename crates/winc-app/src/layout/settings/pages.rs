@@ -138,7 +138,7 @@ impl SettingsPage {
             }
             SettingsPage::Appearance => {
                 // 系统标题栏只在其他平台列出：macOS 上标题栏总是和内容融为一体。
-                let mut interface = vec![S::Zoom, S::StatusBar];
+                let mut interface = vec![S::Zoom, S::StatusBar, S::MinimapMode];
                 if !cfg!(target_os = "macos") {
                     interface.push(S::SystemTitleBar);
                 }

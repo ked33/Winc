@@ -25,6 +25,9 @@ impl App {
         } else if setting == Setting::CursorStyle {
             let choice = self.config.cursor_style.unwrap_or_default();
             (crate::layout::cursor_style_label(choice).to_owned(), false)
+        } else if setting == Setting::MinimapMode {
+            let choice = self.config.minimap_mode.unwrap_or_default();
+            (crate::layout::minimap_mode_label(choice).to_owned(), false)
         } else if setting == Setting::SmoothCaret {
             let choice = self.config.caret_animation_style();
             (crate::layout::smooth_caret_label(choice).to_owned(), false)

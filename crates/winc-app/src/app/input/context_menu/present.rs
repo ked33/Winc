@@ -380,6 +380,9 @@ impl App {
             MenuTarget::CursorStyle => (0..winc_config::CursorStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::CursorStyle(i), true))
                 .collect(),
+            MenuTarget::MinimapMode => (0..winc_config::MinimapMode::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::MinimapMode(i), true))
+                .collect(),
             MenuTarget::SmoothCaret => (1..winc_config::SmoothCaret::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SmoothCaret(i), true))
                 .collect(),
@@ -986,6 +989,7 @@ impl App {
                 | MenuTarget::AutoSave
                 | MenuTarget::CursorStyle
                 | MenuTarget::SmoothCaret
+                | MenuTarget::MinimapMode
                 | MenuTarget::ColorTheme
                 | MenuTarget::ColorGroup
                 | MenuTarget::Zoom
@@ -1014,6 +1018,7 @@ impl App {
             MenuTarget::AutoSave => Some(Setting::AutoSave),
             MenuTarget::CursorStyle => Some(Setting::CursorStyle),
             MenuTarget::SmoothCaret => Some(Setting::SmoothCaret),
+            MenuTarget::MinimapMode => Some(Setting::MinimapMode),
             MenuTarget::ColorTheme => Some(Setting::ColorTheme),
             MenuTarget::ColorGroup => Some(Setting::ColorGroup),
             MenuTarget::Zoom => Some(Setting::Zoom),
@@ -1347,6 +1352,10 @@ impl App {
             MenuCommand::CursorStyle(i) => {
                 winc_config::CursorStyle::ALL.get(i)
                     == Some(&self.config.cursor_style.unwrap_or_default())
+            }
+            MenuCommand::MinimapMode(i) => {
+                winc_config::MinimapMode::ALL.get(i)
+                    == Some(&self.config.minimap_mode.unwrap_or_default())
             }
             MenuCommand::SmoothCaret(i) => {
                 winc_config::SmoothCaret::ALL.get(i) == Some(&self.config.caret_animation_style())

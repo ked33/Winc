@@ -273,6 +273,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::CursorStyle
             | Setting::SmoothCaret
+            | Setting::MinimapMode
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement

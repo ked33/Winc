@@ -289,6 +289,8 @@ pub enum MenuCommand {
     /// 设置中「光标移动」菜单的一项，参数为
     /// [`SmoothCaret::ALL`](winc_config::SmoothCaret::ALL) 中的序号（从 0 起）。
     SmoothCaret(usize),
+    /// 缩略图缩放模式，参数为 [`MinimapMode::ALL`](winc_config::MinimapMode::ALL) 中的序号。
+    MinimapMode(usize),
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
     /// （从 0 起）。
     DefaultShell(Option<usize>),
@@ -869,6 +871,9 @@ impl MenuCommand {
             MenuCommand::CursorStyle(i) => winc_config::CursorStyle::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::cursor_style_label(choice)),
+            MenuCommand::MinimapMode(i) => winc_config::MinimapMode::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::minimap_mode_label(choice)),
             MenuCommand::SmoothCaret(i) => winc_config::SmoothCaret::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::smooth_caret_label(choice)),
@@ -1121,6 +1126,8 @@ pub enum MenuTarget {
     CursorStyle,
     /// 设置的编辑器页中的「光标移动」。
     SmoothCaret,
+    /// 设置的外观页中的「缩略图模式」。
+    MinimapMode,
     /// 主题颜色的编辑目标。
     ColorTheme,
     /// 主题颜色的用途分类。

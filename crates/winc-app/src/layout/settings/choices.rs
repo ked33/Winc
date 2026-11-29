@@ -23,6 +23,14 @@ pub fn text_width_label(choice: winc_config::TextWidth) -> &'static str {
     }
 }
 
+/// 返回「缩略图模式」中选项 `choice` 的名字。
+pub fn minimap_mode_label(choice: winc_config::MinimapMode) -> &'static str {
+    match choice {
+        winc_config::MinimapMode::Fixed => t!("settings-minimap-mode-fixed"),
+        winc_config::MinimapMode::Fit => t!("settings-minimap-mode-fit"),
+    }
+}
+
 /// 返回「光标样式」设置中选项 `choice` 的名字。
 pub fn cursor_style_label(choice: winc_config::CursorStyle) -> &'static str {
     use winc_config::CursorStyle::{Block, Line, Underline};

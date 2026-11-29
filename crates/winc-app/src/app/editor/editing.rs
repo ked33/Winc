@@ -198,6 +198,25 @@ impl App {
     fn minimap_place(&self) -> (usize, Rect) {
         let area = self.layout.minimap;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
+        if self.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit {
+            let total = self.row_count().max(1) as f64;
+            let row = f64::from(MINIMAP_ROW).min(f64::from(area.h.max(0.0)) / total);
+            let mapped = (total * row) as f32;
+            let max = self.max_scroll_line();
+            let height = if max > 0.0 {
+                (self.visible_lines() as f32 * row as f32)
+                    .max(12.0_f32.min(mapped / 2.0))
+                    .min(mapped)
+            } else {
+                mapped
+            };
+            let offset = if max > 0.0 {
+                (scroll / max).clamp(0.0, 1.0) as f32 * (mapped - height)
+            } else {
+                0.0
+            };
+            return (0, Rect::new(area.x, area.y + offset, area.w, height));
+        }
         let shown = (area.h / MINIMAP_ROW).ceil() as usize;
         let first = crate::layout::minimap_first_row(
             self.row_count(),
@@ -246,7 +265,14 @@ impl App {
         let shown = (self.layout.minimap.h / MINIMAP_ROW).ceil() as usize;
         let max = self.max_scroll_line();
         let first = crate::layout::minimap_first_row(total, shown, max, max);
-        let room = (max - first as f64) as f32 * MINIMAP_ROW;
+        let room = if self.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit
+        {
+            let (_, slider) = self.minimap_place();
+            (total as f64 * f64::from(MINIMAP_ROW)).min(f64::from(self.layout.minimap.h)) as f32
+                - slider.h
+        } else {
+            (max - first as f64) as f32 * MINIMAP_ROW
+        };
         if room > 0.0 {
             self.set_minimap_scroll(scroll + f64::from((y - from) / room) * max);
         }

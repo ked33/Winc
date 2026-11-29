@@ -284,6 +284,13 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::MinimapMode => {
+                if let MenuCommand::MinimapMode(i) = command
+                    && let Some(&choice) = winc_config::MinimapMode::ALL.get(i)
+                {
+                    self.set_minimap_mode(choice);
+                }
+            }
             MenuTarget::SmoothCaret => {
                 if let MenuCommand::SmoothCaret(i) = command
                     && let Some(&choice) = winc_config::SmoothCaret::ALL.get(i)

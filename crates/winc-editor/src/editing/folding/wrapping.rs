@@ -325,6 +325,8 @@ impl Document {
         }
         self.wrap_wanted = None;
         self.folds.install_wrap(Wrap {
+            generation: next_generation(),
+            fold_generation: self.folds.generation,
             width: result.key.width,
             tab_width: result.key.tab_width,
             limit: self.wrap_limit(),
@@ -365,6 +367,8 @@ impl Document {
             preview.long.extend(part.long);
         }
         self.folds.install_wrap(Wrap {
+            generation: next_generation(),
+            fold_generation: self.folds.generation,
             width: key.width,
             tab_width: key.tab_width,
             limit: self.wrap_limit(),

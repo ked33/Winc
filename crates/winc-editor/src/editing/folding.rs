@@ -17,6 +17,7 @@ pub use wrapping::{LineWindow, WrapJob, WrapKey, WrapResult};
 
 use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use winc_core::text::{EditBuffer, MAX_LINE_CHARS};
 use winc_core::wrap::{self, Breaks};
@@ -28,6 +29,12 @@ use crate::editing::long_lines::{Limits, WholeLines};
 use crate::editing::modal::Marks;
 use crate::editing::scopes::{self, FoldRange};
 use crate::navigation::bookmarks::Bookmarks;
+
+/// 分配可见行布局的代号；不同窗格或折叠副本各自修改后不会复用同一代号。
+fn next_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// 一个折叠块：`start` 行保持显示，`start + 1..=end` 行不显示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +63,8 @@ impl Fold {
 /// 一个文档的折叠块，以及由折叠块与筛选得出的不显示的行。
 #[derive(Debug, Clone)]
 pub struct Folds {
+    /// 不显示的行映射的代号；换行结果另存与它组合后的代号。
+    generation: u64,
     /// 按开头行排序；块可以嵌套（外层展开后内层仍保持折叠）。
     list: Vec<Fold>,
     /// 「只显示匹配的行」隐藏的行：若干段连续的行（含两端，行号从 0 起），按顺序排列，互不相交。
@@ -82,6 +91,10 @@ pub struct Folds {
 /// 自动换行的设置：断行宽度，以及被断成多段的行各自额外占用的显示行数。
 #[derive(Debug, Clone)]
 pub(crate) struct Wrap {
+    /// 断行结果与当前隐藏行映射组合后的代号，随窗格中的断行结果保存。
+    generation: u64,
+    /// `generation` 所对应的隐藏行映射；不一致时由 `rebuild_wrapped` 更新。
+    fold_generation: u64,
     /// 断行宽度（显示列）。
     pub width: usize,
     /// 一个 Tab 的显示宽度（显示列）。
@@ -146,6 +159,9 @@ impl Wrap {
         }
         // 行内文字变化后断点随之移动，即使段数不变也要替换索引。
         self.long.splice(long_from..long_to, fresh.long);
+        if changed {
+            self.generation = next_generation();
+        }
         changed
     }
 
@@ -237,6 +253,7 @@ struct Wrapped {
 impl Default for Folds {
     fn default() -> Self {
         Folds {
+            generation: 0,
             list: Vec::new(),
             filter: Vec::new(),
             hidden: Vec::new(),
@@ -249,6 +266,15 @@ impl Default for Folds {
 }
 
 impl Folds {
+    /// 返回可见行布局的缓存代号：折叠、筛选或断行结果变化时改变，滚动时保持。
+    ///
+    /// 窗格暂存并恢复原断行结果时恢复其代号。文字本身的变化仍应另用文档版本号判断。
+    pub fn generation(&self) -> u64 {
+        self.wrap
+            .as_ref()
+            .map_or(self.generation, |wrap| wrap.generation)
+    }
+
     /// 是否既没有折叠块也没有筛选，即所有行都显示。
     pub fn is_empty(&self) -> bool {
         self.list.is_empty() && self.filter.is_empty()
@@ -528,7 +554,6 @@ impl Folds {
     }
 
     fn rebuild(&mut self) {
-        self.hidden.clear();
         let mut spans: Vec<(usize, usize)> = self
             .list
             .iter()
@@ -538,12 +563,19 @@ impl Folds {
         if !self.filter.is_empty() {
             spans.sort_unstable();
         }
-        for (a, b) in spans {
-            match self.hidden.last_mut() {
-                // 块的第一行已在上一段中（嵌套的块）或与上一段相邻：合并入上一段。
-                Some(last) if a <= last.1 + 1 => last.1 = last.1.max(b),
-                _ => self.hidden.push((a, b)),
+        // 就地合并后比较实际隐藏的范围，重复筛选或在外层折叠里修改内层折叠不会作废缓存。
+        spans.dedup_by(|next, previous| {
+            if next.0 <= previous.1 + 1 {
+                previous.1 = previous.1.max(next.1);
+                true
+            } else {
+                false
             }
+        });
+        if self.hidden != spans {
+            self.hidden.clear();
+            self.hidden.extend_from_slice(&spans);
+            self.generation = next_generation();
         }
         self.before.clear();
         self.before.push(0);
@@ -559,9 +591,14 @@ impl Folds {
     fn rebuild_wrapped(&mut self) {
         self.wrapped.clear();
         self.wrapped_stale = false;
-        let Some(wrap) = self.wrap.take() else {
+        let Some(mut wrap) = self.wrap.take() else {
             return;
         };
+        // take/put 会在绘制其他窗格时反复发生；原布局恢复时直接复用原代号。
+        if wrap.fold_generation != self.generation {
+            wrap.fold_generation = self.generation;
+            wrap.generation = next_generation();
+        }
         let mut before = 0;
         for &(line, extra) in &wrap.extra {
             if self.is_hidden(line) {
@@ -593,6 +630,8 @@ impl Folds {
         self.wrap = wrap.map(|(width, tab_width)| {
             let rows = wrapped_lines(text, 0..usize::MAX, width, tab_width, limits);
             Wrap {
+                generation: next_generation(),
+                fold_generation: self.generation,
                 width,
                 tab_width,
                 limit: limits.base,
@@ -637,6 +676,10 @@ impl Folds {
     /// 第 `line` 行改为显示整行或不再显示整行后，重新断开该行。
     pub(crate) fn rewrap(&mut self, text: &impl Lines, line: usize, whole: &WholeLines) {
         self.edit_wrap(text, (line, line, line), whole);
+        // 展开整行也可能只补全末段的文字而不增加段数，文档版本未变时仍需刷新绘制缓存。
+        if let Some(wrap) = &mut self.wrap {
+            wrap.generation = next_generation();
+        }
         self.refresh();
     }
 
