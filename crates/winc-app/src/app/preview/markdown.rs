@@ -188,7 +188,7 @@ pub(crate) struct MarkdownPreview {
     /// 排版结果，见 [`laid::Laid`]。
     pub layout: Option<crate::app::preview::markdown::laid::Laid>,
     /// 仅因主题换色丢弃的排版版本，用于保留对应的选区和查找文本。
-    pub(crate) recolor: Option<(u64, Option<laid::LiveKey>)>,
+    pub(crate) recolor: Option<(usize, Option<laid::LiveKey>)>,
     /// 排版缓存，见 `winc_typeset::Memo`。
     pub memo: crate::app::preview::markdown::laid::Memo,
     /// 结构缩略图的有界缓存，仅启用并显示时生成。
