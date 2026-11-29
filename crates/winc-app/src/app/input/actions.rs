@@ -362,7 +362,7 @@ impl App {
             ColumnSelectDown => self.extend_columns(0, 1),
             ColumnSelectLeft => self.extend_columns(-1, 0),
             ColumnSelectRight => self.extend_columns(1, 0),
-            // 查找条没开着时不处理，`⌥↩` 交给编辑区（换行）。
+            // 查找条未打开时命令不可用；默认 Alt+Enter 仅在查找、替换输入中选中匹配。
             SelectAllMatches => return self.select_all_matches(),
             JumpToBracket => editing(self, Command::JumpToBracket),
             TransformToUppercase => editing(self, Command::ChangeCase(Case::Upper)),

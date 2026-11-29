@@ -296,7 +296,25 @@ fn line_ends_cursor_undo_and_keyboard_columns() {
         [((1, 4), (1, 7)), ((2, 4), (2, 7)), ((3, 4), (3, 7))]
     );
     app.close_search();
-    assert!(!press(&mut app, &["alt"], KeyCode::Enter));
+    // 焦点回到正文后 Alt+Enter 在每个光标所在行上方插行，保留选中的文字和原行。
+    let before = text(&app);
+    let selections = app.editor.active().unwrap().selections();
+    assert!(press(&mut app, &["alt"], KeyCode::Enter));
+    assert_eq!(carets(&app), [caret((1, 4)), caret((3, 4)), caret((5, 4))]);
+    let inserted = text(&app);
+    let new_lines: Vec<_> = inserted.lines().collect();
+    for line in [1, 3, 5] {
+        assert_eq!(new_lines[line], "    ");
+    }
+    let original_lines: Vec<_> = new_lines
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, line)| (![1, 3, 5].contains(&i)).then_some(line))
+        .collect();
+    assert_eq!(original_lines, before.lines().collect::<Vec<_>>());
+    app.run(Command::Undo);
+    assert_eq!(text(&app), before);
+    assert_eq!(app.editor.active().unwrap().selections(), selections);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
