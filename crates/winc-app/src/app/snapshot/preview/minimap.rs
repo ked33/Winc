@@ -53,6 +53,7 @@ fn clicking_and_dragging_the_preview_minimap_scrolls_without_changing_the_docume
     app.on_mouse_up(MouseButton::Left);
     paint(&mut app);
     assert_eq!(app.preview.markdown.scroll(), middle);
+    assert!(app.live_caret_shown());
 
     super::click(&mut app, (x, map.bottom() - 1.0));
     assert!((app.preview.markdown.scroll() - max).abs() < 0.1);
@@ -73,6 +74,27 @@ fn clicking_and_dragging_the_preview_minimap_scrolls_without_changing_the_docume
     assert_eq!(app.preview.markdown.scroll(), 0.0);
     assert_eq!(app.editor.active().unwrap().selection, selection);
     assert_eq!(doc_text(&app), text);
+
+    // 手动滚动只消费旧的跟随请求；之后真实移动光标或输入仍应把编辑位置滚入视口。
+    super::click(&mut app, (x, map.bottom() - 1.0));
+    paint(&mut app);
+    assert!((app.preview.markdown.scroll() - max).abs() < 0.1);
+    app.run(winc_editor::Command::MoveLeft {
+        word: false,
+        extend: false,
+    });
+    paint(&mut app);
+    assert!(app.preview.markdown.scroll() < app.preview.markdown.area.h);
+    assert_eq!(app.editor.active().unwrap().selection.head, 2);
+    super::click(&mut app, (x, map.bottom() - 1.0));
+    paint(&mut app);
+    assert!((app.preview.markdown.scroll() - max).abs() < 0.1);
+    app.run(winc_editor::Command::Insert("x".into()));
+    paint(&mut app);
+    assert!(app.preview.markdown.scroll() < app.preview.markdown.area.h);
+    let mut edited = text;
+    edited.insert(2, 'x');
+    assert_eq!(doc_text(&app), edited);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -310,6 +310,14 @@ impl App {
         let area = self.layout.markdown_minimap;
         let room = area.h - slider.h;
         if room > 0.0 {
+            // 手动滚动优先于尚未绘制的光标移动；保留编辑状态，后续输入仍正常跟随。
+            if self.markdown_live() {
+                self.live_editing();
+                self.preview.markdown.followed = self
+                    .live_caret_source()
+                    .zip(self.editor.active())
+                    .map(|(source, doc)| (doc.id, source, doc.revision));
+            }
             let max = self.preview.markdown.max_scroll();
             self.scroll_markdown_to(((y - area.y - grab) / room).clamp(0.0, 1.0) * max);
             self.request_redraw();
