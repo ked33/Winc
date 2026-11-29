@@ -290,7 +290,7 @@ mod tests {
         assert_eq!((place.block_start, place.source), (17, 22));
         place.remap(0..25, 0..0);
         assert_eq!((place.block_start, place.source), (0, 0));
-        assert_eq!(place.block(&[0..0]), Some(0));
+        assert_eq!(place.block(std::slice::from_ref(&(0..0))), Some(0));
     }
 
     #[test]
