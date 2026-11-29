@@ -13,7 +13,10 @@ pub(crate) struct View {
     extra: Extra,
     cursor_memory: CursorMemory,
     grown: Vec<(Selection, Selection)>,
-    scroll_line: f64,
+    /// 原文字符位置与显示行内偏移，文本修改时按字符移动。
+    scroll: (usize, f64),
+    /// 原行映射可复用时直接恢复显示行：（版本、行映射代号、显示行）。
+    mapped: Option<(u64, u64, f64)>,
     scroll_x: f32,
     wrap: Option<Wrap>,
 }
@@ -24,6 +27,11 @@ pub(crate) struct Parked {
     views: Vec<(PaneId, View)>,
     /// 当前字段所属的窗格；刚打开、或所属的窗格不再有这个文档时为 `None`。
     live: Option<PaneId>,
+    /// 新窗格尚未断行时保留原文行内位置，避免暂时退回逻辑行后丢失它。
+    unwrapped: Cell<Option<(usize, f64, u64)>>,
+    /// 最近一次顶部显示行的字符位置：（版本、行映射、显示行、字符位置）。
+    /// 固定一个条目，重复绘制不再次测量同一段文字。
+    top: Cell<Option<(u64, u64, usize, usize)>>,
 }
 
 impl Parked {
@@ -32,15 +40,8 @@ impl Parked {
         self.views.is_empty()
     }
 
-    /// 文本即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符，`lines` 是修改
-    /// 开始的行和增加的行数（减少时为负）。
-    pub(crate) fn edit(
-        &mut self,
-        start: usize,
-        removed: usize,
-        inserted: usize,
-        lines: (usize, isize),
-    ) {
+    /// 文本即将被修改：从 `start` 起的 `removed` 个字符换成 `inserted` 个字符。
+    pub(crate) fn edit(&mut self, start: usize, removed: usize, inserted: usize) {
         let end = start + removed;
         let moved = |pos: usize| {
             if pos < start {
@@ -51,15 +52,12 @@ impl Parked {
                 pos - removed + inserted
             }
         };
-        let (first, delta) = lines;
         for (_, view) in &mut self.views {
             view.selection =
                 Selection::new(moved(view.selection.anchor), moved(view.selection.head));
             view.extra = Extra::default();
             view.grown.clear();
-            if (first as f64) < view.scroll_line {
-                view.scroll_line = (view.scroll_line + delta as f64).max(first as f64);
-            }
+            view.scroll.0 = moved(view.scroll.0);
         }
     }
 }
@@ -90,6 +88,37 @@ impl Parked {
 }
 
 impl Document {
+    /// 返回视口顶部的（原文字符位置，显示行内的小数偏移）。
+    ///
+    /// 重新断行后可用 `row_at` 将字符位置换回显示行；不同宽度的窗格仍对齐同一段原文。
+    /// 长行沿用有界行内窗口，重复查询同一显示行复用固定大小的缓存。
+    pub fn scroll_anchor(&self) -> (usize, f64) {
+        let scroll = self.scroll_line.max(0.0);
+        if let Some((pos, restored, revision)) = self.parked.unwrapped.get() {
+            if !self.is_wrapping() && restored == scroll && revision == self.revision {
+                return (pos, scroll.fract());
+            }
+            self.parked.unwrapped.set(None);
+        }
+        let row = scroll as usize;
+        let generation = self.folds.generation();
+        if let Some((revision, mapping, top, pos)) = self.parked.top.get()
+            && (revision, mapping, top) == (self.revision, generation, row)
+        {
+            return (pos, scroll.fract());
+        }
+        let (line, part) = self.line_and_part(row);
+        let pos = if part == 0 {
+            self.text.line_start(line)
+        } else {
+            self.row_bounds(row).0
+        };
+        self.parked
+            .top
+            .set(Some((self.revision, generation, row, pos)));
+        (pos, scroll.fract())
+    }
+
     /// 让文档显示在窗格 `pane` 里：当前的视图状态属于另一个窗格时先存入那个窗格，再换上
     /// `pane` 保存的；`pane` 没有保存时沿用 `from` 的副本，都没有时停在开头。当前的视图状态
     /// 不属于任何窗格时，`pane` 和 `from` 都没有保存就直接接过来。
@@ -117,7 +146,8 @@ impl Document {
             extra: std::mem::take(&mut self.extra),
             cursor_memory: std::mem::take(&mut self.cursor_memory),
             grown: std::mem::take(&mut self.grown),
-            scroll_line: self.scroll_line,
+            scroll: self.scroll_anchor(),
+            mapped: Some((self.revision, self.folds.generation(), self.scroll_line)),
             scroll_x: self.scroll_x,
             wrap: self.folds.take_wrap(),
         };
@@ -138,7 +168,7 @@ impl Document {
                 copy.map_or_else(View::default, |(_, v)| View {
                     selection: v.selection,
                     goal_cell: v.goal_cell,
-                    scroll_line: v.scroll_line,
+                    scroll: v.scroll,
                     scroll_x: v.scroll_x,
                     ..View::default()
                 })
@@ -150,10 +180,29 @@ impl Document {
         self.extra = view.extra;
         self.cursor_memory = view.cursor_memory;
         self.grown = view.grown;
-        let last = self.text.line_count().saturating_sub(1) as f64;
-        self.scroll_line = view.scroll_line.clamp(0.0, last.max(0.0));
         self.scroll_x = view.scroll_x;
         self.folds.put_wrap(view.wrap);
+        let (pos, fraction) = view.scroll;
+        let pos = pos.min(end);
+        let generation = self.folds.generation();
+        self.scroll_line = match view.mapped {
+            Some((revision, mapping, row))
+                if (revision, mapping) == (self.revision, generation) =>
+            {
+                // 同一份断行结果来回显示时不重新测量顶部文字，也恢复它的字符位置缓存。
+                let top =
+                    self.is_wrapping()
+                        .then_some((revision, mapping, row.max(0.0) as usize, pos));
+                self.parked.top.set(top);
+                row
+            }
+            _ => self.row_at(pos) as f64 + fraction,
+        };
+        self.parked.unwrapped.set((!self.is_wrapping()).then_some((
+            pos,
+            self.scroll_line,
+            self.revision,
+        )));
     }
 
     /// 复制窗格 `from` 的视图状态给窗格 `pane`，不含自动换行的结果，之后它从这里开始。
@@ -165,14 +214,14 @@ impl Document {
             Some((_, v)) => View {
                 selection: v.selection,
                 goal_cell: v.goal_cell,
-                scroll_line: v.scroll_line,
+                scroll: v.scroll,
                 scroll_x: v.scroll_x,
                 ..View::default()
             },
             None => View {
                 selection: self.selection,
                 goal_cell: self.goal_cell,
-                scroll_line: self.scroll_line,
+                scroll: self.scroll_anchor(),
                 scroll_x: self.scroll_x,
                 ..View::default()
             },

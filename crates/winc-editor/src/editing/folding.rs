@@ -788,9 +788,7 @@ impl EditBuffer for Tracked<'_> {
             let last = self
                 .text
                 .line_of((start + removed).min(self.text.end_pos()));
-            let delta = inserted.matches('\n').count() as isize - (last - first) as isize;
-            self.parked
-                .edit(start, removed, inserted.chars().count(), (first, delta));
+            self.parked.edit(start, removed, inserted.chars().count());
             (first, last)
         });
         self.text.replace(start, removed, inserted);

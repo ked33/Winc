@@ -240,3 +240,104 @@ fn switching_panes_leaves_documents_shown_in_one_pane_alone() {
     // 两边都开着的第一个文档各有一份。
     assert!(!editor.documents[0].parked.is_empty());
 }
+
+/// 一条逻辑行断成许多显示行，视口位于逻辑行数以外的换行段。
+fn wrapped_editor() -> Editor {
+    let mut editor = Editor::default();
+    let index = editor.new_untitled();
+    let doc = &mut editor.documents[index];
+    doc.execute(Command::Insert("abcdefghij".repeat(60)), 10, 4);
+    doc.ensure_wrap(Some(10), 4);
+    doc.scroll_line = 17.25;
+    editor
+}
+
+#[test]
+fn wrapped_pane_scroll_survives_swaps_without_logical_line_clamping() {
+    let mut editor = wrapped_editor();
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    // 新窗格尚未断行，但仍须保留原窗格顶部段的字符位置。
+    assert_eq!(editor.active().unwrap().scroll_anchor(), (170, 0.25));
+    editor.documents[0].ensure_wrap(Some(20), 4);
+    editor.documents[0].scroll_line = 8.75;
+
+    for _ in 0..3 {
+        assert!(editor.focus_pane(first));
+        let doc = editor.active().unwrap();
+        assert_eq!(doc.wrap_width(), Some((10, 4)));
+        assert_eq!(doc.scroll_line, 17.25);
+        assert_eq!(doc.scroll_anchor(), (170, 0.25));
+        assert!(editor.focus_pane(second));
+        let doc = editor.active().unwrap();
+        assert_eq!(doc.wrap_width(), Some((20, 4)));
+        assert_eq!(doc.scroll_line, 8.75);
+        assert_eq!(doc.scroll_anchor(), (160, 0.75));
+    }
+}
+
+#[test]
+fn parked_wrapped_scroll_follows_same_line_edits_and_undo() {
+    let mut editor = wrapped_editor();
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    let doc = &mut editor.documents[0];
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("01234567890123456789".into()), 10, 4);
+    editor.focus_pane(first);
+    assert_eq!(editor.active().unwrap().scroll_line, 19.25);
+    assert_eq!(editor.active().unwrap().scroll_anchor(), (190, 0.25));
+
+    editor.focus_pane(second);
+    editor.documents[0].execute(Command::Undo, 10, 4);
+    editor.focus_pane(first);
+    assert_eq!(editor.active().unwrap().scroll_line, 17.25);
+    assert_eq!(editor.active().unwrap().scroll_anchor(), (170, 0.25));
+}
+
+#[test]
+fn deleting_parked_top_text_clamps_to_the_replacement() {
+    let mut editor = wrapped_editor();
+    let first = editor.panes.focused;
+    editor.split(Axis::Row);
+    let doc = &mut editor.documents[0];
+    doc.selection = Selection::new(100, 240);
+    doc.execute(Command::Insert("0123456789".into()), 10, 4);
+    editor.focus_pane(first);
+    let doc = editor.active().unwrap();
+    assert_eq!(doc.scroll_line, 10.25);
+    assert_eq!(doc.scroll_anchor(), (100, 0.25));
+}
+
+#[test]
+fn copied_parked_view_keeps_its_character_anchor_until_layout() {
+    let mut editor = wrapped_editor();
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    // 在新窗格尚未布局前往返切换，也不能将字符位置退化为逻辑行首。
+    editor.focus_pane(first);
+    let third = editor
+        .split_with(Axis::Column, false, crate::DocumentId(1), second)
+        .unwrap();
+    assert_eq!(editor.panes.focused, third);
+    assert!(!editor.active().unwrap().is_wrapping());
+    assert_eq!(editor.active().unwrap().scroll_anchor(), (170, 0.25));
+    editor.focus_pane(second);
+    assert_eq!(editor.active().unwrap().scroll_anchor(), (170, 0.25));
+}
+
+#[test]
+fn scrolling_a_new_pane_replaces_its_pending_character_anchor() {
+    let mut editor = wrapped_editor();
+    let first = editor.panes.focused;
+    let second = editor.split(Axis::Row).unwrap();
+    editor.focus_pane(first);
+    editor.focus_pane(second);
+    let doc = editor.active_mut().unwrap();
+    assert_eq!(doc.scroll_anchor(), (170, 0.25));
+    // 即使仍在同一逻辑行，只要用户滚动过，就按当前视口取锚点。
+    doc.scroll_line = 0.75;
+    assert_eq!(doc.scroll_anchor(), (0, 0.75));
+    doc.scroll_line = 0.25;
+    assert_eq!(doc.scroll_anchor(), (0, 0.25));
+}

@@ -463,6 +463,7 @@ pub(crate) fn lay_out(
     let sections = parsed.sections();
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
+    let restore = app.preview.markdown.place_blocks();
     let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
@@ -503,6 +504,7 @@ pub(crate) fn lay_out(
                 let (old, block) = later.old.get(i)?;
                 let keep = *old == hash
                     && !later.window.contains(&i)
+                    && restore.as_ref().is_none_or(|range| !range.contains(&i))
                     && !reuse.contains_key(&hash)
                     && std::time::Instant::now() >= later.deadline;
                 keep.then(|| Arc::clone(block))

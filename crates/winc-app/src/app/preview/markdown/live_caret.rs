@@ -768,6 +768,7 @@ impl App {
 
     /// 在可编辑的预览中开始编辑（点击、移动光标、组字）：光标所在的块显示原文。
     pub(in crate::app) fn start_live_editing(&mut self) {
+        self.preview.markdown.cancel_place();
         self.preview.markdown.editing = self.editor.active().map(|d| d.id);
     }
 
@@ -787,6 +788,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
+        self.preview.markdown.cancel_place();
         let Some(doc) = self.editor.active() else {
             return false;
         };

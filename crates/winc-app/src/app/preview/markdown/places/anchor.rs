@@ -1,0 +1,309 @@
+//! 视口顶边对应的原文位置；只检查所在块，不保留排版或图片资源。
+
+use std::ops::Range;
+
+use super::super::laid::{Laid, line_box};
+
+/// 一处文字行及其屏幕偏移；没有文字的位置按所在块的相对位置恢复。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Anchor {
+    pub(super) source: usize,
+    block_start: usize,
+    block: usize,
+    offset: f32,
+    share: f32,
+    kind: Position,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Position {
+    Top,
+    Before,
+    Text,
+    Block,
+    Gap,
+}
+
+impl Anchor {
+    /// 记录自然排版中的顶行，不把吸顶表头或动画插值当作正文位置。
+    pub(super) fn capture(laid: &Laid, scroll: f32) -> Option<Self> {
+        if !scroll.is_finite() {
+            return None;
+        }
+        let y = scroll - laid.pad;
+        let block = laid.place_at(y).map_or(0, |(block, _)| block);
+        let range = laid.ranges.get(block)?;
+        let top = *laid.tops.get(block)?;
+        let height = laid.blocks.get(block)?.1.height;
+        let mut anchor = Self {
+            source: range.start,
+            block_start: range.start,
+            block,
+            offset: 0.0,
+            share: (y - top) / height.max(1.0),
+            kind: Position::Block,
+        };
+        // 顶部留白和块间距没有可映射的文字；保持相对位置，不吸附到临近行。
+        if scroll <= 0.0 {
+            anchor.kind = Position::Top;
+            return Some(anchor);
+        }
+        if y < top {
+            anchor.kind = Position::Before;
+            anchor.offset = y - top;
+            return Some(anchor);
+        }
+        if y >= top + height {
+            anchor.kind = Position::Gap;
+            anchor.share = (y - top - height) / (room(laid, block) - height).max(1.0);
+            return Some(anchor);
+        }
+        let mut best: Option<(f32, f32)> = None;
+        for (top, _, x, baseline, size, span, _, text) in laid.spans(block..block + 1) {
+            let Some(source) = span.source_of(text, 0) else {
+                continue;
+            };
+            let source = range.start.saturating_add(source);
+            if source > range.end {
+                continue;
+            }
+            let (line, height) = line_box(top + baseline, size);
+            let distance = (line - y).max(y - (line + height)).max(0.0);
+            let score = (distance, x);
+            if best.is_some_and(|best| best <= score) {
+                continue;
+            }
+            best = Some(score);
+            anchor.source = source;
+            anchor.offset = laid.pad + line - scroll;
+            anchor.kind = Position::Text;
+        }
+        Some(anchor)
+    }
+
+    /// 按当前排版恢复位置，不读写供文字光标使用的单项缓存。
+    pub(super) fn scroll(&self, laid: &Laid) -> Option<f32> {
+        if self.kind == Position::Top {
+            return Some(0.0);
+        }
+        let block = self.block(&laid.ranges)?;
+        let top = *laid.tops.get(block)?;
+        let source = self.source.saturating_sub(laid.ranges[block].start);
+        if self.kind == Position::Text {
+            let mut before: Option<(usize, f32)> = None;
+            let mut first: Option<(usize, f32)> = None;
+            for (top, _, _, baseline, size, span, _, text) in laid.spans(block..block + 1) {
+                let Some(at) = span.source_of(text, 0) else {
+                    continue;
+                };
+                let (y, _) = line_box(top + baseline, size);
+                if first.is_none_or(|(first, _)| at < first) {
+                    first = Some((at, y));
+                }
+                if at <= source && before.is_none_or(|(before, _)| before < at) {
+                    before = Some((at, y));
+                }
+            }
+            if let Some((_, y)) = before.or(first) {
+                return Some((laid.pad + y - self.offset).max(0.0));
+            }
+        }
+        let height = laid.blocks.get(block)?.1.height;
+        let offset = match self.kind {
+            Position::Before => self.offset,
+            Position::Gap => height + self.share * (room(laid, block) - height).max(1.0),
+            _ => self.share * height,
+        };
+        Some((laid.pad + top + offset).max(0.0))
+    }
+
+    /// 优先验证原块序号；结构变化时查找原文起点，末尾乱序脚注用反向查找兜底。
+    pub(super) fn block(&self, ranges: &[Range<usize>]) -> Option<usize> {
+        let same = |range: &Range<usize>| {
+            range.start == self.block_start
+                && range.start <= self.source
+                && self.source <= range.end
+        };
+        if ranges.get(self.block).is_some_and(same) {
+            return Some(self.block);
+        }
+        // 正文范围有序；二分的结果仍需核对，尾部脚注不按原文先后时不接受错误候选。
+        if let Ok(block) = ranges.binary_search_by_key(&self.block_start, |range| range.start)
+            && same(&ranges[block])
+        {
+            return Some(block);
+        }
+        ranges.iter().rposition(same).or_else(|| {
+            // 原块被合并或拆分后，文字锚点仍能落到包含它的新块。范围采用半开语义，避免
+            // 块首位置误归给前一块；文末没有后继时才允许匹配终点。
+            ranges
+                .iter()
+                .rposition(|range| range.contains(&self.source))
+                .or_else(|| ranges.iter().rposition(|range| range.end == self.source))
+        })
+    }
+
+    /// 根据一次汇总编辑更新字节位置；被替换的文字落到新片段开头，其后按净变化平移。
+    pub(super) fn remap(&mut self, old: Range<usize>, new: Range<usize>) {
+        let moved = |at: usize| {
+            if at < old.start {
+                at
+            } else if at < old.end {
+                new.start
+            } else {
+                new.end.saturating_add(at - old.end)
+            }
+        };
+        self.source = moved(self.source);
+        self.block_start = moved(self.block_start);
+    }
+}
+
+/// 块高包含其后的间距，末块则使用自身高度。
+fn room(laid: &Laid, block: usize) -> f32 {
+    laid.tops
+        .get(block + 1)
+        .map_or(laid.blocks[block].1.height, |next| next - laid.tops[block])
+        .max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::app::preview::markdown::laid::Key;
+    use winc_render::{Color, FontKind};
+    use winc_typeset::{Item, LaidBlock, Span};
+
+    use super::*;
+
+    fn layout(top: f32, height: f32, lines: &[(u32, f32, f32)]) -> Laid {
+        let color = Color::hex(0);
+        let items = lines
+            .iter()
+            .map(|&(source, baseline, x)| Item::Text {
+                x,
+                baseline,
+                text: "text".into(),
+                font: FontKind::Ui,
+                faux: Default::default(),
+                size: 16.0,
+                color,
+                span: Some(Span {
+                    start: 0,
+                    advances: Arc::from([8.0; 4]),
+                    source: Some(source),
+                    jumps: None,
+                }),
+            })
+            .collect();
+        let block = |height, items| {
+            Arc::new(LaidBlock::new(
+                height,
+                items,
+                Vec::new(),
+                "".into(),
+                0,
+                Box::default(),
+            ))
+        };
+        Laid {
+            key: Key {
+                width: 600.0,
+                base: 16.0,
+                text: color,
+                background: color,
+                images: 0,
+                numbers: false,
+                tall: 600.0,
+                bleed: (0.0, 0.0),
+            },
+            source: 0,
+            blocks: vec![
+                (0, block(top - 20.0, Vec::new())),
+                (1, block(height, items)),
+            ],
+            tops: vec![0.0, top],
+            starts: vec![0, 0],
+            chars: 0,
+            lines: vec![0, 1],
+            ranges: vec![0..10, 10..100],
+            live: None,
+            caret: Default::default(),
+            upstream: Default::default(),
+            height: top + height,
+            left: 0.0,
+            pad: 32.0,
+            hscroll: Default::default(),
+            followed: None,
+            stale: Vec::new(),
+            near: None,
+            sections: vec![None, None],
+        }
+    }
+
+    #[test]
+    fn text_anchor_keeps_its_line_after_image_growth_and_rewrapping() {
+        // 同一行右侧的 span 先出现时也选左侧，且不受光标缓存中的其他位置影响。
+        let old = layout(100.0, 100.0, &[(44, 60.0, 80.0), (40, 60.0, 0.0)]);
+        let scroll = 100.0 + old.pad + 60.0 - 16.0 * 1.05 + 5.0;
+        let place = Anchor::capture(&old, scroll).unwrap();
+        assert_eq!(place.source, 50);
+        assert!((place.scroll(&old).unwrap() - scroll).abs() < 0.001);
+        let new = layout(300.0, 160.0, &[(40, 100.0, 0.0)]);
+        new.caret.set(Some((77, None)));
+        assert!((place.scroll(&new).unwrap() - scroll - 240.0).abs() < 0.001);
+        assert_eq!(new.caret.get(), Some((77, None)));
+    }
+
+    #[test]
+    fn image_positions_and_gaps_restore_without_snapping_to_text() {
+        let old = layout(100.0, 100.0, &[]);
+        let new = layout(300.0, 200.0, &[]);
+        assert_eq!(Anchor::capture(&old, 0.0).unwrap().scroll(&new), Some(0.0));
+        // 图片内的中点仍在图片中点。
+        let image = Anchor::capture(&old, 182.0).unwrap();
+        assert_eq!(image.scroll(&new), Some(432.0));
+        // 前块变高后，20 像素块间距的中点仍在块间距里。
+        let gap = Anchor::capture(&old, 122.0).unwrap();
+        assert_eq!(gap.scroll(&new), Some(322.0));
+    }
+
+    fn anchor(block: usize, block_start: usize, source: usize) -> Anchor {
+        Anchor {
+            source,
+            block_start,
+            block,
+            offset: -7.0,
+            share: 0.25,
+            kind: Position::Text,
+        }
+    }
+
+    #[test]
+    fn source_anchor_follows_insertions_and_replaced_content() {
+        let mut place = anchor(1, 10, 20);
+        place.remap(5..5, 5..12);
+        assert_eq!((place.block_start, place.source), (17, 27));
+        assert_eq!(place.block(&[0..8, 8..17, 17..40]), Some(2));
+        place.remap(22..30, 22..23);
+        assert_eq!((place.block_start, place.source), (17, 22));
+        place.remap(0..25, 0..0);
+        assert_eq!((place.block_start, place.source), (0, 0));
+        assert_eq!(place.block(&[0..0]), Some(0));
+    }
+
+    #[test]
+    fn remapped_blocks_and_unordered_footnotes_find_the_same_source() {
+        let place = anchor(1, 20, 25);
+        assert_eq!(place.block(&[0..10, 10..20, 20..30, 30..40]), Some(2));
+        // 脚注集中在尾部，按引用顺序排列，原文范围不一定递增。
+        let place = anchor(4, 20, 25);
+        assert_eq!(
+            place.block(&[0..10, 40..50, 50..50, 30..40, 10..20, 20..30]),
+            Some(5)
+        );
+        // 原块被合并；精确的文字位置仍在新块中。
+        assert_eq!(place.block(&[0..15, 15..50]), Some(1));
+    }
+}

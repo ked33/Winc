@@ -49,23 +49,23 @@ pub(crate) fn swap_scroll_line(doc: &mut Document, row: &mut f64) {
     std::mem::swap(&mut doc.scroll_line, row);
 }
 
-/// 断行变化前屏幕顶部的位置：（行号，段号，显示行内的小数部分）。
+/// 断行变化前屏幕顶部的位置：（原文字符位置，显示行内的小数部分）。
 ///
-/// 重新断行后按同一行、同一段恢复滚动位置，顶部文字不随上方各行段数的变化而移动。
-pub(crate) struct TopRow(usize, usize, f64);
+/// 重新断行后恢复到同一字符所在的显示行，宽度变化时不沿用已经指向其他文字的旧段号。
+pub(crate) struct TopRow(usize, f64);
 
 impl TopRow {
     /// 记录 `doc` 当前的顶部位置。
     pub(crate) fn of(doc: &Document) -> Self {
-        let (line, part) = doc.line_and_part(doc.scroll_line.max(0.0) as usize);
-        TopRow(line, part, doc.scroll_line.fract())
+        let (pos, fraction) = doc.scroll_anchor();
+        TopRow(pos, fraction)
     }
 
     /// 按记录的位置恢复 `doc` 的滚动位置；`wrapping` 为 `true` 时横向滚动归零。
     pub(crate) fn restore(&self, doc: &mut Document, wrapping: bool) {
-        let TopRow(line, part, fraction) = *self;
-        let part = part.min(doc.rows_of(line).saturating_sub(1));
-        set_scroll_line(doc, (doc.row_of(line) + part) as f64 + fraction);
+        let TopRow(pos, fraction) = *self;
+        let row = doc.row_at(pos.min(doc.text().end_pos()));
+        set_scroll_line(doc, row as f64 + fraction);
         if wrapping {
             doc.scroll_x = 0.0;
         }

@@ -39,6 +39,8 @@ pub(super) struct LayoutInput<'a> {
 
 /// 本帧的排版结果。
 pub(super) struct LayoutOutput {
+    /// 本帧是否重新排版或刷新了保留范围。
+    pub(super) changed: bool,
     /// 排版结果。
     pub(super) laid: Laid,
     /// 重排之前光标在旧排版里的高度，见 [`old_caret`]。
@@ -71,6 +73,7 @@ pub(super) fn resolve_layout(
     } = input;
     let mut still = None;
     let mut before = None;
+    let mut changed = true;
     // 排版条件、文字和光标所在的叶子块都未变，也没有图片读好、块开合或未排完的块。
     let unchanged = |laid: &Laid| {
         laid.key == key
@@ -86,6 +89,7 @@ pub(super) fn resolve_layout(
             if unchanged(&laid)
                 && (laid.near.as_ref()).is_none_or(|kept| kept.covers(&near, area.h)) =>
         {
+            changed = false;
             laid
         }
         // 只滚动或跳转到了保留的范围之外：就地刷新，选区、查找结果和光标位置保留。
@@ -205,6 +209,7 @@ pub(super) fn resolve_layout(
         }
     };
     LayoutOutput {
+        changed,
         laid,
         still,
         before,

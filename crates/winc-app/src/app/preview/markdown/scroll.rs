@@ -234,6 +234,7 @@ impl App {
 
     /// 大纲已把源码定位到标题行：预览独立对齐其实际顶部，并记下同步基准，避免下帧又按比例滚动。
     pub(in crate::app) fn align_markdown_heading(&mut self, top: f32) {
+        self.preview.markdown.cancel_place();
         self.settle_glide_of(ScrollTarget::Markdown);
         let md = &mut self.preview.markdown;
         md.scroll_to(top);
@@ -245,6 +246,7 @@ impl App {
 
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
+        self.preview.markdown.cancel_place();
         self.preview.markdown.scroll_to(y);
         self.request_redraw();
         if shown_area(self).is_none_or(|a| a == self.layout.markdown_content()) {

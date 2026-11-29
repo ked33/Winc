@@ -874,3 +874,45 @@ fn a_fling_decelerates_and_stops_at_the_edge() {
     assert!(app.scroll.fling.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn changing_wrap_width_keeps_the_top_text_in_view() {
+    use crate::app::scroll::editor::{TopRow, set_scroll_line};
+    use winc_editor::Document;
+
+    let mut doc = Document::from_text(DocumentId(1), &"abcdefghij".repeat(60));
+    doc.ensure_wrap(Some(10), 4);
+    set_scroll_line(&mut doc, 17.25);
+    doc.scroll_x = 30.0;
+    let place = TopRow::of(&doc);
+    doc.ensure_wrap(Some(20), 4);
+    place.restore(&mut doc, true);
+    // 旧段号 17 在新宽度下指向第 340 字符；原来可见的第 170 字符应留在顶部段内。
+    assert_eq!(doc.scroll_line, 8.25);
+    assert_eq!(doc.scroll_x, 0.0);
+
+    let place = TopRow::of(&doc);
+    doc.ensure_wrap(Some(8), 4);
+    place.restore(&mut doc, true);
+    assert_eq!(doc.scroll_line, 20.25);
+}
+
+#[test]
+fn newly_split_pane_wraps_around_the_original_top_text() {
+    use crate::app::scroll::editor::{TopRow, set_scroll_line};
+    use winc_editor::panes::Axis;
+
+    let mut editor = Editor::default();
+    let index = editor.new_untitled();
+    let doc = &mut editor.documents[index];
+    doc.execute(Command::Insert("abcdefghij".repeat(60)), 10, 4);
+    doc.ensure_wrap(Some(10), 4);
+    set_scroll_line(doc, 17.25);
+    editor.split(Axis::Row).unwrap();
+    let doc = editor.active_mut().unwrap();
+    assert!(!doc.is_wrapping());
+    let place = TopRow::of(doc);
+    doc.ensure_wrap(Some(20), 4);
+    place.restore(doc, true);
+    assert_eq!(doc.scroll_line, 8.25);
+}

@@ -168,6 +168,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let live = app.live_editing().then(|| app.live_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| live_key(l, app.preedit_at(Focus::Editor)));
     let blank = live.as_ref().is_some_and(|l| l.blank);
+    app.prepare_markdown_place(
+        area == app.layout.markdown_content(),
+        key,
+        live_key.as_ref(),
+    );
     let loaded = std::mem::take(&mut app.preview.markdown.loaded);
     let toggled = app.preview.markdown.toggled_now.take();
     let refold = std::mem::take(&mut app.preview.markdown.refold);
@@ -183,13 +188,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let caret = live.as_ref().map(|live| around(live.block));
         Near {
             rows: (view - area.h * 2.0, view + area.h * 3.0),
-            blocks: caret.into_iter().chain(picked).collect(),
+            blocks: caret
+                .into_iter()
+                .chain(picked)
+                .chain(app.preview.markdown.place_blocks())
+                .collect(),
         }
     };
     let layout::LayoutOutput {
         mut laid,
         still,
         before,
+        changed,
     } = layout::resolve_layout(
         app,
         frame,
@@ -225,7 +235,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(top) = app.outline_heading_top(&laid) {
         app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
     }
-    keep_caret_still(app, still, &laid);
+    if !app.preview.markdown.holds_place() {
+        keep_caret_still(app, still, &laid);
+    }
+    if app.restore_markdown_place(&laid, changed) {
+        app.refresh_markdown_place(frame, &mut laid, &parsed, live.as_ref());
+    }
     app.preview.markdown.layout = Some(laid);
     app.follow_live_caret();
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。

@@ -40,6 +40,7 @@ mod live;
 mod live_caret;
 pub(crate) mod minimap;
 mod paste;
+mod places;
 pub(crate) mod resize;
 mod scroll;
 pub(crate) mod slash;
@@ -180,6 +181,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) cost: Option<std::time::Duration>,
     /// 各文档预览的滚动位置（逻辑像素），切换到其他标签再切回时保持不变。
     scrolls: HashMap<DocumentId, f32>,
+    /// 标签切回及重排时的轻量内容定位信息，不保留后台标签的排版或图片。
+    places: places::Places,
     /// 排版结果，见 [`laid::Laid`]。
     pub layout: Option<crate::app::preview::markdown::laid::Laid>,
     /// 排版缓存，见 `winc_typeset::Memo`。
@@ -411,6 +414,7 @@ impl Default for MarkdownPreview {
             pending: None,
             cost: None,
             scrolls: HashMap::new(),
+            places: Default::default(),
             layout: None,
             last_table: None,
             memo: Default::default(),
@@ -491,6 +495,7 @@ impl MarkdownPreview {
 
     /// 标签 `id` 关闭后释放其滚动位置和收起的标题。
     pub(crate) fn forget(&mut self, id: DocumentId) {
+        self.forget_place(id);
         self.scrolls.remove(&id);
         self.folds.remove(&id);
     }
@@ -540,8 +545,10 @@ impl MarkdownPreview {
     /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
     /// 网络图片再次预览时从磁盘缓存读取。
     fn reset(&mut self, doc: Option<DocumentId>) {
+        self.leave_place();
         self.leave_book();
         self.doc = doc;
+        self.enter_place();
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.lines = None;
@@ -704,6 +711,9 @@ impl App {
         let shown = shown_area(self).is_some();
         let Some(doc) = self.editor.active().filter(|_| shown) else {
             if self.preview.markdown.doc.is_some() {
+                self.scroll
+                    .pane_glides
+                    .retain(|glide| glide.target != ScrollTarget::Markdown);
                 self.preview.markdown.reset(None);
             }
             return;
@@ -711,6 +721,9 @@ impl App {
         let (id, revision) = (doc.id, doc.revision);
         let md = &mut self.preview.markdown;
         if md.doc != Some(id) {
+            self.scroll
+                .pane_glides
+                .retain(|glide| glide.target != ScrollTarget::Markdown);
             md.reset(Some(id));
         }
         if md.checked == Some(revision) {
@@ -1388,6 +1401,7 @@ impl App {
     /// 排版时为 `None`。切换为只看预览时，记录在排版完成后对齐一次（见
     /// [`App::align_markdown_once`]）；光标所在的块在预览上开始编辑后才显示原文。
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
+        self.preview.markdown.cancel_place();
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
         self.preview.markdown.followed = None;
