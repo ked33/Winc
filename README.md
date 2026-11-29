@@ -37,7 +37,10 @@ Markdown formatting commands are available in the context menu’s Format submen
 selection toolbar. Editable preview keeps inline formatting markers hidden and omits the source-line
 gutter; code-block line numbers remain configurable. Settings → General controls quitting after the
 last tab closes (enabled by default). Settings → Appearance provides separate layout/list, popup, and
-preview animation switches under the master animation switch.
+preview animation switches under the master animation switch. Settings → Editor → Cursor also provides
+an independent smooth cursor switch and Snappy/Gliding styles, shared by plain text, Markdown source,
+and editable Markdown preview. Turning it off preserves the style; existing cursor preferences are
+retained, and the master animation switch still applies.
 Plain text, Markdown source, and preview body text default to size 15. The preview follows the editor
 size unless a separate Markdown size is configured. Preview tables use the body text size and adapt
 through column sizing and text wrapping, with separators between rows and columns. Table headers stay

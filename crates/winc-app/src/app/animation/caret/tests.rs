@@ -251,3 +251,41 @@ fn hiding_the_caret_forgets_where_it_was() {
     assert!(same_spot(app.advance_caret(other), other.rect));
     assert!(!app.animating());
 }
+
+/// 同一文档的源码与预览坐标系不同，即使字符位置不同也不在它们之间播放动画。
+#[test]
+fn switching_between_source_and_preview_snaps_to_the_new_surface() {
+    let mut app = app(SmoothCaret::Gliding);
+    app.advance_caret(target(1, 0, 100.0, 20.0));
+    app.advance_caret(target(1, 1, 150.0, 20.0));
+    freeze(&mut app, CARET_MOVE / 2);
+    let preview = CaretTarget::preview(DocumentId(1), 5, Rect::new(300.0, 60.0, 2.0, 24.0), false);
+    assert!(same_spot(app.advance_caret(preview), preview.rect));
+    assert!(!app.animating());
+    let next = CaretTarget::preview(DocumentId(1), 6, Rect::new(325.0, 60.0, 2.0, 24.0), false);
+    assert!(same_spot(app.advance_caret(next), preview.rect));
+    assert!(app.animating());
+    freeze(&mut app, CARET_MOVE / 2);
+    let source = target(1, 6, 200.0, 20.0);
+    assert!(same_spot(app.advance_caret(source), source.rect));
+    assert!(!app.animating());
+}
+
+#[test]
+fn disabling_the_independent_switch_stops_motion_without_losing_the_style() {
+    let mut app = app(SmoothCaret::Gliding);
+    let start = target(1, 0, 100.0, 20.0);
+    let end = target(1, 5, 200.0, 120.0);
+    app.advance_caret(start);
+    app.advance_caret(end);
+    assert!(app.animating());
+    app.config.smooth_caret_enabled = Some(false);
+    assert!(same_spot(app.advance_caret(end), end.rect));
+    assert!(app.motion.caret_motion.is_none());
+    assert!(!app.animating());
+    assert_eq!(app.config.smooth_caret_movement, Some(SmoothCaret::Gliding));
+    app.config.smooth_caret_enabled = Some(true);
+    assert_eq!(app.smooth_caret(), SmoothCaret::Gliding);
+    assert!(same_spot(app.advance_caret(start), start.rect));
+    assert!(!app.animating());
+}

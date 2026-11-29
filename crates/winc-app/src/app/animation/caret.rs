@@ -31,9 +31,17 @@ const URGENCY_DECAY: f32 = 0.8;
 /// 小于一个像素的差别看不出来；目标每帧重新计算，不能因此把动画当成被滚动打断。
 const SAME_SPOT: f32 = 0.1;
 
-/// 主光标所在的文档和字符偏移；它改变时开始一次新的移动。
+/// 源码与可编辑预览使用不同坐标系，切换时不跨视图播放移动动画。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaretSurface {
+    Editor,
+    Preview,
+}
+
+/// 主光标所在的视图、文档和字符偏移；字符偏移改变时开始一次新的移动。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CaretKey {
+    surface: CaretSurface,
     doc: DocumentId,
     pos: usize,
 }
@@ -52,10 +60,21 @@ impl CaretTarget {
     /// 返回文档 `doc` 中字符偏移 `pos` 处的光标矩形 `rect`。
     pub(crate) fn new(doc: DocumentId, pos: usize, rect: Rect, follow_scroll: bool) -> Self {
         Self {
-            key: CaretKey { doc, pos },
+            key: CaretKey {
+                surface: CaretSurface::Editor,
+                doc,
+                pos,
+            },
             rect,
             follow_scroll,
         }
+    }
+
+    /// 可编辑预览中字符偏移 `pos` 处的光标；不从源码视图的旧坐标滑入。
+    pub(crate) fn preview(doc: DocumentId, pos: usize, rect: Rect, follow_scroll: bool) -> Self {
+        let mut target = Self::new(doc, pos, rect, follow_scroll);
+        target.key.surface = CaretSurface::Preview;
+        target
     }
 }
 
@@ -116,8 +135,8 @@ impl CaretMotion {
             *self = CaretMotion::at(target);
             return target.rect;
         }
-        if self.key.doc != target.key.doc {
-            // 换了文档：直接到新位置。
+        if self.key.doc != target.key.doc || self.key.surface != target.key.surface {
+            // 换了文档或源码/预览视图：直接到新位置。
             *self = CaretMotion::at(target);
             return target.rect;
         }
@@ -197,9 +216,21 @@ fn same_spot(a: Rect, b: Rect) -> bool {
 }
 
 impl App {
-    /// 返回光标移动的动画方式；`editor.smoothCaretMovement` 没写时不播放动画。
+    /// 独立开关关闭时不播放动画；保留样式偏好，并兼容只有旧样式配置的用户。
     pub(crate) fn smooth_caret(&self) -> SmoothCaret {
-        self.config.smooth_caret_movement.unwrap_or_default()
+        if self.config.caret_animations_enabled() {
+            self.config.caret_animation_style()
+        } else {
+            SmoothCaret::Off
+        }
+    }
+
+    /// 预览是否因键盘导航或打字机模式而平滑滚动；滚轮滚动不在此列。
+    pub(crate) fn preview_caret_scrolls(&self) -> bool {
+        self.scroll
+            .pane_glides
+            .iter()
+            .any(|glide| glide.target == crate::app::ScrollTarget::Markdown)
     }
 
     /// 按本帧的光标目标推进移动动画，返回本帧要绘制的光标矩形。
