@@ -22,6 +22,19 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         self.pointer.mouse = (x, y);
+        if let Some(&(id, (ox, oy), _)) = self.pointer.markdown_picture_pressed.as_ref()
+            && {
+                let slop = self.repeat_slop();
+                (x - ox).abs() >= slop || (y - oy).abs() >= slop
+            }
+        {
+            self.pointer.markdown_picture_pressed = None;
+            if self.editor.active().is_some_and(|doc| doc.id == id)
+                && !self.covered_by_overlay(x, y)
+            {
+                self.click_markdown(ox, oy);
+            }
+        }
         self.track_pdf_tools(x, y);
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。

@@ -291,6 +291,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
+            Target::MarkdownPicture(_) => Hover::MarkdownPicture,
             Target::Suggest(row) => Hover::Suggest(row),
             Target::MarkdownToc(target) => Hover::MarkdownToc(target),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
@@ -662,16 +663,19 @@ impl App {
         if self.image_handle_at(x, y).is_some() {
             return Target::ImageHandle;
         }
-        // 可编辑的预览中单击文字用于放置光标，便于编辑链接文本；按住 `⌘`（其他平台为 `Ctrl`）
-        // 点击才打开链接。复制按钮、折叠块的标题仍然单击生效。
-        if let Some(link) = self.markdown_link_at(x, y)
-            && (!self.markdown_live()
-                || self.markdown_link_is_control(link)
-                || if cfg!(target_os = "macos") {
-                    self.pointer.modifiers.super_key()
-                } else {
-                    self.pointer.modifiers.control_key()
-                })
+        // 修饰键打开图片上的外层链接。普通单击优先打开图片。
+        let link = self.markdown_link_at(x, y);
+        let command = self.command_held();
+        if let Some(link) = link
+            && (command || self.markdown_link_is_control(link))
+        {
+            return Target::MarkdownLink(link);
+        }
+        if let Some(image) = self.markdown_picture_at(x, y) {
+            return Target::MarkdownPicture(image);
+        }
+        if let Some(link) = link
+            && !self.markdown_live()
         {
             return Target::MarkdownLink(link);
         }
@@ -681,11 +685,6 @@ impl App {
         if self.hits.latex_status.contains(x, y) {
             return Target::LatexStatus;
         }
-        let command = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        };
         if command && self.preview.pdf.area.contains(x, y) && self.latex_pdf().is_some() {
             return Target::LatexSource;
         }
@@ -700,7 +699,7 @@ impl App {
         // 在预览上按下时选择文字并获得焦点，以便用键盘滚动和复制。可编辑的预览中停在链接上时
         // 记下是哪个链接，用来提示地址。
         if self.preview.markdown.area.contains(x, y) {
-            return Target::MarkdownText(self.markdown_link_at(x, y));
+            return Target::MarkdownText(link);
         }
         if self.picture_at(x, y) {
             return Target::Picture;
@@ -1086,6 +1085,13 @@ impl App {
         // 源代码、差异、Markdown 预览和日志详情仅在最上层的目标为文字时显示文本光标；拖选差异、
         // 预览和日志详情期间保持显示。
         let target = self.target_at(x, y);
+        let markdown_hand = match target {
+            Target::MarkdownPicture(_) => true,
+            Target::MarkdownLink(link) => {
+                self.command_held() || self.markdown_link_is_control(link)
+            }
+            _ => false,
+        };
         let in_text = (self.active_shows_text() && self.layout.text.contains(x, y)
             || self.over_diff_text(x, y))
             && x < self.layout.editor.right() - SCROLLBAR_HIT
@@ -1100,7 +1106,7 @@ impl App {
                     | Drag::DiffSelectRead { .. }
                     | Drag::DiffColumns { .. }
             )
-            || matches!(target, Target::MarkdownText(None))
+            || matches!(target, Target::MarkdownText(_) | Target::MarkdownLink(_))
             || (matches!(target, Target::LogText) && self.log_text_at(x, y, false).is_some());
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
@@ -1172,17 +1178,20 @@ impl App {
                 | Hover::Diff(crate::app::DiffTarget::FilesEdge)
         ) {
             CursorIcon::ColResize
-        } else if matches!(
-            self.pointer.hover,
-            Hover::Log(crate::app::git::log::LogTarget::Line(..))
-                | Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
-                | Hover::MarkdownLink(_)
-                | Hover::MarkdownToc(
-                    crate::app::preview::markdown::TocTarget::Heading(_)
-                        | crate::app::preview::markdown::TocTarget::Pin
-                )
-        ) || self.terminal.link.is_some()
+        } else if self.pointer.drag == Drag::MarkdownText {
+            CursorIcon::Text
+        } else if markdown_hand
+            || matches!(
+                self.pointer.hover,
+                Hover::Log(crate::app::git::log::LogTarget::Line(..))
+                    | Hover::TerminalBlock(_)
+                    | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                    | Hover::MarkdownToc(
+                        crate::app::preview::markdown::TocTarget::Heading(_)
+                            | crate::app::preview::markdown::TocTarget::Pin
+                    )
+            )
+            || self.terminal.link.is_some()
             || self.pointer.link.is_some()
         {
             // 提交图中的线可点击（沿线跳转）；终端中命令块的色带和吸顶的命令行同样可点击。
@@ -1260,6 +1269,8 @@ pub(super) enum Target {
     Browser,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
+    /// Markdown 预览中的图片，参数为本帧图片命中表中的下标。
+    MarkdownPicture(usize),
     /// 链接地址补全列表的一行，参数为行号。
     Suggest(usize),
     MarkdownToc(crate::app::preview::markdown::TocTarget),

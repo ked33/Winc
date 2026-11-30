@@ -153,6 +153,18 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
     image::load(path)
 }
 
+/// 读取独立标签页里的图片；下载缓存中的 SVG 与位图共用 .png 文件名。
+pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture, String> {
+    if path
+        .parent()
+        .is_some_and(|parent| parent == std::env::temp_dir().join(REMOTE_CACHE))
+    {
+        load_downloaded(path)
+    } else {
+        image::load(path)
+    }
+}
+
 /// 返回文档 `doc` 中地址 `url` 指向的本地文件；网址、`mailto:` 等返回 `None`。
 ///
 /// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`

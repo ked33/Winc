@@ -40,6 +40,11 @@ impl App {
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
+        let picture = if button == MouseButton::Left {
+            self.pointer.markdown_picture_pressed.take()
+        } else {
+            None
+        };
         // 「未提交的更改」中按下时交给了某一段：松开也交给它。
         if self.combined_mouse_up(button) {
             return;
@@ -111,6 +116,16 @@ impl App {
         if was_scrollbar || was_tab {
             self.refresh_pointer_hover();
         }
+        let (x, y) = self.pointer.mouse;
+        if let Some((id, _, path)) = picture
+            && self.pointer.modifiers.is_empty()
+            && self.editor.active().is_some_and(|doc| doc.id == id)
+            && let Target::MarkdownPicture(i) = self.target_at(x, y)
+            && self.hits.markdown_pictures[i].1 == path
+        {
+            self.open_markdown_picture(&path);
+            self.refresh_pointer_hover();
+        }
         self.update_cursor_icon();
     }
 
@@ -124,10 +139,11 @@ impl App {
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 
-    /// 处理窗口的滚轮事件：按住主修饰键时调整字号（见 [`Self::wheel_zoom`]），否则滚动。
+    /// 处理窗口的滚轮事件：独立图片用滚轮缩放，其余视图按住主修饰键时缩放，否则滚动。
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.pointer.markdown_picture_pressed = None;
         let fresh = self.note_wheel_gesture(delta, phase);
         let (x, y) = self.pointer.mouse;
         // 在文件中查找的对话框（或底部面板的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
@@ -170,8 +186,7 @@ impl App {
         }
     }
 
-    /// 只按住主修饰键滚动时，调整鼠标所在的编辑区或终端的字号，或缩放 PDF、图片，
-    /// 返回事件是否已处理。
+    /// 调整鼠标所在的编辑区或终端的字号，或缩放 PDF、图片，返回事件是否已处理。
     ///
     /// 触控板的一次手势是否调整字号在手势开始时确定：滚动途中按下修饰键仍是滚动，调整途中
     /// 松开修饰键后余下的滚动量丢弃。每个事件至多调整一档。`fresh` 表示触控板开始了新的手势。
@@ -181,6 +196,21 @@ impl App {
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
+        // 独立图片用普通竖向滚轮缩放。触控板滚动继续用于平移。
+        let picture_wheel = keys.is_empty()
+            && matches!(delta, MouseScrollDelta::LineDelta(x, y) if y.abs() > x.abs())
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.picture().is_some());
+        if !held && !picture_wheel {
+            let wheel = &mut self.scroll.wheel;
+            wheel.zoom = 0.0;
+            if fresh {
+                wheel.zooming = false;
+            }
+            return matches!(delta, MouseScrollDelta::PixelDelta(_)) && wheel.zooming;
+        }
         let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
@@ -190,7 +220,7 @@ impl App {
         };
         let amount = match delta {
             MouseScrollDelta::LineDelta(_, y) => {
-                if !held || zoomed.is_none() {
+                if zoomed.is_none() || !held && zoomed != Some(Zoomed::Picture) {
                     self.scroll.wheel.zoom = 0.0;
                     return false;
                 }

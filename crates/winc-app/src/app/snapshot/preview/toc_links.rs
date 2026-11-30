@@ -69,6 +69,7 @@ fn handwritten_anchor_links_keep_their_tooltip_and_command_click_behavior() {
     assert!(!app.markdown_link_is_control(index));
     hover(&mut app, rect);
     assert_eq!(app.pointer.hover, Hover::MarkdownLinkText(index));
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
     assert!(
         app.overlays
             .tooltip
@@ -77,6 +78,15 @@ fn handwritten_anchor_links_keep_their_tooltip_and_command_click_behavior() {
             .as_ref()
             .is_some_and(|(_, label, _)| label.contains("#目标标题"))
     );
+
+    app.pointer.modifiers = command_modifiers();
+    app.refresh_pointer_hover();
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    app.pointer.modifiers = ModifiersState::empty();
+    app.refresh_pointer_hover();
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
 
     let before = app.preview.markdown.scroll();
     super::click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));

@@ -405,7 +405,13 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_text_link();
                 self.tab_switch_modifiers();
                 // 拖动文字时按下、松开复制键，指针在移动与复制之间切换。
-                if self.text_drop().is_some() {
+                if matches!(
+                    self.pointer.hover,
+                    Hover::MarkdownLink(_) | Hover::MarkdownLinkText(_) | Hover::MarkdownPicture
+                ) {
+                    self.refresh_pointer_hover();
+                    self.update_cursor_icon();
+                } else if self.text_drop().is_some() {
                     self.update_cursor_icon();
                 }
                 // 按住 `⌥` 时分支选择器中的「拉取」变为「拉取并变基」，提交按钮变为「提交并推送」。

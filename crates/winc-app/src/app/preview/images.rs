@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 
 use winc_editor::DocumentId;
 use winc_editor::{PictureState, PreviewKind, PreviewMode};
-use winc_preview::image::{self, Picture, Pixels, Source};
+use winc_preview::image::{Picture, Pixels, Source};
 use winc_preview::svg;
 
 use crate::app::{App, UserEvent};
@@ -184,7 +184,7 @@ impl App {
             let Some(path) = doc.path.clone() else {
                 return;
             };
-            Box::new(move || image::load(&path))
+            Box::new(move || super::markdown::load_picture_file(&path))
         };
         self.preview.images.pending.insert(key);
         let (sender, proxy) = (self.preview.images.sender.clone(), self.link.proxy.clone());

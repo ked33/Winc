@@ -34,6 +34,7 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         self.pointer.cursor_inside = false;
+        self.pointer.markdown_picture_pressed = None;
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }

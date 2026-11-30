@@ -562,6 +562,8 @@ pub enum Hover {
     Suggest(usize),
     /// 可编辑的 Markdown 预览中鼠标下的链接（单击放置光标，`⌘` 单击才打开）。
     MarkdownLinkText(usize),
+    /// 预览中可打开的图片。
+    MarkdownPicture,
     /// 可编辑的 Markdown 预览中图片的把手。
     ImageHandle,
     /// Markdown 预览左侧的标题指示条或展开的标题列表。

@@ -86,6 +86,7 @@ impl App {
                 last_click: None,
                 title_click: None,
                 close_pressed: None,
+                markdown_picture_pressed: None,
                 control_pressed: None,
                 cursor_icon: CursorIcon::Default,
                 drag_scrolled_at: None,

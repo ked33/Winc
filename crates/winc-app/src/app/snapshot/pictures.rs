@@ -1,6 +1,6 @@
 //! 图片预览的缩放、滚动和拖动的测试。
 //!
-//! 操作方式与 PDF 预览相同：滚动平移，按住主修饰键滚动、捏合或 `⌘+`、`⌘−` 缩放。
+//! 独立图片用滚轮缩放，触控板滚动和鼠标拖动用于平移。
 
 use super::*;
 use winit::event::TouchPhase;
@@ -87,6 +87,20 @@ fn near(a: (f32, f32), b: (f32, f32)) {
         (a.0 - b.0).abs() < 0.001 && (a.1 - b.1).abs() < 0.001,
         "{a:?} != {b:?}"
     );
+}
+
+#[test]
+fn a_standalone_picture_zooms_with_the_wheel_alone() {
+    let (mut app, dir) = large_image("picture-wheel");
+    point_at(&mut app, (0.5, 0.5));
+    let fit = placed(&app).0;
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, 1.0), TouchPhase::Moved);
+    paint(&mut app);
+    assert!(placed(&app).0.w > fit.w);
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -1.0), TouchPhase::Moved);
+    paint(&mut app);
+    assert_eq!(placed(&app).0, fit);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

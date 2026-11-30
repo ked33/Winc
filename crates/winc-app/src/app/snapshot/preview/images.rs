@@ -39,7 +39,7 @@ fn split_sides_scroll_together() {
 }
 
 #[test]
-fn clicking_an_image_keeps_its_layout_and_maps_to_its_source() {
+fn placing_the_caret_on_an_image_keeps_its_layout_and_maps_to_its_source() {
     let dir = sample_folder("md-image-click");
     std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
     let path = dir.join("LIVE.md");
@@ -79,8 +79,9 @@ fn clicking_an_image_keeps_its_layout_and_maps_to_its_source() {
     assert_eq!(shown, "前\n后\n");
     let (rect, at) = image(&app);
     assert_eq!(at, source.find("![").unwrap());
-    // 点击图片中心：光标进入图片的原文位置，图片与相邻文字都保持原来的排版。
-    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    // 从图片开始拖选时按图片原文放置光标。
+    app.click_markdown(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.on_mouse_up(MouseButton::Left);
     settle(&mut app);
     assert_eq!(app.live_caret_source(), Some(at));
     assert_eq!(doc_text(&app), source);
@@ -180,6 +181,56 @@ fn switching_views_keeps_the_image_line_and_selection_through_loading() {
 }
 
 #[test]
+fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
+    use winit::window::CursorIcon;
+
+    let dir = sample_folder("md-picture-click");
+    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
+    let path = dir.join("LIVE.md");
+    std::fs::write(&path, "[![标志](logo.svg)](short.rs)\n\n正文\n").unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let image = |app: &App| {
+        let r = app.hits.markdown_pictures[0].0;
+        (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    };
+    let doc = app.editor.active().unwrap().id;
+    let (x, y) = image(&app);
+    app.on_mouse_move(x, y);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.editor.active().unwrap().id, doc);
+    app.on_mouse_move(x + 16.0, y);
+    app.on_mouse_move(x, y);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.active().unwrap().id, doc);
+    assert_eq!(app.editor.tab_count(), 1);
+
+    click(&mut app, (x, y));
+    app.wait_for_images();
+    paint(&mut app);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert_eq!(
+        app.editor.active().unwrap().path,
+        Some(dir.join("logo.svg"))
+    );
+    assert!(app.shown_picture().is_some());
+
+    app.open_path(&path);
+    settle(&mut app);
+    let (x, y) = image(&app);
+    command_click(&mut app, (x, y));
+    app.wait_for_images();
+    assert_eq!(
+        app.editor.active().unwrap().path,
+        Some(dir.join("short.rs"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     use crate::app::preview::markdown::{ImageSlot, image_path};
     use crate::layout::Setting;
@@ -203,6 +254,14 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
         Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
     ));
     assert_eq!(app.preview.markdown.layout.as_ref().unwrap().chars(), 0);
+
+    let image = app.hits.markdown_pictures[0].0;
+    click(&mut app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
+    app.wait_for_images();
+    paint(&mut app);
+    assert_eq!(app.shown_picture().map(|(p, _)| p.format), Some("SVG"));
+    app.open_path(&path);
+    settle(&mut app);
 
     // 关闭联网：显示替代文字。
     app.settings_toggle(Setting::RemoteImages);

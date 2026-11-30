@@ -834,10 +834,11 @@ fn source_and_rendering_swap_without_a_jump() {
     let image_y = |app: &App| app.hits.markdown_pictures[0].0.y;
     let rendered = image_y(&app);
 
-    // 点击图片后块显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
+    // 从图片开始拖选会显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
     app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
     let image = app.hits.markdown_pictures[0].0;
-    super::click(&mut app, (image.x + 10.0, image.y + 10.0));
+    app.click_markdown(image.x + 10.0, image.y + 10.0);
+    app.on_mouse_up(MouseButton::Left);
     paint(&mut app);
     assert_eq!(image_y(&app), rendered);
     // 冻结的时钟不前进：移除过渡后检查最终位置。

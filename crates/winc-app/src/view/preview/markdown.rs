@@ -591,11 +591,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             None => wanted.push((path.clone(), size)),
                         }
                         images.push(path.clone());
-                        // 本地图片可从右键菜单在新标签中打开。
-                        if visible.w > 0.0
-                            && visible.h > 0.0
-                            && md.urls.get(path).is_none_or(|u| !u.contains("://"))
-                        {
+                        // 文件与已下载的图片可在独立标签中打开。
+                        if visible.w > 0.0 && visible.h > 0.0 && !md.embedded.contains_key(path) {
                             app.hits.markdown_pictures.push((visible, path.clone()));
                         }
                     }

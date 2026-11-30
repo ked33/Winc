@@ -33,6 +33,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) title_click: Option<Click>,
     /// 鼠标按下时所在的标签关闭按钮（或中键按下的标签）；松开时仍在同一个标签上才关闭。
     pub(in crate::app) close_pressed: Option<DocumentId>,
+    /// 按下时所在的 Markdown 文档、鼠标位置和图片路径。
+    pub(in crate::app) markdown_picture_pressed: Option<(DocumentId, (f32, f32), PathBuf)>,
     /// 鼠标按下时所在的窗口按钮；松开时仍在同一个按钮上才执行。
     ///
     /// 在按下时就关闭或最小化窗口，松开事件会落到下层窗口：下层窗口的标题栏按钮如果正好在

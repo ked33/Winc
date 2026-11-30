@@ -147,7 +147,7 @@ impl App {
                 MenuCommand::PastePlain => self.paste_plain(),
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
-                        self.open_path(&path);
+                        self.open_markdown_picture(&path);
                     }
                 }
                 _ => {}

@@ -21,6 +21,7 @@ use winc_preview::markdown::{self, Markdown};
 use winc_preview::svg;
 
 use super::images::system_glyphs;
+pub(super) use targets::load_picture_file;
 // 缓存的清理只有测试直接调用。
 #[cfg(test)]
 pub(in crate::app) use targets::{CACHE_AGE, clean_cache};
@@ -1263,14 +1264,41 @@ impl App {
         self.place_caret_at_source(source);
     }
 
+    /// 返回预览中最上层可打开图片的命中序号。
+    pub(in crate::app) fn markdown_picture_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.preview.markdown.area.contains(x, y) {
+            return None;
+        }
+        self.hits
+            .markdown_pictures
+            .iter()
+            .rposition(|(rect, _)| rect.contains(x, y))
+    }
+
+    /// 在普通标签中打开图片。SVG 也直接显示图片预览。
+    pub(in crate::app) fn open_markdown_picture(&mut self, path: &Path) {
+        if image::is_svg(path) {
+            self.open_path_then(path, |app| {
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(PreviewKind::Svg)
+                        && doc.preview_mode() != PreviewMode::Preview
+                }) {
+                    app.set_preview_mode(PreviewMode::Preview);
+                }
+            });
+        } else {
+            self.open_path(path);
+        }
+    }
+
     /// 处理预览上的右键点击；可编辑预览中已选中的链接文字也使用选区菜单。
     ///
     /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
     /// （点在文档的选区内时不移动）。
     pub(in crate::app) fn markdown_context_target(&mut self, x: f32, y: f32) -> bool {
-        let pictures = &self.hits.markdown_pictures;
-        let picture = (pictures.iter().rev()).find(|(r, _)| r.contains(x, y));
-        self.preview.markdown.menu_picture = picture.map(|(_, path)| path.clone());
+        let picture = self.markdown_picture_at(x, y);
+        self.preview.markdown.menu_picture =
+            picture.map(|i| self.hits.markdown_pictures[i].1.clone());
         // 已选中的链接文字需要格式菜单；其他链接保留原有处理，包在链接中的图片除外。
         let on_link = self.markdown_link_at(x, y).is_some() && picture.is_none();
         let selected_link = on_link

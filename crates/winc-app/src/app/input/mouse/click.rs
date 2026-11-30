@@ -7,6 +7,7 @@ use crate::app::git::panel::PanelHit;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.pointer.markdown_picture_pressed = None;
         self.scroll.keyed = false;
         // 选择面板的动画期间高度还在变，而点击按最终的布局：先取消动画，使显示直接到位。
         if self.overlays.picker.fold.take().is_some() {
@@ -193,6 +194,7 @@ impl App {
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
+                | Target::MarkdownPicture(_)
                 | Target::Scrollbar(Scrollbar::Markdown | Scrollbar::MarkdownTable, _)
         );
         if !keeps_preview && self.preview.markdown.focused {
@@ -269,6 +271,16 @@ impl App {
             Target::MarkdownLink(link) => self.open_markdown_link(link),
             Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownText(_) => self.click_markdown(x, y),
+            Target::MarkdownPicture(i) => {
+                if self.pointer.modifiers.is_empty()
+                    && let Some(doc) = self.editor.active()
+                {
+                    let path = self.hits.markdown_pictures[i].1.clone();
+                    self.pointer.markdown_picture_pressed = Some((doc.id, (x, y), path));
+                } else {
+                    self.click_markdown(x, y);
+                }
+            }
             Target::ImageHandle => {
                 if let Some(image) = self.image_handle_at(x, y) {
                     self.start_image_resize(image, x);
