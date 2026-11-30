@@ -37,6 +37,10 @@ pub(crate) struct Laid {
     pub(crate) key: Key,
     /// 排版依据的解析结果的序号（`MarkdownPreview::parse_serial`），变了说明文字改了。
     pub(crate) source: usize,
+    /// 解析结果的文档版本，后台解析时可能早于排入光标附近的文字。
+    pub(super) parsed_revision: Option<u64>,
+    /// 各目录占位的解析字节范围和排版高度，按原文顺序。远处目录释放绘制项后仍保留高度。
+    pub(super) toc: Vec<(std::ops::Range<usize>, f32)>,
     /// 各顶层块：内容哈希和排版结果。
     pub(crate) blocks: Vec<(u64, Arc<LaidBlock>)>,
     /// 各顶层块的上边缘（相对内容顶部）。
@@ -410,6 +414,72 @@ pub(crate) fn keep_caret_still(app: &mut App, still: Option<(usize, f32)>, laid:
     }
 }
 
+impl Laid {
+    /// 输入引发目录重排时，只补偿光标上方未被编辑的目录的高度差。标题自身折行或另起一行仍按
+    /// 原来的布局和光标跟随处理。目录的顶层外边距与占位段落相同，直接比较块高即可。
+    pub(crate) fn toc_scroll_delta(&self, app: &App, old: &Laid) -> f32 {
+        if self.source == old.source
+            || self.toc.is_empty()
+            || old.toc.is_empty()
+            || self.toc == old.toc
+        {
+            return 0.0;
+        }
+        let md = &app.preview.markdown;
+        let (Some(revision), Some(old_revision), Some(doc), Some((id, before, _))) = (
+            self.parsed_revision,
+            old.parsed_revision,
+            app.editor.active(),
+            md.followed,
+        ) else {
+            return 0.0;
+        };
+        if revision <= old_revision
+            || self.live.is_none()
+            || self.key.base != old.key.base
+            || md.doc != Some(id)
+            || doc.id != id
+            || md.align == Some(id)
+            || md
+                .pending_anchor
+                .as_ref()
+                .is_some_and(|(doc, _)| *doc == id)
+            || md.pending_find.is_some()
+            || app.live_dragging()
+        {
+            return 0.0;
+        }
+        let (Some(at), Some(rope)) = (app.live_caret_source(), doc.text().rope()) else {
+            return 0.0;
+        };
+        // 旧解析可能已经落后多版。只在未变前缀内配对占位，跳过改动本身插入或移除的目录。
+        let unchanged = rope.char_to_byte(
+            doc.unchanged_chars_since(old_revision)
+                .min(rope.len_chars()),
+        );
+        let limit = unchanged.min(before).min(at);
+        let dy: f32 = old
+            .toc
+            .iter()
+            .zip(&self.toc)
+            .take_while(|((a, _), (b, _))| a == b && b.end <= limit)
+            .map(|((_, old), (_, new))| new - old)
+            .sum();
+        if dy.abs() < 0.5 {
+            return 0.0;
+        }
+        let scroll = md.scroll().min(md.max_scroll());
+        if old
+            .caret_point(before)
+            .is_some_and(|(_, y, h)| y + h > scroll && y < scroll + md.area.h)
+        {
+            dy
+        } else {
+            0.0
+        }
+    }
+}
+
 /// 收起的标题下面不显示的顶层块：`folded` 是收起的标题，光标在 `caret` 块时它所在的一节
 /// 始终显示。
 pub(crate) fn hidden_blocks(
@@ -568,9 +638,14 @@ pub(crate) fn lay_out(
         overview.finish();
     }
     app.preview.markdown.minimap = overview;
+    let toc = (parsed.toc_blocks.iter())
+        .map(|&i| (parsed.ranges[i].clone(), blocks[i].1.height))
+        .collect();
     Laid {
         key,
         source,
+        parsed_revision: app.preview.markdown.checked,
+        toc,
         blocks,
         tops,
         starts,

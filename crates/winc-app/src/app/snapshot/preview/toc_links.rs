@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::app::preview::markdown::laid;
+use crate::keymap::Action;
+use winc_editor::Command;
 use winc_preview::markdown::syntax::CONTENTS;
 use winit::keyboard::ModifiersState;
 
@@ -86,5 +88,113 @@ fn handwritten_anchor_links_keep_their_tooltip_and_command_click_behavior() {
     settle(&mut app);
     assert!((app.preview.markdown.scroll() - target).abs() < 1.0);
     assert_eq!(doc_text(&app), original);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn center_edit(app: &mut App, text: &str, after: bool) {
+    put_caret(app, text, after);
+    let y = caret_screen_y(app);
+    let md = &mut app.preview.markdown;
+    md.scroll_to(md.scroll() + y - md.area.y - md.area.h / 2.0);
+    paint(app);
+}
+
+fn contents_heights(app: &App) -> Vec<f32> {
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref().unwrap();
+    md.parsed
+        .as_ref()
+        .unwrap()
+        .toc_blocks
+        .iter()
+        .map(|&i| laid.blocks[i].1.height)
+        .collect()
+}
+
+fn source_screen_y(app: &App, source: usize) -> f32 {
+    let md = &app.preview.markdown;
+    let (_, y, _) = md.layout.as_ref().unwrap().caret_point(source).unwrap();
+    md.area.y + y - md.scroll()
+}
+
+#[test]
+fn wrapped_contents_keep_the_heading_in_place_and_allow_the_caret_to_wrap() {
+    let body = "正文段落。\n\n".repeat(32);
+    let original = format!("[toc]\n\n[[TOC]]\n\n# 开头\n\n{body}##### 标题\n\n{body}[toc]\n");
+    let (mut app, dir) = live_doc("md-contents-wrap", &original);
+    center_edit(&mut app, "##### 标题", true);
+    app.preview.markdown.cost = Some(std::time::Duration::ZERO);
+    let source = app.live_caret_source().unwrap() - "标题".len();
+    let y = source_screen_y(&app, source);
+    let caret = caret_screen_y(&app);
+    let scroll = app.preview.markdown.scroll();
+    let heights = contents_heights(&app);
+
+    app.run(Command::Insert("长".repeat(128)));
+    paint(&mut app);
+
+    let next = contents_heights(&app);
+    assert!(next.iter().zip(&heights).all(|(a, b)| a > b));
+    let delta = next[0] + next[1] - heights[0] - heights[1];
+    assert!((app.preview.markdown.scroll() - scroll - delta).abs() <= 1.0);
+    assert!((source_screen_y(&app, source) - y).abs() <= 1.0);
+    assert!(caret_screen_y(&app) > caret + 1.0);
+
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), original);
+    assert!((caret_screen_y(&app) - caret).abs() <= 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_first_and_last_contents_entry_compensate_the_placeholder_height() {
+    let body = "正文段落。\n\n".repeat(32);
+    let title = "长标题".repeat(43);
+    let original = format!("[toc]\n\n{body}{title}\n\n{body}");
+    let (mut app, dir) = live_doc("md-contents-placeholder", &original);
+    center_edit(&mut app, &title, false);
+    let scroll = app.preview.markdown.scroll();
+    let placeholder = contents_heights(&app)[0];
+
+    app.preview.markdown.cost = Some(std::time::Duration::ZERO);
+    assert!(app.run_action(Action::MarkdownHeading6));
+    paint(&mut app);
+    let delta = contents_heights(&app)[0] - placeholder;
+    assert!(delta > 1.0);
+    assert!((app.preview.markdown.scroll() - scroll - delta).abs() <= 1.0);
+
+    app.preview.markdown.cost = Some(std::time::Duration::ZERO);
+    app.run(Command::Undo);
+    paint(&mut app);
+    assert_eq!(doc_text(&app), original);
+    assert_eq!(contents_heights(&app)[0], placeholder);
+    assert!((app.preview.markdown.scroll() - scroll).abs() <= 1.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn contents_updated_in_the_background_anchors_the_first_new_frame() {
+    let original = document("[toc]");
+    let (mut app, dir) = live_doc("md-contents-background", &original);
+    center_edit(&mut app, "## 目标标题", true);
+    app.preview.markdown.cost = Some(crate::app::preview::markdown::INLINE_PARSE * 1000);
+    let serial = app.preview.markdown.parse_serial;
+
+    app.run(Command::Insert("长".repeat(128)));
+    paint(&mut app);
+    assert_eq!(app.preview.markdown.parse_serial, serial);
+    let heading = original.find("目标标题\n").unwrap();
+    let y = source_screen_y(&app, heading);
+    let height = contents_heights(&app)[0];
+
+    app.wait_for_markdown();
+    assert_ne!(app.preview.markdown.parse_serial, serial);
+    paint(&mut app);
+    assert!(contents_heights(&app)[0] > height);
+    assert!((source_screen_y(&app, heading) - y).abs() <= 1.0);
+    let scroll = app.preview.markdown.scroll();
+    paint(&mut app);
+    assert!((app.preview.markdown.scroll() - scroll).abs() <= 1.0);
     let _ = std::fs::remove_dir_all(&dir);
 }

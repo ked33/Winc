@@ -100,7 +100,9 @@ fn edits_that_reach_outside_the_window_are_parsed_in_full() {
         "[^km]: 脚注定义。\n",
     );
     check(doc, at(doc, "正文段落内容", true), " 局部编辑", true);
-    // 有目录时改标题：目录随之改变。
+    // 分拆目录之前的段落会改变占位块的下标。
+    check(doc, at(doc, "段落内容", false), "\n\n新", true);
+    // 第一个标题之前是 YAML 头，这个窗口仍须全文解析。
     check(doc, at(doc, "标题一", true), "改名", false);
     check(doc, at(doc, "示例", false), "新", false);
     check(doc, at(doc, "正文段落内容", false), "```rust\n", false);
@@ -114,6 +116,33 @@ fn edits_that_reach_outside_the_window_are_parsed_in_full() {
         "末尾段落带引用[^top]。\n",
     );
     check(doc, at(doc, "正文", false), "\n\n拆出新段", true);
+}
+
+#[test]
+fn local_heading_edits_refresh_all_contents_markers() {
+    let doc = "\n\n[toc]\n\n导语\n\n# 标题一\n\n## 标题二\n\n正文\n\n[[TOC]]\n";
+    check(doc, at(doc, "标题二", true), "改名", true);
+    let start = doc.find("## 标题二").unwrap();
+    check(doc, start..start + 2, "######", true);
+    let doc = "[toc]\n\n导语\n\n标题\n\n正文\n";
+    check(doc, at(doc, "标题", false), "# ", true);
+    let doc = "[[toc]]\n\n导语\n\n# 标题\n\n正文\n";
+    let start = doc.find("# 标题").unwrap();
+    check(doc, start..start + 2, "", false);
+}
+
+#[test]
+fn building_contents_also_counts_against_the_local_budget() {
+    let doc = "[toc]\n\n导语\n\n# 标题\n\n正文\n";
+    let old = at(doc, "标题", true);
+    let next = format!("{}x{}", &doc[..old.start], &doc[old.end..]);
+    let new = old.start..old.start + 1;
+    let line_of_byte = |b| memchr::memchr_iter(b'\n', &next.as_bytes()[..b]).count();
+    let slice = |range: Range<usize>| next[range].to_owned();
+    let mut parsed = parse(doc);
+    let window = "# 标题x\n\n".len();
+    assert!(!parsed.reparse_local((old, new), (next.len(), window), line_of_byte, slice));
+    assert_eq!(parsed, parse(doc));
 }
 
 /// 列表能跨空行延续：改动使窗口与相邻的列表接续时，结果仍与全文解析相同（窗口包含该列表，

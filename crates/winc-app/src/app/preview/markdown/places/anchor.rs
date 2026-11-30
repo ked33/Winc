@@ -219,6 +219,8 @@ mod tests {
                 bleed: (0.0, 0.0),
             },
             source: 0,
+            parsed_revision: None,
+            toc: Vec::new(),
             blocks: vec![
                 (0, block(top - 20.0, Vec::new())),
                 (1, block(height, items)),

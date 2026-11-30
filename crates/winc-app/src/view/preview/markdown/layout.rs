@@ -45,6 +45,8 @@ pub(super) struct LayoutOutput {
     pub(super) laid: Laid,
     /// 重排之前光标在旧排版里的高度，见 [`old_caret`]。
     pub(super) still: Option<(usize, f32)>,
+    /// 文字变化后，光标上方目录的高度差。
+    pub(super) toc_delta: f32,
     /// 重排之前各块的绘制位置和是否滑动，见 [`Before`]。
     pub(super) before: Option<(Before, bool)>,
 }
@@ -74,6 +76,7 @@ pub(super) fn resolve_layout(
     let recolor = app.preview.markdown.recolor.take();
     let mut still = None;
     let mut before = None;
+    let mut toc_delta = 0.0;
     let mut changed = true;
     // 排版条件、文字和光标所在的叶子块都未变，也没有图片读好、块开合或未排完的块。
     let unchanged = |laid: &Laid| {
@@ -133,9 +136,10 @@ pub(super) fn resolve_layout(
                 let slide = std::mem::take(&mut app.preview.markdown.slide);
                 // 在预览中输入了文字：各块直接到位（见 `Before::motion`），不记录各块的位置。
                 let revision = app.editor.active().map(|d| d.revision);
-                let typed = (old.as_ref())
-                    .and_then(|l| l.live.as_ref())
-                    .is_some_and(|k| Some(k.2) != revision);
+                let typed = (old.as_ref()).is_some_and(|l| {
+                    l.live.as_ref().is_some_and(|k| Some(k.2) != revision)
+                        || (l.source != source && live.is_some() && !parsed.toc_blocks.is_empty())
+                });
                 if typed && !slide && !refold {
                     app.preview.markdown.motion = None;
                 } else {
@@ -160,7 +164,7 @@ pub(super) fn resolve_layout(
             let was_pending = same.is_some_and(Laid::pending);
             // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要重排；
             // 其余块沿用上次的结果。
-            let mut reuse = old.filter(|l| l.key == key).map(|l| {
+            let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
                 l.fresh()
                     .into_iter()
                     .filter(|(_, block)| {
@@ -200,6 +204,9 @@ pub(super) fn resolve_layout(
                 (reuse, window) = (Some(laid.fresh()), Some(seen));
                 kept = Some(laid.blocks);
             };
+            if let Some(old) = old.as_ref().filter(|_| toggled.is_none() && !refold) {
+                toc_delta = laid.toc_scroll_delta(app, old);
+            }
             // 分帧排版、图片加载完成、收起或展开标题后，视口顶边所在块的屏幕位置不变。
             let anchored = was_pending || laid.pending() || !loaded.is_empty() || refold;
             if let Some((i, share)) = held.filter(|_| anchored) {
@@ -222,6 +229,7 @@ pub(super) fn resolve_layout(
         changed,
         laid,
         still,
+        toc_delta,
         before,
     }
 }

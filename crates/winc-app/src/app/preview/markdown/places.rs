@@ -168,8 +168,8 @@ impl App {
         true
     }
 
-    /// 恢复后只在新视口超出原保留范围时补排该窗口，普通帧不扫描或重新分配块。
-    pub(crate) fn refresh_markdown_place(
+    /// 恢复阅读位置或补偿目录高度后，只在新视口超出原保留范围时补排该窗口。
+    pub(crate) fn refresh_markdown_window(
         &mut self,
         frame: &mut winc_render::Frame<'_>,
         laid: &mut Laid,
@@ -177,9 +177,6 @@ impl App {
         live: Option<&super::LiveLeaf>,
     ) {
         let md = &self.preview.markdown;
-        if !md.holds_place() {
-            return;
-        }
         let view = md.scroll() - laid.pad;
         let wanted = Near {
             rows: (view - md.area.h * 2.0, view + md.area.h * 3.0),

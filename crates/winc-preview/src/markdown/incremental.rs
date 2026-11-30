@@ -2,11 +2,11 @@
 //!
 //! 重新解析的窗口向两侧扩展到与相邻块隔着空行的位置；窗口的解析结果替换其中的块，之后的块
 //! 只平移位置和行号。改动可能影响窗口之外的结构时不做局部解析，由调用方解析全文：YAML 头、
-//! 脚注、链接引用定义、围栏和 HTML 块、目录中的标题，以及跨空行延续的列表。
+//! 脚注、链接引用定义、围栏和 HTML 块、目录占位，以及跨空行延续的列表。
 
 use std::ops::Range;
 
-use super::{Block, LeafRange, Markdown, parse};
+use super::{Block, Item, LeafRange, Markdown, block_hash, parse, toc};
 
 /// 返回原文中是否可能有链接引用定义（`[id]: url`，脚注除外）。
 ///
@@ -118,6 +118,8 @@ struct LocalPlan {
     leaves: Range<usize>,
     /// 窗口改动后的原文的解析结果，位置相对于窗口的起点。
     local: Markdown,
+    /// 标题内容或级别变化时重新生成的目录列表。
+    contents: Option<Block>,
 }
 
 impl Markdown {
@@ -219,9 +221,9 @@ impl Markdown {
             return None;
         }
         let replaced = &self.blocks[first..end];
-        let heading = |b: &Block| matches!(b, Block::Heading(..));
+        let next_toc = self.toc_blocks.partition_point(|&i| i < first);
         if replaced.iter().any(block_may_affect_boundary)
-            || (self.has_toc && replaced.iter().any(heading))
+            || self.toc_blocks.get(next_toc).is_some_and(|&i| i < end)
         {
             return None;
         }
@@ -249,9 +251,8 @@ impl Markdown {
         }
         if local.blocks.is_empty()
             || local.has_link_defs
-            || local.has_toc
+            || !local.toc_blocks.is_empty()
             || local.blocks.iter().any(block_may_affect_boundary)
-            || (self.has_toc && local.blocks.iter().any(heading))
         {
             return None;
         }
@@ -289,6 +290,34 @@ impl Markdown {
             return None;
         }
 
+        let mut contents = None;
+        if !self.toc_blocks.is_empty()
+            && !replaced
+                .iter()
+                .filter_map(toc::heading)
+                .eq(local.blocks.iter().filter_map(toc::heading))
+        {
+            // 复用窗口外已解析的标题。为每份生成目录的文字和节点预留预算，大目录仍在后台重建。
+            let mut budget = (max_window - window.len()) / self.toc_blocks.len();
+            let mut headings = Vec::new();
+            for heading in self.blocks[..first]
+                .iter()
+                .chain(&local.blocks)
+                .chain(&self.blocks[end..body])
+                .filter_map(toc::heading)
+            {
+                budget = budget.checked_sub(
+                    heading
+                        .1
+                        .len()
+                        .saturating_add(size_of::<Block>() + size_of::<Item>()),
+                )?;
+                headings.push(heading);
+            }
+            // 最后一条标题删掉时，全文解析以恢复目录占位的原始段落和源位置。
+            contents = Some(toc::list(&headings)?);
+        }
+
         let old_end_line = if end < body {
             self.lines[end]
         } else {
@@ -303,6 +332,7 @@ impl Markdown {
             start_line: line_of_byte(old_start),
             leaves: leaves_start..leaves_end,
             local,
+            contents,
         })
     }
 
@@ -331,6 +361,7 @@ impl Markdown {
             start_line,
             leaves,
             local,
+            contents,
         } = plan;
         let Markdown {
             blocks: new_blocks,
@@ -370,11 +401,22 @@ impl Markdown {
             range: l.range.start + at..l.range.end + at,
             ..l
         });
+        let first_toc = self.toc_blocks.partition_point(|&i| i < blocks.end);
+        for i in &mut self.toc_blocks[first_toc..] {
+            *i = *i - blocks.len() + new_blocks.len();
+        }
         self.blocks.splice(blocks.clone(), new_blocks);
         self.hashes.splice(blocks.clone(), new_hashes);
         self.ranges.splice(blocks.clone(), new_ranges);
         self.lines.splice(blocks, new_lines);
         self.leaves.splice(leaves, new_leaves);
+        if let Some(contents) = contents {
+            toc::replace(&mut self.blocks, &self.toc_blocks, contents);
+            for &i in &self.toc_blocks {
+                let source = slice(self.ranges[i].clone());
+                self.hashes[i] = block_hash(&self.blocks[i], Some(&source));
+            }
+        }
         self.len = new_len;
         true
     }

@@ -57,13 +57,17 @@ impl Markdown {
         let old =
             (self.blocks.into_iter().zip(self.hashes)).zip(self.lines.into_iter().zip(self.ranges));
         let mut pending = slots.iter().peekable();
-        for ((block, h), (line, range)) in old {
+        let mut markers = self.toc_blocks.iter_mut().peekable();
+        for (i, ((block, h), (line, range))) in old.enumerate() {
             while let Some(&&slot) = pending.peek().filter(|&&&s| s <= line) {
                 blocks.push(Block::Paragraph(Inline::default()));
                 hashes.push(hash);
                 lines.push(slot);
                 ranges.push(starts[slot]..starts[slot]);
                 pending.next();
+            }
+            if let Some(marker) = markers.next_if(|marker| **marker == i) {
+                *marker = blocks.len();
             }
             blocks.push(block);
             hashes.push(h);

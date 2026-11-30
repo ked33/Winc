@@ -197,7 +197,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let layout::LayoutOutput {
         mut laid,
         still,
-        before,
+        toc_delta,
+        mut before,
         changed,
     } = layout::resolve_layout(
         app,
@@ -234,11 +235,22 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(top) = app.outline_heading_top(&laid) {
         app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
     }
+    let mut compensated = false;
     if !keep_scroll && !app.preview.markdown.holds_place() {
-        keep_caret_still(app, still, &laid);
+        if toc_delta != 0.0 && !align_outline {
+            let md = &mut app.preview.markdown;
+            let scroll = md.scroll();
+            md.scroll_to(scroll + toc_delta);
+            compensated = md.scroll() != scroll;
+            // 后台解析返回时光标版本可能已相同，目录重排仍应直接到位。
+            before = None;
+            md.motion = None;
+        } else {
+            keep_caret_still(app, still, &laid);
+        }
     }
-    if app.restore_markdown_place(&laid, changed) {
-        app.refresh_markdown_place(frame, &mut laid, &parsed, live);
+    if app.restore_markdown_place(&laid, changed) || compensated {
+        app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);
     app.follow_live_caret(keep_scroll);
