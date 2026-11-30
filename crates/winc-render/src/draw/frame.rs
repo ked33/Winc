@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::draw::canvas::{Tinted, Wall};
+use std::ops::Range;
 use winc_emoji as sequence;
 
 /// 一帧的绘制上下文：画布、字形缓存、覆盖率表和裁剪区域。
@@ -300,12 +301,37 @@ impl Frame<'_> {
 
     /// 绘制四个角半径各不相同的圆角矩形，`radii` 依次是左上、右上、右下、左下（逻辑像素）。
     pub fn rect_corners(&mut self, rect: Rect, color: Color, radii: [f32; 4], clip: Rect) {
-        let color = self.faded(color);
-        if rect.w <= 0.0 || rect.h <= 0.0 || color.a <= 0.0 {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
+        self.rect_pixels(rect.to_pixels(self.scale), color, radii, clip);
+    }
 
-        let area = rect.to_pixels(self.scale);
+    /// 按给定的逻辑像素边界绘制圆角矩形。相邻块可以使用同一个边界值，避免平移后
+    /// 从起点和宽高重新计算边界时，落到不同的物理像素。
+    pub fn rect_edges(
+        &mut self,
+        x: Range<f32>,
+        y: Range<f32>,
+        color: Color,
+        radii: [f32; 4],
+        clip: Rect,
+    ) {
+        let pixel = |v: f32| (v * self.scale).round() as i32;
+        let area = IRect {
+            x0: pixel(x.start),
+            y0: pixel(y.start),
+            x1: pixel(x.end),
+            y1: pixel(y.end),
+        };
+        self.rect_pixels(area, color, radii, clip);
+    }
+
+    fn rect_pixels(&mut self, area: IRect, color: Color, radii: [f32; 4], clip: Rect) {
+        let color = self.faded(color);
+        if color.a <= 0.0 {
+            return;
+        }
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
 
         let tint = self.tint(color.argb());

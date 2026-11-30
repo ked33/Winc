@@ -479,6 +479,116 @@ fn task_list_items_have_checkboxes() {
 }
 
 #[test]
+fn a_wrapped_highlight_uses_one_layer_of_color_across_pixel_boundaries() {
+    let text = "==**作用：** 控制是否向受保护媒体的密钥系统查询提供硬件安全 CDM（内容解密模块）能力。当前 Windows 关闭时，硬件安全能力查询直接返回禁用状态；开启仍需注册并支持相应 CDM、硬件视频解码和 GPU 合成等条件，GPU 驱动规避规则、软件模拟 GPU 或其他 CDM 状态仍可能排除该能力。Windows 的能力探测还受受保护内容及受保护媒体标识符权限约束。它不等同于普通视频硬解码总开关，不强制所有视频使用硬件 DRM，也不保证网站获得更高分辨率；软件安全 CDM 能力是独立分支。==";
+    let laid = lay(text, 560.0);
+    let out = &laid[0].0;
+    let mark = Color::hex(0xbb8009).alpha(0.3);
+    let background = Color::hex(0x1b1e24);
+    // 流片段会先移入块，再随块一起放进窗口。两次平移后接边仍应使用同一坐标。
+    let highlights: Vec<_> = out
+        .items
+        .iter()
+        .filter_map(|item| {
+            let mut moved = item.moved(7.37, 5.25, 0);
+            let Item::Highlight { color: fill, .. } = &mut moved else {
+                return None;
+            };
+            *fill = mark;
+            Some(moved)
+        })
+        .collect();
+    let seams: Vec<_> = highlights
+        .windows(2)
+        .filter_map(|pair| {
+            let (x0, x1) = pair[0].span_x();
+            let (next_x0, next_x1) = pair[1].span_x();
+            let (start, seam) = pair[0].span_y();
+            let next_start = pair[1].span_y().0;
+            if next_start <= start {
+                return None;
+            }
+            assert_eq!(seam, next_start, "相邻显示行应共用边界");
+            let left = x0.max(next_x0);
+            let right = x1.min(next_x1);
+            assert!(right - left >= 12.0);
+            Some(((left + right) / 2.0, (start + seam) / 2.0, seam))
+        })
+        .collect();
+    assert!(seams.len() >= 2);
+    assert_eq!(seams.len() + 1, lines(out));
+
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut renderer =
+            Renderer::offscreen(620.0, 360.0, scale, background, None, None).unwrap();
+        for offset in [8.0, 8.25, 9.37] {
+            renderer.draw(|frame| {
+                let clip = frame.bounds();
+                frame.rect(clip, background);
+                for item in &highlights {
+                    item.draw_background(frame, (0.0, offset), clip);
+                }
+            });
+            let image = renderer.image().unwrap();
+            for &(x, middle, seam) in &seams {
+                let column = (x * scale).round() as usize;
+                let pixel = |y: usize| image.pixels[y * image.width as usize + column];
+                let expected = pixel(((offset + middle) * scale).round() as usize);
+                let edge = ((offset + seam) * scale).round() as usize;
+                assert_ne!(expected & 0xffffff, 0x1b1e24);
+                // 接缝处既不能露底，也不能把半透明高亮叠两次。
+                for row in (edge - 2)..=(edge + 1) {
+                    assert_eq!(
+                        pixel(row),
+                        expected,
+                        "scale {scale}, offset {offset}, row {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn separate_highlights_do_not_join_and_real_underlines_keep_their_style() {
+    let single = lay("==word==", 500.0);
+    let width = single[0]
+        .0
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Fill { rect, radius, .. } if *radius == 2.0 => Some(rect.w),
+            _ => None,
+        })
+        .unwrap();
+    let separate = lay("==word== ==word==", width + 1.0);
+    assert_eq!(lines(&separate[0].0), 2);
+    assert_eq!(
+        separate[0]
+            .0
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Fill { radius, .. } if *radius == 2.0))
+            .count(),
+        2,
+    );
+    assert!(
+        !separate[0]
+            .0
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Highlight { .. }))
+    );
+    let underline = lay("==**粗体**和<u>下划线</u>==", 500.0);
+    assert_eq!(lines(&underline[0].0), 1);
+    assert!(underline[0].0.items.iter().any(
+        |item| matches!(item, Item::Fill { color, radius, .. }
+            if *color == TEXT && *radius == 0.0
+        )
+    ));
+}
+
+#[test]
 fn code_blocks_keep_their_text_and_are_highlighted() {
     let laid = lay("```rust\nfn main() {}\n```\n", 600.0);
     let out = &laid[0].0;

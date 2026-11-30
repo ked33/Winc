@@ -3,6 +3,7 @@
 //! [`Cx::flow_at`] 排一段行内文字（段落、标题、表格单元格都走这里），图片、行内公式、
 //! 行内代码的留白各是一个不可再分的单位；换行规则见 [`break_lines`]。坐标和尺寸都是逻辑像素。
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -85,6 +86,15 @@ struct RunStyle {
     link: u16,
     /// 基线上移多少（脚注编号是上标）。
     rise: f32,
+}
+
+/// 一条显示行的边界，以及分别接到上一行、下一行的高亮原子范围。
+struct Line {
+    y: Range<f32>,
+    baseline: f32,
+    // 与上一行相接的是前缀，与下一行相接的是后缀。
+    joined_prefix: usize,
+    joined_suffix: usize,
 }
 
 impl Cx<'_, '_> {
@@ -384,7 +394,9 @@ impl Cx<'_, '_> {
         let mut first_baseline = None;
         let main = self.frame.metrics(FontKind::Prose, para.size);
         let mut prev_end = 0;
-        for line in lines {
+        let marked = |atom: &Atom| runs[atom.run].flags & Style::MARK != 0;
+        let mut joins_previous = false;
+        for (index, line) in lines.iter().enumerate() {
             // 块文字里：`<br>`、硬换行处换行，自动折行处不插入字符。
             if atoms[prev_end..line.start]
                 .iter()
@@ -394,6 +406,11 @@ impl Cx<'_, '_> {
                 self.chars += 1;
             }
             prev_end = line.end;
+            // 折行可能跳过空格；整个断点都在高亮中时才接合，避免把两个独立的高亮连起来。
+            let joins_next = !line.is_empty()
+                && lines.get(index + 1).is_some_and(|next| {
+                    !next.is_empty() && atoms[line.end - 1..=next.start].iter().all(marked)
+                });
             let atoms = &atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);
@@ -435,6 +452,7 @@ impl Cx<'_, '_> {
                 baseline
             });
             let height = above + below;
+            let bottom = top + height;
 
             let used: f32 = atoms
                 .iter()
@@ -451,7 +469,24 @@ impl Cx<'_, '_> {
                 Align::Right => (width - used).max(0.0),
                 Align::None | Align::Left => 0.0,
             };
-            self.emit_line(atoms, &runs, &mut pen, baseline, (top, height), inline, out);
+            let line = Line {
+                y: top..bottom,
+                baseline,
+                joined_prefix: if joins_previous {
+                    atoms.iter().take_while(|atom| marked(atom)).count()
+                } else {
+                    0
+                },
+                joined_suffix: if joins_next {
+                    atoms
+                        .iter()
+                        .rposition(|atom| !marked(atom))
+                        .map_or(0, |i| i + 1)
+                } else {
+                    atoms.len()
+                },
+            };
+            self.emit_line(atoms, &runs, &mut pen, line, inline, out);
             if let Some(source) = anchor {
                 out.push(Item::Text {
                     x: pen,
@@ -469,7 +504,8 @@ impl Cx<'_, '_> {
                     }),
                 });
             }
-            top += height;
+            top = bottom;
+            joins_previous = joins_next;
         }
         self.end_paragraph();
         Flow {
@@ -479,17 +515,16 @@ impl Cx<'_, '_> {
     }
 
     /// 绘制一行：同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。
-    #[allow(clippy::too_many_arguments)]
     fn emit_line(
         &mut self,
         atoms: &[Atom],
         runs: &[RunStyle],
         pen: &mut f32,
-        baseline: f32,
-        (top, height): (f32, f32),
+        line: Line,
         inline: &Inline,
         out: &mut Vec<Item>,
     ) {
+        let baseline = line.baseline;
         let mut i = 0;
         while i < atoms.len() {
             let run = atoms[i].run;
@@ -578,20 +613,37 @@ impl Cx<'_, '_> {
             if st.flags & Style::MARK != 0 && end > start {
                 let m = self.frame.metrics(st.font, st.size);
                 let pad = st.size * 0.1;
-                let rect = Rect::new(
-                    start,
-                    baseline - m.ascent - pad,
-                    end - start,
-                    m.ascent + m.descent + pad * 2.0,
-                );
-                out.insert(
-                    group,
+                let top = baseline - m.ascent - pad;
+                let h = m.ascent + m.descent + pad * 2.0;
+                let joins_top = i < line.joined_prefix;
+                let joins_bottom = i >= line.joined_suffix;
+                let fill = if joins_top || joins_bottom {
+                    let y0 = if joins_top {
+                        line.y.start
+                    } else {
+                        top.max(line.y.start)
+                    };
+                    let y1 = if joins_bottom {
+                        line.y.end
+                    } else {
+                        (top + h).min(line.y.end)
+                    };
+                    let upper = if joins_top { 0.0 } else { 2.0 };
+                    let lower = if joins_bottom { 0.0 } else { 2.0 };
+                    Item::Highlight {
+                        x: start..end,
+                        y: y0..y1,
+                        color: self.colors.mark,
+                        radii: [upper, upper, lower, lower],
+                    }
+                } else {
                     Item::Fill {
-                        rect,
+                        rect: Rect::new(start, top, end - start, h),
                         color: self.colors.mark,
                         radius: 2.0,
-                    },
-                );
+                    }
+                };
+                out.insert(group, fill);
             }
             if st.flags & Style::UNDERLINE != 0 && end > start {
                 let thick = (st.size / 16.0).max(1.0);
@@ -613,7 +665,12 @@ impl Cx<'_, '_> {
                 && let Some(url) = inline.links.get(st.link as usize - 1)
             {
                 out.push(Item::Link {
-                    rect: Rect::new(start, top, (end - start).max(1.0), height),
+                    rect: Rect::new(
+                        start,
+                        line.y.start,
+                        (end - start).max(1.0),
+                        line.y.end - line.y.start,
+                    ),
                     url: url.as_str().into(),
                 });
             }

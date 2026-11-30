@@ -222,17 +222,8 @@ fn draw_items(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), cl
                     clip,
                 );
             }
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => {
-                let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h);
-                frame.rect_clipped(r, *color, *radius, clip);
-            }
-            Item::Corners { rect, color, radii } => {
-                let r = Rect::new(left + rect.x, top + rect.y, rect.w, rect.h);
-                frame.rect_corners(r, *color, *radii, clip);
+            Item::Fill { .. } | Item::Corners { .. } | Item::Highlight { .. } => {
+                item.draw_background(frame, (left, top), clip);
             }
             Item::Path {
                 strokes,

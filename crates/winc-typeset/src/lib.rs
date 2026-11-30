@@ -280,6 +280,7 @@ impl Item {
     pub fn span_y(&self) -> (f32, f32) {
         match self {
             Item::Text { baseline, size, .. } => (baseline - size * 1.2, baseline + size * 0.5),
+            Item::Highlight { y, .. } => (y.start, y.end),
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
@@ -300,6 +301,7 @@ impl Item {
                 let w = span.as_ref().map_or(0.0, |s| s.advances.iter().sum());
                 (*x, x + w)
             }
+            Item::Highlight { x, .. } => (x.start, x.end),
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
             | Item::Image { rect, .. }
@@ -310,6 +312,29 @@ impl Item {
             | Item::Table { rect, .. }
             | Item::Path { rect, .. }
             | Item::Polygon { rect, .. } => (rect.x, rect.right()),
+        }
+    }
+
+    /// 绘制底色项，坐标相对 `origin`；其他项没有底色可画。
+    pub fn draw_background(&self, frame: &mut Frame<'_>, (left, top): (f32, f32), clip: Rect) {
+        let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+        match self {
+            Item::Fill {
+                rect,
+                color,
+                radius,
+            } => frame.rect_clipped(at(rect), *color, *radius, clip),
+            Item::Corners { rect, color, radii } => {
+                frame.rect_corners(at(rect), *color, *radii, clip)
+            }
+            Item::Highlight { x, y, color, radii } => frame.rect_edges(
+                (left + x.start)..(left + x.end),
+                (top + y.start)..(top + y.end),
+                *color,
+                *radii,
+                clip,
+            ),
+            _ => {}
         }
     }
 }
@@ -434,6 +459,17 @@ pub enum Item {
         /// 颜色。
         color: Color,
         /// 四个角的半径。
+        radii: [f32; 4],
+    },
+    /// 接到相邻显示行的高亮底色；直接保留各边坐标，使平移后的两行仍共用同一个边界。
+    Highlight {
+        /// 左、右边。
+        x: std::ops::Range<f32>,
+        /// 上、下边。
+        y: std::ops::Range<f32>,
+        /// 颜色。
+        color: Color,
+        /// 左上、右上、右下、左下圆角半径。
         radii: [f32; 4],
     },
     /// 一张图片。

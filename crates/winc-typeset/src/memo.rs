@@ -174,6 +174,12 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
+            Item::Highlight { x, y, color, radii } => Item::Highlight {
+                x: (x.start + dx)..(x.end + dx),
+                y: (y.start + dy)..(y.end + dy),
+                color: *color,
+                radii: *radii,
+            },
             Item::Image { rect: r, path, at } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),

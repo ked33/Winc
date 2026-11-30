@@ -33,16 +33,10 @@ use crate::layout::drawn_scroll;
 
 /// 以 `(left, top)` 为块的左上角绘制 `items` 中的底色和文字，裁剪到 `clip`。
 fn draw_plain(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), clip: Rect) {
-    let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
     for item in items {
         match item {
-            Item::Fill {
-                rect,
-                color,
-                radius,
-            } => frame.rect_clipped(at(rect), *color, *radius, clip),
-            Item::Corners { rect, color, radii } => {
-                frame.rect_corners(at(rect), *color, *radii, clip);
+            Item::Fill { .. } | Item::Corners { .. } | Item::Highlight { .. } => {
+                item.draw_background(frame, (left, top), clip);
             }
             Item::Text {
                 x,
@@ -534,13 +528,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             draw_current_match_outline(frame, rect, current_match_outline, area);
                         }
                     }
-                    Item::Fill {
-                        rect,
-                        color,
-                        radius,
-                    } => frame.rect_clipped(at(rect), *color, *radius, area),
-                    Item::Corners { rect, color, radii } => {
-                        frame.rect_corners(at(rect), *color, *radii, area);
+                    Item::Fill { .. } | Item::Corners { .. } | Item::Highlight { .. } => {
+                        item.draw_background(frame, (left, top), area);
                     }
                     Item::Image {
                         rect,
