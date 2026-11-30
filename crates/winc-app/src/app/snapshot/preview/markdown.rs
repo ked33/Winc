@@ -61,6 +61,68 @@ fn tab_nests_list_items_in_the_preview() {
 }
 
 #[test]
+fn tab_creates_an_empty_child_in_one_undoable_edit() {
+    use winc_preview::markdown::Block;
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = live_doc("md-tab-empty-child", "测试文本\n\n- 键");
+    put_caret(&mut app, "键", true);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(with_caret(&app), "测试文本\n\n- 键\n- |");
+    assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+    assert_eq!(with_caret(&app), "测试文本\n\n- 键\n\n  - |");
+    settle(&mut app);
+
+    let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+    let Block::List(None, items) = &parsed.blocks[1] else {
+        panic!("{:?}", parsed.blocks);
+    };
+    assert!(matches!(
+        items[0].blocks.as_slice(),
+        [Block::Paragraph(text), Block::List(None, children)]
+            if text.text == "键" && children.len() == 1 && !children[0].bare
+    ));
+    assert!(
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .caret_point(app.live_caret_source().unwrap())
+            .is_some()
+    );
+
+    app.run(Command::Undo);
+    assert_eq!(with_caret(&app), "测试文本\n\n- 键\n- |");
+    app.run(Command::Redo);
+    assert_eq!(with_caret(&app), "测试文本\n\n- 键\n\n  - |");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn tab_separates_empty_children_only_when_needed() {
+    use winit::keyboard::{Key, NamedKey};
+    let tab = Key::Named(NamedKey::Tab);
+    for (source, expected) in [
+        ("* 父\n* ", "* 父\n\n  * |"),
+        ("+ 父\n+ ", "+ 父\n\n  + |"),
+        ("1) 父\n2) ", "1) 父\n\n   1) |"),
+        ("> > - 父\r\n> > - ", "> > - 父\r\n> >\r\n> >   - |"),
+        ("- 外层\n  - 父\n  - ", "- 外层\n  - 父\n\n    - |"),
+        ("- 父\n\n- ", "- 父\n\n  - |"),
+        ("- 父\n  - 子\n- ", "- 父\n  - 子\n  - |"),
+        ("- # 父\n- ", "- # 父\n  - |"),
+    ] {
+        let (mut app, dir) = live_doc("md-tab-empty-child-context", source);
+        let end = source.chars().count();
+        app.select(end, end);
+        assert!(app.markdown_key(&tab, false), "{source:?}");
+        assert_eq!(with_caret(&app), expected, "{source:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn arrows_skip_the_blank_lines_between_blocks() {
     use winit::keyboard::{Key, NamedKey};
 

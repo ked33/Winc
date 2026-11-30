@@ -100,7 +100,11 @@ fn tab(text: &str, outdent: bool) -> Option<String> {
     } else {
         above.rsplit('\n').collect()
     };
-    let (range, indent) = shift(line, lines.into_iter(), outdent)?;
+    let ListShift {
+        range,
+        text: indent,
+        ..
+    } = shift(line, lines.into_iter(), outdent)?;
     let mut text = text.to_owned();
     let start = text.len() - line.len();
     text.replace_range(start + range.start..start + range.end, &indent);
@@ -169,6 +173,22 @@ fn tab_nests_list_items() {
     assert_eq!(tab("- 一", true).as_deref(), Some("- 一"));
     // 不是列表项时按普通缩进处理。
     assert_eq!(tab("- 一\n段落", false), None);
+}
+
+#[test]
+fn list_separator_is_an_editing_rule_and_requires_the_expected_parent() {
+    use super::super::Block;
+
+    let doc = super::super::parse("测试文本\n\n- 键\n  - ");
+    let Block::List(None, items) = &doc.blocks[1] else {
+        panic!("{:?}", doc.blocks);
+    };
+    assert!(matches!(&items[0].blocks[0], Block::Heading(2, text) if text.text == "键"));
+    let gap = |child| nested_list_gap("- 父\n".to_owned(), 0..6, child);
+    assert_eq!(gap("  - "), Some(""));
+    assert_eq!(gap("- "), None);
+    assert_eq!(gap("    - "), Some(""));
+    assert_eq!(gap("      - "), None);
 }
 
 #[test]

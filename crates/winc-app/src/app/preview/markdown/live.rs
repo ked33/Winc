@@ -826,6 +826,8 @@ impl App {
     /// 规则见 `winc_preview::markdown::enter::shift`，光标和选区随该行移动，子项和续行随该项
     /// 移动。不是列表项、有多个光标或选区跨行时返回 `false`，交给编辑区按普通缩进处理。
     pub(super) fn live_list_shift(&mut self, outdent: bool) -> bool {
+        use winc_preview::markdown::enter::{ListShift, margins, shift};
+
         if self.live_leaf().is_some_and(|l| !l.prose) {
             return false;
         }
@@ -850,8 +852,11 @@ impl App {
             .map(line_text)
             .collect();
         let text = line_text(line);
-        let Some((range, indent)) =
-            winc_preview::markdown::enter::shift(&text, above.iter().map(String::as_str), outdent)
+        let Some(ListShift {
+            range,
+            text: indent,
+            parent,
+        }) = shift(&text, above.iter().map(String::as_str), outdent)
         else {
             return false;
         };
@@ -870,7 +875,6 @@ impl App {
         };
         let after = winc_core::Selection::new(moved(sel.anchor), moved(sel.head));
         // 子项和续行（缩进多于该项的各行）随该项移动同样的宽度，层级关系不变。
-        use winc_preview::markdown::enter::margins;
         let (quote, old) = margins(&text);
         let new = indent.len() - indent.trim_start_matches([' ', '\t']).len();
         let mut lines = vec![format!(
@@ -899,21 +903,77 @@ impl App {
             });
             last = l;
         }
-        let (a, b, indent) = if last == line {
-            (a, b, indent)
+        if let Some(parent) = parent
+            && let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &lines[0])
+        {
+            let ending = doc.line_ending.as_str();
+            let added = gap.len() + ending.len();
+            let after = winc_core::Selection::new(after.anchor + added, after.head + added);
+            let start = rope.line_to_byte(line);
+            let end = rope.char_to_byte(line_end(rope, last));
+            let inserted = format!("{gap}{ending}{}", lines.join(ending));
+            if !self.apply_live_edit(start..end, inserted, after) {
+                return true;
+            }
+            self.preview.markdown.line_end = None;
         } else {
-            (start, line_end(rope, last), lines.join("\n"))
-        };
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(indent));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = after;
+            let (a, b, indent) = if last == line {
+                (a, b, indent)
+            } else {
+                (start, line_end(rope, last), lines.join("\n"))
+            };
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = winc_core::Selection::new(a, b);
+            }
+            self.run(winc_editor::Command::Insert(indent));
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = after;
+            }
         }
         self.preview.markdown.goal = None;
         self.start_live_editing();
         true
+    }
+
+    /// 只检查父项所在块到子项行首的原文，空项是否需要补空行仍由 Markdown 解析器判定。
+    fn live_nested_list_gap<'a>(
+        &self,
+        rope: &ropey::Rope,
+        line: usize,
+        parent: usize,
+        child: &'a str,
+    ) -> Option<&'a str> {
+        let start = rope.line_to_byte(line);
+        let parent_bytes = rope.line_to_byte(parent)..rope.line_to_byte(parent + 1);
+        let md = &self.preview.markdown;
+        let context = md
+            .parsed
+            .as_ref()
+            .and_then(|parsed| {
+                let drift = self.markdown_drift();
+                let end = if self
+                    .editor
+                    .active()
+                    .is_some_and(|doc| md.checked == Some(doc.revision))
+                {
+                    parsed.lines.partition_point(|&line| line <= parent)
+                } else {
+                    parsed.ranges.len()
+                };
+                parsed.ranges[..end].iter().rev().find_map(|range| {
+                    let at = drift.moved_start(range.start);
+                    (!range.is_empty()
+                        && at < parent_bytes.end
+                        && drift.moved(range.end) > parent_bytes.start)
+                        .then(|| rope.line_to_byte(rope.byte_to_line(at)))
+                })
+            })
+            .unwrap_or(0);
+        winc_preview::markdown::enter::nested_list_gap(
+            rope.byte_slice(context..start).to_string(),
+            parent_bytes.start - context..parent_bytes.end - context,
+            child,
+        )
     }
 
     /// 处理正文中的删除键：移除光标前的一层块标记（列表记号、任务框、引用的 `>`、标题的 `#`）。

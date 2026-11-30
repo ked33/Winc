@@ -555,7 +555,17 @@ pub fn backspace(before: &str) -> Option<Edit> {
     }
 }
 
-/// 返回列表项 `line` 上按 Tab（`outdent` 为假）或 ⇧Tab 时要替换的范围（字节偏移）和文字。
+/// 列表项缩进命令对标记的修改。
+pub struct ListShift {
+    /// 行内要替换的字节范围，含缩进和需要调整的有序列表序号。
+    pub range: std::ops::Range<usize>,
+    /// 换入的缩进和序号。
+    pub text: String,
+    /// 缩进只有记号的项时，父项在当前行上方几行。
+    pub parent: Option<usize>,
+}
+
+/// 返回列表项 `line` 上按 Tab（`outdent` 为假）或 ⇧Tab 时对标记的修改。
 ///
 /// `above` 是从上一行起向上的各行。范围是缩进，文字是新的缩进；不是列表项时返回 `None`。无法
 /// 调整（第一项没有上一项、已在最外层）时替换为原文。只移动该行，子项和续行不随之移动。
@@ -565,52 +575,97 @@ pub fn shift<'a>(
     line: &str,
     above: impl Iterator<Item = &'a str>,
     outdent: bool,
-) -> Option<(std::ops::Range<usize>, String)> {
+) -> Option<ListShift> {
     let p = parse(line);
     let marker = p.marker.as_ref()?;
-    let items: Vec<Prefix<'_>> = above
+    let items: Vec<_> = above
         .take(LOOKBACK)
         .map(parse)
-        .filter(|q| q.marker.is_some() && depth(q.quote) == depth(p.quote))
+        .enumerate()
+        .filter(|(_, q)| q.marker.is_some() && depth(q.quote) == depth(p.quote))
         .collect();
-    let (indent, number) = if outdent {
+    let (indent, number, parent) = if outdent {
         // 上一层：向上找到的第一个缩进更少的项，移动后接在它之后。
-        match items.iter().find(|q| q.indent.len() < p.indent.len()) {
-            Some(q) => (
+        match items.iter().find(|(_, q)| q.indent.len() < p.indent.len()) {
+            Some((_, q)) => (
                 q.indent.to_owned(),
                 q.marker.as_ref().and_then(Marker::number).map(|n| n + 1),
+                None,
             ),
-            None => (String::new(), None),
+            None => (String::new(), None, None),
         }
     } else {
         // 子项的缩进与上一项的内容对齐：`1. ` 之下缩进 3 个空格，`- ` 之下缩进 2 个空格。
-        match items.iter().find(|q| q.indent.len() <= p.indent.len()) {
-            Some(q) if q.indent.len() == p.indent.len() => {
+        match items.iter().find(|(_, q)| q.indent.len() <= p.indent.len()) {
+            Some((i, q)) if q.indent.len() == p.indent.len() => {
                 let m = q.marker.as_ref()?;
                 let indent = format!("{}{}", q.indent, " ".repeat(m.bullet.len() + m.gap.len()));
                 // 新的一层里已有的上一项：在上一层的那一项之下、缩进相同的项。
                 let sibling = items
                     .iter()
+                    .map(|(_, q)| q)
                     .take_while(|r| r.indent.len() >= indent.len())
                     .find(|r| r.indent.len() == indent.len());
                 let number = sibling
                     .and_then(|r| r.marker.as_ref())
                     .and_then(Marker::number)
                     .map_or(1, |n| n + 1);
-                (indent, Some(number))
+                let parent = (p.rest.is_empty() && !marker.task).then_some(i + 1);
+                (indent, Some(number), parent)
             }
-            _ => (p.indent.to_owned(), None),
+            _ => (p.indent.to_owned(), None, None),
         }
     };
     let start = p.quote.len();
     let end = start + p.indent.len();
-    match (marker.number(), number) {
+    let (range, text) = match (marker.number(), number) {
         (Some(_), Some(n)) => {
             let digits = marker.bullet.len() - 1;
-            Some((start..end + digits, format!("{indent}{n}")))
+            (start..end + digits, format!("{indent}{n}"))
         }
-        _ => Some((start..end, indent)),
+        _ => (start..end, indent),
+    };
+    Some(ListShift {
+        range,
+        text,
+        parent,
+    })
+}
+
+/// 若缩进后的空项 `child` 需要一条空行才能进入 `parent` 项，返回空行上的引用前缀。
+/// `context` 从包含父项的顶层块开始，止于子项行首；`parent` 是其中父项所在行的字节范围。
+pub fn nested_list_gap<'a>(
+    mut context: String,
+    parent: std::ops::Range<usize>,
+    child: &'a str,
+) -> Option<&'a str> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+
+    let is_child = |source: &str, from: usize| {
+        let mut items = Vec::new();
+        let masked = super::delims::mask(source);
+        for (event, range) in Parser::new_ext(&masked, super::options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Item) if range.start >= from => {
+                    return items.last().is_some_and(|at| parent.contains(at));
+                }
+                Event::Start(Tag::Item) => items.push(range.start),
+                Event::End(TagEnd::Item) => {
+                    items.pop();
+                }
+                _ => {}
+            }
+        }
+        false
+    };
+    let at = context.len();
+    context.push_str(child);
+    if is_child(&context, at) {
+        return None;
     }
+    let quote = parse(child).quote.trim_end_matches([' ', '\t']);
+    context.insert_str(at, &format!("{quote}\n"));
+    is_child(&context, at + quote.len() + 1).then_some(quote)
 }
 
 /// 返回在源代码中按回车要做的修改：列表项续一项，引用中下一行继续同一段引用；空的列表项、
