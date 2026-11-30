@@ -1070,7 +1070,7 @@ impl Cx<'_, '_> {
                 let marker = format!("{label}.");
                 self.marker(
                     &marker,
-                    x + indent,
+                    x + indent - base * 0.40,
                     y,
                     flow.first_baseline,
                     env.color,
@@ -1103,17 +1103,17 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 按列表正文的起点计算右对齐的数字标记的位置。
-    fn number_marker_x(&mut self, marker: &str, content_x: f32) -> f32 {
+    /// 按右边缘计算数字标记的笔位置。
+    fn number_marker_x(&mut self, marker: &str, right: f32) -> f32 {
         let width = self.frame.measure(FontKind::Prose, self.base, marker);
-        content_x - self.base * 0.4 - width
+        right - width
     }
 
-    /// 在内容左边 `content_x` 前面画列表的记号（右对齐），基线和内容第一行对齐。
+    /// 绘制右边缘位于 `right` 的数字标记，基线和内容第一行对齐。
     fn marker(
         &mut self,
         marker: &str,
-        content_x: f32,
+        right: f32,
         y: f32,
         baseline: Option<f32>,
         color: Color,
@@ -1125,7 +1125,7 @@ impl Cx<'_, '_> {
             y + (size * 1.5 - m.ascent - m.descent) / 2.0 + m.ascent
         });
         out.push(Item::Text {
-            x: self.number_marker_x(marker, content_x),
+            x: self.number_marker_x(marker, right),
             baseline,
             text: marker.into(),
             font: FontKind::Prose,
@@ -1194,6 +1194,7 @@ impl Cx<'_, '_> {
         let base = self.base;
         let indent = base * 2.0;
         let content_x = x + indent;
+        let marker_right = content_x - base * LIST_MARKER_GAP;
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
@@ -1235,12 +1236,12 @@ impl Cx<'_, '_> {
                 (None, Some(start)) => {
                     let marker = format!("{}.", start + i as u64);
                     let color = self.colors.list_marker.unwrap_or(env.color);
-                    self.marker(&marker, content_x, top, baseline, color, &mut out.items);
+                    self.marker(&marker, marker_right, top, baseline, color, &mut out.items);
                 }
                 (None, None) => {
                     // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
                     let left = *bullet_left.get_or_insert_with(|| {
-                        let x = self.number_marker_x("1.", content_x);
+                        let x = self.number_marker_x("1.", marker_right);
                         x + self.frame.glyph_left_bearing(FontKind::Prose, base, '1')
                     });
                     self.bullet(left, top, baseline, env, &mut out.items);
@@ -1302,6 +1303,9 @@ pub struct Out {
 
 /// 列表相邻两项之间的间距与正文字号之比。
 const LIST_GAP: f32 = 0.25;
+
+/// 数字列表标记的右边缘到正文起点的距离与正文字号之比。
+const LIST_MARKER_GAP: f32 = 0.30;
 
 /// 分隔线的粗细（逻辑像素）：正文字号的四分之一。
 fn rule_height(base: f32) -> f32 {
