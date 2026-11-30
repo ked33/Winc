@@ -464,6 +464,90 @@ pub fn shorthand(before: &str, after: &str) -> Option<Edit> {
     })
 }
 
+/// 块标记最多包含三个缩进空格、九位数字、一个标点和一个空白字符。
+pub const TYPED_MARKER_BYTES: usize = 14;
+
+/// 识别标题、引用、无序和有序列表的行首标记。返回标记的起止和要转义的标点。
+fn typed_marker(bytes: impl Iterator<Item = u8>) -> Option<(usize, usize, usize)> {
+    let mut prefix = [0; TYPED_MARKER_BYTES];
+    for (slot, byte) in prefix.iter_mut().zip(bytes) {
+        *slot = byte;
+    }
+    let start = prefix.iter().take_while(|&&b| b == b' ').count();
+    if start > 3 {
+        return None;
+    }
+    let rest = &prefix[start..];
+    let (width, escape) = match rest[0] {
+        b'-' | b'+' | b'*' => (1, 0),
+        b'#' => {
+            let width = rest.iter().take_while(|&&b| b == b'#').count();
+            if width > 6 {
+                return None;
+            }
+            (width, 0)
+        }
+        b'>' => {
+            let width = rest.iter().take_while(|&&b| b == b'>').count();
+            return rest
+                .get(width)
+                .filter(|&&b| b != 0)
+                .map(|_| (start, start + width + 1, start));
+        }
+        b'0'..=b'9' => {
+            let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 9 || !matches!(rest.get(digits), Some(b'.' | b')')) {
+                return None;
+            }
+            (digits + 1, digits)
+        }
+        _ => return None,
+    };
+    matches!(rest.get(width), Some(b' ' | b'\t')).then_some((
+        start,
+        start + width + 1,
+        start + escape,
+    ))
+}
+
+/// 如果在已有文字或空格的行内键入的内容会新建 Markdown 块，转义标记，使输入按字面显示。
+///
+/// `before` 和 `after` 是原光标两侧的文字。返回应做的替换和光标在替换文本中的字节偏移。
+pub fn literal_block_input(before: &str, input: &str, after: &str) -> Option<(Edit, usize)> {
+    if before.len() >= TYPED_MARKER_BYTES || input.is_empty() || input.contains(['\n', '\r']) {
+        return None;
+    }
+    let (start, end, escape) =
+        typed_marker(before.bytes().chain(input.bytes()).chain(after.bytes()))?;
+    let a = before.len();
+    let b = a + input.len();
+    if (start == 0 && after.is_empty())
+        || a >= end
+        || b <= start
+        || typed_marker(before.bytes().chain(after.bytes())).is_some()
+    {
+        return None;
+    }
+    let from = a.min(escape);
+    let to = b.max(escape);
+    let mut text = [before, input, &after[..to - b]].concat();
+    text.insert(escape, '\\');
+    Some((
+        Edit {
+            before: a - from,
+            after: to - b,
+            text: text[from..].to_owned(),
+        },
+        b - from + usize::from(escape < b),
+    ))
+}
+
+/// `prefix` 后的反斜杠是否将可见标点转义为字面的块标记。
+pub fn escapes_block_marker(prefix: &str, punctuation: u8) -> bool {
+    typed_marker(prefix.bytes().chain([punctuation, b' ']))
+        .is_some_and(|(_, _, at)| at == prefix.len())
+}
+
 /// 返回在光标紧跟块标记（光标前只有标记）时按删除键要做的修改；否则返回 `None`，按普通删除
 /// 处理。
 ///

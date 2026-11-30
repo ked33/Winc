@@ -465,13 +465,20 @@ impl App {
                     && let Some(text) = event.text
                     && !text.chars().any(char::is_control)
                 {
-                    self.run(Command::Insert(text.to_string()));
+                    self.insert_editor_text(text.to_owned());
                 }
                 return;
             }
         };
 
         self.run_key_command(command);
+    }
+
+    /// 键盘和输入法提交的正文共用可编辑预览的字面输入规则。
+    fn insert_editor_text(&mut self, text: String) {
+        if !self.live_literal_block_input(&text) {
+            self.run(Command::Insert(text));
+        }
     }
 
     /// 在编辑区执行按键或快捷键对应的命令 `command`。
@@ -1347,7 +1354,7 @@ impl App {
                 match focus {
                     focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
                     Focus::Editor if self.diff_edit_text(&text) => {}
-                    Focus::Editor => self.run(Command::Insert(text)),
+                    Focus::Editor => self.insert_editor_text(text),
                     Focus::Terminal => self.terminal_commit(&text),
                     _ => {}
                 }

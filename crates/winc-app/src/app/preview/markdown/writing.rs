@@ -185,6 +185,20 @@ impl App {
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
             return;
         };
+        if first == last
+            && caret.is_some()
+            && let Kind::Heading(level @ 1..=6) = kind
+            && self.markdown_live()
+            && rope.line_to_char(first) == line_end(rope, first)
+        {
+            // 空行上沿用正常的文字输入，包括标题前的段落分隔和撤销。
+            self.run(winc_editor::Command::Insert(format!(
+                "{} ",
+                "#".repeat(level.into())
+            )));
+            self.finish_live_line_insertion();
+            return;
+        }
         let lines: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         let changed = paragraph::change(&refs, kind);

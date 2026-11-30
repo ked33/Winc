@@ -293,6 +293,51 @@ impl App {
         }
     }
 
+    /// 在已有内容的行内键入块标记时，保留其字面含义。只看行首与光标附近的少量原文。
+    pub(in crate::app) fn live_literal_block_input(&mut self, input: &str) -> bool {
+        use winc_preview::markdown::enter::{TYPED_MARKER_BYTES, literal_block_input};
+
+        if !matches!(
+            input.as_bytes().first(),
+            Some(b' ' | b'\t' | b'-' | b'+' | b'*' | b'#' | b'>' | b'0'..=b'9' | b'.' | b')')
+        ) || !self.markdown_live()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || doc.has_cursors() {
+            return false;
+        }
+        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let line = rope.byte_to_line(caret);
+        let start = rope.line_to_byte(line);
+        let end = rope.char_to_byte(line_end(rope, line));
+        if caret - start >= TYPED_MARKER_BYTES || caret > end {
+            return false;
+        }
+        let look = rope.char_to_byte(rope.byte_to_char(end.min(caret + TYPED_MARKER_BYTES)));
+        let before = rope.byte_slice(start..caret).to_string();
+        let after = rope.byte_slice(caret..look).to_string();
+        let Some((edit, offset)) = literal_block_input(&before, input, &after) else {
+            return false;
+        };
+        let from = caret - edit.before;
+        let to = caret + edit.after;
+        let placed = rope.byte_to_char(from) + edit.text[..offset].chars().count();
+        self.parse_markdown_inline();
+        if self.live_leaf().is_some_and(|l| !l.prose) {
+            return false;
+        }
+        self.apply_live_boundary_edit(from..to, edit.text, placed);
+        true
+    }
+
     /// 在标题紧邻的上方空行输入一行正文时，保留正文和标题之间的 Markdown 分隔空行。
     pub(in crate::app) fn live_heading_gap(&mut self, command: &winc_editor::Command) -> bool {
         use winc_editor::Command;
@@ -892,6 +937,24 @@ impl App {
             selection.from().min(rope.len_chars())
         };
         let (from, to) = (rope.char_to_byte(from), rope.char_to_byte(to));
+        if selection.is_empty()
+            && !word
+            && to == from + 1
+            && let Some(escape) = from.checked_sub(1)
+            && rope.get_byte(escape) == Some(b'\\')
+        {
+            let start = rope.line_to_byte(rope.byte_to_line(escape));
+            if escape - start < winc_preview::markdown::enter::TYPED_MARKER_BYTES
+                && winc_preview::markdown::enter::escapes_block_marker(
+                    &rope.byte_slice(start..escape).to_string(),
+                    rope.byte(from),
+                )
+                && self.live_leaf().is_none_or(|leaf| leaf.prose)
+            {
+                self.apply_live_boundary_edit(escape..to, String::new(), rope.byte_to_char(escape));
+                return true;
+            }
+        }
         let mark = |at| at < rope.len_bytes() && is_mark(rope.byte(at));
         // 按词时格式符也可能在范围内部（下划线与字母同类，星号与标点同类）。
         // 普通正文退格不复制、不解析所在行。
@@ -1341,7 +1404,10 @@ impl App {
         let text = rope.line(line).to_string();
         let text = text.trim_end_matches(['\n', '\r']);
         let at = (caret - rope.line_to_byte(line)).min(text.len());
-        let Some(edit) = winc_preview::markdown::enter::shorthand(&text[..at], &text[at..]) else {
+        let (before, after) = text.split_at(at);
+        let Some(edit) = winc_preview::markdown::enter::shorthand(before, after)
+            .filter(|edit| !before.starts_with([' ', '\t']) && after[edit.after..].is_empty())
+        else {
             return false;
         };
         let (a, b) = (
