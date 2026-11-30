@@ -56,7 +56,7 @@ pub struct BackupState {
     /// 有待写、待删的备份时，统一处理的时刻。
     due: Option<Instant>,
     /// 后台正在写的一批备份；写完后返回写入失败的文档及原因。
-    pub(crate) job: Option<mpsc::Receiver<Vec<(DocumentId, String)>>>,
+    pub(crate) job: Option<BackupJob>,
     /// 是否已经提示过写入失败，避免每秒重复提示。
     warned: bool,
     /// 退出过程中已备份好的文档，其备份留到下次启动时恢复。
@@ -68,6 +68,13 @@ pub struct BackupState {
     /// 锁为 `None` 表示该目录已被另一个 winc 进程打开：本进程不读、不写、不删那里的备份，
     /// 退出时仍然询问。
     lock: Option<(PathBuf, Option<backup::Lock>)>,
+}
+
+/// 正在后台写入的一批备份。
+pub(crate) struct BackupJob {
+    done: mpsc::Receiver<Vec<(DocumentId, String)>>,
+    /// 正在写入或删除的文件。关闭涉及这些文件的标签时须先等这批工作结束。
+    files: Vec<(DocumentId, PathBuf)>,
 }
 
 /// [`App::backup_plan`] 的结果：要写的备份（文档、版本号、快照）、要删除的备份文件（所属的
@@ -715,8 +722,16 @@ impl App {
             let header = Some(snapshot.header().to_owned());
             self.mark_written(*id, snapshot.file.clone(), *revision, header);
         }
+        let files = writes
+            .iter()
+            .map(|(id, _, snapshot)| (*id, snapshot.file.clone()))
+            .chain(removes.iter().cloned())
+            .collect();
         let (send, receive) = mpsc::channel();
-        self.backup.job = Some(receive);
+        self.backup.job = Some(BackupJob {
+            done: receive,
+            files,
+        });
         self.spawn_then(UserEvent::BackedUp, move || {
             let _ = send.send(write_backups(writes, removes));
         });
@@ -731,9 +746,9 @@ impl App {
             return;
         };
         let failed = if wait {
-            job.recv().ok()
+            job.done.recv().ok()
         } else {
-            match job.try_recv() {
+            match job.done.try_recv() {
                 Ok(failed) => Some(failed),
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => None,
@@ -741,6 +756,65 @@ impl App {
         };
         self.backup.job = None;
         self.backup_failed(failed.unwrap_or_default());
+    }
+
+    /// 用户已决定关闭这些标签。仍在其他窗格中显示的文档继续保留备份。
+    pub(super) fn discard_closing_tab_backups(&mut self, ids: &[DocumentId]) {
+        let Some((dir, Some(_))) = self.backup.lock.as_ref() else {
+            return;
+        };
+        let dir = dir.clone();
+        let closed: HashSet<_> = ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.editor.index_of(id).is_some_and(|i| {
+                    i >= self.editor.tab_count() || !self.editor.panes.elsewhere(id)
+                })
+            })
+            .collect();
+        if closed.is_empty() {
+            return;
+        }
+        let mut files: HashSet<PathBuf> = closed
+            .iter()
+            .filter_map(|id| self.backup.written.get(id).map(|w| w.file.clone()))
+            .collect();
+        if let Some(job) = &self.backup.job
+            && job
+                .files
+                .iter()
+                .any(|(id, file)| closed.contains(id) || files.contains(file))
+        {
+            // 包括另存为后正在删的旧路径。等写入完成，文件才不会在删除后被后台改名写回。
+            files.extend(
+                job.files
+                    .iter()
+                    .filter(|(id, _)| closed.contains(id))
+                    .map(|(_, file)| file.clone()),
+            );
+            self.collect_backups(true);
+        }
+        let mut failed = HashSet::new();
+        for file in files {
+            if file.parent() == Some(dir.as_path())
+                && !self
+                    .backup
+                    .written
+                    .iter()
+                    .any(|(id, w)| !closed.contains(id) && w.file == file)
+                && let Err(error) = backup::remove(&file)
+            {
+                eprintln!("winc: could not remove a closed document backup: {error}");
+                failed.insert(file);
+            }
+        }
+        self.backup.written.retain(|id, w| {
+            !closed.contains(id)
+                || w.file.parent() != Some(dir.as_path())
+                || failed.contains(&w.file)
+        });
+        self.backup.names.retain(|id, _| !closed.contains(id));
     }
 
     /// 处理写入失败的备份 `failed`：清除这些文档的已写记录以便下次重写，并只在第一次失败时
@@ -782,7 +856,32 @@ impl App {
             self.backup.kept = Some(HashSet::new());
             return HashSet::new();
         }
-        let (writes, removes, unchanged) = self.backup_plan(true);
+        let done = self.write_backups_now(true);
+        self.backup.kept = Some(done.clone());
+        done
+    }
+
+    /// 关掉活动标签后若文件树切到另一目录，在记录该目录的现场前搬过去已有的草稿备份。
+    pub(super) fn move_backups_after_tab_close(&mut self) {
+        if self.backup.written.is_empty() {
+            return;
+        }
+        self.collect_backups(true);
+        // 新目录取到锁并写好新备份前，继续持有旧目录的锁。
+        let previous = self.backup.lock.take();
+        self.write_backups_now(false);
+        if self
+            .backup
+            .lock
+            .as_ref()
+            .is_none_or(|(_, lock)| lock.is_none())
+        {
+            self.backup.lock = previous;
+        }
+    }
+
+    fn write_backups_now(&mut self, force: bool) -> HashSet<DocumentId> {
+        let (writes, removes, unchanged) = self.backup_plan(force);
         let mut done: HashSet<DocumentId> = unchanged.into_iter().collect();
         let mut failed = Vec::new();
         for (id, revision, snapshot) in writes {
@@ -803,7 +902,6 @@ impl App {
             .collect();
         remove_stale(removes, &wrote, &failed);
         self.backup_failed(failed);
-        self.backup.kept = Some(done.clone());
         done
     }
 

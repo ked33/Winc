@@ -877,6 +877,76 @@ fn unsaved_changes_survive_a_crash() {
 }
 
 #[test]
+fn closing_a_tab_updates_the_recovery_state_before_exit() {
+    for (name, discard_changes, follows_parent) in [
+        ("close-clean-tab", false, false),
+        ("close-dirty-tab", true, false),
+        ("close-follow-parent", false, true),
+    ] {
+        let dir = search_folder(name);
+        let root = backup_root(name);
+        let state_path = dir.join("state.json");
+        let kept = dir.join(if follows_parent {
+            "src/main.rs"
+        } else {
+            "Cargo.toml"
+        });
+        let removed = dir.join("closed.txt");
+        std::fs::write(&removed, "已保存内容").unwrap();
+        let mut app = app_with(&kept, false);
+        app.store.state_path = Some(state_path.clone());
+        app.backup.root = Some(root.clone());
+
+        app.new_file();
+        app.run(Command::Insert("未保存的草稿".into()));
+        app.editor.move_document(1, 0);
+        app.open_path(&removed);
+        let index = app.editor.active.unwrap();
+        if discard_changes {
+            app.run(Command::Insert("已经放弃的修改".into()));
+        }
+        back_up_now(&mut app);
+        app.save_session();
+        let old = State::load_from(&state_path);
+        assert_eq!(old.last_session().unwrap().tabs.len(), 3);
+
+        app.close_tab(index);
+        if discard_changes {
+            assert!(app.closing.prompt.is_some());
+            app.answer_save_prompt(SaveChoice::Discard);
+        }
+        assert_eq!(app.editor.documents.len(), 2);
+        // 强制结束后直接读磁盘，期间没有执行退出保存或下一次定时备份。
+        drop(app);
+        let state = State::load_from(&state_path);
+        let session = state.last_session().unwrap();
+        assert!(
+            matches!(session.tabs.as_slice(), [Tab::Untitled(_), Tab::File(path)]
+            if path.file_name() == kept.file_name())
+        );
+        assert!(
+            session
+                .folder
+                .ends_with(kept.parent().unwrap().file_name().unwrap())
+        );
+        let mut editor = Editor::default();
+        assert!(crate::open_session_folder(&mut editor, session));
+        crate::app::restore_at_launch(&mut editor, Some(session), Some(&root));
+        assert_eq!(editor.documents.len(), 2);
+        let draft = editor
+            .documents
+            .iter()
+            .find(|doc| doc.path.is_none())
+            .unwrap();
+        assert_eq!(draft.text().rope().unwrap().to_string(), "未保存的草稿");
+        assert_eq!(std::fs::read_to_string(&removed).unwrap(), "已保存内容");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[test]
 fn a_second_winc_on_the_same_folder_leaves_the_first_ones_backups_alone() {
     let dir = search_folder("two-wincs");
     let root = backup_root("two-wincs");

@@ -25,6 +25,49 @@ fn large_contents_are_backed_up_less_often() {
     assert!(backup_delay(16 << 20) < backup_delay(32 << 20));
 }
 
+#[test]
+fn discarding_a_tab_waits_for_its_pending_backup() {
+    use crate::app::lifecycle::closing::SaveChoice;
+
+    let root = std::env::temp_dir().join(backup::untitled_name());
+    let mut app = App::new(Editor::default(), None, Bench::off(), Config::default());
+    app.config.quit_on_last_tab_close = Some(false);
+    app.backup.root = Some(root.clone());
+    let index = app.editor.new_untitled();
+    app.run(winc_editor::Command::Insert("草稿".into()));
+
+    let (writes, removes, _) = app.backup_plan(false);
+    let [(id, revision, snapshot)] = writes.as_slice() else {
+        panic!("预期一份待写的备份");
+    };
+    let file = snapshot.file.clone();
+    app.mark_written(
+        *id,
+        file.clone(),
+        *revision,
+        Some(snapshot.header().to_owned()),
+    );
+    let (send, done) = mpsc::channel();
+    app.backup.job = Some(BackupJob {
+        done,
+        files: vec![(*id, file.clone())],
+    });
+    let worker = std::thread::spawn(move || {
+        let failed = write_backups(writes, removes);
+        assert!(failed.is_empty(), "{failed:?}");
+        send.send(failed).unwrap();
+    });
+
+    app.close_tab(index);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.backup.job.is_none());
+    worker.join().unwrap();
+    assert!(!file.exists());
+    drop(app);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// 回归：先写新备份再删旧备份，路径变化的文档在两步之间中止时仍保留旧备份；删除时跳过刚
 /// 写好的文件和这次写失败的文档的旧备份。
 #[test]

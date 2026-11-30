@@ -250,7 +250,7 @@ impl App {
                     .copied()
                     .filter(|id| !dirty.contains(id))
                     .collect();
-                self.remove_tabs(&clean);
+                self.close_requested_tabs(&clean);
                 CloseRequest::Tabs(dirty.clone())
             }
             other => other,
@@ -377,8 +377,7 @@ impl App {
     fn finish_close(&mut self, request: CloseRequest) {
         match request {
             CloseRequest::Tabs(ids) => {
-                let had_tabs = ids.iter().any(|id| self.editor.index_of(*id).is_some());
-                self.remove_tabs(&ids);
+                let had_tabs = self.close_requested_tabs(&ids);
                 // 只响应用户完成的关标签请求；替换预览标签、切目录和内部清理不触发退出。
                 if had_tabs
                     && self.editor.documents.is_empty()
@@ -412,6 +411,26 @@ impl App {
         }
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 完成用户确认的标签关闭。界面显示关闭结果之前，先清除备份并提交新的会话。
+    fn close_requested_tabs(&mut self, ids: &[DocumentId]) -> bool {
+        if !ids.iter().any(|&id| self.editor.index_of(id).is_some()) {
+            return false;
+        }
+        let root = self.editor.root().map(Path::to_path_buf);
+        self.discard_closing_tab_backups(ids);
+        self.remove_tabs(ids);
+        if root.as_deref() != self.editor.root() {
+            self.move_backups_after_tab_close();
+        }
+        if self.session_key().is_some() && !self.restoring_tabs() {
+            self.remember_session();
+            if self.store.state_path.is_some() && self.link.proxy.is_some() {
+                winc_config::state_writer::flush();
+            }
+        }
+        true
     }
 
     /// 关闭窗口而不退出应用（macOS）；询问过的文档都已保存或放弃。
