@@ -155,9 +155,15 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
 
 /// 读取独立标签页里的图片；下载缓存中的 SVG 与位图共用 .png 文件名。
 pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture, String> {
-    if path
-        .parent()
-        .is_some_and(|parent| parent == std::env::temp_dir().join(REMOTE_CACHE))
+    // 标签路径已经过规范化。只有缓存使用的哈希文件名才需要比较目录。
+    let cached_name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.len() == 16 && stem.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    if cached_name
+        && path.parent().is_some_and(|parent| {
+            winc_editor::same_folder(parent, &std::env::temp_dir().join(REMOTE_CACHE))
+        })
     {
         load_downloaded(path)
     } else {

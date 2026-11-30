@@ -260,11 +260,19 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     ));
     assert_eq!(app.preview.markdown.layout.as_ref().unwrap().chars(), 0);
 
+    let tab_path = app.editor.document_path(&cached);
     let image = app.hits.markdown_pictures[0].0;
     click(&mut app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
     app.wait_for_images();
     paint(&mut app);
-    assert_eq!(app.shown_picture().map(|(p, _)| p.format), Some("SVG"));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(tab_path.as_path()));
+    assert_eq!(
+        app.shown_picture().map(|(p, _)| p.format),
+        Some("SVG"),
+        "{:?}",
+        doc.picture
+    );
     app.open_path(&path);
     settle(&mut app);
 
