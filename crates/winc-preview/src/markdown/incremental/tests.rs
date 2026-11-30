@@ -102,8 +102,8 @@ fn edits_that_reach_outside_the_window_are_parsed_in_full() {
     check(doc, at(doc, "正文段落内容", true), " 局部编辑", true);
     // 分拆目录之前的段落会改变占位块的下标。
     check(doc, at(doc, "段落内容", false), "\n\n新", true);
-    // 第一个标题之前是 YAML 头，这个窗口仍须全文解析。
-    check(doc, at(doc, "标题一", true), "改名", false);
+    // 窗口内的标题改名后可以重建目录，保留窗口外的正文和脚注。
+    check(doc, at(doc, "标题一", true), "改名", true);
     check(doc, at(doc, "示例", false), "新", false);
     check(doc, at(doc, "正文段落内容", false), "```rust\n", false);
     check(doc, at(doc, "正文段落内容", false), "[^new]", false);
