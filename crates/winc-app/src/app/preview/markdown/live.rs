@@ -293,6 +293,76 @@ impl App {
         }
     }
 
+    /// 输入空格完成顶层列表记号时去掉行首缩进。`replaced` 是简写转换在光标前消耗的字节数。
+    pub(in crate::app) fn live_complete_list_marker(
+        &mut self,
+        input: &str,
+        replaced: usize,
+    ) -> bool {
+        use winc_preview::markdown::enter;
+
+        if !input.ends_with(' ')
+            || input.len() > 11
+            || !self.markdown_live()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || doc.has_cursors() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let line = rope.byte_to_line(caret);
+        let first = rope.line_to_char(line);
+        let start = rope.line_to_byte(line);
+        let Some(prefix_end) = caret.checked_sub(replaced).filter(|&end| end >= start) else {
+            return false;
+        };
+        if prefix_end == start || prefix_end - start + input.len() > 14 || rope.byte(start) != b' '
+        {
+            return false;
+        }
+        let before = rope.byte_slice(start..prefix_end).to_string();
+        let Some(candidate) = enter::indented_list_marker(&before, input) else {
+            return false;
+        };
+        let end = rope.char_to_byte(line_end(rope, line));
+        if caret > end || !rope.byte_slice(caret..end).bytes().all(|b| b == b' ') {
+            return false;
+        }
+        if !self.parse_markdown_inline() {
+            return false;
+        }
+        let Some(parsed) = &self.preview.markdown.parsed else {
+            return false;
+        };
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return false;
+        };
+        let i = parsed.lines.partition_point(|&l| l <= line);
+        let block = (0..i).rev().find(|&i| !parsed.ranges[i].is_empty());
+        let context = block.map_or(0, |i| rope.line_to_byte(parsed.lines[i]));
+        let mut source = rope.byte_slice(context..start).to_string();
+        source.push_str(&candidate);
+        // 公式、元数据等需要保留闭标记，才能正确识别所在的块。
+        if let Some(i) = block {
+            source.extend(rope.byte_slice(end..parsed.ranges[i].end.max(end)).chunks());
+        }
+        if !enter::top_level_list_item(&source, start - context, context == 0) {
+            return false;
+        }
+        let text = candidate.trim_start_matches(' ').to_owned();
+        let after = first + text.len();
+        self.apply_live_boundary_edit(start..end, text, after);
+        true
+    }
+
     /// 在标题紧邻的上方空行输入一行正文时，保留正文和标题之间的 Markdown 分隔空行。
     pub(in crate::app) fn live_heading_gap(&mut self, command: &winc_editor::Command) -> bool {
         use winc_editor::Command;
@@ -1348,6 +1418,9 @@ impl App {
             rope.byte_to_char(caret - edit.before),
             rope.byte_to_char(caret + edit.after),
         );
+        if edit.after == 0 && self.live_complete_list_marker(&edit.text, edit.before) {
+            return true;
+        }
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = winc_core::Selection::new(a, b);
         }

@@ -388,6 +388,49 @@ pub fn margins(line: &str) -> (usize, usize) {
     (p.quote.len(), indent)
 }
 
+/// 返回输入 `input` 后只有列表记号和空格的行，供预览在去掉行首缩进之前检查其块结构。
+pub fn indented_list_marker(before: &str, input: &str) -> Option<String> {
+    // 1–3 个缩进空格，至多 9 位编号，一个分隔符和一个空格。
+    if !input.ends_with(' ') || before.len() + input.len() > 14 || !before.starts_with(' ') {
+        return None;
+    }
+    let line = format!("{before}{input}");
+    let prefix = parse(&line);
+    let marker = prefix.marker?;
+    (prefix.quote.is_empty()
+        && (1..=3).contains(&prefix.indent.len())
+        && prefix.indent.bytes().all(|b| b == b' ')
+        && prefix.rest.is_empty()
+        && !marker.task
+        && marker.gap == " ")
+        .then_some(line)
+}
+
+/// `source` 中从 `at` 开始的行是否构成顶层列表的一项。检查时保留该行所属块的上文，以区分
+/// 顶层列表项、子列表、Setext 标题下划线和代码等。
+pub fn top_level_list_item(source: &str, at: usize, document_start: bool) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+
+    let masked = super::delims::mask(source);
+    let mut options = super::options();
+    if !document_start {
+        options.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
+    }
+    let mut depth = 0;
+    for (event, range) in Parser::new_ext(&masked, options).into_offset_iter() {
+        if range.start > at {
+            break;
+        }
+        match event {
+            Event::Start(Tag::Item) if depth == 1 && range.start == at => return true,
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// 返回在行首的任务框简写之后输入空格时要做的修改；不是简写时返回 `None`，按普通输入处理。
 ///
 /// `before`、`after` 是光标所在行在光标前后的文字。简写是行首（引用标记、缩进、列表记号

@@ -858,7 +858,8 @@ impl Builder<'_> {
         let at = self.start + text.len();
         let marker = text.trim_start();
         if !task && !marker.is_empty() && !marker.ends_with([' ', '\t']) {
-            self.literal(at - marker.len()..at);
+            // 事件范围从容器缩进之后开始，仍包含记号前作为普通文字显示的空格。
+            self.literal(self.start..at);
             return true;
         }
         self.anchor(at);

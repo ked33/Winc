@@ -615,7 +615,7 @@ fn empty_list_items_hold_an_empty_paragraph() {
 #[test]
 fn block_markers_need_a_space_to_take_effect() {
     // 只有记号、后面没有空格：按文字显示，不成为列表项、标题、引用。
-    for text in ["-", "1.", "#", "##", ">"] {
+    for text in ["-", "1.", "   -", "  2)", "#", "##", ">"] {
         let doc = parse(text);
         let block = match &doc.blocks[0] {
             Block::List(_, items) => {
@@ -625,6 +625,7 @@ fn block_markers_need_a_space_to_take_effect() {
             block => block,
         };
         assert_eq!(paragraph(block).text, text);
+        assert_eq!(paragraph(block).source_of(text.len()), Some(text.len()));
         assert_eq!(doc.leaves[0].range, 0..text.len(), "{text}");
     }
     // 输入空格之后生效。

@@ -48,34 +48,81 @@ fn heading_shortcuts_insert_their_markers_on_an_empty_preview_line() {
 }
 
 #[test]
-fn typing_list_markers_in_the_preview_respects_markdown_indentation() {
+fn typing_list_markers_keeps_indent_visible_until_pressing_space() {
     use winc_preview::markdown::Block;
 
-    for (indent, marker, start) in [("   ", "-", None), ("  ", "1.", Some(1))] {
+    for (indent, marker, start) in [
+        ("   ", "-", None),
+        (" ", "*", None),
+        ("  ", "+", None),
+        ("  ", "1.", Some(1)),
+        ("   ", "23)", Some(23)),
+    ] {
         let (mut app, dir) = live_doc("md-preview-list-indentation", indent);
         app.select(indent.len(), indent.len());
-        if start.is_some() {
-            app.on_ime(Ime::Commit(format!("{marker} ")));
-        } else {
+        for c in marker.chars() {
+            let text = c.to_string();
             app.on_key_editor(
                 &EditorKey {
-                    key: &Key::Character(marker.into()),
-                    text: Some(marker),
+                    key: &Key::Character(text.as_str().into()),
+                    text: Some(&text),
                     repeat: false,
                 },
                 false,
             );
-            press(&mut app, NamedKey::Space, Some(" "));
         }
-        assert_eq!(with_caret(&app), format!("{indent}{marker} |"));
+        let before = format!("{indent}{marker}|");
+        assert_eq!(with_caret(&app), before);
+        settle(&mut app);
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        assert!(shown.starts_with(&format!("{indent}{marker}")), "{shown:?}");
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let left = laid.caret_point(0).unwrap().0;
+        let marker_x = laid.caret_point(indent.len()).unwrap().0;
+        let caret_x = laid.caret_point(indent.len() + marker.len()).unwrap().0;
+        assert!(left < marker_x && marker_x < caret_x);
+
+        press(&mut app, NamedKey::Space, Some(" "));
+        assert_eq!(with_caret(&app), format!("{marker} |"));
         settle(&mut app);
         let parsed = app.preview.markdown.parsed.as_ref().unwrap();
-        assert!(
-            parsed
-                .blocks
-                .iter()
-                .any(|block| matches!(block, Block::List(first, _) if *first == start))
-        );
+        assert!(parsed.blocks.iter().any(
+            |block| matches!(block, Block::List(first, items) if *first == start && !items[0].bare)
+        ));
+        app.run(Command::Undo);
+        assert_eq!(with_caret(&app), before);
+        app.run(Command::Redo);
+        assert_eq!(with_caret(&app), format!("{marker} |"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn completing_an_indented_list_marker_checks_the_surrounding_markdown() {
+    for (source, at, input, expected) in [
+        ("  ", 2, "1. ", "1. |"),
+        ("  - ", 3, " ", "- |"),
+        ("  1。", 4, " ", "1. |"),
+        (
+            "前文\r\n\r\n  \r\n## 标题",
+            8,
+            "- ",
+            "前文\r\n\r\n- |\r\n## 标题",
+        ),
+        ("- parent\n  -", 12, " ", "- parent\n  - |"),
+        ("- parent\n\n  ", 12, "1. ", "- parent\n\n  1. |"),
+        ("标题\n  -", 6, " ", "标题\n  - |"),
+        ("    -", 5, " ", "    - |"),
+        ("```\n  \n```", 6, "- ", "```\n  - |\n```"),
+    ] {
+        let (mut app, dir) = live_doc("md-preview-list-context", source);
+        app.select(at, at);
+        if input == " " {
+            press(&mut app, NamedKey::Space, Some(input));
+        } else {
+            app.on_ime(Ime::Commit(input.to_owned()));
+        }
+        assert_eq!(with_caret(&app), expected);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
