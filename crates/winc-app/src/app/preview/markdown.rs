@@ -500,6 +500,11 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 图片是否有可在独立标签打开的路径。
+    pub(crate) fn picture_can_open(&self, path: &Path) -> bool {
+        !self.embedded.contains_key(path)
+    }
+
     /// 主题改变后丢弃含旧颜色的排版；保留解析、图片和阅读位置。
     pub(in crate::app) fn clear_colors(&mut self) {
         if let Some(laid) = self.layout.take() {

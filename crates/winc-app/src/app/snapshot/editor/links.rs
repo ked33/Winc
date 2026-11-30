@@ -143,7 +143,7 @@ fn only_urls_are_links_outside_markdown() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 按住修饰键时鼠标下的链接记下来（绘制下划线），单击打开；不按修饰键时单击只放置光标。
+/// 检查同一链接上的普通单击、多光标单击和导航单击。
 #[test]
 fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     use winit::keyboard::ModifiersState;
@@ -165,17 +165,23 @@ fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(active_name(&app), "index.md");
 
-    app.pointer.modifiers = if cfg!(target_os = "macos") {
-        ModifiersState::SUPER
+    let (multi, navigate) = if cfg!(target_os = "macos") {
+        (ModifiersState::ALT, ModifiersState::SUPER)
     } else {
-        ModifiersState::CONTROL
+        (ModifiersState::CONTROL, ModifiersState::ALT)
     };
+    app.select(0, 0);
+    app.pointer.modifiers = multi;
+    assert!(!app.update_text_link());
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(active_name(&app), "index.md");
+    assert_eq!(app.editor.active().unwrap().selections().0.len(), 2);
+
+    app.pointer.modifiers = navigate;
     app.update_text_link();
     let link = app.pointer.link.clone().expect("鼠标在链接上");
     assert_eq!(link.url, format!("{WIKI}note"));
-    paint(&mut app);
-    // 与上一次单击隔开，避免记为双击。
-    app.pointer.last_click = None;
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     let opened = app.editor.active().unwrap().path.clone();

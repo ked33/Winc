@@ -140,11 +140,15 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(selected(&app), "let value_6 = 6;\nlet value_7 = 7;\n");
 
-    // ⌥ 单击再添加一个光标，键入的字符出现在两处；Esc 先移除多余的光标，再移除右侧的光标。
+    // Ctrl（macOS 为 ⌥）单击再添加一个光标，键入的字符出现在两处。
     app.pointer.last_click = None;
     let point = at(&app, RIGHT, 6, 0, false);
     click(&mut app, point);
-    app.pointer.modifiers = ModifiersState::ALT;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
     let point = at(&app, RIGHT, 7, 0, false);
     click(&mut app, point);
     app.pointer.modifiers = ModifiersState::empty();

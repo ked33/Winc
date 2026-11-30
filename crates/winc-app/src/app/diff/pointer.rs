@@ -133,8 +133,8 @@ impl App {
     ///
     /// 行为同编辑区：单击放置光标（`⇧` 单击扩大选区），双击选词，三击或点击行号选整行，
     /// 按住后继续拖动时按相同单位扩展。左侧只读，选中后可以复制；右侧不是工作区文件时同样只读。
-    /// 右侧是工作区文件时可以编辑，之后输入的文字写入右侧文件；`⌥` 单击添加或移除光标，
-    /// `⌥` 拖动添加一个选区，`⇧⌥` 拖动进行列选择。点在选区外时收起选区。
+    /// 右侧是工作区文件时可以编辑。按住 Ctrl（macOS 为 ⌥）单击添加或移除光标，拖动添加选区。
+    /// `⇧⌥` 拖动选择列，点击选区外时收起选区。
     pub(in crate::app) fn click_diff(&mut self, x: f32, y: f32) -> bool {
         // 过渡期间行的位置逐帧变化：先结束过渡，点击按最终的排版判定。
         self.finish_diff_fold(true);
@@ -220,12 +220,12 @@ impl App {
         } else {
             SelectUnit::of(count)
         };
+        let add = self.multi_cursor_mouse_modifier() && !on_gutter;
         let doc = &mut self.editor.documents[source];
         doc.goal_cell = None;
         let mut drag = true;
-        let add = alt && !on_gutter;
         if add {
-            // `⌥` 单击添加或移除一个光标；点在已有光标上时移除该光标，不继续拖动。
+            // 点在已有光标上时只移除该光标。
             if count == 1 {
                 let before = doc.selections().0.len();
                 doc.record_cursors();

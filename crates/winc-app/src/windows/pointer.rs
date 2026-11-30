@@ -1,17 +1,32 @@
 //! 查询鼠标此刻在窗口中的位置（从资源管理器拖文件进来时，系统不发鼠标移动事件），以及鼠标下
-//! 最上层的是不是某个窗口。
+//! 最上层的是不是某个窗口，以及当前滚轮消息的设备类型。
 
-// Win32 调用；只读鼠标位置和窗口坐标，不保存句柄。
+// 只读 Win32 查询，不保存句柄。
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::Input::{
+    GetCurrentInputMessageSource, IMDT_TOUCHPAD, IMDT_UNAVAILABLE, IMO_UNAVAILABLE,
+    INPUT_MESSAGE_SOURCE,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
+
+/// 在处理滚轮消息时查询设备来源。winit 会将 Windows 的鼠标和触控板滚轮消息都转换为行位移。
+pub fn wheel_from_touchpad() -> bool {
+    let mut source = INPUT_MESSAGE_SOURCE {
+        deviceType: IMDT_UNAVAILABLE,
+        originId: IMO_UNAVAILABLE,
+    };
+    // SAFETY: source 是可写的栈变量，API 不保留指针。
+    (unsafe { GetCurrentInputMessageSource(&mut source) } != 0)
+        && source.deviceType == IMDT_TOUCHPAD
+}
 
 /// 返回鼠标此刻在窗口客户区中的位置（系统逻辑像素，原点在左上角）；取不到时返回 `None`。
 ///

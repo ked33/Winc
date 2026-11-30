@@ -1,4 +1,4 @@
-//! 多光标与列选择的测试：键位表中的快捷键、`⌥` 单击、`⇧⌥` 拖动与中键拖动、多光标的复制粘贴，
+//! 多光标与列选择的测试：键位表中的快捷键、修饰键单击、`⇧⌥` 拖动与中键拖动、多光标的复制粘贴，
 //! 以及多个光标、列选择的截图。
 
 use super::*;
@@ -120,12 +120,16 @@ fn cursors_are_added_with_the_keymap_and_removed_with_escape() {
 }
 
 #[test]
-fn alt_click_adds_cursors_and_shift_alt_drag_selects_a_column() {
+fn modified_click_adds_cursors_and_shift_alt_drag_selects_a_column() {
     let (mut app, dir) = cursors_app("cursor-mouse", false);
 
-    // 普通单击放置一个光标，⌥ 单击再添加一个；⌥ 单击已有的光标则移除该光标。
+    // 普通单击放置光标，按住 Ctrl（macOS 为 ⌥）单击添加或移除光标。
     click_at(&mut app, 1, 4);
-    app.pointer.modifiers = ModifiersState::ALT;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
     click_at(&mut app, 3, 4);
     assert_eq!(carets(&app), [caret((1, 4)), caret((3, 4))]);
     click_at(&mut app, 1, 4);
@@ -272,9 +276,13 @@ fn line_ends_cursor_undo_and_keyboard_columns() {
         );
     }
 
-    // ⌥ 拖动：在已有选区之外再添加一个选区。
+    // Ctrl（macOS 为 ⌥）拖动：在已有选区之外再添加一个选区。
     app.select(start(&app, 1) + 8, start(&app, 1) + 13);
-    app.pointer.modifiers = ModifiersState::ALT;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::CONTROL
+    };
     let (x, y) = point(&app, 3, 8);
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Left);

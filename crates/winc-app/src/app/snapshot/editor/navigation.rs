@@ -49,6 +49,31 @@ fn active_name(app: &App) -> String {
 }
 
 #[test]
+fn modified_click_navigates_to_a_definition() {
+    use winit::keyboard::ModifiersState;
+
+    let dir = navigation_folder("definition-mouse");
+    let mut app = app_with(&dir.join("main.py"), false);
+    paint(&mut app);
+    let text = app.layout.text;
+    let point = (
+        text.x + TEXT_PAD + 19.0 * app.metrics.cell,
+        text.y + 4.5 * app.fonts.line_height,
+    );
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::ALT
+    };
+    click(&mut app, point);
+    assert_eq!(active_name(&app), "main.py");
+    assert_eq!(selected_text(&app), "total");
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (3, 4));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn go_to_definition_tries_this_file_then_the_project() {
     let dir = navigation_folder("definition");
     let mut app = app_with(&dir, false);

@@ -957,6 +957,7 @@ struct Click {
     x: f32,
     /// 按下位置的纵坐标（逻辑像素）。
     y: f32,
+    modifiers: ModifiersState,
     /// 连击次数：1 为单击，2 为双击选词，3 为三击选行。
     count: u8,
 }
@@ -1366,6 +1367,7 @@ impl App {
         self.cancel_terminal_tab_drag();
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
+        self.pointer.markdown_picture_pressed = None;
         self.pointer.control_pressed = None;
     }
 

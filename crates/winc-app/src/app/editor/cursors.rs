@@ -1,14 +1,25 @@
 //! 多光标与列选择的界面命令：在上下行添加光标、添加下一处匹配、选中全部匹配、在行尾添加光标、
-//! 光标撤销、键盘列选择、把查找结果转为选区、只保留主光标，以及 `⌥` 单击添加光标、`⌥` 拖动
-//! 添加选区、`⇧⌥` 拖动（或中键拖动）进行列选择。
+//! 光标撤销、键盘列选择、把查找结果转为选区、只保留主光标，以及 Ctrl（macOS 为 ⌥）单击添加光标、
+//! 拖动添加选区，和 Shift+Alt（或中键）拖动选择列。
 //!
 //! 多个选区的数据和在各选区上执行编辑命令见 `winc_editor` 的 `cursors` 模块。
 
 use winc_i18n::t;
+use winit::keyboard::ModifiersState;
 
 use super::*;
 
 impl App {
+    /// 是否按住用于添加光标或选区的鼠标修饰键。
+    pub(in crate::app) fn multi_cursor_mouse_modifier(&self) -> bool {
+        self.pointer.modifiers
+            == if cfg!(target_os = "macos") {
+                ModifiersState::ALT
+            } else {
+                ModifiersState::CONTROL
+            }
+    }
+
     /// 在最上方光标的上一行添加光标（`⌥⌘↑`）；`down` 为真时在最下方光标的下一行添加（`⌥⌘↓`）。
     pub(in crate::app) fn add_cursor_vertically(&mut self, down: bool) {
         let tab_width = self.editor.active_tab_width();
@@ -122,7 +133,7 @@ impl App {
         true
     }
 
-    /// `⌥` 拖动：从按下处 `origin`（字符偏移）选到鼠标所在处，作为新增的选区；其余选区不变。
+    /// 从按下处 `origin`（字符偏移）选到鼠标所在处，作为新增的选区。
     pub(in crate::app) fn drag_add_selection(&mut self, x: f32, y: f32, origin: usize) {
         let t = self.layout.text;
         let scrolled = self.scroll_while_dragging(Some(x), y);
@@ -155,7 +166,7 @@ impl App {
         removed
     }
 
-    /// `⌥` 单击：在 `pos`（字符偏移）处添加光标；点在已有的光标或选区上时移除该光标或选区。
+    /// 在 `pos`（字符偏移）处添加光标，或移除该处已有的光标或选区。
     pub(in crate::app) fn toggle_cursor(&mut self, pos: usize) {
         if let Some(doc) = self.text_document() {
             doc.toggle_cursor(pos);

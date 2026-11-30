@@ -402,7 +402,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.terminal.open || self.terminal_in_editor() {
                     self.update_terminal_link();
                 }
-                self.update_text_link();
+                let text_link_changed = self.update_text_link();
                 self.tab_switch_modifiers();
                 // 拖动文字时按下、松开复制键，指针在移动与复制之间切换。
                 if matches!(
@@ -411,7 +411,7 @@ impl ApplicationHandler<UserEvent> for App {
                 ) {
                     self.refresh_pointer_hover();
                     self.update_cursor_icon();
-                } else if self.text_drop().is_some() {
+                } else if text_link_changed || self.text_drop().is_some() {
                     self.update_cursor_icon();
                 }
                 // 按住 `⌥` 时分支选择器中的「拉取」变为「拉取并变基」，提交按钮变为「提交并推送」。

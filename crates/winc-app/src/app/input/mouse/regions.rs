@@ -513,7 +513,7 @@ impl App {
     /// 处理对编辑区窗口坐标 (`x`, `y`)（逻辑像素）处的点击：放置光标，双击选词，三击或点击行号栏
     /// 选中整行。
     ///
-    /// `⌘` 单击转到定义，其他平台上为 `Ctrl` 单击。
+    /// `Alt` 单击打开链接或转到定义，macOS 上用 `⌘`。
     pub(super) fn click_editor(&mut self, x: f32, y: f32) {
         let l = self.layout;
 
@@ -540,13 +540,8 @@ impl App {
 
         let count = self.click_count(x, y);
 
-        // `⌘` 单击打开链接或转到定义，其他平台上为 `Ctrl` 单击。
-        let jump = if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        };
-        if jump && count == 1 && !l.gutter.contains(x, y) {
+        let on_gutter = l.gutter.contains(x, y);
+        if self.source_navigation_modifier() && count == 1 && !on_gutter {
             self.select(pos, pos);
             // 链接先于名字：不在链接上时转到定义。
             if !self.open_link_at_caret() {
@@ -555,15 +550,14 @@ impl App {
             return;
         }
 
-        // `⇧⌥` 单击框出列或添加选区，按下拖动框出一列；`⌥` 单击添加或移除一个光标，按住拖动则添加一个选区。
-        let (shift, alt) = (
-            self.pointer.modifiers.shift_key(),
-            self.pointer.modifiers.alt_key(),
-        );
-        if alt && !l.gutter.contains(x, y) {
-            if shift {
-                self.start_column_select(x, y);
-            } else if count == 1 {
+        let keys = self.pointer.modifiers;
+        let shift = keys.shift_key();
+        if shift && keys.alt_key() && !on_gutter {
+            self.start_column_select(x, y);
+            return;
+        }
+        if self.multi_cursor_mouse_modifier() && !on_gutter {
+            if count == 1 {
                 let before = self.editor.active().map(|d| d.selections().0.len());
                 self.toggle_cursor(pos);
                 // 点在已有的光标上是移除，不继续拖动。
@@ -576,7 +570,7 @@ impl App {
         }
 
         // 在选中的文字上按下：可能要拖动这段文字，选区保留到开始拖动或松开时再定。
-        if count == 1 && !shift && !l.gutter.contains(x, y) && self.press_on_selection(x, y) {
+        if count == 1 && !shift && !on_gutter && self.press_on_selection(x, y) {
             self.pointer.drag = Drag::MoveText {
                 press: (x, y),
                 at: pos,
@@ -586,7 +580,7 @@ impl App {
         }
 
         // 点在行号栏上选中整行。
-        let count = if l.gutter.contains(x, y) { 3 } else { count };
+        let count = if on_gutter { 3 } else { count };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };

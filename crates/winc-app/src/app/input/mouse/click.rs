@@ -618,6 +618,7 @@ impl App {
             at: Instant::now(),
             x,
             y,
+            modifiers: self.pointer.modifiers,
             count: 1,
         });
 
@@ -626,13 +627,14 @@ impl App {
 
     /// 记录这次点击并返回连击次数：1 为单击，2 为双击，3 为三击，再点击则重新从 1 开始。
     ///
-    /// 相邻两次点击的间隔小于 `DOUBLE_CLICK`，且横纵坐标之差均小于 [`App::repeat_slop`]
-    /// 返回的容差时，计为连击。
+    /// 修饰键相同、间隔小于 `DOUBLE_CLICK`，且横纵坐标之差均在 [`App::repeat_slop`] 内的点击计为连击。
     pub(in crate::app) fn click_count(&mut self, x: f32, y: f32) -> u8 {
         let slop = self.repeat_slop();
+        let modifiers = self.pointer.modifiers;
         let count = match self.pointer.last_click {
             Some(c)
-                if c.at.elapsed() < DOUBLE_CLICK
+                if c.modifiers == modifiers
+                    && c.at.elapsed() < DOUBLE_CLICK
                     && (c.x - x).abs() < slop
                     && (c.y - y).abs() < slop =>
             {
@@ -644,6 +646,7 @@ impl App {
             at: Instant::now(),
             x,
             y,
+            modifiers,
             count,
         });
         count

@@ -95,9 +95,14 @@ On touchscreens, tap to press buttons and place the caret, double-tap to select 
 scroll, drag scrollbars and dividers, and hold for 500 ms to open the context menu. On Windows, the
 title bar and window edges also respond to touch, with the same snapping as the mouse.
 
-Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with
-`+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and
-double-click to fit the window again.
+In the source editor, Ctrl-click adds a cursor and Alt-click opens a link or goes to a definition.
+On macOS, use Option to add a cursor and Command to navigate. In Markdown preview, Ctrl-click
+(Command-click on macOS) follows a link, and clicking an image opens it in a tab.
+
+In a standalone image or SVG tab, use the mouse wheel to zoom around the pointer. Scroll with the
+trackpad or drag to pan. In PDF previews, hold Ctrl (⌘ on macOS) while using the wheel to zoom.
+Image, SVG, and PDF previews also support pinch to zoom and Ctrl/⌘ with `+`, `-`, and `0`.
+Double-click to fit the preview again.
 
 Use **Settings → Appearance** to edit theme colors by category, including the caret, selections,
 search matches, syntax, terminal colors, diffs, and badges. Enter `#RRGGBB`, or `#RRGGBBAA` for

@@ -208,6 +208,11 @@ fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
     assert_eq!(app.editor.active().unwrap().id, doc);
     assert_eq!(app.editor.tab_count(), 1);
 
+    app.on_mouse_down(MouseButton::Left);
+    app.drop_drags();
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.tab_count(), 1);
+
     click(&mut app, (x, y));
     app.wait_for_images();
     paint(&mut app);

@@ -1,10 +1,11 @@
-//! 源代码中的链接：`⌘` 单击（其他平台为 `Ctrl` 单击）、右键菜单和命令打开光标处的网址、
+//! 源代码中的链接：`Alt` 单击（macOS 为 `⌘` 单击）、右键菜单和命令打开光标处的网址、
 //! Markdown 链接或维基链接；按住修饰键时鼠标下的链接加下划线。
 
 use super::*;
 use winc_editor::links::{Target as LinkTarget, link_at};
 use winc_i18n::t;
 use winc_preview::markdown::syntax::WIKI;
+use winit::keyboard::ModifiersState;
 
 /// 查找链接时一行最多读取的字符数；更长的行不查找。
 ///
@@ -25,13 +26,14 @@ pub(crate) struct TextLink {
 }
 
 impl App {
-    /// 打开链接的修饰键是否按下：macOS 上是 `⌘`，其他平台是 `Ctrl`。
-    pub(in crate::app) fn link_modifier(&self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.pointer.modifiers.super_key()
-        } else {
-            self.pointer.modifiers.control_key()
-        }
+    /// 源码编辑区中打开链接或转到定义的鼠标修饰键是否按下。
+    pub(in crate::app) fn source_navigation_modifier(&self) -> bool {
+        self.pointer.modifiers
+            == if cfg!(target_os = "macos") {
+                ModifiersState::SUPER
+            } else {
+                ModifiersState::ALT
+            }
     }
 
     /// 返回当前文档中位置 `pos` 处的链接；Markdown 链接和维基链接只在 Markdown 文件中查找。
@@ -82,17 +84,19 @@ impl App {
         }
     }
 
-    /// 记下按住修饰键时鼠标下的链接，供绘制下划线；鼠标移动、修饰键变化时调用。
-    pub(in crate::app) fn update_text_link(&mut self) {
+    /// 更新鼠标下带下划线的链接，返回链接是否变化。
+    pub(in crate::app) fn update_text_link(&mut self) -> bool {
         let (x, y) = self.pointer.mouse;
-        let link = (self.link_modifier() && self.over_editor_text())
+        let link = (self.source_navigation_modifier() && self.over_editor_text())
             .then(|| self.pos_at(x, y))
             .flatten()
             .and_then(|pos| self.text_link_at(pos));
-        if self.pointer.link != link {
-            self.pointer.link = link;
-            self.request_redraw();
+        if self.pointer.link == link {
+            return false;
         }
+        self.pointer.link = link;
+        self.request_redraw();
+        true
     }
 
     /// 在源代码中跳到锚点 `anchor` 对应的标题行，返回是否找到；锚点的算法同预览。

@@ -224,6 +224,11 @@ impl App {
                     self.scroll.wheel.zoom = 0.0;
                     return false;
                 }
+                #[cfg(windows)]
+                if !held && self.window.handle.is_some() && crate::windows::wheel_from_touchpad() {
+                    self.scroll.wheel.zoom = 0.0;
+                    return false;
+                }
                 // macOS 按滚动速度给出不足一格的量，每个事件按一格计。
                 if cfg!(target_os = "macos") {
                     y.signum()
