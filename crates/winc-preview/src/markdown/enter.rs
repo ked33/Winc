@@ -634,11 +634,11 @@ pub fn shift<'a>(
 
 /// 若缩进后的空项 `child` 需要一条空行才能进入 `parent` 项，返回空行上的引用前缀。
 /// `context` 从包含父项的顶层块开始，止于子项行首；`parent` 是其中父项所在行的字节范围。
-pub fn nested_list_gap<'a>(
+pub fn nested_list_gap(
     mut context: String,
     parent: std::ops::Range<usize>,
-    child: &'a str,
-) -> Option<&'a str> {
+    child: &str,
+) -> Option<&str> {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
     let is_child = |source: &str, from: usize| {
