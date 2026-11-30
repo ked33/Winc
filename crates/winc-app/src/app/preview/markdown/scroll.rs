@@ -246,8 +246,11 @@ impl App {
 
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
-        self.preview.markdown.cancel_place();
-        self.preview.markdown.scroll_to(y);
+        let md = &mut self.preview.markdown;
+        if matches!(md.align, Some((_, ModeAlignment::Caret))) {
+            md.align = None;
+        }
+        md.scroll_to(y);
         self.request_redraw();
         if shown_area(self).is_none_or(|a| a == self.layout.markdown_content()) {
             return;
@@ -274,24 +277,37 @@ impl App {
         }
     }
 
-    /// 将预览滚动到文字顶端那一行对应的位置；仅在刚切换为只显示预览后执行一次。
-    ///
-    /// 位置的计算使用分栏同步滚动的映射。
-    ///
-    /// 排版完成之后、绘制之前调用。
-    pub(crate) fn align_markdown_once(&mut self) {
-        let (Some(laid), Some(doc)) = (self.preview.markdown.layout.as_ref(), self.editor.active())
-        else {
-            return;
+    /// 切换为只看预览后在排版完成时定位一次，返回本帧是否已定位。
+    pub(crate) fn align_markdown_once(&mut self, laid: &laid::Laid) -> bool {
+        let md = &self.preview.markdown;
+        let Some((id, align)) = md.align else {
+            return false;
         };
-        if self.preview.markdown.align != Some(doc.id) {
-            return;
+        if md.doc != Some(id) {
+            return false;
         }
-        self.preview.markdown.align = None;
-        let lines = self.preview.markdown.lines.as_deref();
-        let (line, total) = preview_line(doc, lines, doc.scroll_line);
-        let y = laid.y_of_line(line, total);
-        self.preview.markdown.scroll_to(y);
+        let Some(doc) = self.editor.active().filter(|doc| doc.id == id) else {
+            return false;
+        };
+        let y = match align {
+            ModeAlignment::Top => {
+                let (line, total) = preview_line(doc, md.lines.as_deref(), doc.scroll_line);
+                laid.y_of_line(line, total)
+            }
+            ModeAlignment::Caret => {
+                if md.checked != Some(doc.revision) {
+                    return false;
+                }
+                self.live_caret_source()
+                    .and_then(|source| laid.caret_point(source))
+                    .map_or(0.0, |(_, y, h)| y + h / 2.0 - md.area.h / 2.0)
+            }
+        };
+        let md = &mut self.preview.markdown;
+        md.align = None;
+        md.motion = None;
+        md.scroll_to(y);
+        true
     }
 
     /// 分栏时左侧文字滚动或预览重排后，将右侧滚动到对应位置。

@@ -155,6 +155,52 @@ fn switching_modes_keeps_the_place() {
 }
 
 #[test]
+fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
+    use winc_core::Selection;
+
+    let text: String = (0..620)
+        .map(|i| format!("第 {i} 段 **加粗** 正文。\n\n"))
+        .collect();
+    let dir = sample_folder("md-switch-caret");
+    let path = dir.join("notes.md");
+    std::fs::write(&path, &text).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    let source = text.find("第 450 段").unwrap() + "第 450 段 **".len();
+    let head = text[..source].chars().count();
+    let anchor = text[..text.find("第 463 段").unwrap()].chars().count();
+    for selection in [Selection::point(head), Selection::new(anchor, head)] {
+        app.editor.active_mut().unwrap().selection = selection;
+        app.focus = Focus::Tree;
+        app.toggle_preview();
+        assert!(app.preview.markdown.parsed.is_none());
+        settle(&mut app);
+        assert_eq!(app.focus, Focus::Editor);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert_eq!(app.live_caret_source(), Some(source));
+        assert!(app.live_caret_shown() && app.ime.cursor.is_some());
+        let md = &app.preview.markdown;
+        let (_, y, h) = md.layout.as_ref().unwrap().caret_point(source).unwrap();
+        assert!((y + h / 2.0 - md.scroll() - md.area.h / 2.0).abs() <= 1.0);
+
+        // 后续滚动留在用户指定的位置；切回源码仍以选区活动端定位。
+        app.scroll_markdown_to(100.0);
+        paint(&mut app);
+        assert_eq!(app.preview.markdown.scroll(), 100.0);
+        app.choose_preview_mode(PreviewMode::Source);
+        paint(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.selection, selection);
+        assert!(app.ime.cursor.is_some());
+        let rows = doc.row_at(head) as f64 + 0.5 - doc.scroll_line;
+        let y = rows * f64::from(app.fonts.line_height);
+        assert!((y - f64::from(app.layout.text.h) / 2.0).abs() <= 1.0);
+        app.advance_markdown();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn preview_text_can_be_selected_and_copied() {
     use super::editor::navigation::press;
     use crate::keymap::KeyCode::Char;

@@ -249,16 +249,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             keep_caret_still(app, still, &laid);
         }
     }
-    if app.restore_markdown_place(&laid, changed) || compensated {
+    let full = area == app.layout.markdown_content();
+    let aligned = full && app.align_markdown_once(&laid);
+    if app.restore_markdown_place(&laid, changed) || compensated || aligned {
         app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);
-    app.follow_live_caret(keep_scroll);
-    // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
-    if area != app.layout.markdown_content() {
+    app.follow_live_caret(keep_scroll || aligned);
+    // 分栏时右边跟着左边滚。
+    if !full {
         app.sync_markdown_scroll();
-    } else {
-        app.align_markdown_once();
     }
     app.scroll_to_pending_anchor();
     app.hold_book_place();
@@ -270,7 +270,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let max = (app.preview.markdown.height - area.h).max(0.0);
     let scroll = app.preview.markdown.scroll().min(max);
     let origin_y = area.y + pad - scroll;
-    if let Some((before, slide)) = before.filter(|_| !align_outline) {
+    if let Some((before, slide)) = before.filter(|_| !align_outline && !aligned) {
         let muted = p.text_muted;
         let moves = before.motion(&laid, scroll, muted, slide);
         app.start_markdown_motion(moves);
@@ -759,11 +759,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             pad,
             (key.base * 0.85 * 1.4).round(),
         ));
-        let block = laid
-            .ranges
-            .iter()
-            .rposition(|r| r.start <= source && source <= r.end);
-        let shift = motion.as_ref().zip(block).map_or(0.0, |(m, b)| {
+        let shift = motion.as_ref().map_or(0.0, |m| {
+            let Some(b) = laid
+                .ranges
+                .iter()
+                .rposition(|r| r.start <= source && source <= r.end)
+            else {
+                return 0.0;
+            };
             // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
             let below = laid.blocks[b]
                 .1

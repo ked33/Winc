@@ -159,6 +159,12 @@ pub(crate) struct TableBar {
     pub content: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModeAlignment {
+    Top,
+    Caret,
+}
+
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
     pub area: winc_render::Rect,
@@ -312,9 +318,8 @@ pub(crate) struct MarkdownPreview {
     pending_find: Option<(DocumentId, u64, (usize, usize))>,
     /// 在可编辑的预览中编辑过的文档：光标所在的块显示原文。
     editing: Option<DocumentId>,
-    /// 刚切换为只看预览的文档：排版完成后预览滚动到文字原来的滚动位置，见
-    /// [`App::align_markdown_once`]。
-    align: Option<DocumentId>,
+    /// 刚切换为只看预览的文档和定位方式，排版完成后消费，见 [`App::align_markdown_once`]。
+    align: Option<(DocumentId, ModeAlignment)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
     /// 测试中固定的 [`BlockMotion`] 已用时间，用于截取动画中间帧。
@@ -559,6 +564,7 @@ impl MarkdownPreview {
         self.leave_place();
         self.leave_book();
         self.doc = doc;
+        self.align = self.align.filter(|(id, _)| Some(*id) == doc);
         self.scoped_selection = None;
         self.enter_place();
         self.parsed = None;
@@ -1416,23 +1422,40 @@ impl App {
 
     /// 在切换显示方式之前调用：返回只看预览时预览顶部对应的原文行号（小数）。
     ///
-    /// 切换为源代码或分栏后，文字滚动到该行（[`App::scroll_text_to`]）；不是只看预览或尚未
-    /// 排版时为 `None`。切换为只看预览时，记录在排版完成后对齐一次（见
-    /// [`App::align_markdown_once`]）；光标所在的块在预览上开始编辑后才显示原文。
-    pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
+    /// 保持阅读位置时按视口顶部换算。用户在源码与可编辑预览之间切换时改为定位选区活动端。
+    pub(in crate::app) fn leave_markdown_mode(
+        &mut self,
+        mode: PreviewMode,
+        center_caret: bool,
+    ) -> Option<f32> {
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
         // 新标签可能尚未切换预览上下文，旧标签的阅读位置和编辑状态须留到 reset 时保存。
         if self.preview.markdown.doc == Some(doc.id) {
-            self.preview.markdown.cancel_place();
-            self.preview.markdown.followed = None;
-            self.preview.markdown.editing = None;
+            let md = &mut self.preview.markdown;
+            md.cancel_place();
+            md.followed = None;
+            md.editing = None;
+            if center_caret {
+                md.goal = None;
+                md.line_end = None;
+                md.scoped_selection = None;
+            }
         }
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
             return None;
         }
+        self.preview.markdown.align = None;
         if mode == PreviewMode::Preview {
-            self.preview.markdown.align = Some(doc.id);
+            let align = if center_caret {
+                ModeAlignment::Caret
+            } else {
+                ModeAlignment::Top
+            };
+            self.preview.markdown.align = Some((doc.id, align));
+            return None;
+        }
+        if center_caret {
             return None;
         }
         let laid = self.preview.markdown.layout.as_ref()?;

@@ -410,7 +410,7 @@ impl App {
     /// 用户选择以 `mode` 显示当前标签（标签栏右端的三段切换、切换预览的命令）：切换成功时
     /// 为同类文件记住该方式，之后打开的同类文件按它显示，下次启动沿用。
     pub(in crate::app) fn choose_preview_mode(&mut self, mode: PreviewMode) {
-        self.set_preview_mode(mode);
+        self.apply_preview_mode(mode, true);
         let Some(doc) = self.editor.active().filter(|d| d.preview_mode() == mode) else {
             return;
         };
@@ -435,14 +435,34 @@ impl App {
         self.editor.preview_defaults = preview_defaults(&self.state);
     }
 
-    /// 当前标签换成 `mode` 显示（标签栏右端的三段切换）。
+    /// 由应用切换显示方式，沿用当前阅读位置。
     pub(in crate::app) fn set_preview_mode(&mut self, mode: PreviewMode) {
+        self.apply_preview_mode(mode, false);
+    }
+
+    fn apply_preview_mode(&mut self, mode: PreviewMode, chosen: bool) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let old = doc.preview_mode();
+        if chosen && old == mode {
+            return;
+        }
+        let center_caret = chosen
+            && matches!(
+                (old, mode),
+                (PreviewMode::Source, PreviewMode::Preview)
+                    | (PreviewMode::Preview, PreviewMode::Source)
+            )
+            && doc.preview_kind() == Some(PreviewKind::Markdown)
+            && doc.edits_text()
+            && doc.readonly_reason().is_none();
         // 源码与排版预览使用不同坐标系，切换时不从旧视图的光标位置滑入。
         self.caret_hidden();
         // 换了显示方式，键盘先回到文字（只看预览时原本就对着预览）。
         self.preview.markdown.focused = false;
         self.preview.table_layout.focused = false;
-        let top = self.leave_markdown_mode(mode);
+        let top = self.leave_markdown_mode(mode, center_caret);
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -481,9 +501,20 @@ impl App {
             }
             PreviewMode::Source => {}
         }
+        if center_caret {
+            self.focus = crate::app::Focus::Editor;
+            self.scroll.glide = None;
+            self.scroll.wheel.glide = None;
+            self.scroll.fling = None;
+            self.scroll
+                .pane_glides
+                .retain(|glide| glide.target != crate::app::ScrollTarget::Markdown);
+            self.reset_blink();
+        }
         self.relayout();
-        // 从只看预览换回来：文字滚到预览顶上的那一处，不回到换走之前的位置。
-        if let Some(line) = top {
+        if center_caret && mode == PreviewMode::Source {
+            self.center_editor_caret();
+        } else if let Some(line) = top {
             self.scroll_text_to(line);
         }
         self.request_redraw();

@@ -101,7 +101,7 @@ impl App {
         let md = &mut self.preview.markdown;
         md.places.full = full && doc.unsupported != Some(winc_editor::Unsupported::Epub);
         if !md.places.full
-            || md.align == Some(doc.id)
+            || md.align.is_some_and(|(id, _)| id == doc.id)
             || md.pending_find.is_some_and(|(id, ..)| id == doc.id)
         {
             md.cancel_place();
@@ -168,7 +168,7 @@ impl App {
         true
     }
 
-    /// 恢复阅读位置或补偿目录高度后，只在新视口超出原保留范围时补排该窗口。
+    /// 定位后只在新视口超出原保留范围时补排该窗口。
     pub(crate) fn refresh_markdown_window(
         &mut self,
         frame: &mut winc_render::Frame<'_>,
@@ -177,20 +177,15 @@ impl App {
         live: Option<&super::LiveLeaf>,
     ) {
         let md = &self.preview.markdown;
+        let Some(near) = &laid.near else {
+            return;
+        };
         let view = md.scroll() - laid.pad;
         let wanted = Near {
             rows: (view - md.area.h * 2.0, view + md.area.h * 3.0),
-            blocks: laid
-                .near
-                .as_ref()
-                .map(|near| near.blocks.clone())
-                .unwrap_or_default(),
+            blocks: near.blocks.clone(),
         };
-        if laid
-            .near
-            .as_ref()
-            .is_some_and(|near| !near.covers(&wanted, md.area.h))
-        {
+        if !near.covers(&wanted, md.area.h) {
             laid.refresh_near(self, frame, parsed, live, wanted);
         }
     }

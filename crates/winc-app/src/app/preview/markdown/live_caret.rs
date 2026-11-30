@@ -922,15 +922,13 @@ impl App {
             return false;
         };
         let now = (doc.id, source, doc.revision);
-        if self
-            .preview
-            .markdown
-            .followed
-            .is_some_and(|f| f.0 == doc.id && f != now)
+        let md = &mut self.preview.markdown;
+        if md.align == Some((doc.id, ModeAlignment::Caret))
+            || md.followed.is_some_and(|f| f.0 == doc.id && f != now)
         {
-            self.preview.markdown.editing = Some(doc.id);
+            md.editing = Some(doc.id);
         }
-        self.preview.markdown.editing == Some(doc.id)
+        md.editing == Some(doc.id)
     }
 
     /// 可编辑的预览中是否显示文字光标：在当前文档的预览上点击、移动光标或输入之后显示

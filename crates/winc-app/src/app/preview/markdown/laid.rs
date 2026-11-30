@@ -439,7 +439,7 @@ impl Laid {
             || self.key.base != old.key.base
             || md.doc != Some(id)
             || doc.id != id
-            || md.align == Some(id)
+            || md.align.is_some_and(|(doc, _)| doc == id)
             || md
                 .pending_anchor
                 .as_ref()
