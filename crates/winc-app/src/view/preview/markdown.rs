@@ -160,9 +160,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad
     };
     let source = app.preview.markdown.parse_serial;
-    let live = app.live_editing().then(|| app.live_leaf()).flatten();
-    let live_key = (live.as_ref()).map(|l| live_key(l, app.preedit_at(Focus::Editor)));
-    let blank = live.as_ref().is_some_and(|l| l.blank);
+    let caret_leaf = app.live_editing().then(|| app.live_leaf()).flatten();
+    let live = caret_leaf
+        .as_ref()
+        .filter(|leaf| !leaf.table || !app.live_table_selection_keeps_layout());
+    let live_key = live.map(|l| live_key(l, app.preedit_at(Focus::Editor)));
+    let blank = live.is_some_and(|l| l.blank);
     app.prepare_markdown_place(
         area == app.layout.markdown_content(),
         key,
@@ -180,7 +183,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let block = |at: usize| laid.starts.partition_point(|&s| s <= at).saturating_sub(1);
             block(a.min(b)).saturating_sub(1)..block(a.max(b)) + 2
         });
-        let caret = live.as_ref().map(|live| around(live.block));
+        let caret = caret_leaf.as_ref().map(|leaf| around(leaf.block));
         Near {
             rows: (view - area.h * 2.0, view + area.h * 3.0),
             blocks: caret
@@ -202,7 +205,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             parsed: &parsed,
             key,
             source,
-            live: live.as_ref(),
+            live,
             live_key: live_key.as_ref(),
             near,
             area,
@@ -234,7 +237,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         keep_caret_still(app, still, &laid);
     }
     if app.restore_markdown_place(&laid, changed) {
-        app.refresh_markdown_place(frame, &mut laid, &parsed, live.as_ref());
+        app.refresh_markdown_place(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);
     app.follow_live_caret();

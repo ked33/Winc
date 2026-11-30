@@ -159,6 +159,16 @@ impl App {
         .then_some(scope)
     }
 
+    /// 整表或整篇全选的终点可能落在表格末尾的 `|` 后面。此时终点用于选区，不进入源码编辑。
+    pub(crate) fn live_table_selection_keeps_layout(&self) -> bool {
+        self.live_selected_scope() == Some(Scope::Table)
+            || self.editor.active().is_some_and(|doc| {
+                !doc.selection.is_empty()
+                    && doc.selection.from() == 0
+                    && doc.selection.to() >= doc.text().end_pos()
+            })
+    }
+
     /// 空单元格全选后复制或剪切不应落回普通的整行操作。
     pub(in crate::app) fn live_empty_cell_selected(&self) -> bool {
         self.live_selected_scope() == Some(Scope::Cell)
