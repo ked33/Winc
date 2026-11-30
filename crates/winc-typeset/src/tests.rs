@@ -796,6 +796,41 @@ fn edge_labels_do_not_overlap() {
 }
 
 #[test]
+fn bullet_left_edges_align_with_numbered_markers_at_each_depth() {
+    let markdown = "1. Alpha\n   1. Beta\n      1. Gamma\n\n- Alpha\n  - Beta\n    - Gamma\n";
+    let laid = lay(markdown, 600.0);
+    let [(ordered, _), (unordered, _)] = laid.as_slice() else {
+        panic!("应有两个顶层列表");
+    };
+    let numbers: Vec<_> = ordered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { text, x, .. } if text.as_ref() == "1." => Some(*x),
+            _ => None,
+        })
+        .collect();
+    let bullets: Vec<_> = unordered
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fill { rect, .. } | Item::Path { rect, .. } => Some(rect.x),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(numbers.len(), 3);
+    assert_eq!(bullets.len(), numbers.len());
+    let mut renderer =
+        Renderer::offscreen(200.0, 100.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    renderer.draw(|frame| {
+        let bearing = frame.glyph_left_bearing(FontKind::Prose, 16.0, '1');
+        for (bullet, number) in bullets.into_iter().zip(numbers) {
+            assert!((bullet - (number + bearing)).abs() < 0.001);
+        }
+    });
+}
+
+#[test]
 fn list_markers_align_with_the_top_of_an_image_line() {
     let slot = |width| ImageSlot::Ready {
         width,

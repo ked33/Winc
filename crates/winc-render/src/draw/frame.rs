@@ -756,6 +756,18 @@ impl Frame<'_> {
         self.glyphs.lookup_faux(kind, faux, size, c).advance
     }
 
+    /// 返回字符字形的左侧字距（逻辑像素），按绘制时选中的字体计算。
+    pub fn glyph_left_bearing(&mut self, kind: FontKind, size: f32, c: char) -> f32 {
+        let fonts = &mut self.glyphs.fonts;
+        let (slot, glyph) = fonts.resolve(kind, c);
+        fonts.face(slot).map_or(0.0, |face| {
+            face.font()
+                .glyph_metrics(&face.coords)
+                .scale(size)
+                .lsb(glyph)
+        })
+    }
+
     /// 返回字体 `kind` 在字号 `size`（逻辑像素）下的度量，见 [`Renderer::metrics`]。
     pub fn metrics(&self, kind: FontKind, size: f32) -> Metrics {
         self.glyphs.metrics(kind, size)

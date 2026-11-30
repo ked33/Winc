@@ -1103,6 +1103,12 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 按列表正文的起点计算右对齐的数字标记的位置。
+    fn number_marker_x(&mut self, marker: &str, content_x: f32) -> f32 {
+        let width = self.frame.measure(FontKind::Prose, self.base, marker);
+        content_x - self.base * 0.4 - width
+    }
+
     /// 在内容左边 `content_x` 前面画列表的记号（右对齐），基线和内容第一行对齐。
     fn marker(
         &mut self,
@@ -1118,9 +1124,8 @@ impl Cx<'_, '_> {
             let m = self.frame.metrics(FontKind::Prose, size);
             y + (size * 1.5 - m.ascent - m.descent) / 2.0 + m.ascent
         });
-        let w = self.frame.measure(FontKind::Prose, size, marker);
         out.push(Item::Text {
-            x: content_x - size * 0.4 - w,
+            x: self.number_marker_x(marker, content_x),
             baseline,
             text: marker.into(),
             font: FontKind::Prose,
@@ -1134,10 +1139,10 @@ impl Cx<'_, '_> {
     /// 画无序列表项的记号：第一层实心圆点，第二层空心圆圈，更深的层实心方块。
     ///
     /// 记号画成图形而不是文字：符号字形的大小、位置随字体变化，中文字体中的 `•` 常常偏小、
-    /// 偏低。记号的中心与该项第一行文字的中部对齐，位于缩进的中间偏右。
+    /// 偏低。记号的中心与该项第一行文字的中部对齐，最左边缘由 `left` 指定。
     fn bullet(
         &mut self,
-        content_x: f32,
+        left: f32,
         top: f32,
         baseline: Option<f32>,
         env: Env,
@@ -1145,29 +1150,29 @@ impl Cx<'_, '_> {
     ) {
         let base = self.base;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-        let cx = content_x - base * 0.75;
         let color = self.colors.list_marker.unwrap_or(env.color);
         match env.depth {
             0 => {
                 let r = base * 0.17;
                 out.push(Item::Fill {
-                    rect: Rect::new(cx - r, mid - r, r * 2.0, r * 2.0),
+                    rect: Rect::new(left, mid - r, r * 2.0, r * 2.0),
                     color,
                     radius: r,
                 });
             }
             1 => {
                 let r = base * 0.16;
+                let width = (base * 0.08).max(1.0);
                 out.push(Item::path(
-                    vec![Stroke::Circle(cx, mid, r)],
-                    (base * 0.08).max(1.0),
+                    vec![Stroke::Circle(left + width / 2.0 + r, mid, r)],
+                    width,
                     color,
                 ));
             }
             _ => {
                 let side = base * 0.3;
                 out.push(Item::Fill {
-                    rect: Rect::new(cx - side / 2.0, mid - side / 2.0, side, side),
+                    rect: Rect::new(left, mid - side / 2.0, side, side),
                     color,
                     radius: 1.0,
                 });
@@ -1196,6 +1201,7 @@ impl Cx<'_, '_> {
         };
         let mut top = y;
         let mut first_baseline = None;
+        let mut bullet_left = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
                 top += base * LIST_GAP;
@@ -1231,7 +1237,14 @@ impl Cx<'_, '_> {
                     let color = self.colors.list_marker.unwrap_or(env.color);
                     self.marker(&marker, content_x, top, baseline, color, &mut out.items);
                 }
-                (None, None) => self.bullet(content_x, top, baseline, env, &mut out.items),
+                (None, None) => {
+                    // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
+                    let left = *bullet_left.get_or_insert_with(|| {
+                        let x = self.number_marker_x("1.", content_x);
+                        x + self.frame.glyph_left_bearing(FontKind::Prose, base, '1')
+                    });
+                    self.bullet(left, top, baseline, env, &mut out.items);
+                }
             }
             // 空的一项也占一行。
             top += flow.height.max(if item.blocks.is_empty() {
