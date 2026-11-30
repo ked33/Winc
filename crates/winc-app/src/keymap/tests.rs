@@ -239,7 +239,7 @@ fn markdown_insert_commands_are_configurable_without_global_bindings() {
     }
 }
 
-/// 表格结构操作共享的动作与工具标识；新建整张表格不属于这五项。
+/// 已有表格的结构操作，以及对应的工具标识。
 const TABLE_ACTIONS: [(Action, &str); 7] = [
     (Action::MarkdownTableInsertRowAbove, "row-above"),
     (Action::MarkdownTableInsertRowBelow, "row"),
@@ -340,14 +340,22 @@ fn old_table_shortcut_ids_keep_the_original_directions() {
 /// 没有默认键的表格操作也只绑定到 Markdown 表格；配置读写和移除默认键后保持这个范围。
 #[test]
 fn markdown_table_custom_keys_round_trip_and_unbind() {
+    let bindings = TABLE_ACTIONS
+        .into_iter()
+        .enumerate()
+        .map(|(index, (action, _))| {
+            (
+                action,
+                Stroke {
+                    key: KeyCode::F(index as u8 + 1),
+                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+                },
+            )
+        });
     for os in ALL_OS {
         for preset in Preset::ALL {
             let mut custom = Custom::default();
-            for (index, (action, _)) in TABLE_ACTIONS.into_iter().enumerate() {
-                let stroke = Stroke {
-                    key: KeyCode::F(index as u8 + 8),
-                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
-                };
+            for (action, stroke) in bindings.clone() {
                 custom.set(action, vec![(stroke, None)]);
             }
             let config = custom.to_config(os);
@@ -355,11 +363,7 @@ fn markdown_table_custom_keys_round_trip_and_unbind() {
             assert!(problems.is_empty(), "{problems:?}");
             assert_eq!(restored, custom);
             let table = restored.apply(preset, os);
-            for (index, (action, _)) in TABLE_ACTIONS.into_iter().enumerate() {
-                let stroke = Stroke {
-                    key: KeyCode::F(index as u8 + 8),
-                    mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
-                };
+            for (action, stroke) in bindings.clone() {
                 assert_eq!(
                     lookup(&table, stroke, None, Context::MarkdownTable),
                     Lookup::Run(vec![action])

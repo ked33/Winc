@@ -268,7 +268,10 @@ fn changing_or_clearing_table_bindings_disables_the_old_table_shortcuts() {
         let (mut app, dir) = live_doc("md-table-old-keys", SOURCE);
         app.config.keymap = Some("vscode".into());
         put_caret(&mut app, "中间", true);
-        for (action, key) in [ACTIONS[0], ACTIONS[2]] {
+        for (action, key) in [
+            (Action::MarkdownTableInsertRowBelow, '2'),
+            (Action::MarkdownTableDeleteRow, '5'),
+        ] {
             save_binding(&mut app, action, rebound.then(|| custom_key(key)));
         }
         let before = app.editor.active().unwrap().selection;
