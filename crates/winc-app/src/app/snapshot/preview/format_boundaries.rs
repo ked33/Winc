@@ -48,59 +48,36 @@ fn heading_shortcuts_insert_their_markers_on_an_empty_preview_line() {
 }
 
 #[test]
-fn keyboard_and_ime_keep_markers_literal_on_nonempty_preview_lines() {
-    let (mut app, dir) = live_doc("md-literal-list-marker", "  ");
-    app.select(2, 2);
-    let key = Key::Character("-".into());
-    app.on_key_editor(
-        &EditorKey {
-            key: &key,
-            text: Some("-"),
-            repeat: false,
-        },
-        false,
-    );
-    press(&mut app, NamedKey::Space, Some(" "));
-    assert_eq!(with_caret(&app), "  \\- |");
-    settle(&mut app);
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    assert!(shown.contains('-') && !shown.contains('\\'), "{shown:?}");
-    assert!(
-        app.preview
-            .markdown
-            .parsed
-            .as_ref()
-            .unwrap()
-            .blocks
-            .iter()
-            .all(|block| !matches!(block, winc_preview::markdown::Block::List(..)))
-    );
-    press(&mut app, NamedKey::Backspace, None);
-    press(&mut app, NamedKey::Backspace, None);
-    assert_eq!(with_caret(&app), "  |");
+fn typing_list_markers_in_the_preview_respects_markdown_indentation() {
+    use winc_preview::markdown::Block;
 
-    app.on_ime(Ime::Commit("12. ".to_owned()));
-    assert_eq!(with_caret(&app), "  12\\. |");
-    app.run(Command::Undo);
-    assert_eq!(with_caret(&app), "  |");
-
-    app.on_ime(Ime::Commit("3）".to_owned()));
-    press(&mut app, NamedKey::Space, Some(" "));
-    assert_eq!(with_caret(&app), "  3） |");
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn marker_input_respects_existing_text_and_the_source_mode() {
-    let (mut app, dir) = live_doc("md-literal-list-before-text", "正文");
-    app.select(0, 0);
-    app.on_ime(Ime::Commit("- ".to_owned()));
-    assert_eq!(with_caret(&app), "\\- |正文");
-    app.run(Command::Undo);
-    app.set_preview_mode(PreviewMode::Source);
-    app.on_ime(Ime::Commit("- ".to_owned()));
-    assert_eq!(with_caret(&app), "- |正文");
-    let _ = std::fs::remove_dir_all(dir);
+    for (indent, marker, start) in [("   ", "-", None), ("  ", "1.", Some(1))] {
+        let (mut app, dir) = live_doc("md-preview-list-indentation", indent);
+        app.select(indent.len(), indent.len());
+        if start.is_some() {
+            app.on_ime(Ime::Commit(format!("{marker} ")));
+        } else {
+            app.on_key_editor(
+                &EditorKey {
+                    key: &Key::Character(marker.into()),
+                    text: Some(marker),
+                    repeat: false,
+                },
+                false,
+            );
+            press(&mut app, NamedKey::Space, Some(" "));
+        }
+        assert_eq!(with_caret(&app), format!("{indent}{marker} |"));
+        settle(&mut app);
+        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        assert!(
+            parsed
+                .blocks
+                .iter()
+                .any(|block| matches!(block, Block::List(first, _) if *first == start))
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 fn right_edge(app: &App, offset: usize) -> (f32, f32) {

@@ -287,42 +287,6 @@ fn full_width_shorthands_become_markers_on_space() {
 }
 
 #[test]
-fn typing_a_block_marker_inside_existing_text_escapes_only_its_punctuation() {
-    for (before, input, after, expected) in [
-        ("  -", " ", "", r"  \- |"),
-        ("  1.", " ", "", r"  1\. |"),
-        ("1)", " ", "正文", r"1\) |正文"),
-        ("", "1", ". 正文", r"1|\. 正文"),
-        ("", "-", "  ", r"\-|  "),
-        ("  >", " ", "", r"  \> |"),
-        ("  ##", " ", "", r"  \## |"),
-    ] {
-        let (edit, caret) = literal_block_input(before, input, after).unwrap();
-        assert_eq!(
-            format!(
-                "{}{}|{}{}",
-                &before[..before.len() - edit.before],
-                &edit.text[..caret],
-                &edit.text[caret..],
-                &after[edit.after..]
-            ),
-            expected
-        );
-    }
-    for (before, input, after) in [
-        ("-", " ", ""),
-        ("", "1. ", ""),
-        ("前文 ", "- ", ""),
-        ("- ", "正文", ""),
-        ("", "1", "2. 正文"),
-        ("    -", " ", ""),
-        ("", " ", "- "),
-    ] {
-        assert!(literal_block_input(before, input, after).is_none());
-    }
-}
-
-#[test]
 fn lists_are_renumbered_from_the_nearest_item_above_an_edit() {
     let from = |line: &str, above: &[&str]| renumber_from(line, above.iter().copied());
     // 同层有上一项时从上一项起，没有时从改动的一项起。
