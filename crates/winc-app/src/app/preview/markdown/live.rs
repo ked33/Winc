@@ -293,6 +293,47 @@ impl App {
         }
     }
 
+    /// 在标题紧邻的上方空行输入一行正文时，保留正文和标题之间的 Markdown 分隔空行。
+    pub(in crate::app) fn live_heading_gap(&mut self, command: &winc_editor::Command) -> bool {
+        use winc_editor::Command;
+
+        let (Command::Insert(input) | Command::Paste(input)) = command else {
+            return false;
+        };
+        if input.is_empty() || !self.markdown_live() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || doc.has_cursors() {
+            return false;
+        }
+        let line = rope.char_to_line(doc.selection.head.min(rope.len_chars()));
+        let next = line + 1;
+        if next >= rope.len_lines()
+            || !rope.line(line).chars().all(char::is_whitespace)
+            || input.contains(['\r', '\n'])
+            || input.trim().is_empty()
+            || !self.parse_markdown_inline()
+        {
+            return false;
+        }
+        let Some(parsed) = &self.preview.markdown.parsed else {
+            return false;
+        };
+        let i = parsed.lines.partition_point(|&line| line < next);
+        // 识别实际的 ATX 或 Setext 标题，围栏中的 `##` 不会命中。不扫描或重新解析整行标题。
+        parsed.lines.get(i) == Some(&next)
+            && matches!(
+                parsed.blocks.get(i),
+                Some(winc_preview::markdown::Block::Heading(..))
+            )
+    }
+
     /// 返回光标位于表格中时右键菜单的「表格」子菜单；不在表格中时为 `None`。
     pub(in crate::app) fn live_table_menu(
         &self,

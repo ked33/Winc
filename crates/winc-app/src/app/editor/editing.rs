@@ -789,11 +789,16 @@ impl App {
             return;
         }
         let history = matches!(command, Command::Undo | Command::Redo);
+        let heading_gap = self.live_heading_gap(&command);
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         let revision = doc.revision;
-        doc.execute(command, page, tab_width);
+        if heading_gap && doc.execute_with_blank_line_after(&command, tab_width) {
+            self.finish_live_line_insertion();
+        } else {
+            doc.execute(command, page, tab_width);
+        }
         if let Some(input) = input {
             self.vim_typed(input);
         }

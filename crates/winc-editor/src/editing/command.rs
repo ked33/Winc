@@ -235,6 +235,38 @@ impl Document {
         }
     }
 
+    /// 在主光标处照常输入或粘贴，并在当前行后补一行空白。光标停在原输入的位置，两处修改一次撤销。
+    ///
+    /// 调用方负责判断何时需要补空行。没有可应用的单光标插入时返回 `false`。
+    pub fn execute_with_blank_line_after(&mut self, command: &Command, tab_width: usize) -> bool {
+        if !matches!(command, Command::Insert(_) | Command::Paste(_))
+            || !self.selection.is_empty()
+            || self.has_cursors()
+            || self.edit_blocked(command).is_some()
+        {
+            return false;
+        }
+        let Some(mut transaction) = self.transaction(command, tab_width) else {
+            return false;
+        };
+        let [change] = transaction.changes.as_mut_slice() else {
+            return false;
+        };
+        let end = self.text.line_end(self.text.line_of(self.selection.head));
+        let tail = change.start + change.removed.chars().count();
+        if tail > end || !self.fits_edit(change.start, end) {
+            return false;
+        }
+        // 把原有行尾空白纳入同一段替换，保留单处字节改动供 Markdown 增量重解析。
+        let tail = self.text.substring(tail, end);
+        change.removed.push_str(&tail);
+        change.inserted.push_str(&tail);
+        change.inserted.push_str(self.line_ending.as_str());
+        self.goal_cell = None;
+        self.apply(transaction);
+        true
+    }
+
     /// 只按主选区执行 `command`；参数含义同 [`Self::execute`]，调用方已检查过能否执行。
     pub(crate) fn execute_one(&mut self, command: Command, page_lines: usize, tab_width: usize) {
         let page = page_lines.max(1) as isize;

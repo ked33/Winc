@@ -1,5 +1,6 @@
 //! 可编辑的 Markdown 预览中，隐藏行内标记和标题前缀处的输入、复制。
 
+use winit::event::Ime;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
@@ -87,6 +88,71 @@ fn enter_before_or_inside_a_heading_prefix_preserves_the_heading() {
         assert_eq!(app.editor.active().unwrap().selection.head, at);
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn typing_before_a_heading_keeps_a_blank_line_and_undoes_it_with_the_text() {
+    for (source, at, expected) in [
+        ("\n## 测试标题", 0, "测试|\n\n## 测试标题"),
+        ("\n测试标题\n====", 0, "测试|\n\n测试标题\n===="),
+        (
+            "前文\r\n\r\n  \r\n## 测试标题",
+            7,
+            "前文\r\n\r\n 测试| \r\n\r\n## 测试标题",
+        ),
+    ] {
+        let (mut app, dir) = live_doc("md-type-before-heading", source);
+        app.select(at, at);
+        app.on_ime(Ime::Commit("测试".to_owned()));
+        assert_eq!(with_caret(&app), expected);
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection.head, at);
+        app.run(Command::Redo);
+        assert_eq!(with_caret(&app), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn typing_and_pasting_before_a_heading_adds_only_one_separator() {
+    let (mut app, dir) = live_doc("md-paste-before-heading", "\n## 测试标题");
+    let key = Key::Character("测".into());
+    app.on_key_editor(
+        &EditorKey {
+            key: &key,
+            text: Some("测"),
+            repeat: false,
+        },
+        false,
+    );
+    assert_eq!(with_caret(&app), "测|\n\n## 测试标题");
+    app.on_ime(Ime::Commit("试".to_owned()));
+    assert_eq!(with_caret(&app), "测试|\n\n## 测试标题");
+    app.run(Command::Undo);
+    app.run(Command::Undo);
+    app.clipboard.copied = Some("粘贴".to_owned());
+    shortcut(&mut app, 'v');
+    assert_eq!(with_caret(&app), "粘贴|\n\n## 测试标题");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn typing_keeps_existing_heading_separators_and_ignores_titles_inside_code() {
+    for (source, at, expected) in [
+        ("\n\n## 标题", 0, "正文|\n\n## 标题"),
+        (
+            "```md\n\n## 字面文字\n```",
+            6,
+            "```md\n正文|\n## 字面文字\n```",
+        ),
+    ] {
+        let (mut app, dir) = live_doc("md-type-near-heading-marker", source);
+        app.select(at, at);
+        app.on_ime(Ime::Commit("正文".to_owned()));
+        assert_eq!(with_caret(&app), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[test]
