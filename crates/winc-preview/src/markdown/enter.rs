@@ -235,7 +235,7 @@ pub fn enter<'a>(
         // 光标在一行文字的开头（标题在 `#` 之后）：上方多一行空行，这一行原样下移，光标随之
         // 下移；位于段落的续行开头时把段落分成两段。
         None if before.is_empty() => Edit::insert("\n".to_owned()),
-        None if heading_marker(before) => Edit {
+        None if heading_prefix(before) == Some(before.len()) => Edit {
             before: before.len(),
             after: 0,
             text: format!("\n{before}"),
@@ -254,14 +254,16 @@ pub fn enter<'a>(
     }
 }
 
-/// `text` 是否只有标题的标记：至多 3 个空格的缩进、1 至 6 个 `#`，以及其后的空白。
-fn heading_marker(text: &str) -> bool {
+/// ATX 标题前缀的字节数：至多 3 个空格的缩进、1 至 6 个 `#`，以及其后的空白。
+pub fn heading_prefix(text: &str) -> Option<usize> {
     let body = text.trim_start_matches(' ');
     let level = body.bytes().take_while(|&b| b == b'#').count();
-    text.len() - body.len() <= 3
-        && (1..=6).contains(&level)
-        && body.len() > level
-        && body[level..].bytes().all(|b| b == b' ' || b == b'\t')
+    let indent = text.len() - body.len();
+    let gap = body[level..]
+        .bytes()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    (indent <= 3 && (1..=6).contains(&level) && gap > 0).then_some(indent + level + gap)
 }
 
 /// 返回任务项 `line` 中勾选框的位置（字节偏移，指向 `[`）和是否已勾选；不是任务项时为

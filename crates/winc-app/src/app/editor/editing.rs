@@ -570,6 +570,15 @@ impl App {
             }
             return;
         }
+        if !cut
+            && self.markdown_live()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| !d.selection.is_empty())
+        {
+            self.parse_markdown_inline();
+        }
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -585,6 +594,8 @@ impl App {
         let whole_line = selection.is_empty() && code.is_none();
         let range = if whole_line {
             doc.text().line_span(doc.text().line_of(selection.head))
+        } else if !cut && code.is_none() && self.markdown_live() {
+            self.live_format_copy_range(selection.range())
         } else {
             selection.range()
         };

@@ -138,8 +138,6 @@ impl App {
 
     /// 当前物理行内可按预览格式编辑的原文范围。表格只允许处理当前格显示的文字。
     pub(super) fn live_inline_edit_bounds(&self, caret: usize) -> Option<std::ops::Range<usize>> {
-        use winc_preview::markdown::cells;
-
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let live = self.live_leaf()?;
@@ -152,12 +150,26 @@ impl App {
         if live.prose {
             return Some(start..end);
         }
-        let first = rope.byte_to_line(live.leaf.start);
-        if !live.table || line == first + 1 {
+        live.table
+            .then(|| self.live_cell_edit_bounds(live.leaf.start, caret))
+            .flatten()
+    }
+
+    fn live_cell_edit_bounds(
+        &self,
+        leaf_start: usize,
+        caret: usize,
+    ) -> Option<std::ops::Range<usize>> {
+        use winc_preview::markdown::cells;
+
+        let rope = self.editor.active()?.text().rope()?;
+        let (first, line) = (rope.byte_to_line(leaf_start), rope.byte_to_line(caret));
+        if line == first + 1 {
             return None;
         }
         // 表头从叶子起点开始（前面可能有列表或引用标记），续行需扣除引用前缀。
-        let start = start.max(live.leaf.start);
+        let start = rope.line_to_byte(line).max(leaf_start);
+        let end = rope.char_to_byte(line_end(rope, line));
         let physical = rope.byte_slice(start..end).to_string();
         let row = if line == first {
             physical.as_str()
@@ -174,6 +186,89 @@ impl App {
         let base = base + cell.segment.start;
         let bounds = base + shown.start..base + shown.end;
         (bounds.start <= caret && caret <= bounds.end).then_some(bounds)
+    }
+
+    /// 行内格式可能跨物理行。只解析接触标记的叶子或单元格，不扫描选区途经的块。
+    fn live_format_scope(&self, at: usize) -> Option<std::ops::Range<usize>> {
+        use winc_preview::markdown::format;
+
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let byte = |at| rope.get_byte(at);
+        let touches = |at| byte(at).is_some_and(format::is_mark);
+        let prev = at.checked_sub(1);
+        let padded_code = (byte(at) == Some(b' ') && byte(at + 1) == Some(b'`'))
+            || (prev.and_then(byte) == Some(b' ')
+                && at.checked_sub(2).and_then(byte) == Some(b'`'));
+        if !touches(at) && !prev.is_some_and(touches) && !padded_code {
+            return None;
+        }
+        let md = &self.preview.markdown;
+        if md.doc != Some(doc.id) || md.checked != Some(doc.revision) {
+            return None;
+        }
+        let leaves = &md.parsed.as_ref()?.leaves;
+        let i = leaves.partition_point(|l| l.range.start <= at);
+        let leaf = &leaves[i.checked_sub(1)?];
+        if at > leaf.range.end {
+            return None;
+        }
+        if leaf.prose {
+            return Some(leaf.range.clone());
+        }
+        leaf.table
+            .then(|| self.live_cell_edit_bounds(leaf.range.start, at))
+            .flatten()
+    }
+
+    /// 可见格式边界映射到原文中隐藏标记之前或之后的位置。
+    pub(super) fn live_format_edge(&self, at: usize, closing: bool) -> Option<usize> {
+        use winc_preview::markdown::format::InlineFormats;
+
+        let rope = self.editor.active()?.text().rope()?;
+        let scope = self.live_format_scope(at)?;
+        let formats = InlineFormats::new(&rope.byte_slice(scope.clone()).to_string());
+        let offset = at - scope.start;
+        let edge = if closing {
+            formats.closing(offset)
+        } else {
+            formats.opening(offset)
+        }?;
+        Some(scope.start + edge)
+    }
+
+    pub(in crate::app) fn live_format_copy_range(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> std::ops::Range<usize> {
+        use winc_preview::markdown::format::InlineFormats;
+
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return range;
+        };
+        let source = rope.char_to_byte(range.start)..rope.char_to_byte(range.end);
+        let left = self.live_format_scope(source.start);
+        let right = self
+            .live_format_scope(source.end)
+            .filter(|s| Some(s) != left.as_ref());
+        let mut copy = source.clone();
+        for scope in left.into_iter().chain(right) {
+            let base = scope.start;
+            let formats = InlineFormats::new(&rope.byte_slice(scope.clone()).to_string());
+            let local = source.start.saturating_sub(base)..source.end - base;
+            let expanded = formats.copy_range(local);
+            let includes = |at| (base..=scope.end).contains(&at);
+            if includes(source.start) {
+                copy.start = base + expanded.start;
+            }
+            if includes(source.end) {
+                copy.end = base + expanded.end;
+            }
+        }
+        if copy.start >= copy.end {
+            return range;
+        }
+        rope.byte_to_char(copy.start)..rope.byte_to_char(copy.end)
     }
 
     /// 是否正在可编辑的预览上拖动选择文字。

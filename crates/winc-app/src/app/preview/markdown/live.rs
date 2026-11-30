@@ -60,8 +60,8 @@ impl App {
             Key::Named(NamedKey::End) => return self.live_line_edge(true),
             Key::Named(NamedKey::ArrowLeft) => return self.live_horizontal(false),
             Key::Named(NamedKey::ArrowRight) => return self.live_horizontal(true),
-            Key::Named(NamedKey::Space) if !shift && self.live_space() => return true,
-            Key::Character(c) if c == " " && !shift && self.live_space() => return true,
+            Key::Named(NamedKey::Space) if self.live_space(shift) => return true,
+            Key::Character(c) if c == " " && self.live_space(shift) => return true,
             Key::Character(c) if (c == "`" || c == "~") && self.live_fence_char(c) => {
                 return true;
             }
@@ -279,6 +279,20 @@ impl App {
         true
     }
 
+    /// 在视觉边界输入时保留实际的旧光标，供撤销回到输入前的位置。
+    fn apply_live_boundary_edit(
+        &mut self,
+        range: std::ops::Range<usize>,
+        inserted: String,
+        caret: usize,
+    ) {
+        if self.apply_live_edit(range, inserted, winc_core::Selection::point(caret)) {
+            self.preview.markdown.goal = None;
+            self.preview.markdown.line_end = None;
+            self.start_live_editing();
+        }
+    }
+
     /// 返回光标位于表格中时右键菜单的「表格」子菜单；不在表格中时为 `None`。
     pub(in crate::app) fn live_table_menu(
         &self,
@@ -401,14 +415,29 @@ impl App {
             let text = rope.line(line).to_string();
             text.trim_end_matches(['\n', '\r']).to_owned()
         };
+        let single = !source && from == to && doc.extra_selections().is_empty();
         let start = rope.line_to_byte(line_of(from));
+        let prefix_at = |at| self.live_format_edge(at, false).unwrap_or(at);
+        if single
+            && let Some(prefix) = enter::heading_prefix(&line_text(line_of(from)))
+            && (from <= start + prefix || prefix_at(from) == start + prefix)
+        {
+            // 标题行首的点击可能落在 # 之前、之后或标题首个行内标记之后。整行下移。
+            let ending = doc.line_ending.as_str();
+            let caret = rope.byte_to_char(from) + ending.chars().count();
+            self.apply_live_boundary_edit(start..start, ending.to_owned(), caret);
+            return true;
+        }
+        let closing = single.then(|| self.live_format_edge(from, true)).flatten();
+        let moved = closing.is_some_and(|at| at != from);
+        let (from, to) = (closing.unwrap_or(from), closing.unwrap_or(to));
         let before = rope.byte_slice(start..from).to_string();
         let to_line = line_of(to);
         let rest = line_text(to_line);
         let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
         let first = line_of(from);
         let prev = (first > 0).then(|| line_text(first - 1));
-        let edit = if shift {
+        let mut edit = if shift {
             enter::Edit {
                 before: 0,
                 after: 0,
@@ -431,6 +460,11 @@ impl App {
             };
             edit
         };
+        // 文件尾已经结束行内格式，空白新行只需一个换行。列表和引用继续各自的规则。
+        let format_at_eof = closing.is_some() && to == rope.len_bytes() && edit.text == "\n\n";
+        if format_at_eof {
+            edit.text.pop();
+        }
         // 退出引用时连同上一行的空引用行一起替换。
         let gap = !shift
             && edit.before == before.len()
@@ -440,7 +474,11 @@ impl App {
         } else {
             from - edit.before
         };
-        let b = (to + edit.after).min(rope.len_bytes());
+        let mut b = (to + edit.after).min(rope.len_bytes());
+        if edit.after > 0 && rope.get_byte(b - 1) == Some(b'\r') && rope.get_byte(b) == Some(b'\n')
+        {
+            b += 1;
+        }
         // 有序列表中续出一项：其后同一层各项的序号顺延，与新增的一项在同一次修改中完成，
         // 撤销一步即可恢复。
         let item = edit.text.rsplit('\n').next().unwrap_or_default();
@@ -450,13 +488,23 @@ impl App {
         } else {
             enter::renumber(item, below)
         };
-        let mut text = edit.text.clone();
+        let boundary = moved || format_at_eof;
+        let mut text = if boundary {
+            edit.text.replace('\n', doc.line_ending.as_str())
+        } else {
+            edit.text.clone()
+        };
+        let inserted_caret = rope.byte_to_char(a) + text.chars().count();
         let mut end = b;
         for (i, range, number) in changes {
             let start = rope.line_to_byte(to_line + 1 + i);
             text.push_str(&rope.byte_slice(end..start + range.start).to_string());
             text.push_str(&number.to_string());
             end = start + range.end;
+        }
+        if boundary {
+            self.apply_live_boundary_edit(a..end, text, inserted_caret);
+            return true;
         }
         let (a, b) = (rope.byte_to_char(a), rope.byte_to_char(end));
         // 光标停在新增的一项之后；换行符在插入时按文档的行尾风格转换，长度随之变化。
@@ -1160,13 +1208,13 @@ impl App {
         true
     }
 
-    /// 处理正文中输入的空格：行首的块标记简写（任务框 `[]`、全角的 `》`、`1。` 等）换成标记。
+    /// 空格落在隐藏闭标记之后。正文行首的块标记简写（如 `[]`、`》`、`1。`）换成块标记。
     ///
     /// 规则见 `winc_preview::markdown::enter::shorthand`。不是简写、有选区、有多个光标、输入法
     /// 正在组字、或光标位于代码块等块中时返回 `false`，按普通输入处理。
-    pub(super) fn live_space(&mut self) -> bool {
+    pub(super) fn live_space(&mut self, shift: bool) -> bool {
         let composing = !self.preedit_at(Focus::Editor).is_empty();
-        if composing || self.live_leaf().is_some_and(|l| !l.prose) {
+        if composing {
             return false;
         }
         let Some(doc) = self.editor.active() else {
@@ -1179,6 +1227,16 @@ impl App {
             return false;
         }
         let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        if let Some(end) = self
+            .live_format_edge(caret, true)
+            .filter(|&end| end > caret)
+        {
+            self.apply_live_boundary_edit(end..end, " ".to_owned(), rope.byte_to_char(end) + 1);
+            return true;
+        }
+        if shift || self.live_leaf().is_some_and(|l| !l.prose) {
+            return false;
+        }
         let line = rope.byte_to_line(caret);
         let text = rope.line(line).to_string();
         let text = text.trim_end_matches(['\n', '\r']);

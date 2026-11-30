@@ -10,6 +10,7 @@ mod backspace_boundaries;
 mod backspace_marks;
 mod blank_lines;
 mod epub;
+mod format_boundaries;
 mod format_targets;
 mod images;
 mod latex;

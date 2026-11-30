@@ -1,0 +1,124 @@
+//! 可编辑的 Markdown 预览中，隐藏行内标记和标题前缀处的输入、复制。
+
+use winit::keyboard::{Key, NamedKey};
+
+use super::*;
+use crate::app::input::keyboard::EditorKey;
+use crate::keymap::{KeyCode, Mods, Stroke};
+
+fn press(app: &mut App, name: NamedKey, text: Option<&str>) {
+    app.on_key_editor(
+        &EditorKey {
+            key: &Key::Named(name),
+            text,
+            repeat: false,
+        },
+        false,
+    );
+}
+
+fn shortcut(app: &mut App, key: char) {
+    assert!(app.on_shortcut(Stroke {
+        key: KeyCode::Char(key),
+        mods: Mods::from_winit(command_modifiers()),
+    }));
+}
+
+fn right_edge(app: &App, offset: usize) -> (f32, f32) {
+    let (x, y) = point_of(app, offset - 1);
+    (x + 4.0, y)
+}
+
+#[test]
+fn clicking_the_end_of_inline_format_puts_enter_and_space_outside_it() {
+    let word = "萨达是来看待";
+    for (source, key, added) in [
+        (format!("=={word}=="), NamedKey::Enter, "\n"),
+        (format!("**{word}**"), NamedKey::Space, " "),
+        (format!("***=={word}==***"), NamedKey::Enter, "\n"),
+        (format!("开头\r\n\r\n=={word}=="), NamedKey::Enter, "\r\n"),
+    ] {
+        let (mut app, dir) = live_doc("md-type-at-format-end", &source);
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let end = shown.find(word).unwrap() + word.len();
+        let point = right_edge(&app, shown[..end].chars().count());
+        click(&mut app, point);
+        let before = with_caret(&app);
+        let original_y = caret_screen_y(&app);
+        assert!(before.contains(&format!("{word}|")), "{before}");
+        press(&mut app, key, (key == NamedKey::Space).then_some(" "));
+        assert_eq!(with_caret(&app), format!("{source}{added}|"));
+        if key == NamedKey::Enter {
+            settle(&mut app);
+            assert!(caret_screen_y(&app) > original_y);
+        }
+        app.run(Command::Undo);
+        assert_eq!(with_caret(&app), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn enter_after_inline_format_continues_a_list_or_splits_a_paragraph() {
+    for (source, expected) in [
+        ("- **项目**\n- 下一项", "- **项目**\n- |\n- 下一项"),
+        ("==项目==后续", "==项目==\n\n|后续"),
+        ("==项目==\r\n后续", "==项目==\r\n\r\n|后续"),
+    ] {
+        let (mut app, dir) = live_doc("md-enter-after-format", source);
+        put_caret(&mut app, "项目", true);
+        press(&mut app, NamedKey::Enter, None);
+        assert_eq!(with_caret(&app), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn enter_before_or_inside_a_heading_prefix_preserves_the_heading() {
+    let source = "\n\n##  **测试标题**\n";
+    let (mut app, dir) = live_doc("md-enter-heading-prefix", source);
+    for at in [2, 3, 4, 5, 6, 7, 8] {
+        app.select(at, at);
+        press(&mut app, NamedKey::Enter, None);
+        assert_eq!(doc_text(&app), format!("\n{source}"), "at {at}");
+        assert_eq!(app.editor.active().unwrap().selection.head, at + 1);
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection.head, at);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn mouse_selection_copies_inline_markdown_through_shortcut_and_menu() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let word = "萨达是来看待";
+    for (format, start, end, reverse, menu, expected) in [
+        ("==", 0, 6, false, false, "==萨达是来看待=="),
+        ("==**", 0, 6, true, true, "==**萨达是来看待**=="),
+        ("==", 1, 4, false, false, "达是来"),
+    ] {
+        let close = format.chars().rev().collect::<String>();
+        let source = format!("{format}{word}{close}\n\n后文");
+        let (mut app, dir) = live_doc("md-drag-copy-format", &source);
+        let a = point_of(&app, start);
+        let b = right_edge(&app, end);
+        let (a, b) = if reverse { (b, a) } else { (a, b) };
+        app.on_mouse_move(a.0, a.1);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(b.0, b.1);
+        app.on_mouse_up(MouseButton::Left);
+        if menu {
+            right_click(&mut app, b);
+            app.run_menu_command(MenuCommand::Copy);
+        } else {
+            shortcut(&mut app, 'c');
+        }
+        assert_eq!(app.clipboard.copied.as_deref(), Some(expected));
+        put_caret(&mut app, "后文", true);
+        shortcut(&mut app, 'v');
+        assert_eq!(doc_text(&app), format!("{source}{expected}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -1,8 +1,10 @@
 //! 可编辑的预览中行内格式的切换：为选中的文字添加或移除粗体、斜体、行内代码、删除线、高亮的标记。
 //!
-//! 只读取光标所在的一行，不依赖解析结果。
+//! 格式切换只读取所在行；预览输入和复制另用解析后的成对标记定位可见文字的边界。
 
 use std::ops::Range;
+
+use pulldown_cmark::{Event, Parser, Tag};
 
 #[cfg(test)]
 mod tests;
@@ -38,6 +40,143 @@ pub fn before_hidden_marks(line: &str, caret: usize) -> Option<usize> {
 /// 原文中可能构成受支持的行内格式标记的 ASCII 字节。
 pub fn is_mark(byte: u8) -> bool {
     matches!(byte, b'*' | b'_' | b'~' | b'`' | b'=')
+}
+
+/// 已解析的开、闭标记。嵌套元素各有自己的范围，相邻标记不合并。
+fn pairs(text: &str) -> Vec<[Range<usize>; 2]> {
+    let mut formats = Vec::new();
+    let mut literal = Vec::new();
+    let masked = super::delims::mask(text);
+    for (event, range) in Parser::new_ext(&masked, super::options()).into_offset_iter() {
+        let bytes = &text.as_bytes()[range.clone()];
+        let width = match event {
+            Event::Start(Tag::Emphasis) => 1,
+            Event::Start(Tag::Strong) => 2,
+            Event::Start(Tag::Strikethrough) => bytes.iter().take_while(|&&b| b == b'~').count(),
+            Event::Code(_) => {
+                literal.push(range.clone());
+                bytes.iter().take_while(|&&b| b == b'`').count()
+            }
+            Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::InlineHtml(_)
+            | Event::Html(_) => {
+                literal.push(range);
+                continue;
+            }
+            _ => continue,
+        };
+        if width > 0 && 2 * width < range.len() {
+            formats.push([
+                range.start..range.start + width,
+                range.end - width..range.end,
+            ]);
+        }
+    }
+    formats.extend(super::mark::pairs(text, |at| {
+        let i = literal.partition_point(|range| range.end <= at);
+        literal.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(text, at)
+    }));
+    formats
+}
+
+/// 可见文字及其成对的隐藏标记，位置相对于当前段落、标题或单元格的原文。
+#[derive(Default)]
+pub struct InlineFormats(Vec<InlineFormat>);
+
+struct InlineFormat {
+    source: Range<usize>,
+    visible: Range<usize>,
+}
+
+impl InlineFormats {
+    /// 按预览的原文映射验证标记确实被隐藏，并找出嵌套格式中的可见首尾。
+    pub fn new(text: &str) -> Self {
+        let lines = super::reveal::Lines::strip(text);
+        let pairs = pairs(&lines.plain);
+        if pairs.is_empty() {
+            return Self::default();
+        }
+        let inline = match super::reveal::reveal(text, None, None) {
+            super::Block::Paragraph(inline) | super::Block::Heading(_, inline) => inline,
+            _ => return Self::default(),
+        };
+        let mut visible = inline
+            .map
+            .0
+            .iter()
+            .map(|a| {
+                let from = a.source as usize;
+                from..from + (a.len as usize).max(1)
+            })
+            .collect::<Vec<_>>();
+        visible.sort_unstable_by_key(|r| r.start);
+        let mut ends = Vec::with_capacity(visible.len());
+        for r in &visible {
+            ends.push(r.end.max(ends.last().copied().unwrap_or(0)));
+        }
+        let intersects = |range: &Range<usize>| {
+            let i = ends.partition_point(|&end| end <= range.start);
+            visible.get(i).is_some_and(|r| r.start < range.end)
+        };
+        // 末尾用最后一个标记字符换算，避免下一个物理行去掉的前缀计入标记。
+        let to_source = |r: Range<usize>| lines.to_text(r.start)..lines.to_text(r.end - 1) + 1;
+        Self(
+            pairs
+                .into_iter()
+                .filter_map(|[open, close]| {
+                    let (open, close) = (to_source(open), to_source(close));
+                    if intersects(&open) || intersects(&close) {
+                        return None;
+                    }
+                    let first = ends.partition_point(|&end| end <= open.end);
+                    let last = visible.partition_point(|r| r.start < close.start);
+                    if first >= last {
+                        return None;
+                    }
+                    Some(InlineFormat {
+                        source: open.start..close.end,
+                        visible: visible[first].start..ends[last - 1],
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    /// 可见尾端对应的闭标记之后；同一显示位置上的多层闭标记一并越过。
+    pub fn closing(&self, caret: usize) -> Option<usize> {
+        self.0
+            .iter()
+            .filter(|f| (f.visible.end..=f.source.end).contains(&caret))
+            .map(|f| f.source.end)
+            .max()
+    }
+
+    /// 可见首端对应的开标记之前。
+    pub fn opening(&self, caret: usize) -> Option<usize> {
+        self.0
+            .iter()
+            .filter(|f| (f.source.start..=f.visible.start).contains(&caret))
+            .map(|f| f.source.start)
+            .min()
+    }
+
+    /// 选区恰好覆盖某段格式的全部可见文字时，复制时带上成对标记。
+    pub fn copy_range(&self, range: Range<usize>) -> Range<usize> {
+        let start = self.closing(range.start).unwrap_or(range.start);
+        let end = self.opening(range.end).unwrap_or(range.end);
+        if start >= end {
+            return range;
+        }
+        let mut whole = start..end;
+        for f in &self.0 {
+            if start <= f.visible.start && f.visible.end <= end {
+                whole.start = whole.start.min(f.source.start);
+                whole.end = whole.end.max(f.source.end);
+            }
+        }
+        whole
+    }
 }
 
 /// 当前可编辑片段中，预览实际隐藏的行内格式符号以及可见文字的原文位置。
@@ -115,38 +254,13 @@ impl HiddenMarks {
     /// 扩展删除范围以清理所有失去可见内容的格式，并给出可移到尾部空白之前的闭标记终点。
     /// 行内代码保留空白的原有含义。两项判定共用同一批格式元素及文字映射。
     pub fn deletion(&self, line: &str, range: Range<usize>) -> (Range<usize>, Option<usize>) {
-        use pulldown_cmark::{Event, Parser, Tag};
         if range.is_empty() || self.hidden.is_empty() || line.get(range.clone()).is_none() {
             return (range, None);
         }
-        let mut elements = Vec::new();
-        let mut literal = Vec::new();
-        let masked = super::delims::mask(line);
-        for (event, element) in Parser::new_ext(&masked, super::options()).into_offset_iter() {
-            match event {
-                Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => {
-                    elements.push(element)
-                }
-                Event::Code(_) => {
-                    elements.push(element.clone());
-                    literal.push(element);
-                }
-                Event::InlineMath(_)
-                | Event::DisplayMath(_)
-                | Event::InlineHtml(_)
-                | Event::Html(_) => {
-                    literal.push(element);
-                }
-                _ => {}
-            }
-        }
-        for [open, close] in super::mark::pairs(line, |at| {
-            let i = literal.partition_point(|range| range.end <= at);
-            literal.get(i).is_some_and(|range| range.contains(&at))
-                || super::mark::escaped(line, at)
-        }) {
-            elements.push(open.start..close.end);
-        }
+        let elements = pairs(line)
+            .into_iter()
+            .map(|[open, close]| open.start..close.end)
+            .collect::<Vec<_>>();
 
         let mut whole = range.clone();
         for element in &elements {

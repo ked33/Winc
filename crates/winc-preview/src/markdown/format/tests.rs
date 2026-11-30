@@ -78,6 +78,53 @@ fn active_marks_are_the_ones_toggle_would_remove() {
 }
 
 #[test]
+fn only_closing_marks_are_crossed_at_the_visible_end() {
+    for (marked, before) in [
+        ("==测试|==", Some("==测试==")),
+        ("***==多层|==***", Some("***==多层==***")),
+        ("**甲|**==乙==", Some("**甲**")),
+        ("==前行\r\n> 后行|==", Some("==前行\r\n> 后行==")),
+        ("`` code| ``", Some("`` code ``")),
+        ("**|未闭合", None),
+        ("==|测试==", None),
+        ("`==字面|==`", None),
+        (r"\==字面|==", None),
+    ] {
+        let caret = marked.find('|').unwrap();
+        let text = marked.replace('|', "");
+        assert_eq!(
+            InlineFormats::new(&text).closing(caret),
+            before.map(str::len),
+            "{marked}"
+        );
+    }
+}
+
+#[test]
+fn copying_complete_formats_uses_both_marks_and_respects_selection_edges() {
+    for (marked, expected) in [
+        ("==[测试]==", "==测试=="),
+        ("==[测]试==", "测"),
+        ("***==[多层]==***", "***==多层==***"),
+        ("**甲==[乙]==丙**", "==乙=="),
+        ("**甲[**==乙]==", "==乙=="),
+        ("[**甲**==]乙==", "**甲**"),
+        ("==[前行\n后行]==", "==前行\n后行=="),
+        ("`` [a b] ``", "`` a b ``"),
+        (r"\==[字面]==", "字面"),
+    ] {
+        let start = marked.find('[').unwrap();
+        let end = marked.find(']').unwrap() - 1;
+        let text = marked.replace(['[', ']'], "");
+        assert_eq!(
+            &text[InlineFormats::new(&text).copy_range(start..end)],
+            expected,
+            "{marked}"
+        );
+    }
+}
+
+#[test]
 fn backspace_skips_only_markers_hidden_by_the_preview() {
     for (text, expected) in [
         ("**|测试**", Some(0)),

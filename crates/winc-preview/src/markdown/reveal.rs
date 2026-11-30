@@ -159,15 +159,15 @@ fn touches(range: &Range<usize>, caret: Option<usize>) -> bool {
 }
 
 /// 去掉续行开头引用 `>` 和缩进后的原文，以及它与原文的对应关系。
-struct Lines {
-    plain: String,
+pub(super) struct Lines {
+    pub(super) plain: String,
     /// 各行在 `plain` 和原文中的起点（字节偏移）。
     starts: Vec<(usize, usize)>,
 }
 
 impl Lines {
     /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
-    fn strip(text: &str) -> Lines {
+    pub(super) fn strip(text: &str) -> Lines {
         let mut plain = String::with_capacity(text.len());
         let mut starts = Vec::new();
         let mut start = 0;
@@ -195,7 +195,7 @@ impl Lines {
     }
 
     /// 返回 `plain` 中的位置在原文中的位置；行间的换行对应原文的换行。
-    fn to_text(&self, at: usize) -> usize {
+    pub(super) fn to_text(&self, at: usize) -> usize {
         let i = self
             .starts
             .partition_point(|&(p, _)| p <= at)
