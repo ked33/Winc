@@ -7,10 +7,21 @@ use winc_core::Selection;
 use winc_preview::markdown::{Block, LeafRange, Markdown};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum Scope {
+enum Scope {
     Code,
     Cell,
     Table,
+    Document,
+}
+
+/// 分级全选的选区与发起全选前的真实光标。
+#[derive(Clone, Copy)]
+pub(in crate::app) struct ScopedSelection {
+    doc: DocumentId,
+    revision: u64,
+    selection: Selection,
+    scope: Scope,
+    caret: usize,
 }
 
 /// 两端都在同一叶子内，且光标没有停在该块之后的下一行。
@@ -93,7 +104,7 @@ impl App {
         let rope = doc.text().rope()?;
         let parsed = self.preview.markdown.parsed.as_ref()?;
         let (leaf, source) = selection_leaf(parsed, rope, doc.selection)?;
-        let previous = self.live_selected_scope();
+        let previous = self.live_scoped_selection().map(|s| s.scope);
         let already_selected = |region: Selection, scope| {
             doc.selection.range() == region.range()
                 && (!region.is_empty() || previous == Some(scope))
@@ -127,57 +138,167 @@ impl App {
     }
 
     pub(in crate::app) fn live_select_scope(&mut self) -> bool {
+        if !self.markdown_live() {
+            return false;
+        }
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !doc.extra_selections().is_empty()
-            || (doc.selection.from() == 0 && doc.selection.to() >= doc.text().end_pos())
-        {
+        if doc.has_cursors() {
             return false;
         }
         let (id, revision) = (doc.id, doc.revision);
-        if !self.refresh_live_parse(true) {
-            return false;
-        }
-        let Some((selection, scope)) = self.live_select_target() else {
-            return false;
+        let previous = self.live_scoped_selection();
+        let caret = previous.map_or(doc.selection.head, |s| s.caret);
+        let (selection, scope) = match previous.map(|s| s.scope) {
+            Some(Scope::Document) => return true,
+            Some(Scope::Table) => (Selection::new(0, doc.text().end_pos()), Scope::Document),
+            _ => {
+                if self.live_document_selected() || !self.refresh_live_parse(true) {
+                    return false;
+                }
+                let Some(target) = self.live_select_target() else {
+                    return false;
+                };
+                target
+            }
         };
         self.preview.markdown.goal = None;
         self.preview.markdown.line_end = None;
         self.start_live_editing();
-        self.select(selection.anchor, selection.head);
-        self.preview.markdown.scoped_selection = Some((id, revision, selection, scope));
+        if scope == Scope::Code {
+            self.select(selection.anchor, selection.head);
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.selection = selection;
+            doc.goal_cell = None;
+            self.reset_blink();
+            self.request_redraw();
+        }
+        self.preview.markdown.scoped_selection = Some(ScopedSelection {
+            doc: id,
+            revision,
+            selection,
+            scope,
+            caret,
+        });
         true
     }
 
-    fn live_selected_scope(&self) -> Option<Scope> {
-        let (id, revision, selection, scope) = self.preview.markdown.scoped_selection?;
+    fn live_scoped_selection(&self) -> Option<ScopedSelection> {
+        let selected = self.preview.markdown.scoped_selection?;
         let doc = self.editor.active()?;
-        ((id, revision, selection) == (doc.id, doc.revision, doc.selection)
+        ((selected.doc, selected.revision, selected.selection)
+            == (doc.id, doc.revision, doc.selection)
             && !doc.has_cursors()
             && self.markdown_live())
-        .then_some(scope)
+        .then_some(selected)
     }
 
-    /// 整表或整篇全选的终点可能落在表格末尾的 `|` 后面。此时终点用于选区，不进入源码编辑。
-    pub(crate) fn live_table_selection_keeps_layout(&self) -> bool {
-        self.live_selected_scope() == Some(Scope::Table)
-            || self.editor.active().is_some_and(|doc| {
+    fn live_document_selected(&self) -> bool {
+        self.markdown_live()
+            && self.editor.active().is_some_and(|doc| {
                 !doc.selection.is_empty()
                     && doc.selection.from() == 0
                     && doc.selection.to() >= doc.text().end_pos()
             })
     }
 
+    /// 表格和文档全选的端点只定义范围，不跟随它滚动页面或表格。
+    pub(crate) fn live_selection_keeps_scroll(&self) -> bool {
+        self.live_scoped_selection()
+            .is_some_and(|s| s.scope != Scope::Code)
+            || self.live_document_selected()
+    }
+
+    /// 整表或整篇全选的终点可能落在表格末尾的 `|` 后面。此时终点用于选区，不进入源码编辑。
+    pub(crate) fn live_table_selection_keeps_layout(&self) -> bool {
+        self.live_scoped_selection()
+            .is_some_and(|s| s.scope == Scope::Table)
+            || self.live_document_selected()
+    }
+
+    /// Esc 退出表格的分级全选，回到开始全选前的光标。
+    pub(in crate::app) fn live_cancel_table_selection(&mut self) -> bool {
+        let Some(selected) = self
+            .live_scoped_selection()
+            .filter(|s| s.scope != Scope::Code)
+        else {
+            return false;
+        };
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let caret = selected.caret.min(rope.len_chars());
+        let source = rope.char_to_byte(caret);
+        doc.selection = Selection::point(caret);
+        doc.goal_cell = None;
+        self.preview.markdown.followed = Some((selected.doc, source, selected.revision));
+        self.preview.markdown.goal = None;
+        self.preview.markdown.line_end = None;
+        self.start_live_editing();
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
+
+    /// 左右方向键收起整表选区时，将光标放在边缘单元格中。
+    pub(super) fn live_collapse_table_selection(&mut self, right: bool) -> bool {
+        let caret = (|| {
+            let selected = self
+                .live_scoped_selection()
+                .filter(|s| s.scope == Scope::Table)?;
+            let doc = self.editor.active()?;
+            let rope = doc.text().rope()?;
+            let parsed = self.preview.markdown.parsed.as_ref()?;
+            let (leaf, source) = selection_leaf(parsed, rope, selected.selection)?;
+            let first = rope.byte_to_line(leaf.range.start);
+            let last = rope.byte_to_line(source.end);
+            // 表格没有正文行时，尾端仍在表头的最后一格。
+            let line = if right && last > first + 1 {
+                last
+            } else {
+                first
+            };
+            let start = rope.line_to_byte(line).max(leaf.range.start);
+            let end = rope.char_to_byte(line_end(rope, line));
+            let physical = rope.byte_slice(start..end).to_string();
+            let row = if line == first {
+                &physical
+            } else {
+                winc_preview::markdown::cells::unquote(&physical)
+            };
+            let cells = winc_preview::markdown::cells::cells(row);
+            let offset = if right {
+                cells.last()?.content.end
+            } else {
+                cells.first()?.content.start
+            };
+            Some(rope.byte_to_char(end - row.len() + offset))
+        })();
+        let Some(caret) = caret else {
+            return false;
+        };
+        self.start_live_editing();
+        self.select(caret, caret);
+        true
+    }
+
     /// 空单元格全选后复制或剪切不应落回普通的整行操作。
     pub(in crate::app) fn live_empty_cell_selected(&self) -> bool {
-        self.live_selected_scope() == Some(Scope::Cell)
+        self.live_scoped_selection()
+            .is_some_and(|s| s.scope == Scope::Cell)
             && self.editor.active().is_some_and(|d| d.selection.is_empty())
     }
 
     /// 整块全选的复制与代码框的复制按钮一样使用代码文字，剔除续行的引用标记和列表缩进。
     pub(in crate::app) fn live_selected_code(&self) -> Option<&str> {
-        if self.live_selected_scope() != Some(Scope::Code) {
+        if self
+            .live_scoped_selection()
+            .is_none_or(|s| s.scope != Scope::Code)
+        {
             return None;
         }
         let doc = self.editor.active()?;

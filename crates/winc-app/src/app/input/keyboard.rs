@@ -454,8 +454,11 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {
                     self.close_search();
-                } else if let Some(doc) = self.editor.active_mut() {
+                } else if !self.live_cancel_table_selection()
+                    && let Some(doc) = self.editor.active_mut()
+                {
                     doc.selection = Selection::point(doc.selection.head);
+                    self.preview.markdown.scoped_selection = None;
                 }
                 return;
             }

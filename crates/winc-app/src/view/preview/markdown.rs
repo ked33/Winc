@@ -160,6 +160,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad
     };
     let source = app.preview.markdown.parse_serial;
+    let keep_scroll = app.live_selection_keeps_scroll();
     let caret_leaf = app.live_editing().then(|| app.live_leaf()).flatten();
     let live = caret_leaf
         .as_ref()
@@ -233,14 +234,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(top) = app.outline_heading_top(&laid) {
         app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
     }
-    if !app.preview.markdown.holds_place() {
+    if !keep_scroll && !app.preview.markdown.holds_place() {
         keep_caret_still(app, still, &laid);
     }
     if app.restore_markdown_place(&laid, changed) {
         app.refresh_markdown_place(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);
-    app.follow_live_caret();
+    app.follow_live_caret(keep_scroll);
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     if area != app.layout.markdown_content() {
         app.sync_markdown_scroll();
@@ -291,7 +292,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .then(|| app.live_caret_source())
         .flatten()
         .filter(|_| editing);
-    if let Some(source) = live_caret {
+    if !keep_scroll && let Some(source) = live_caret {
         laid.follow_caret(source);
     }
     let sticky = laid.sticky_header(area, scroll, motion.as_ref());

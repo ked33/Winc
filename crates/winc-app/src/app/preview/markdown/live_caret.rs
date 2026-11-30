@@ -317,6 +317,9 @@ impl App {
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.line_end = None;
         let extend = self.pointer.modifiers.shift_key();
+        if !extend && self.live_collapse_table_selection(right) {
+            return true;
+        }
         let Some(live) = self.live_leaf() else {
             return false;
         };
@@ -817,7 +820,11 @@ impl App {
     pub(super) fn click_live(&mut self, x: f32, y: f32) {
         // 按下之前的光标位置：未开始编辑时为 `None`，按住鼠标期间整篇按排版显示。
         let editing = self.editor.active().map(|d| d.id) == self.preview.markdown.editing;
-        let before = self.live_caret_source().filter(|_| editing);
+        let rendered_table = self.live_table_selection_keeps_layout()
+            && self.live_leaf().is_some_and(|leaf| leaf.table);
+        let before = self
+            .live_caret_source()
+            .filter(|_| editing && !rendered_table);
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
         self.preview.markdown.goal = None;
@@ -1046,7 +1053,7 @@ impl App {
     /// 一行的距离；光标未移动、仅滚动时不处理。
     ///
     /// 排版完成之后、绘制之前调用。
-    pub(crate) fn follow_live_caret(&mut self) {
+    pub(crate) fn follow_live_caret(&mut self, keep_scroll: bool) {
         let source = self
             .markdown_live()
             .then(|| self.live_caret_source())
@@ -1063,14 +1070,10 @@ impl App {
             .is_some_and(|f| f.0 == doc.id && f != now);
         self.preview.markdown.followed = Some(now);
         if !moved
+            || keep_scroll
             || self.preview.markdown.editing != Some(doc.id)
             || self.preview.markdown.pending_find.is_some()
         {
-            return;
-        }
-        // 全选不滚动：选区的终点在文末，滚动过去会离开正在阅读的位置。
-        let chars = doc.text().rope().map_or(0, ropey::Rope::len_chars);
-        if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
         let Some(laid) = self.preview.markdown.layout.as_ref() else {

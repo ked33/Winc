@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::input::context_menu::MenuCommand;
 use crate::keymap::{Action, KeyCode, Mods, Stroke};
+use winit::keyboard::NamedKey;
 
 fn select_all(app: &mut App) {
     assert!(app.on_shortcut(Stroke {
@@ -108,6 +109,138 @@ fn selecting_the_document_keeps_a_final_table_rendered() {
             assert_rendered(&app);
         }
         assert_eq!(doc_text(&app), source);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn selecting_a_tall_wide_table_keeps_both_scroll_positions() {
+    let columns = 24;
+    let rows = 60;
+    let row = |label: &str| format!("| {label} |{}", " 内容 |".repeat(columns - 1));
+    let mut table = format!(
+        "{}\n|{}\n{}",
+        row("表头"),
+        "---|".repeat(columns),
+        row("起点")
+    );
+    for _ in 1..rows {
+        table.push('\n');
+        table.push_str(&row("正文"));
+    }
+    let source = format!("前文\n\n{table}\n\n后文");
+    let (mut app, dir) = live_doc("md-select-scroll-table", &source);
+    put_caret(&mut app, "起点", true);
+    app.preview.markdown.scroll_to(12.0);
+    app.scroll.keyed = true;
+    app.config.markdown_typewriter = Some(true);
+    let block = app
+        .preview
+        .markdown
+        .layout
+        .as_ref()
+        .unwrap()
+        .blocks
+        .iter()
+        .position(|(_, block)| !block.scrolls.is_empty())
+        .expect("表格可横向滚动");
+    let scroll = |app: &App| {
+        (
+            app.preview.markdown.scroll(),
+            app.markdown_table_scroll((block, 0)),
+        )
+    };
+    let before = scroll(&app);
+    for expected in ["起点", &table, &source] {
+        select_all(&mut app);
+        paint(&mut app);
+        assert_eq!(selected(&app), expected);
+        assert_eq!(scroll(&app), before);
+        assert_eq!(
+            crate::view::preview::markdown::tests::table_cells(&app).len(),
+            rows + 1
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn escape_returns_to_the_starting_cell_even_after_selecting_the_document() {
+    let table = "| 甲 | 乙 |\r\n|---|---|\r\n| 丙 | |";
+    for source in [table.to_owned(), format!("前文\r\n\r\n{table}")] {
+        let (mut app, dir) = live_doc("md-select-table-escape", &source);
+        let cell = crate::view::preview::markdown::tests::table_cells(&app)[1][1];
+        click(&mut app, (cell.x + 4.0, cell.y + cell.h / 2.0));
+        paint(&mut app);
+        let original = with_caret(&app);
+        for stages in [1, 2, 4] {
+            for _ in 0..stages {
+                select_all(&mut app);
+                paint(&mut app);
+                assert_rendered(&app);
+            }
+            if stages == 1 {
+                assert!(selected(&app).is_empty());
+            } else {
+                assert_eq!(selected(&app), if stages == 2 { table } else { &source });
+            }
+            app.press_editor_key(NamedKey::Escape);
+            paint(&mut app);
+            assert_eq!(with_caret(&app), original);
+            assert_rendered(&app);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn clicking_after_table_select_all_keeps_the_table_rendered_while_pressed() {
+    let source = "前文\n\n| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |\n\n后文";
+    for target in ["丁", "后文"] {
+        let (mut app, dir) = live_doc("md-select-table-click", source);
+        put_caret(&mut app, "丙", true);
+        select_all(&mut app);
+        select_all(&mut app);
+        paint(&mut app);
+        assert!(selected(&app).starts_with("| 甲"));
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let point = point_of(&app, shown[..shown.find(target).unwrap()].chars().count());
+        app.on_mouse_move(point.0, point.1);
+        app.on_mouse_down(MouseButton::Left);
+        paint(&mut app);
+        assert_rendered(&app);
+        assert!(selected(&app).is_empty());
+        app.on_mouse_up(MouseButton::Left);
+        paint(&mut app);
+        assert_rendered(&app);
+        assert!(with_caret(&app).contains(&format!("|{target}")));
+        select_all(&mut app);
+        assert_eq!(selected(&app), if target == "丁" { "丁" } else { source });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn arrow_keys_collapse_the_table_selection_inside_an_edge_cell() {
+    for (table, right) in [
+        ("| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |", "丁"),
+        ("| 甲 | 乙 |\n|---|---|", "乙"),
+    ] {
+        let (mut app, dir) = live_doc("md-select-table-arrows", &format!("{table}\n\n后文"));
+        for (key, at) in [
+            (NamedKey::ArrowLeft, "|甲".to_owned()),
+            (NamedKey::ArrowRight, format!("{right}|")),
+        ] {
+            put_caret(&mut app, "甲", true);
+            select_all(&mut app);
+            select_all(&mut app);
+            assert_eq!(selected(&app), table);
+            app.press_editor_key(key);
+            paint(&mut app);
+            assert!(selected(&app).is_empty());
+            assert!(with_caret(&app).contains(&at));
+            assert!(!crate::view::preview::markdown::tests::table_cells(&app).is_empty());
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

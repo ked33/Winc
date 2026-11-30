@@ -269,9 +269,8 @@ pub(crate) struct MarkdownPreview {
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
     pub selection: Option<(usize, usize)>,
-    /// 最近一次局部全选的文档、版本、原文选区与层级，用于处理空内容和复制。
-    pub(in crate::app) scoped_selection:
-        Option<(DocumentId, u64, winc_core::Selection, select_all::Scope)>,
+    /// 最近一次局部全选的范围与发起位置，用于继续扩展或取消全选。
+    pub(in crate::app) scoped_selection: Option<select_all::ScopedSelection>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
     /// 恢复为作用于文字。
     pub focused: bool,
