@@ -1305,7 +1305,7 @@ pub struct Out {
 const LIST_GAP: f32 = 0.25;
 
 /// 数字列表标记的右边缘到正文起点的距离与正文字号之比。
-const LIST_MARKER_GAP: f32 = 0.30;
+const LIST_MARKER_GAP: f32 = 0.10;
 
 /// 分隔线的粗细（逻辑像素）：正文字号的四分之一。
 fn rule_height(base: f32) -> f32 {
