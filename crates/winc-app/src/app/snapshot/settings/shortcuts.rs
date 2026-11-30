@@ -160,13 +160,15 @@ fn shortcuts_are_edited_in_place() {
     );
 }
 
-/// 五项表格操作都能搜索、修改、保存和移除；右键菜单显示当前的快捷键。
+/// 表格操作都能搜索、修改、保存和移除；右键菜单显示当前的快捷键。
 #[test]
 fn markdown_table_shortcuts_are_editable_and_restorable() {
     let mut app = keys_page();
     let actions = [
-        (Action::MarkdownTableInsertRow, "row"),
-        (Action::MarkdownTableInsertColumn, "column"),
+        (Action::MarkdownTableInsertRowAbove, "row-above"),
+        (Action::MarkdownTableInsertRowBelow, "row"),
+        (Action::MarkdownTableInsertColumnLeft, "column-left"),
+        (Action::MarkdownTableInsertColumnRight, "column"),
         (Action::MarkdownTableDeleteRow, "delete-row"),
         (Action::MarkdownTableDeleteColumn, "delete-column"),
         (Action::MarkdownTableDelete, "delete"),
@@ -183,7 +185,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
 
     for (index, (action, op)) in actions.into_iter().enumerate() {
         let stroke = key(
-            KeyCode::F(index as u8 + 8),
+            KeyCode::F(index as u8 + 6),
             command() | Mods::ALT | Mods::SHIFT,
         );
         show_row(&mut app, action);
@@ -212,12 +214,12 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
         assert_eq!(MenuCommand::Table(op).shortcut(Context::Editor), None);
     }
 
-    // 从已保存的内存配置重装：五项绑定和 Markdown 范围都保留。
+    // 从已保存的内存配置重装：绑定和 Markdown 范围都保留。
     crate::keymap::install(Preset::Idea, &Custom::default());
     assert!(crate::keymap::install_from(&app.config).is_empty());
     for (index, (action, op)) in actions.into_iter().enumerate() {
         let stroke = key(
-            KeyCode::F(index as u8 + 8),
+            KeyCode::F(index as u8 + 6),
             command() | Mods::ALT | Mods::SHIFT,
         );
         assert_eq!(
@@ -266,8 +268,10 @@ fn unbound_table_shortcuts_preserve_other_scopes() {
     app.change_shortcuts(|custom| custom.set(Action::ReplaceAllInFiles, vec![(stroke, None)]));
     let panel_keys = app.config.shortcuts[&Action::ReplaceAllInFiles.id()].clone();
     for action in [
-        Action::MarkdownTableInsertRow,
-        Action::MarkdownTableInsertColumn,
+        Action::MarkdownTableInsertRowAbove,
+        Action::MarkdownTableInsertRowBelow,
+        Action::MarkdownTableInsertColumnLeft,
+        Action::MarkdownTableInsertColumnRight,
         Action::MarkdownTableDeleteRow,
         Action::MarkdownTableDeleteColumn,
         Action::MarkdownTableDelete,

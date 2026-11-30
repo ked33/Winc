@@ -210,7 +210,7 @@ pub(super) const COMMON: &[PresetRow] = &[
     row(MarkdownParagraph, Markdown, &["cmd+0"], &["ctrl+0"]),
     row(Action::MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+t"]),
     row(
-        MarkdownTableInsertRow,
+        MarkdownTableInsertRowBelow,
         When::MarkdownTable,
         &["cmd+enter"],
         &["ctrl+enter"],

@@ -7,12 +7,14 @@ use crate::keymap::{Action, KeyCode, Mods, Preset, Stroke};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 const SOURCE: &str = "前文\n\n| A | B | C |\n|---|---|---|\n| 甲 | 乙 | 丙 |\n| 丁 | 中间 | 己 |\n| 庚 | 辛 | 壬 |\n\n后文\n";
-const ACTIONS: [(Action, char); 5] = [
-    (Action::MarkdownTableInsertRow, '1'),
-    (Action::MarkdownTableInsertColumn, '2'),
-    (Action::MarkdownTableDeleteRow, '3'),
-    (Action::MarkdownTableDeleteColumn, '4'),
-    (Action::MarkdownTableDelete, '5'),
+const ACTIONS: [(Action, char); 7] = [
+    (Action::MarkdownTableInsertRowAbove, '1'),
+    (Action::MarkdownTableInsertRowBelow, '2'),
+    (Action::MarkdownTableInsertColumnLeft, '3'),
+    (Action::MarkdownTableInsertColumnRight, '4'),
+    (Action::MarkdownTableDeleteRow, '5'),
+    (Action::MarkdownTableDeleteColumn, '6'),
+    (Action::MarkdownTableDelete, '7'),
 ];
 
 fn command() -> Mods {
@@ -134,8 +136,24 @@ fn all_table_actions_saved_in_settings_edit_and_restore_rendered_cells() {
             assert_ne!(changed, original);
             assert!(!changed.contains("\r\r\n"));
             let expected = match action {
-                Action::MarkdownTableInsertRow => Some((5, 3)),
-                Action::MarkdownTableInsertColumn => Some((4, 4)),
+                Action::MarkdownTableInsertRowAbove => {
+                    let target = format!("| | |  |  |{ending}| 丁 | 中间 | 己 |");
+                    assert!(with_caret(&app).contains(&target));
+                    Some((5, 3))
+                }
+                Action::MarkdownTableInsertRowBelow => {
+                    let target = format!("| 丁 | 中间 | 己 |{ending}| | |  |  |");
+                    assert!(with_caret(&app).contains(&target));
+                    Some((5, 3))
+                }
+                Action::MarkdownTableInsertColumnLeft => {
+                    assert!(with_caret(&app).contains("| A | | | B | C |"));
+                    Some((4, 4))
+                }
+                Action::MarkdownTableInsertColumnRight => {
+                    assert!(with_caret(&app).contains("| A | B | | | C |"));
+                    Some((4, 4))
+                }
                 Action::MarkdownTableDeleteRow => Some((3, 3)),
                 Action::MarkdownTableDeleteColumn => Some((4, 2)),
                 Action::MarkdownTableDelete => None,
@@ -164,6 +182,38 @@ fn all_table_actions_saved_in_settings_edit_and_restore_rendered_cells() {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
+}
+
+#[test]
+fn table_menu_insertions_preserve_a_quote_and_focus_the_first_new_cell() {
+    use crate::app::input::context_menu::MenuCommand;
+
+    let source = "> | 甲 | 乙 |\n> |---|---|\n> | 丙 | 丁 |\n";
+    let (mut app, dir) = live_doc("md-quoted-table-insert", source);
+    for (op, expected, dimensions) in [
+        (
+            "column-left",
+            "> | 甲 | | | 乙 |\n> |---|---|---|\n> | 丙 |  | 丁 |\n",
+            (2, 3),
+        ),
+        (
+            "row-above",
+            "> | 甲 | 乙 |\n> |---|---|\n> | | |  |\n> | 丙 | 丁 |\n",
+            (3, 2),
+        ),
+    ] {
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let point = point_of(&app, shown[..shown.find('丁').unwrap()].chars().count());
+        right_click(&mut app, point);
+        app.run_menu_command(MenuCommand::Table(op));
+        settle(&mut app);
+        assert_eq!(with_caret(&app), expected);
+        assert_eq!(shape(&app), Some(dimensions));
+        app.run(winc_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -304,7 +354,7 @@ fn table_bindings_preserve_command_enter_in_fenced_blocks_and_tasks() {
             app.config.keymap = Some("vscode".into());
             put_caret(&mut app, needle, true);
             if cleared {
-                save_binding(&mut app, Action::MarkdownTableInsertRow, None);
+                save_binding(&mut app, Action::MarkdownTableInsertRowBelow, None);
             }
             assert!(!press_key(
                 &mut app,
@@ -328,7 +378,7 @@ fn table_bindings_preserve_command_enter_in_fenced_blocks_and_tasks() {
 
 #[test]
 fn table_and_text_insertions_share_a_saved_key_in_either_order_and_after_reload() {
-    let actions = [Action::InsertLineBelow, Action::MarkdownTableInsertRow];
+    let actions = [Action::InsertLineBelow, Action::MarkdownTableInsertRowBelow];
     let key = Stroke {
         key: KeyCode::Enter,
         mods: command(),
@@ -404,7 +454,7 @@ fn table_and_text_insertions_share_a_saved_key_in_either_order_and_after_reload(
         }
 
         // 表格命令解绑后，普通插行仍存在，但不能在单元格内插入裸换行。
-        save_binding(&mut app, Action::MarkdownTableInsertRow, None);
+        save_binding(&mut app, Action::MarkdownTableInsertRowBelow, None);
         assert_eq!(app.current_keys(Action::InsertLineBelow), [(key, None)]);
         put_caret(&mut app, "中间", true);
         let before = app.editor.active().unwrap().selection;

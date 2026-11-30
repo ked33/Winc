@@ -118,11 +118,11 @@ fn rows_and_columns_are_added_and_removed() {
     );
     assert_eq!(
         edit(table, Change::ColumnRight).unwrap(),
-        "| a |  | b |\n|---|---|---|\n| c | ^ | d |\n\n后文"
+        "| a | ^ | b |\n|---|---|---|\n| c |  | d |\n\n后文"
     );
     assert_eq!(
         edit(table, Change::ColumnLeft).unwrap(),
-        "|  | a | b |\n|---|---|---|\n| ^ | c | d |\n\n后文"
+        "| ^ | a | b |\n|---|---|---|\n|  | c | d |\n\n后文"
     );
     assert_eq!(
         edit(table, Change::DeleteColumn).unwrap(),
@@ -155,6 +155,27 @@ fn rows_and_columns_are_added_and_removed() {
     );
     assert_eq!(edit("| a^ |\n|---|", Change::DeleteColumn), None);
     assert_eq!(edit("| a |\n|---^|", Change::RowBelow), None);
+}
+
+#[test]
+fn insertion_targets_the_first_cell_and_preserves_table_structure() {
+    let quoted = "| a | b |\n> |---|---|\n> | c | d^ |\n> \n> 正文";
+    assert_eq!(
+        edit(quoted, Change::RowAbove).unwrap(),
+        "| a | b |\n> |---|---|\n> | ^ |  |\n> | c | d |\n> \n> 正文"
+    );
+    assert_eq!(
+        edit(quoted, Change::ColumnRight).unwrap(),
+        "| a | b | ^ |\n> |---|---|---|\n> | c | d |  |\n> \n> 正文"
+    );
+    assert_eq!(
+        edit("a | b\n--- | ---\nc | d^", Change::ColumnRight).unwrap(),
+        "a | b| ^ |\n--- | ---|---|\nc | d|  |"
+    );
+    assert_eq!(
+        edit("| a | b | c^ |\n|---|---|---|\n| d |", Change::ColumnRight).unwrap(),
+        "| a | b | c | ^ |\n|---|---|---|---|\n| d |  |  |  |"
+    );
 }
 
 #[test]

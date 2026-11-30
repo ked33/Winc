@@ -212,36 +212,51 @@ pub enum Change {
 /// 按 `change` 修改表格原文 `text`（光标位于 `caret`，字节偏移），返回修改后的原文和光标
 /// 的新位置（字节偏移）。
 ///
-/// 插入后光标位于新单元格开头，修改对齐或删除后留在同一或相邻单元格。光标位于分隔行上、
-/// 不在任何单元格中、或修改无效时返回 `None`。只修改表格本身的行（至第一个空行为止）。
+/// 插入后光标位于新增行或列的第一个单元格内；修改对齐或删除后留在同一或相邻单元格。
+/// 光标位于分隔行上、不在任何单元格中、或修改无效时返回 `None`。只修改表格本身的行。
 pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize)> {
-    let lines: Vec<&str> = text.split('\n').collect();
+    // 首行从表格叶子块的起点开始，续行可能保留引用标记或列表缩进。
+    let lines: Vec<(&str, &str)> = text
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            let body = if i == 0 { line } else { unquote(line) };
+            (&line[..line.len() - body.len()], body)
+        })
+        .collect();
     let starts: Vec<usize> = lines
         .iter()
-        .scan(0, |at, line| {
+        .scan(0, |at, (prefix, line)| {
             let start = *at;
-            *at += line.len() + 1;
+            *at += prefix.len() + line.len() + 1;
             Some(start)
         })
         .collect();
     let end = lines
         .iter()
-        .position(|l| l.trim().is_empty())
+        .position(|(_, line)| line.trim().is_empty())
         .unwrap_or(lines.len());
-    let delim = lines[..end].iter().position(|l| is_delimiter(l))?;
-    let here = (0..end).find(|&i| (starts[i]..=starts[i] + lines[i].len()).contains(&caret))?;
+    let delim = 1;
+    if end <= delim || !is_delimiter(lines[delim].1) {
+        return None;
+    }
+    let here = (0..end).find(|&i| {
+        let (prefix, line) = lines[i];
+        (starts[i] + prefix.len()..=starts[i] + prefix.len() + line.len()).contains(&caret)
+    })?;
     if here == delim {
         return None;
     }
-    let row = cells(lines[here]);
-    let at = caret - starts[here];
+    let (prefix, line) = lines[here];
+    let row = cells(line);
+    let at = caret - starts[here] - prefix.len();
     let col = row
         .iter()
         .position(|c| at <= c.segment.end)
         .unwrap_or(row.len().checked_sub(1)?);
     let content = &row.get(col)?.content;
     let offset = at.saturating_sub(content.start).min(content.len());
-    let mut out: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+    let mut out: Vec<(&str, String)> = lines.iter().map(|&(p, l)| (p, l.to_owned())).collect();
     // 修改后光标所在的行号、单元格序号，以及单元格内容中的字节偏移。
     let (line, col, offset) = match change {
         Change::RowAbove | Change::RowBelow => {
@@ -252,9 +267,10 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
                 (true, _) => here + 1,
                 (false, _) => here,
             };
-            let cols = cells(lines[delim]).len().max(row.len());
-            out.insert(at, format!("|{}", "  |".repeat(cols)));
-            (at, col, 0)
+            let cols = cells(lines[delim].1).len().max(row.len());
+            let prefix = if here == 0 { lines[delim].0 } else { prefix };
+            out.insert(at, (prefix, format!("|{}", "  |".repeat(cols))));
+            (at, 0, 0)
         }
         Change::DeleteRow => {
             if here == 0 {
@@ -267,17 +283,17 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
         }
         Change::ColumnLeft | Change::ColumnRight => {
             let new = col + usize::from(change == Change::ColumnRight);
-            for (i, line) in out[..end].iter_mut().enumerate() {
+            for (i, (_, line)) in out[..end].iter_mut().enumerate() {
                 let fill = if i == delim { "---" } else { "  " };
                 add_column(line, new, fill);
             }
-            (here, new, 0)
+            (0, new, 0)
         }
         Change::DeleteColumn => {
             if row.len() <= 1 {
                 return None;
             }
-            for line in &mut out[..end] {
+            for (_, line) in &mut out[..end] {
                 let Some(cell) = cells(line).into_iter().nth(col) else {
                     continue;
                 };
@@ -293,7 +309,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
             (here, col.min(row.len() - 2), 0)
         }
         Change::Align(align) => {
-            let line = &mut out[delim];
+            let line = &mut out[delim].1;
             let seg = cells(line).into_iter().nth(col)?.segment;
             let inner = &line[seg.clone()];
             let dashes = inner.bytes().filter(|&b| b == b'-').count().max(3);
@@ -311,10 +327,19 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
             (here, col, offset)
         }
     };
-    let start: usize = out[..line].iter().map(|l| l.len() + 1).sum();
-    let cell = cells(&out[line]).into_iter().nth(col)?;
-    let caret = start + cell.content.start + offset.min(cell.content.len());
-    Some((out.join("\n"), caret))
+    let start: usize = out[..line].iter().map(|(p, l)| p.len() + l.len() + 1).sum();
+    let (prefix, body) = &out[line];
+    let cell = cells(body).into_iter().nth(col)?;
+    let caret = start + prefix.len() + cell.content.start + offset.min(cell.content.len());
+    let mut result = String::with_capacity(text.len());
+    for (i, (prefix, line)) in out.into_iter().enumerate() {
+        if i != 0 {
+            result.push('\n');
+        }
+        result.push_str(prefix);
+        result.push_str(&line);
+    }
+    Some((result, caret))
 }
 
 /// 在表格的一行 `line` 中插入内容为 `fill` 的单元格，作为第 `col` 个单元格。
@@ -329,11 +354,16 @@ fn add_column(line: &mut String, col: usize, fill: &str) {
             line.insert_str(cell.segment.start, &format!("|{fill}|"));
         }
         Some(cell) => line.insert_str(cell.segment.start, &format!("{fill}|")),
-        // 插入到末尾：最后一个单元格右侧有 `|` 时插入到该 `|` 之后。
-        None if line[last.segment.end..].starts_with('|') => {
-            line.insert_str(last.segment.end + 1, &format!("{fill}|"));
+        None => {
+            // 短行先补齐缺少的格子；空的末列需要闭合的 `|` 才有原文位置。
+            let piped = line[last.segment.end..].starts_with('|');
+            let lead = if piped { "" } else { "|" };
+            let missing = "  |".repeat(col - row.len());
+            line.insert_str(
+                last.segment.end + usize::from(piped),
+                &format!("{lead}{missing}{fill}|"),
+            );
         }
-        None => line.insert_str(last.segment.end, &format!("|{fill}")),
     }
 }
 

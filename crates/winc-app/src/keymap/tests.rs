@@ -240,15 +240,17 @@ fn markdown_insert_commands_are_configurable_without_global_bindings() {
 }
 
 /// 表格结构操作共享的动作与工具标识；新建整张表格不属于这五项。
-const TABLE_ACTIONS: [(Action, &str); 5] = [
-    (Action::MarkdownTableInsertRow, "row"),
-    (Action::MarkdownTableInsertColumn, "column"),
+const TABLE_ACTIONS: [(Action, &str); 7] = [
+    (Action::MarkdownTableInsertRowAbove, "row-above"),
+    (Action::MarkdownTableInsertRowBelow, "row"),
+    (Action::MarkdownTableInsertColumnLeft, "column-left"),
+    (Action::MarkdownTableInsertColumnRight, "column"),
     (Action::MarkdownTableDeleteRow, "delete-row"),
     (Action::MarkdownTableDeleteColumn, "delete-column"),
     (Action::MarkdownTableDelete, "delete"),
 ];
 
-/// 两套方案保留原有的插入行、删除行默认键；其余三项在设置中可见但没有默认键。
+/// 两套方案保留原有的下方插行和删除行默认键，其余操作可单独绑定。
 #[test]
 fn markdown_table_defaults_and_settings_rows_are_scoped() {
     for os in ALL_OS {
@@ -266,7 +268,7 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
                 assert!(action.markdown_only());
                 assert!(!action.edits_in_diff());
                 let expected = match action {
-                    Action::MarkdownTableInsertRow => Some(Stroke {
+                    Action::MarkdownTableInsertRowBelow => Some(Stroke {
                         key: KeyCode::Enter,
                         mods: command,
                     }),
@@ -308,6 +310,31 @@ fn markdown_table_defaults_and_settings_rows_are_scoped() {
         }
     }
     assert_eq!(Action::MarkdownTable.markdown_table_op(), None);
+}
+
+#[test]
+fn old_table_shortcut_ids_keep_the_original_directions() {
+    let old = std::collections::BTreeMap::from([
+        ("markdownTableInsertRow".into(), vec!["ctrl+enter".into()]),
+        ("markdownTableInsertColumn".into(), vec!["ctrl+f9".into()]),
+    ]);
+    let (custom, problems) = Custom::from_config(&old);
+    assert!(problems.is_empty(), "{problems:?}");
+    let saved = custom.to_config(Os::Windows);
+    for (action, spec) in [
+        (Action::MarkdownTableInsertRowBelow, "ctrl+enter"),
+        (Action::MarkdownTableInsertColumnRight, "ctrl+f9"),
+    ] {
+        assert_eq!(saved[&action.id()], [spec]);
+    }
+    assert_eq!(saved.len(), 2);
+
+    let mut mixed = old;
+    let below = Action::MarkdownTableInsertRowBelow.id();
+    mixed.insert(below.clone(), Vec::new());
+    let (custom, problems) = Custom::from_config(&mixed);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(custom.to_config(Os::Windows)[&below].is_empty());
 }
 
 /// 没有默认键的表格操作也只绑定到 Markdown 表格；配置读写和移除默认键后保持这个范围。
@@ -368,7 +395,9 @@ fn markdown_table_custom_keys_round_trip_and_unbind() {
 fn unbound_markdown_table_actions_preserve_replace_shortcuts() {
     let keys = parse_spec("cmd+enter").unwrap();
     for action in [
-        Action::MarkdownTableInsertColumn,
+        Action::MarkdownTableInsertRowAbove,
+        Action::MarkdownTableInsertColumnLeft,
+        Action::MarkdownTableInsertColumnRight,
         Action::MarkdownTableDeleteColumn,
         Action::MarkdownTableDelete,
     ] {
@@ -1235,7 +1264,7 @@ fn insert_line_defaults_are_separate_from_tables_and_find_inputs() {
             }
             assert_eq!(
                 lookup(&table, below, None, Context::MarkdownTable),
-                Lookup::Run(vec![Action::MarkdownTableInsertRow])
+                Lookup::Run(vec![Action::MarkdownTableInsertRowBelow])
             );
             assert_eq!(
                 lookup(&table, above, None, Context::MarkdownTable),
@@ -1281,8 +1310,8 @@ fn line_and_table_shortcuts_share_keys_across_customization_and_reload() {
         for preset in Preset::ALL {
             for line in [Action::InsertLineBelow, Action::InsertLineAbove] {
                 for order in [
-                    [line, Action::MarkdownTableInsertRow],
-                    [Action::MarkdownTableInsertRow, line],
+                    [line, Action::MarkdownTableInsertRowBelow],
+                    [Action::MarkdownTableInsertRowBelow, line],
                 ] {
                     let mut custom = Custom::default();
                     for action in order {
@@ -1302,9 +1331,9 @@ fn line_and_table_shortcuts_share_keys_across_customization_and_reload() {
                     }
                     assert_eq!(
                         lookup(&table, keys.0, None, Context::MarkdownTable),
-                        Lookup::Run(vec![Action::MarkdownTableInsertRow])
+                        Lookup::Run(vec![Action::MarkdownTableInsertRowBelow])
                     );
-                    custom.set(Action::MarkdownTableInsertRow, Vec::new());
+                    custom.set(Action::MarkdownTableInsertRowBelow, Vec::new());
                     let table = custom.apply(preset, os);
                     assert_eq!(
                         lookup(&table, keys.0, None, Context::MarkdownTable),
@@ -1323,7 +1352,7 @@ fn unbound_line_actions_keep_their_scope_and_real_conflicts_still_replace() {
     for action in [
         Action::InsertLineBelow,
         Action::InsertLineAbove,
-        Action::MarkdownTableInsertRow,
+        Action::MarkdownTableInsertRowBelow,
     ] {
         custom.set(action, Vec::new());
     }
@@ -1331,7 +1360,7 @@ fn unbound_line_actions_keep_their_scope_and_real_conflicts_still_replace() {
     for (action, expected) in [
         (Action::InsertLineBelow, When::EditorText),
         (Action::InsertLineAbove, When::EditorText),
-        (Action::MarkdownTableInsertRow, When::MarkdownTable),
+        (Action::MarkdownTableInsertRowBelow, When::MarkdownTable),
     ] {
         let rows = page::rows(&table, Os::Windows);
         let row = rows

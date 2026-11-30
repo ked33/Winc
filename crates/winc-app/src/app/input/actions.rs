@@ -286,8 +286,10 @@ impl App {
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
-            MarkdownTableInsertRow
-            | MarkdownTableInsertColumn
+            MarkdownTableInsertRowAbove
+            | MarkdownTableInsertRowBelow
+            | MarkdownTableInsertColumnLeft
+            | MarkdownTableInsertColumnRight
             | MarkdownTableDeleteRow
             | MarkdownTableDeleteColumn
             | MarkdownTableDelete => {

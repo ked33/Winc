@@ -134,10 +134,14 @@ pub enum Action {
     MarkdownMathBlock,
     /// Markdown 中插入两列的表格。
     MarkdownTable,
+    /// Markdown 预览中在当前表格行上方插入一行。
+    MarkdownTableInsertRowAbove,
     /// Markdown 预览中在当前表格行下方插入一行。
-    MarkdownTableInsertRow,
+    MarkdownTableInsertRowBelow,
+    /// Markdown 预览中在当前表格列左侧插入一列。
+    MarkdownTableInsertColumnLeft,
     /// Markdown 预览中在当前表格列右侧插入一列。
-    MarkdownTableInsertColumn,
+    MarkdownTableInsertColumnRight,
     /// Markdown 预览中删除当前表格行（表头除外）。
     MarkdownTableDeleteRow,
     /// Markdown 预览中删除当前表格列（保留至少一列）。
@@ -596,8 +600,10 @@ impl Action {
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),
-            MarkdownTableInsertRow => t!("cmd-markdown-table-insert-row"),
-            MarkdownTableInsertColumn => t!("cmd-markdown-table-insert-column"),
+            MarkdownTableInsertRowAbove => t!("cmd-markdown-table-insert-row-above"),
+            MarkdownTableInsertRowBelow => t!("cmd-markdown-table-insert-row-below"),
+            MarkdownTableInsertColumnLeft => t!("cmd-markdown-table-insert-column-left"),
+            MarkdownTableInsertColumnRight => t!("cmd-markdown-table-insert-column-right"),
             MarkdownTableDeleteRow => t!("cmd-markdown-table-delete-row"),
             MarkdownTableDeleteColumn => t!("cmd-markdown-table-delete-column"),
             MarkdownTableDelete => t!("cmd-markdown-table-delete"),
@@ -838,7 +844,12 @@ impl Action {
 
     /// 按配置文件中的名字 `id` 返回命令；不认识时返回 `None`。
     pub fn from_id(id: &str) -> Option<Action> {
-        ACTIONS.iter().copied().find(|action| action.id() == id)
+        match id {
+            // 旧命令分别在下方插行、右侧插列，已有自定义键继承到对应方向。
+            "markdownTableInsertRow" => Some(Action::MarkdownTableInsertRowBelow),
+            "markdownTableInsertColumn" => Some(Action::MarkdownTableInsertColumnRight),
+            _ => ACTIONS.iter().copied().find(|action| action.id() == id),
+        }
     }
 
     /// 返回命令所属的分组。
@@ -898,8 +909,10 @@ impl Action {
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
-            | MarkdownTableInsertRow
-            | MarkdownTableInsertColumn
+            | MarkdownTableInsertRowAbove
+            | MarkdownTableInsertRowBelow
+            | MarkdownTableInsertColumnLeft
+            | MarkdownTableInsertColumnRight
             | MarkdownTableDeleteRow
             | MarkdownTableDeleteColumn
             | MarkdownTableDelete
@@ -1155,8 +1168,10 @@ impl Action {
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
-                | MarkdownTableInsertRow
-                | MarkdownTableInsertColumn
+                | MarkdownTableInsertRowAbove
+                | MarkdownTableInsertRowBelow
+                | MarkdownTableInsertColumnLeft
+                | MarkdownTableInsertColumnRight
                 | MarkdownTableDeleteRow
                 | MarkdownTableDeleteColumn
                 | MarkdownTableDelete
@@ -1171,8 +1186,10 @@ impl Action {
     /// Markdown 预览表格的结构操作；返回现有表格工具使用的操作标识。
     pub fn markdown_table_op(self) -> Option<&'static str> {
         match self {
-            Action::MarkdownTableInsertRow => Some("row"),
-            Action::MarkdownTableInsertColumn => Some("column"),
+            Action::MarkdownTableInsertRowAbove => Some("row-above"),
+            Action::MarkdownTableInsertRowBelow => Some("row"),
+            Action::MarkdownTableInsertColumnLeft => Some("column-left"),
+            Action::MarkdownTableInsertColumnRight => Some("column"),
             Action::MarkdownTableDeleteRow => Some("delete-row"),
             Action::MarkdownTableDeleteColumn => Some("delete-column"),
             Action::MarkdownTableDelete => Some("delete"),
@@ -1265,8 +1282,10 @@ impl Action {
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
-            | MarkdownTableInsertRow
-            | MarkdownTableInsertColumn
+            | MarkdownTableInsertRowAbove
+            | MarkdownTableInsertRowBelow
+            | MarkdownTableInsertColumnLeft
+            | MarkdownTableInsertColumnRight
             | MarkdownTableDeleteRow
             | MarkdownTableDeleteColumn
             | MarkdownTableDelete

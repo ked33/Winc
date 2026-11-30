@@ -638,7 +638,7 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
         "前文\n\n| a | b |\n|---|---|\n| c | d |\n\n后文\n",
     );
     put_caret(&mut app, "c", true);
-    // 光标在表格中时上方显示工具栏，单击按钮执行操作，不移动光标。
+    // 从正文单元格点工具栏，插入列后光标移到该列的表头格。
     let click = |app: &mut App, op: &str| {
         let url = format!("{}{op}", crate::app::preview::markdown::laid::TABLE);
         let (rect, _) = app
@@ -654,7 +654,7 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
     click(&mut app, "column");
     assert_eq!(
         with_caret(&app),
-        "前文\n\n| a |  | b |\n|---|---|---|\n| c | | | d |\n\n后文\n"
+        "前文\n\n| a | | | b |\n|---|---|---|\n| c |  | d |\n\n后文\n"
     );
     click(&mut app, "center");
     assert!(doc_text(&app).contains("|---|:---:|---|"));
@@ -664,20 +664,20 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
     click(&mut app, "delete-column");
     assert_eq!(
         with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | |d |\n\n后文\n"
+        "前文\n\n| a | |b |\n|---|---|\n| c | d |\n\n后文\n"
     );
     // ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行；一次撤销即可恢复。
     assert!(press(&mut app, &["cmd"], KeyCode::Enter));
     settle(&mut app);
     assert_eq!(
         with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | d |\n|  | | |\n\n后文\n"
+        "前文\n\n| a | b |\n|---|---|\n| | |  |\n| c | d |\n\n后文\n"
     );
     assert!(press(&mut app, &["cmd", "shift"], KeyCode::Backspace));
     settle(&mut app);
     assert_eq!(
         with_caret(&app),
-        "前文\n\n| a | b |\n|---|---|\n| c | |d |\n\n后文\n"
+        "前文\n\n| a | b |\n|---|---|\n| |c | d |\n\n后文\n"
     );
     click(&mut app, "delete");
     assert_eq!(doc_text(&app), "前文\n\n\n后文\n");
