@@ -43,7 +43,7 @@ mod paste;
 mod places;
 pub(crate) mod resize;
 mod scroll;
-mod select_code;
+mod select_all;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 pub(crate) mod table_insert;
@@ -269,8 +269,9 @@ pub(crate) struct MarkdownPreview {
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
     pub selection: Option<(usize, usize)>,
-    /// 最近一次全选代码的文档、版本与原文选区，用于空块的二次全选及复制纯代码。
-    pub(in crate::app) code_selection: Option<(DocumentId, u64, winc_core::Selection)>,
+    /// 最近一次局部全选的文档、版本、原文选区与层级，用于处理空内容和复制。
+    pub(in crate::app) scoped_selection:
+        Option<(DocumentId, u64, winc_core::Selection, select_all::Scope)>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
     /// 恢复为作用于文字。
     pub focused: bool,
@@ -458,7 +459,7 @@ impl Default for MarkdownPreview {
             area: winc_render::Rect::default(),
             height: 0.0,
             selection: None,
-            code_selection: None,
+            scoped_selection: None,
             focused: false,
             menu_source: None,
             find_doc: None,
@@ -559,7 +560,7 @@ impl MarkdownPreview {
         self.leave_place();
         self.leave_book();
         self.doc = doc;
-        self.code_selection = None;
+        self.scoped_selection = None;
         self.enter_place();
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
@@ -1282,6 +1283,7 @@ impl App {
                 if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
                     doc.selection = winc_core::Selection::point(pos);
                     doc.goal_cell = None;
+                    self.preview.markdown.scoped_selection = None;
                 }
             }
             self.request_redraw();

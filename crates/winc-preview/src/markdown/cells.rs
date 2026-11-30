@@ -34,20 +34,26 @@ pub fn unquote(mut line: &str) -> &str {
 
 /// 切分表格的一行 `line`（不含换行符），返回这一行的各个单元格。
 pub fn cells(line: &str) -> Vec<Cell> {
-    segments(line)
-        .map(|segment| {
-            let (start, end) = (segment.start, segment.end);
-            let inner = &line[start..end];
-            let left = inner.len() - inner.trim_start().len();
-            let content = if inner.trim().is_empty() {
-                let at = (start + 1).min(end);
-                at..at
-            } else {
-                start + left..start + inner.trim_end().len()
-            };
-            Cell { segment, content }
-        })
-        .collect()
+    segments(line).map(|segment| cell(line, segment)).collect()
+}
+
+/// 返回 `caret` 所在的单元格，位置相对去掉容器前缀后的物理行，包含紧邻内容的边距。
+pub fn cell_at(line: &str, caret: usize) -> Option<Cell> {
+    let segment = segments(line).find(|r| (r.start..=r.end).contains(&caret))?;
+    Some(cell(line, segment))
+}
+
+fn cell(line: &str, segment: Range<usize>) -> Cell {
+    let (start, end) = (segment.start, segment.end);
+    let inner = &line[segment.clone()];
+    let left = inner.len() - inner.trim_start().len();
+    let content = if left == inner.len() {
+        let at = (start + 1).min(end);
+        at..at
+    } else {
+        start + left..start + inner.trim_end().len()
+    };
+    Cell { segment, content }
 }
 
 /// 是否为表头下面那一行（`|---|:--:|`）。

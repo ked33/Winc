@@ -28,6 +28,7 @@ mod reading;
 mod rule_enter;
 mod scrollbar;
 mod select_code;
+mod select_table;
 mod table_boundaries;
 mod table_insert;
 mod tables;

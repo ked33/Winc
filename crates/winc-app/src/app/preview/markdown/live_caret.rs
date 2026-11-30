@@ -160,32 +160,60 @@ impl App {
         leaf_start: usize,
         caret: usize,
     ) -> Option<std::ops::Range<usize>> {
+        let cell = self.live_table_cell_at(leaf_start, caret)?;
+        let rope = self.editor.active()?.text().rope()?;
+        let segment = rope.byte_slice(cell.segment.clone());
+        let owned;
+        let text = if let Some(text) = segment.as_str() {
+            text
+        } else {
+            owned = segment.to_string();
+            &owned
+        };
+        let base = cell.segment.start;
+        let shown = winc_typeset::cell_content(text, caret - base)?;
+        let bounds = base + shown.start..base + shown.end;
+        (bounds.start..=bounds.end)
+            .contains(&caret)
+            .then_some(bounds)
+    }
+
+    /// 查找表格当前物理行的单元格，换算为文档中的原文字节范围。
+    pub(super) fn live_table_cell_at(
+        &self,
+        leaf_start: usize,
+        caret: usize,
+    ) -> Option<winc_preview::markdown::cells::Cell> {
         use winc_preview::markdown::cells;
 
         let rope = self.editor.active()?.text().rope()?;
         let (first, line) = (rope.byte_to_line(leaf_start), rope.byte_to_line(caret));
-        if line == first + 1 {
+        if line < first || line == first + 1 {
             return None;
         }
         // 表头从叶子起点开始（前面可能有列表或引用标记），续行需扣除引用前缀。
         let start = rope.line_to_byte(line).max(leaf_start);
         let end = rope.char_to_byte(line_end(rope, line));
-        let physical = rope.byte_slice(start..end).to_string();
-        let row = if line == first {
-            physical.as_str()
+        let slice = rope.byte_slice(start..end);
+        let owned;
+        let physical = if let Some(text) = slice.as_str() {
+            text
         } else {
-            cells::unquote(&physical)
+            owned = slice.to_string();
+            &owned
+        };
+        let row = if line == first {
+            physical
+        } else {
+            cells::unquote(physical)
         };
         let base = end - row.len();
         let col = caret.checked_sub(base)?;
-        let cell = cells::cells(row)
-            .into_iter()
-            .find(|c| (c.segment.start..=c.segment.end).contains(&col))?;
-        let segment = &row[cell.segment.clone()];
-        let shown = winc_typeset::cell_content(segment, col - cell.segment.start)?;
-        let base = base + cell.segment.start;
-        let bounds = base + shown.start..base + shown.end;
-        (bounds.start <= caret && caret <= bounds.end).then_some(bounds)
+        let cell = cells::cell_at(row, col)?;
+        Some(cells::Cell {
+            segment: base + cell.segment.start..base + cell.segment.end,
+            content: base + cell.content.start..base + cell.content.end,
+        })
     }
 
     /// 行内格式可能跨物理行。只解析接触标记的叶子或单元格，不扫描选区途经的块。
@@ -903,7 +931,7 @@ impl App {
 
     /// 在可编辑的预览中开始编辑（点击、移动光标、组字）：光标所在的块显示原文。
     pub(in crate::app) fn start_live_editing(&mut self) {
-        self.preview.markdown.code_selection = None;
+        self.preview.markdown.scoped_selection = None;
         self.preview.markdown.cancel_place();
         self.preview.markdown.editing = self.editor.active().map(|d| d.id);
     }

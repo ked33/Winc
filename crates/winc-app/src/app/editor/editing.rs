@@ -588,7 +588,7 @@ impl App {
         }
         let selection = doc.selection;
         let code = self.live_selected_code();
-        if code == Some("") {
+        if code == Some("") || self.live_empty_cell_selected() {
             return;
         }
         let whole_line = selection.is_empty() && code.is_none();
@@ -768,10 +768,10 @@ impl App {
             return;
         }
 
-        if matches!(command, Command::SelectAll) && self.live_select_code() {
+        if matches!(command, Command::SelectAll) && self.live_select_scope() {
             return;
         }
-        self.preview.markdown.code_selection = None;
+        self.preview.markdown.scoped_selection = None;
 
         // Vim 的替换模式下键入的文字覆盖已有的字符，由 Vim 层执行。
         if self.vim.is_some() && self.vim_overtype(&command) {
@@ -839,7 +839,7 @@ impl App {
 
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
-        self.preview.markdown.code_selection = None;
+        self.preview.markdown.scoped_selection = None;
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;
