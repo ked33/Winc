@@ -43,7 +43,7 @@ pub fn is_mark(byte: u8) -> bool {
 }
 
 /// 已解析的开、闭标记。嵌套元素各有自己的范围，相邻标记不合并。
-fn pairs(text: &str) -> Vec<[Range<usize>; 2]> {
+fn pairs(text: &str, links: bool) -> Vec<[Range<usize>; 2]> {
     let mut formats = Vec::new();
     let mut literal = Vec::new();
     let masked = super::delims::mask(text);
@@ -53,6 +53,16 @@ fn pairs(text: &str) -> Vec<[Range<usize>; 2]> {
             Event::Start(Tag::Emphasis) => 1,
             Event::Start(Tag::Strong) => 2,
             Event::Start(Tag::Strikethrough) => bytes.iter().take_while(|&&b| b == b'~').count(),
+            Event::Start(Tag::Link { .. })
+                if links
+                    && matches!(
+                        (bytes.first(), bytes.last()),
+                        (Some(b'['), Some(b')' | b']')) | (Some(b'<'), Some(b'>'))
+                    ) =>
+            {
+                // 可见范围随后由原文映射确定，包括目标地址在内的链接尾部可以整个越过。
+                1
+            }
             Event::Code(_) => {
                 literal.push(range.clone());
                 bytes.iter().take_while(|&&b| b == b'`').count()
@@ -92,8 +102,17 @@ struct InlineFormat {
 impl InlineFormats {
     /// 按预览的原文映射验证标记确实被隐藏，并找出嵌套格式中的可见首尾。
     pub fn new(text: &str) -> Self {
+        Self::parse(text, false)
+    }
+
+    /// 为输入定位边界，链接的隐藏目标地址也视为链接的一部分。
+    pub fn for_input(text: &str) -> Self {
+        Self::parse(text, true)
+    }
+
+    fn parse(text: &str, links: bool) -> Self {
         let lines = super::reveal::Lines::strip(text);
-        let pairs = pairs(&lines.plain);
+        let pairs = pairs(&lines.plain, links);
         if pairs.is_empty() {
             return Self::default();
         }
@@ -257,7 +276,7 @@ impl HiddenMarks {
         if range.is_empty() || self.hidden.is_empty() || line.get(range.clone()).is_none() {
             return (range, None);
         }
-        let elements = pairs(line)
+        let elements = pairs(line, false)
             .into_iter()
             .map(|[open, close]| open.start..close.end)
             .collect::<Vec<_>>();

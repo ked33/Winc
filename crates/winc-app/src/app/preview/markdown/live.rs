@@ -334,6 +334,62 @@ impl App {
             )
     }
 
+    /// 单行段落被删空时，收掉它与标题之间原先隐藏的唯一分隔空行。
+    fn live_backspace_heading_gap(
+        &mut self,
+        removed: std::ops::Range<usize>,
+        replacement: &str,
+        caret: usize,
+    ) -> bool {
+        use winc_preview::markdown::Block;
+
+        if removed.is_empty() || !replacement.chars().all(char::is_whitespace) {
+            return false;
+        }
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return false;
+        };
+        let line = rope.byte_to_line(removed.start);
+        let heading = line + 2;
+        let end = rope.char_to_byte(line_end(rope, line));
+        if removed.end > end
+            || heading >= rope.len_lines()
+            || !rope
+                .line(line + 1)
+                .chars()
+                .all(|c| matches!(c, '\r' | '\n'))
+            || !rope
+                .byte_slice(rope.line_to_byte(line)..removed.start)
+                .chars()
+                .all(char::is_whitespace)
+            || !rope
+                .byte_slice(removed.end..end)
+                .chars()
+                .all(char::is_whitespace)
+        {
+            return false;
+        }
+        let next = rope.line_to_byte(line + 1);
+        let mut inserted = replacement.to_owned();
+        inserted.push_str(&rope.byte_slice(removed.end..end).to_string());
+        if !self.parse_markdown_inline() {
+            return false;
+        }
+        let Some(parsed) = &self.preview.markdown.parsed else {
+            return false;
+        };
+        let i = parsed.lines.partition_point(|&l| l < line);
+        if parsed.lines.get(i) != Some(&line)
+            || parsed.lines.get(i + 1) != Some(&heading)
+            || !matches!(parsed.blocks.get(i), Some(Block::Paragraph(_)))
+            || !matches!(parsed.blocks.get(i + 1), Some(Block::Heading(..)))
+        {
+            return false;
+        }
+        self.apply_live_boundary_edit(removed.start..next, inserted, caret);
+        true
+    }
+
     /// 返回光标位于表格中时右键菜单的「表格」子菜单；不在表格中时为 `None`。
     pub(in crate::app) fn live_table_menu(
         &self,
@@ -844,7 +900,7 @@ impl App {
             && !to.checked_sub(1).is_some_and(mark)
             && !(word && selection.is_empty() && rope.byte_slice(from..to).bytes().any(is_mark))
         {
-            return false;
+            return self.live_backspace_heading_gap(from..to, "", rope.byte_to_char(from));
         }
         if !self.parse_markdown_inline() {
             return false;
@@ -939,6 +995,9 @@ impl App {
             && (!skipped.is_empty() || (word && to == line_start))
             && self.live_backspace_from(Some(to))
         {
+            return true;
+        }
+        if self.live_backspace_heading_gap(range.clone(), &inserted, after.head) {
             return true;
         }
         if !handled {

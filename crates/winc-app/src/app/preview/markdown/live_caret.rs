@@ -217,13 +217,17 @@ impl App {
     }
 
     /// 行内格式可能跨物理行。只解析接触标记的叶子或单元格，不扫描选区途经的块。
-    fn live_format_scope(&self, at: usize) -> Option<std::ops::Range<usize>> {
+    fn live_format_scope(&self, at: usize, links: bool) -> Option<std::ops::Range<usize>> {
         use winc_preview::markdown::format;
 
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let byte = |at| rope.get_byte(at);
-        let touches = |at| byte(at).is_some_and(format::is_mark);
+        let touches = |at| {
+            byte(at).is_some_and(|b| {
+                format::is_mark(b) || (links && matches!(b, b'[' | b']' | b')' | b'<' | b'>'))
+            })
+        };
         let prev = at.checked_sub(1);
         let padded_code = (byte(at) == Some(b' ') && byte(at + 1) == Some(b'`'))
             || (prev.and_then(byte) == Some(b' ')
@@ -254,8 +258,8 @@ impl App {
         use winc_preview::markdown::format::InlineFormats;
 
         let rope = self.editor.active()?.text().rope()?;
-        let scope = self.live_format_scope(at)?;
-        let formats = InlineFormats::new(&rope.byte_slice(scope.clone()).to_string());
+        let scope = self.live_format_scope(at, true)?;
+        let formats = InlineFormats::for_input(&rope.byte_slice(scope.clone()).to_string());
         let offset = at - scope.start;
         let edge = if closing {
             formats.closing(offset)
@@ -275,9 +279,9 @@ impl App {
             return range;
         };
         let source = rope.char_to_byte(range.start)..rope.char_to_byte(range.end);
-        let left = self.live_format_scope(source.start);
+        let left = self.live_format_scope(source.start, false);
         let right = self
-            .live_format_scope(source.end)
+            .live_format_scope(source.end, false)
             .filter(|s| Some(s) != left.as_ref());
         let mut copy = source.clone();
         for scope in left.into_iter().chain(right) {

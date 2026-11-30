@@ -101,6 +101,32 @@ fn only_closing_marks_are_crossed_at_the_visible_end() {
 }
 
 #[test]
+fn input_crosses_only_the_hidden_tail_of_parsed_links() {
+    for (marked, expected) in [
+        (
+            "[https://baidu.com|](https://baidu.com)",
+            Some("[https://baidu.com](https://baidu.com)"),
+        ),
+        (
+            "[**文档|**](<a(b)> \"标题\") 后文",
+            Some("[**文档**](<a(b)> \"标题\")"),
+        ),
+        ("<https://baidu.com|>", Some("<https://baidu.com>")),
+        ("[文|档](url)", None),
+        ("[文档|](未闭合", None),
+        (r"\[文档|](url)", None),
+    ] {
+        let caret = marked.find('|').unwrap();
+        let text = marked.replace('|', "");
+        assert_eq!(
+            InlineFormats::for_input(&text).closing(caret),
+            expected.map(str::len),
+            "{marked}"
+        );
+    }
+}
+
+#[test]
 fn copying_complete_formats_uses_both_marks_and_respects_selection_edges() {
     for (marked, expected) in [
         ("==[测试]==", "==测试=="),

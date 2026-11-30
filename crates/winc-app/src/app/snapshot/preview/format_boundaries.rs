@@ -75,6 +75,35 @@ fn enter_after_inline_format_continues_a_list_or_splits_a_paragraph() {
 }
 
 #[test]
+fn enter_at_the_visible_end_of_a_link_preserves_the_target_and_continues_the_list() {
+    for (source, label, expected) in [
+        (
+            "- [https://baidu.com](https://baidu.com)",
+            "https://baidu.com",
+            "- [https://baidu.com](https://baidu.com)\n- |",
+        ),
+        (
+            "1. [**文档**](<https://example.org/a(b)> \"参阅\")\r\n2. 下一项",
+            "文档",
+            "1. [**文档**](<https://example.org/a(b)> \"参阅\")\r\n2. |\r\n3. 下一项",
+        ),
+    ] {
+        let (mut app, dir) = live_doc("md-enter-link-end", source);
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let end = shown.find(label).unwrap() + label.len();
+        let point = right_edge(&app, shown[..end].chars().count());
+        click(&mut app, point);
+        let before = with_caret(&app);
+        assert!(before.contains(&format!("{label}|")), "{before}");
+        press(&mut app, NamedKey::Enter, None);
+        assert_eq!(with_caret(&app), expected);
+        app.run(Command::Undo);
+        assert_eq!(with_caret(&app), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn enter_before_or_inside_a_heading_prefix_preserves_the_heading() {
     let source = "\n\n##  **测试标题**\n";
     let (mut app, dir) = live_doc("md-enter-heading-prefix", source);
@@ -135,6 +164,45 @@ fn typing_and_pasting_before_a_heading_adds_only_one_separator() {
     shortcut(&mut app, 'v');
     assert_eq!(with_caret(&app), "粘贴|\n\n## 测试标题");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn backspace_on_the_last_character_above_a_heading_keeps_its_position() {
+    use crate::app::preview::markdown::laid::anchor_top;
+
+    for (paragraph, ending) in [("测", "\n"), ("测", "\r\n"), ("==测==", "\n")] {
+        let source = format!("{paragraph}{ending}{ending}## 标题");
+        let (mut app, dir) = live_doc("md-clear-paragraph-before-heading", &source);
+        put_caret(&mut app, "测", true);
+        let old = with_caret(&app);
+        let top = anchor_top(&app, "标题").unwrap();
+        press(&mut app, NamedKey::Backspace, None);
+        settle(&mut app);
+        let expected = format!("|{ending}## 标题");
+        assert_eq!(with_caret(&app), expected);
+        assert_eq!(anchor_top(&app, "标题"), Some(top));
+        app.run(Command::Undo);
+        assert_eq!(with_caret(&app), old);
+        app.run(Command::Redo);
+        assert_eq!(with_caret(&app), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn backspace_preserves_extra_blank_lines_and_nonempty_paragraphs_before_headings() {
+    for (source, expected) in [
+        ("测\n\n\n## 标题", "|\n\n\n## 标题"),
+        ("甲测\n\n## 标题", "甲|\n\n## 标题"),
+        ("前文\n测\n\n## 标题", "前文\n|\n\n## 标题"),
+        ("测\n\n正文", "|\n\n正文"),
+    ] {
+        let (mut app, dir) = live_doc("md-clear-with-existing-separators", source);
+        put_caret(&mut app, "测", true);
+        press(&mut app, NamedKey::Backspace, None);
+        assert_eq!(with_caret(&app), expected);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[test]
