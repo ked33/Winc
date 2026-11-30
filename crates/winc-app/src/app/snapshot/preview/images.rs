@@ -93,6 +93,93 @@ fn clicking_an_image_keeps_its_layout_and_maps_to_its_source() {
 }
 
 #[test]
+fn switching_views_keeps_the_image_line_and_selection_through_loading() {
+    use crate::app::preview::markdown::ImageSlot;
+    use winc_core::Selection;
+
+    let body = "普通段落，用于留出滚动距离。\n\n".repeat(48);
+    let image = "![image](./assets/image1.png)";
+    let text = format!("{body}- #ccc\n  {image}\n\n{body}");
+    let start = text.find(image).unwrap();
+    let end = start + image.len();
+    let head = text[..end].chars().count();
+    let anchor = text[..text.find("#ccc").unwrap()].chars().count();
+    let selection = Selection::new(anchor, head);
+    for manual_scroll in [false, true] {
+        let name = if manual_scroll {
+            "md-switch-image-scroll"
+        } else {
+            "md-switch-image-caret"
+        };
+        let dir = sample_folder(name);
+        let path = dir.join("LIVE.md");
+        let image_path = dir.join("assets").join("image1.png");
+        std::fs::write(&path, &text).unwrap();
+        let mut app = app_with(&path, false);
+        paint(&mut app);
+        app.editor.active_mut().unwrap().selection = selection;
+        app.choose_preview_mode(PreviewMode::Preview);
+        app.wait_for_markdown();
+        // 先画尺寸为零的占位，下一帧再提交真实尺寸，避免由后台线程的时序决定是否覆盖该路径。
+        app.preview
+            .markdown
+            .images
+            .insert(image_path.clone(), ImageSlot::Loading);
+        paint(&mut app);
+        let caret = |app: &App| {
+            let md = &app.preview.markdown;
+            let laid = md.layout.as_ref().unwrap();
+            let (x, y, h) = laid.caret_point(end).unwrap();
+            let (before_x, before_y, _) = laid.caret_point(start).unwrap();
+            assert!(before_x <= x && before_y <= y + 1.0);
+            (x, y, y + h / 2.0 - md.scroll() - md.area.h / 2.0)
+        };
+        let (placeholder_x, placeholder_y, center) = caret(&app);
+        assert!(center.abs() <= 1.0, "{center}");
+        assert_eq!(app.live_caret_source(), Some(end));
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        if manual_scroll {
+            app.scroll_markdown_to(100.0);
+            paint(&mut app);
+        }
+
+        let md = &mut app.preview.markdown;
+        md.images.insert(
+            image_path.clone(),
+            ImageSlot::Ready {
+                width: 160,
+                height: 640,
+                density: 1,
+                picture: None,
+                pixels: Vec::new(),
+                drawing: Vec::new(),
+            },
+        );
+        md.loaded.push(image_path);
+        paint(&mut app);
+        if manual_scroll {
+            assert!((app.preview.markdown.scroll() - 100.0).abs() <= 1.0);
+        } else {
+            let (x, y, center) = caret(&app);
+            assert!(x > placeholder_x + 100.0);
+            assert!(y > placeholder_y + 500.0);
+            assert!(center.abs() <= 1.0, "{center}");
+        }
+        assert_eq!(app.live_caret_source(), Some(end));
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        app.choose_preview_mode(PreviewMode::Source);
+        paint(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.selection, selection);
+        let rows = doc.row_at(head) as f64 + 0.5 - doc.scroll_line;
+        let y = rows * f64::from(app.fonts.line_height);
+        assert!((y - f64::from(app.layout.text.h) / 2.0).abs() <= 1.0);
+        assert!(app.ime.cursor.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     use crate::app::preview::markdown::{ImageSlot, image_path};
     use crate::layout::Setting;

@@ -237,6 +237,7 @@ impl App {
         self.preview.markdown.cancel_place();
         self.settle_glide_of(ScrollTarget::Markdown);
         let md = &mut self.preview.markdown;
+        md.cancel_caret_alignment();
         md.scroll_to(top);
         md.motion = None;
         if let (Some(laid), Some(doc)) = (md.layout.as_ref(), self.editor.active()) {
@@ -247,9 +248,7 @@ impl App {
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let md = &mut self.preview.markdown;
-        if matches!(md.align, Some((_, ModeAlignment::Caret))) {
-            md.align = None;
-        }
+        md.cancel_caret_alignment();
         md.scroll_to(y);
         self.request_redraw();
         if shown_area(self).is_none_or(|a| a == self.layout.markdown_content()) {
@@ -277,8 +276,8 @@ impl App {
         }
     }
 
-    /// 切换为只看预览后在排版完成时定位一次，返回本帧是否已定位。
-    pub(crate) fn align_markdown_once(&mut self, laid: &laid::Laid) -> bool {
+    /// 切换为只看预览后按目标定位。图片尺寸仍在加载时，只在重排后补偿，用户操作后结束。
+    pub(crate) fn align_markdown_mode(&mut self, laid: &laid::Laid, changed: bool) -> bool {
         let md = &self.preview.markdown;
         let Some((id, align)) = md.align else {
             return false;
@@ -289,12 +288,25 @@ impl App {
         let Some(doc) = self.editor.active().filter(|doc| doc.id == id) else {
             return false;
         };
+        if let ModeAlignment::CaretWhileLoading {
+            revision,
+            selection,
+        } = align
+        {
+            if (doc.revision, doc.selection) != (revision, selection) {
+                self.preview.markdown.align = None;
+                return false;
+            }
+            if !changed {
+                return false;
+            }
+        }
         let y = match align {
             ModeAlignment::Top => {
                 let (line, total) = preview_line(doc, md.lines.as_deref(), doc.scroll_line);
                 laid.y_of_line(line, total)
             }
-            ModeAlignment::Caret => {
+            ModeAlignment::Caret | ModeAlignment::CaretWhileLoading { .. } => {
                 if md.checked != Some(doc.revision) {
                     return false;
                 }
@@ -304,7 +316,19 @@ impl App {
             }
         };
         let md = &mut self.preview.markdown;
-        md.align = None;
+        let waiting = align != ModeAlignment::Top
+            && (laid.pending()
+                || md
+                    .images
+                    .values()
+                    .any(|image| matches!(image, ImageSlot::Loading)));
+        md.align = waiting.then_some((
+            id,
+            ModeAlignment::CaretWhileLoading {
+                revision: doc.revision,
+                selection: doc.selection,
+            },
+        ));
         md.motion = None;
         md.scroll_to(y);
         true

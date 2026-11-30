@@ -1295,7 +1295,7 @@ fn hit_natural(app: &App, x: f32, y: f32) -> Option<Hit> {
 }
 
 /// 原文第 `source` 个字节在预览上的位置：左边缘（相对内容左边）、所在那一行铺底色的上边缘
-/// （和滚动位置同一个量法）和高度；落在没有文字的块（分隔线、图）里时为 `None`。
+/// （和滚动位置同一个量法）和高度；图片的原文映射到该图片所在的显示行。
 ///
 /// 取原文位置不超过 `source` 的最后一个字之前；落在标记里（`**`、链接地址）时就是标记前面
 /// 那个字之后。
@@ -1319,6 +1319,30 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         let x = x + span.advances.iter().sum::<f32>();
         let (y, h) = line_box(top + baseline, size);
         return Some((x, laid.pad + y, h));
+    }
+    let block_items = &laid.blocks[block].1;
+    for &i in block_items.image_items.iter().rev() {
+        let Item::Image {
+            rect,
+            at: Some((_, start)),
+            source_end: Some(end),
+            caret,
+            ..
+        } = &block_items.items[i as usize]
+        else {
+            continue;
+        };
+        let (start, end) = (*start as usize, *end as usize);
+        if (start..=end).contains(&source) {
+            let (x, baseline) = if source > start && source == end {
+                (rect.right(), rect.bottom())
+            } else {
+                (rect.x, caret.0)
+            };
+            let x = x - laid.shift(block, i as usize).0;
+            let (y, h) = line_box(laid.tops[block] + baseline, caret.1);
+            return Some((x, laid.pad + y, h));
+        }
     }
     // 先按每段第一个字找（每段只看一次），再在找到的那段里逐字找：长列表、长代码块是一个
     // 顶层块，每帧都要找，不逐字看整块。

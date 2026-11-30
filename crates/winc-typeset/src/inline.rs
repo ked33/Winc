@@ -62,6 +62,8 @@ enum AtomKind {
         path: PathBuf,
         /// 显示高度（逻辑像素），宽度记在同名的 `width` 字段。
         h: f32,
+        /// 图片写法在原文中的结束位置。
+        source_end: Option<u32>,
     },
     /// 行内公式：排好的结果和原文（复制、查找用）。
     Math { b: Arc<MathBox>, tex: Arc<str> },
@@ -252,7 +254,11 @@ impl Cx<'_, '_> {
                     let Some(image) = images.next() else { continue };
                     match self.image(image, room) {
                         Some((path, w, h)) => atoms.push(Atom {
-                            kind: AtomKind::Image { path, h },
+                            kind: AtomKind::Image {
+                                path,
+                                h,
+                                source_end: source.map(|s| s.saturating_add(image.source_len)),
+                            },
                             width: w,
                             run,
                             brk: true,
@@ -557,12 +563,18 @@ impl Cx<'_, '_> {
                         self.text.push(*c);
                         self.chars += 1;
                     }
-                    AtomKind::Image { path, h } => {
+                    AtomKind::Image {
+                        path,
+                        h,
+                        source_end,
+                    } => {
                         flush_text(out, &mut text, at, st);
                         out.push(Item::Image {
                             rect: Rect::new(*pen, baseline - h, atom.width, *h),
                             path: path.clone(),
                             at: atom.source.map(|s| (self.chars, s)),
+                            source_end: *source_end,
+                            caret: (if tall { top + ascent + half } else { baseline }, st.size),
                         });
                     }
                     AtomKind::Math { b, tex } => {

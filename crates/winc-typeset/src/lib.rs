@@ -64,6 +64,8 @@ pub struct LaidBlock {
     pub items: Vec<Item>,
     /// 表格描述项的序号；滚动时无需遍历表格内全部文字即可定位吸顶表头。
     pub tables: Vec<u32>,
+    /// 有原文位置的图片项序号，光标定位时直接使用。
+    pub image_items: Vec<u32>,
     /// 标题的锚点（小写、空格换成 `-`、去掉标点）和所在高度，`[跳转](#标题)` 用。
     pub anchors: Vec<(String, f32)>,
     /// 块里能选中的文字连起来：段落、单元格、代码行之间是换行，折行处不加。
@@ -158,7 +160,13 @@ impl LaidBlock {
         memo: Box<[u64]>,
     ) -> LaidBlock {
         let (mut tall, mut short) = (Vec::new(), Vec::new());
+        let (mut tables, mut image_items) = (Vec::new(), Vec::new());
         for (i, item) in items.iter().enumerate() {
+            match item {
+                Item::Table { .. } => tables.push(i as u32),
+                Item::Image { at: Some(_), .. } => image_items.push(i as u32),
+                _ => {}
+            }
             let (top, bottom) = item.span_y();
             if bottom - top > TALL {
                 tall.push(i as u32);
@@ -167,15 +175,11 @@ impl LaidBlock {
             }
         }
         short.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let tables = items
-            .iter()
-            .enumerate()
-            .filter_map(|(i, item)| matches!(item, Item::Table { .. }).then_some(i as u32))
-            .collect();
         LaidBlock {
             height,
             items,
             tables,
+            image_items,
             anchors,
             text,
             chars,
@@ -482,6 +486,10 @@ pub enum Item {
         ///
         /// 点击图片时光标移到该位置；图片在块文字中不占字符。
         at: Option<(usize, u32)>,
+        /// 图片写法在原文中的结束位置，相对顶层块。
+        source_end: Option<u32>,
+        /// 图片左侧光标的基线和字号（逻辑像素）。
+        caret: (f32, f32),
     },
     /// 链接能点的范围，不画。
     Link {
@@ -614,9 +622,16 @@ impl Item {
                 }
             }
             Item::Image {
-                at: Some((_, src)), ..
+                at: Some((_, src)),
+                source_end,
+                ..
+            } => {
+                shift(src);
+                if let Some(end) = source_end {
+                    shift(end);
+                }
             }
-            | Item::Spot { at: (_, src), .. } => shift(src),
+            Item::Spot { at: (_, src), .. } => shift(src),
             Item::Check { source, .. } if *source != u32::MAX => shift(source),
             _ => {}
         }

@@ -250,7 +250,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
     }
     let full = area == app.layout.markdown_content();
-    let aligned = full && app.align_markdown_once(&laid);
+    let aligned = full && app.align_markdown_mode(&laid, changed);
     if app.restore_markdown_place(&laid, changed) || compensated || aligned {
         app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     }
@@ -551,6 +551,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         path,
                         at: spot,
+                        ..
                     } => {
                         let r = at(rect);
                         // 可编辑的预览中，原文可以改写的图片可调整大小。

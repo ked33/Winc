@@ -163,6 +163,10 @@ pub(crate) struct TableBar {
 enum ModeAlignment {
     Top,
     Caret,
+    CaretWhileLoading {
+        revision: u64,
+        selection: winc_core::Selection,
+    },
 }
 
 pub(crate) struct MarkdownPreview {
@@ -318,7 +322,7 @@ pub(crate) struct MarkdownPreview {
     pending_find: Option<(DocumentId, u64, (usize, usize))>,
     /// 在可编辑的预览中编辑过的文档：光标所在的块显示原文。
     editing: Option<DocumentId>,
-    /// 刚切换为只看预览的文档和定位方式，排版完成后消费，见 [`App::align_markdown_once`]。
+    /// 刚切换为只看预览的文档和定位方式，见 [`App::align_markdown_mode`]。
     align: Option<(DocumentId, ModeAlignment)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
@@ -545,6 +549,16 @@ impl MarkdownPreview {
     pub(crate) fn set_scroll(&mut self, y: f32) {
         if let Some(id) = self.doc {
             self.scrolls.insert(id, y);
+        }
+    }
+
+    /// 用户开始滚动或跳转时，结束切换模式后的光标定位。
+    fn cancel_caret_alignment(&mut self) {
+        if self
+            .align
+            .is_some_and(|(_, align)| align != ModeAlignment::Top)
+        {
+            self.align = None;
         }
     }
 

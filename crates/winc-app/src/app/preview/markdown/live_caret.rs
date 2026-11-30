@@ -966,6 +966,7 @@ impl App {
             return false;
         };
         let md = &mut self.preview.markdown;
+        md.cancel_caret_alignment();
         md.pending_find = Some((doc.id, doc.revision, (start, end)));
         md.editing = Some(doc.id);
         md.line_end = None;

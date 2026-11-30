@@ -488,6 +488,8 @@ pub struct Image {
     /// 深色外观时换用的地址：`<picture>` 里 `media="(prefers-color-scheme: dark)"` 的
     /// `<source>` 的地址（README 常这样为深色主题配一张图）。
     pub dark: Option<String>,
+    /// 原文中图片写法的长度（字节）。
+    pub source_len: u32,
 }
 
 /// HTML 里写的宽度。
@@ -1118,6 +1120,7 @@ impl Builder<'_> {
             Tag::Image { dest_url, .. } => {
                 self.image = Some(Image {
                     url: dest_url.to_string(),
+                    source_len: u32::try_from(self.end - self.start).unwrap_or(0),
                     ..Image::default()
                 });
             }

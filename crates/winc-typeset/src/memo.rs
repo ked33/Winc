@@ -180,10 +180,18 @@ impl Item {
                 color: *color,
                 radii: *radii,
             },
-            Item::Image { rect: r, path, at } => Item::Image {
+            Item::Image {
+                rect: r,
+                path,
+                at,
+                source_end,
+                caret,
+            } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
+                source_end: *source_end,
+                caret: (caret.0 + dy, caret.1),
             },
             Item::Link { rect: r, url } => Item::Link {
                 rect: rect(r),
@@ -294,7 +302,14 @@ impl Cx<'_, '_> {
                 Item::Text {
                     span: Some(span), ..
                 } if ds != 0 => span.source = span.source.map(shifted),
-                Item::Image { at: Some(at), .. } if ds != 0 => at.1 = shifted(at.1),
+                Item::Image {
+                    at: Some(at),
+                    source_end,
+                    ..
+                } if ds != 0 => {
+                    at.1 = shifted(at.1);
+                    *source_end = source_end.map(shifted);
+                }
                 Item::Table {
                     head: Some(head), ..
                 } => {

@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag};
 
-use super::{Block, Inline, Run, SourceMap, Style, options, parse};
+use super::{Block, IMAGE_MARK, Inline, Run, SourceMap, Style, options, parse};
 
 /// 返回光标所在的段落或标题按原文 `text` 生成的块。
 ///
@@ -87,11 +87,20 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
     }
     emit(&mut out, s..plain.len(), t..inline.text.len());
     out.flush();
+    let mut images = inline.images.clone();
+    for ((at, _), image) in inline.text.match_indices(IMAGE_MARK).zip(&mut images) {
+        if let Some(start) = inline.map.source(at) {
+            let start = base + start;
+            let end = (start + image.source_len as usize).min(plain.len());
+            let len = lines.to_text(end).saturating_sub(lines.to_text(start));
+            image.source_len = u32::try_from(len).unwrap_or(0);
+        }
+    }
     let inline = Inline {
         text: out.text,
         runs: out.runs,
         links: inline.links.clone(),
-        images: inline.images.clone(),
+        images,
         align: inline.align,
         map: out.map,
         ids: inline.ids.clone(),

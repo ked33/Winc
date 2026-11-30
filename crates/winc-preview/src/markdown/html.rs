@@ -97,6 +97,7 @@ impl Builder<'_> {
                     height: style.1.or_else(|| attr("height").and_then(|v| pixels(&v))),
                     zoom: style.2,
                     dark: dark.take(),
+                    source_len: u32::try_from(tag.len()).unwrap_or(0),
                 };
                 // HTML 块中的图片记录各自 `<img` 的位置。
                 let at = match block {
