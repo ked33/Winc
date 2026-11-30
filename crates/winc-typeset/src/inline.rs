@@ -94,6 +94,7 @@ struct RunStyle {
 struct Line {
     y: Range<f32>,
     baseline: f32,
+    image_caret_baseline: f32,
     // 与上一行相接的是前缀，与下一行相接的是后缀。
     joined_prefix: usize,
     joined_suffix: usize,
@@ -478,6 +479,7 @@ impl Cx<'_, '_> {
             let line = Line {
                 y: top..bottom,
                 baseline,
+                image_caret_baseline: if tall { top + ascent + half } else { baseline },
                 joined_prefix: if joins_previous {
                     atoms.iter().take_while(|atom| marked(atom)).count()
                 } else {
@@ -574,7 +576,7 @@ impl Cx<'_, '_> {
                             path: path.clone(),
                             at: atom.source.map(|s| (self.chars, s)),
                             source_end: *source_end,
-                            caret: (if tall { top + ascent + half } else { baseline }, st.size),
+                            caret: (line.image_caret_baseline, st.size),
                         });
                     }
                     AtomKind::Math { b, tex } => {
