@@ -316,6 +316,18 @@ impl App {
         self.panes.parked.iter().map(|p| &p.preview)
     }
 
+    /// 前台与暂存窗格的 Markdown 状态，各返回一次，不切换编辑器焦点。
+    pub(in crate::app) fn markdown_previews_mut(
+        &mut self,
+    ) -> impl Iterator<Item = &mut crate::app::preview::markdown::MarkdownPreview> {
+        std::iter::once(&mut self.preview.markdown).chain(
+            self.panes
+                .parked
+                .iter_mut()
+                .map(|pane| pane.preview.markdown_mut()),
+        )
+    }
+
     /// 主题变化后清理所有窗格的预览颜色和已截图的过渡画面。
     pub(in crate::app) fn clear_preview_colors(&mut self) {
         self.preview.markdown.clear_colors();

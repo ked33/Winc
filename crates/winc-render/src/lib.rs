@@ -6,6 +6,7 @@
 //! 其他平台用软件缓冲（`present/soft.rs`）。
 
 mod cache;
+mod diagnostics;
 mod draw;
 mod present;
 mod text;
@@ -19,6 +20,7 @@ use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 use winit::window::Window;
 
+pub use diagnostics::DrawTimings;
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
 pub use draw::frame::Frame;
 pub use text::font::{FontKind, FontWeights, set_cjk_language};
@@ -27,6 +29,7 @@ pub use text::font_path::{FontError, FontSpec};
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
 use cache::{FastMap, Generations, StrokeCache};
+use diagnostics::DrawProfile;
 use draw::canvas::{Canvas, IRect, Tinted, Wall};
 use present::Presenter;
 use text::font::Fonts;
@@ -772,6 +775,23 @@ impl Renderer {
     /// 无法取得可用缓冲时不调用 `paint`，返回 `false`；呈现提交失败也返回 `false`，调用方
     /// 在下一次屏幕刷新时重试。绘制并提交成功时返回 `true`，不代表合成器已经显示该帧。
     pub fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> bool {
+        self.draw_inner::<false>(paint).0
+    }
+
+    /// 与 [`Self::draw`] 绘制相同的一帧，另返回准备、绘制和呈现的经过时间。
+    ///
+    /// 仅需诊断时调用；普通 [`Self::draw`] 不创建这组计时器。绘制包含清背景和 `paint` 中的
+    /// 排版等工作；呈现包含平台提交、等待及收尾，不表示画面已被桌面合成器显示。
+    pub fn draw_profiled(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> (bool, DrawTimings) {
+        self.draw_inner::<true>(paint)
+    }
+
+    /// 两种入口共用绘制流程；常量参数使普通绘制不执行诊断计时。
+    fn draw_inner<const PROFILE: bool>(
+        &mut self,
+        paint: impl FnOnce(&mut Frame<'_>),
+    ) -> (bool, DrawTimings) {
+        let mut profile = PROFILE.then(DrawProfile::new);
         let (w, h) = self.logical_size();
         let bounds = Rect::new(0.0, 0.0, w, h);
         let mut glyphs = self.glyphs.borrow_mut();
@@ -790,6 +810,9 @@ impl Renderer {
         let (wall_map, wall_rects) = (&mut self.wall_map, &mut self.wall_rects);
         let wall_span = &mut self.wall_span;
         let paint = |mut canvas: Canvas<'_>| {
+            if let Some(profile) = &mut profile {
+                profile.begin_paint();
+            }
             let all = IRect::new(0, 0, canvas.width as i32, canvas.height as i32);
             let wall = wallpaper.map(|wallpaper| {
                 let size = (canvas.width, canvas.height);
@@ -849,6 +872,9 @@ impl Renderer {
                 wall,
                 surfaces,
             });
+            if let Some(profile) = &mut profile {
+                profile.end_paint();
+            }
         };
 
         let drawn = match &mut self.target {
@@ -867,7 +893,8 @@ impl Renderer {
             }
         };
         self.base.clear();
-        drawn
+        let timings = profile.map_or_else(DrawTimings::default, |profile| profile.finish(drawn));
+        (drawn, timings)
     }
 
     /// 在透明底上离屏绘制一张 `width`×`height`（逻辑像素）的小图，按当前缩放系数绘制，

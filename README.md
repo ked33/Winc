@@ -60,6 +60,11 @@ search for “Markdown Table” to customize inserting rows or columns and delet
 Pasted clipboard images default to the Markdown file’s `images/` folder and use relative links,
 with numbered names to avoid overwriting existing images.
 
+Settings → Markdown → Preview → Preview Performance Diagnostics is off by default. When enabled,
+it records layout, painting, presentation, UI/background CPU, and image loading/processing timings.
+Portable builds write to `data/logs/markdown-preview.log`; turn the switch off after reproducing an issue.
+See the [diagnostic guide](MARKDOWN-DIAGNOSTICS.md) for timing boundaries and reproduction steps. (Chinese)
+
 ## Overview
 
 winc is a desktop editor built with Rust and its own rendering engine. It starts in about a tenth

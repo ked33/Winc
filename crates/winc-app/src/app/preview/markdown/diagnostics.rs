@@ -3,9 +3,12 @@
 //! 正文、图片 URL 或解析结果的内存地址。
 //!
 //! `layout_wall` 和 `frame_wall` 都是所包围调用的经过时间，包含线程被抢占、同步等待等，
-//! 不是进程或线程的 CPU 使用时间。Windows 的 `process_cpu` 单独来自整个进程的内核态与
-//! 用户态 CPU 时间，包括后台解析和其他工作；只在会话开始和写日志时查询，按本进程可用的
-//! 逻辑处理器数归一化，表示采样区间平均占用，不能当作 Markdown 独占成本或任务管理器瞬时值。
+//! 不是进程或线程的 CPU 使用时间。Windows 的 `process_cpu` 与 `ui_thread_cpu` 分别来自
+//! 进程和当前 UI 线程的内核态与用户态 CPU 时间；`background_cpu` 是同一采样区间的两者差。
+//! 只在会话开始和写日志时成对查询，并使用与查询配对的时钟。三种百分比均按本进程可用的
+//! 逻辑处理器数归一化，表示机器容量占比，不能当作 Markdown 独占成本或任务管理器瞬时值。
+//! `paint_wall` 包含布局，`renderer_setup_wall` 包含取得像素缓冲，`present_wall` 表示提交及
+//! 同步等待，不能用它判断图像何时实际显示在屏幕上；这些经过时间不能与 CPU 时间直接相加。
 //! 每秒最多追加一条进度汇总，完成和取消另记一条；不逐帧写盘，不主动 `sync_all`。
 //! 低频的小行同步追加避免增加常驻线程，但慢磁盘仍可能延迟日志调用。
 
@@ -16,6 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::laid::Key;
+
+pub(crate) mod images;
 
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
 const LOG_LIMIT: u64 = 1024 * 1024;
@@ -40,6 +45,7 @@ pub(crate) struct Diagnostics {
     log: Log,
     session: Option<Session>,
     frame_started: Option<Instant>,
+    frame_prepare: Option<Duration>,
     layout_started: Option<Instant>,
     pending_work_resets: u64,
 }
@@ -57,8 +63,7 @@ struct Session {
     layout_wall: Duration,
     layout_max: Duration,
     parse_wall: Option<Duration>,
-    cpu_started: Instant,
-    process_cpu: Option<Duration>,
+    cpu: Option<CpuSample>,
     logical_processors: Option<usize>,
     resumes: u64,
     rebuilds: u64,
@@ -67,6 +72,16 @@ struct Session {
     frames: u64,
     frame_wall: Duration,
     frame_max: Duration,
+    prepare: Wall,
+    renderer_setup: Wall,
+    paint: Wall,
+    present: Wall,
+    prepare_calls: u64,
+    draw_attempts: u64,
+    painted: u64,
+    presented: u64,
+    setup_failures: u64,
+    present_failures: u64,
     complete: bool,
     finished: bool,
 }
@@ -79,6 +94,7 @@ impl Diagnostics {
                 log: Log::new(),
                 session: None,
                 frame_started: None,
+                frame_prepare: None,
                 layout_started: None,
                 pending_work_resets: 0,
             });
@@ -90,10 +106,31 @@ impl Diagnostics {
     /// 放在整帧绘制入口；即使本帧不需要重新排版，也能反映排版期间的绘制总成本。
     pub(crate) fn begin_frame(&mut self) {
         self.frame_started = Some(Instant::now());
+        self.frame_prepare = None;
+    }
+
+    /// 放在 prepare 结束处。本帧尚未建立布局会话时先保留样本，在帧结束时一起归入会话。
+    pub(crate) fn end_prepare(&mut self) {
+        self.end_prepare_at(Instant::now());
+    }
+
+    fn end_prepare_at(&mut self, now: Instant) {
+        if self.frame_prepare.is_none() {
+            self.frame_prepare = self
+                .frame_started
+                .map(|started| now.saturating_duration_since(started));
+        }
     }
 
     /// 放在排版入口。解析结果或排版条件变化时先终止上一会话，日志只使用匿名会话序号。
-    pub(crate) fn begin_layout(&mut self, source: usize, key: Key, total_blocks: usize) {
+    /// 已完成会话仅在 `work_expected` 时采新 CPU 基线，静止帧不查询 CPU。
+    pub(crate) fn begin_layout(
+        &mut self,
+        source: usize,
+        key: Key,
+        total_blocks: usize,
+        work_expected: bool,
+    ) {
         if self
             .session
             .as_ref()
@@ -102,6 +139,14 @@ impl Diagnostics {
             self.cancel("source-or-key-changed");
         }
         let now = Instant::now();
+        if work_expected
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.finished)
+        {
+            self.session = None;
+        }
         self.session.get_or_insert_with(|| {
             Session::new(source, key, total_blocks, self.frame_started.unwrap_or(now))
         });
@@ -144,7 +189,7 @@ impl Diagnostics {
             );
             // 这一轮直到布局结束才确认开始，无法补采布局前的进程 CPU；不能用事后基线把
             // 本轮已执行的工作错误记为 0，也不能为了这种情况在每个静止帧查询 CPU。
-            session.process_cpu = None;
+            session.cpu = None;
         }
         session.layout_calls = session.layout_calls.saturating_add(1);
         session.layout_wall = session.layout_wall.saturating_add(elapsed);
@@ -164,15 +209,16 @@ impl Diagnostics {
     }
 
     /// 放在整帧绘制结束处。先停止计时再写日志，汇总追加本身不计入这帧的 `frame_wall`。
-    pub(crate) fn end_frame(&mut self) {
-        self.end_frame_at(Instant::now());
+    pub(crate) fn end_frame(&mut self, timings: Option<winc_render::DrawTimings>) {
+        self.end_frame_at(Instant::now(), timings);
     }
 
-    fn end_frame_at(&mut self, now: Instant) {
+    fn end_frame_at(&mut self, now: Instant, timings: Option<winc_render::DrawTimings>) {
         let frame = self
             .frame_started
             .take()
             .map(|started| now.saturating_duration_since(started));
+        let prepare = self.frame_prepare.take();
         let Some(session) = &mut self.session else {
             return;
         };
@@ -183,6 +229,26 @@ impl Diagnostics {
             session.frames = session.frames.saturating_add(1);
             session.frame_wall = session.frame_wall.saturating_add(elapsed);
             session.frame_max = session.frame_max.max(elapsed);
+        }
+        if let Some(elapsed) = prepare {
+            session.prepare_calls = session.prepare_calls.saturating_add(1);
+            session.prepare.add(elapsed);
+        }
+        if let Some(timings) = timings {
+            session.draw_attempts = session.draw_attempts.saturating_add(1);
+            session.renderer_setup.add(timings.setup_wall);
+            if timings.painted {
+                session.painted = session.painted.saturating_add(1);
+                session.paint.add(timings.paint_wall);
+                session.present.add(timings.present_wall);
+                if timings.presented {
+                    session.presented = session.presented.saturating_add(1);
+                } else {
+                    session.present_failures = session.present_failures.saturating_add(1);
+                }
+            } else {
+                session.setup_failures = session.setup_failures.saturating_add(1);
+            }
         }
         if session.complete {
             self.log.record(session, now, "complete", "-");
@@ -207,8 +273,6 @@ impl Diagnostics {
 
 impl Session {
     fn new(source: usize, key: Key, total_blocks: usize, started: Instant) -> Self {
-        let cpu_started = Instant::now();
-        let process_cpu = process_cpu_time();
         Self {
             id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             source,
@@ -222,8 +286,7 @@ impl Session {
             layout_wall: Duration::ZERO,
             layout_max: Duration::ZERO,
             parse_wall: None,
-            cpu_started,
-            process_cpu,
+            cpu: Some(cpu_sample()),
             logical_processors: std::thread::available_parallelism().ok().map(usize::from),
             resumes: 0,
             rebuilds: 0,
@@ -232,9 +295,95 @@ impl Session {
             frames: 0,
             frame_wall: Duration::ZERO,
             frame_max: Duration::ZERO,
+            prepare: Wall::default(),
+            renderer_setup: Wall::default(),
+            paint: Wall::default(),
+            present: Wall::default(),
+            prepare_calls: 0,
+            draw_attempts: 0,
+            painted: 0,
+            presented: 0,
+            setup_failures: 0,
+            present_failures: 0,
             complete: false,
             finished: false,
         }
+    }
+}
+
+#[derive(Default)]
+struct Wall {
+    total: Duration,
+    max: Duration,
+}
+
+impl Wall {
+    fn add(&mut self, elapsed: Duration) {
+        self.total = self.total.saturating_add(elapsed);
+        self.max = self.max.max(elapsed);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CpuSample {
+    at: Instant,
+    process: Option<Duration>,
+    ui_thread: Option<Duration>,
+}
+
+#[derive(Default)]
+struct CpuDelta {
+    wall: Option<Duration>,
+    process: Option<Duration>,
+    ui_thread: Option<Duration>,
+    background: Option<Duration>,
+}
+
+impl CpuDelta {
+    fn between(started: Option<CpuSample>, current: CpuSample) -> Self {
+        let Some(started) = started else {
+            return Self::default();
+        };
+        let Some(wall) = current
+            .at
+            .checked_duration_since(started.at)
+            .filter(|wall| !wall.is_zero())
+        else {
+            return Self::default();
+        };
+        let process = current
+            .process
+            .zip(started.process)
+            .and_then(|(current, started)| current.checked_sub(started));
+        let ui_thread = current
+            .ui_thread
+            .zip(started.ui_thread)
+            .and_then(|(current, started)| current.checked_sub(started));
+        Self {
+            wall: Some(wall),
+            process,
+            ui_thread,
+            // 系统采样并非同一条指令；计数异常或粒度误差使 UI 大于进程时标 unknown，
+            // 不把负值截成 0 而误报没有后台成本。
+            background: process
+                .zip(ui_thread)
+                .and_then(|(process, ui)| process.checked_sub(ui)),
+        }
+    }
+
+    fn percent(&self, cpu: Option<Duration>, processors: Option<usize>) -> String {
+        cpu.zip(self.wall)
+            .zip(processors)
+            .filter(|((_, wall), processors)| !wall.is_zero() && *processors > 0)
+            .map_or_else(
+                || "unknown".to_owned(),
+                |((cpu, wall), processors)| {
+                    format!(
+                        "{:.3}",
+                        cpu.as_secs_f64() / wall.as_secs_f64() / processors as f64 * 100.0
+                    )
+                },
+            )
     }
 }
 
@@ -276,36 +425,30 @@ impl Log {
             || "unknown".to_owned(),
             |wall| format!("{:.3}", milliseconds(wall)),
         );
-        let process_cpu = session
-            .process_cpu
-            .zip(process_cpu_time())
-            .and_then(|(started, current)| current.checked_sub(started));
-        let cpu_sample_wall = now.saturating_duration_since(session.cpu_started);
-        let cpu_percent = process_cpu
-            .zip(session.logical_processors)
-            .filter(|_| !cpu_sample_wall.is_zero())
-            .map(|(cpu, processors)| {
-                cpu.as_secs_f64() / cpu_sample_wall.as_secs_f64() / processors as f64 * 100.0
-            });
-        let cpu_ms = process_cpu.map_or_else(
-            || "unknown".to_owned(),
-            |cpu| format!("{:.3}", milliseconds(cpu)),
-        );
-        let cpu_percent =
-            cpu_percent.map_or_else(|| "unknown".to_owned(), |value| format!("{value:.3}"));
+        let cpu = CpuDelta::between(session.cpu, cpu_sample());
+        let cpu_ms = optional_milliseconds(cpu.process);
+        let ui_cpu_ms = optional_milliseconds(cpu.ui_thread);
+        let background_cpu_ms = optional_milliseconds(cpu.background);
+        let cpu_sample_wall = optional_milliseconds(cpu.wall);
+        let cpu_percent = cpu.percent(cpu.process, session.logical_processors);
+        let ui_cpu_percent = cpu.percent(cpu.ui_thread, session.logical_processors);
+        let background_cpu_percent = cpu.percent(cpu.background, session.logical_processors);
         let processors = session
             .logical_processors
             .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
         let line = format!(
-            "unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
-             process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={:.3} \
+            "schema=2 unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
+             process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={cpu_sample_wall} \
+             ui_thread_cpu_ms={ui_cpu_ms} ui_thread_cpu_avg_percent={ui_cpu_percent} background_cpu_ms={background_cpu_ms} background_cpu_avg_percent={background_cpu_percent} \
              parse_wall_ms={parse_wall} layout_calls={} layout_wall_ms={:.3} layout_max_ms={:.3} resumes={} rebuilds={} \
              blocks_total={} blocks_ready={} blocks_remaining={} work_resets={} image_events={} \
-             frames={} frame_wall_ms={:.3} frame_max_ms={:.3} width={:.2} base={:.2} image_version={}\n",
+             frames={} frame_wall_ms={:.3} frame_max_ms={:.3} \
+             prepare_calls={} prepare_wall_ms={:.3} prepare_max_ms={:.3} \
+             renderer_setup_wall_ms={:.3} renderer_setup_max_ms={:.3} paint_wall_ms={:.3} paint_max_ms={:.3} present_wall_ms={:.3} present_max_ms={:.3} \
+             draw_attempts={} painted={} presented={} setup_failures={} present_failures={} width={:.2} base={:.2} image_version={}\n",
             std::process::id(),
             session.id,
             milliseconds(wall),
-            milliseconds(cpu_sample_wall),
             session.layout_calls,
             milliseconds(session.layout_wall),
             milliseconds(session.layout_max),
@@ -319,16 +462,37 @@ impl Log {
             session.frames,
             milliseconds(session.frame_wall),
             milliseconds(session.frame_max),
+            session.prepare_calls,
+            milliseconds(session.prepare.total),
+            milliseconds(session.prepare.max),
+            milliseconds(session.renderer_setup.total),
+            milliseconds(session.renderer_setup.max),
+            milliseconds(session.paint.total),
+            milliseconds(session.paint.max),
+            milliseconds(session.present.total),
+            milliseconds(session.present.max),
+            session.draw_attempts,
+            session.painted,
+            session.presented,
+            session.setup_failures,
+            session.present_failures,
             session.key.width,
             session.key.base,
             session.key.images,
         );
-        if append(&self.path, &line).is_ok() {
+        self.write_line(&line);
+    }
+
+    fn write_line(&mut self, line: &str) {
+        if self.failed {
+            return;
+        }
+        if append(&self.path, line).is_ok() {
             return;
         }
         if self.path != self.fallback {
             self.path.clone_from(&self.fallback);
-            if append(&self.path, &line).is_ok() {
+            if append(&self.path, line).is_ok() {
                 return;
             }
         }
@@ -341,44 +505,75 @@ fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
+fn optional_milliseconds(duration: Option<Duration>) -> String {
+    duration.map_or_else(
+        || "unknown".to_owned(),
+        |duration| format!("{:.3}", milliseconds(duration)),
+    )
+}
+
 #[cfg(windows)]
-#[allow(unsafe_code, reason = "只读取当前进程的内核态和用户态 CPU 累计时间")]
-fn process_cpu_time() -> Option<Duration> {
+#[allow(
+    unsafe_code,
+    reason = "只读取当前进程与 UI 线程的内核态和用户态 CPU 累计时间"
+)]
+fn cpu_sample() -> CpuSample {
     use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes,
+    };
 
     let zero = FILETIME {
         dwLowDateTime: 0,
         dwHighDateTime: 0,
     };
     let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
-    // SAFETY: 当前进程伪句柄在调用期间有效且无需关闭；四个输出指针均指向独立、已初始化且
-    // 可写的 FILETIME，系统只在同步调用期间使用。失败时不读取输出值。
-    let ok = unsafe {
-        GetProcessTimes(
+    let (mut thread_creation, mut thread_exit, mut thread_kernel, mut thread_user) =
+        (zero, zero, zero, zero);
+    let before = Instant::now();
+    // SAFETY: 当前进程与当前 UI 线程的伪句柄在调用期间有效且无需关闭；每次的四个输出指针
+    // 均指向独立、已初始化且可写的 FILETIME，系统仅在同步调用期间使用。失败时忽略输出值。
+    let (process_ok, thread_ok) = unsafe {
+        let process = GetProcessTimes(
             GetCurrentProcess(),
             &mut creation,
             &mut exit,
             &mut kernel,
             &mut user,
-        )
+        );
+        let thread = GetThreadTimes(
+            GetCurrentThread(),
+            &mut thread_creation,
+            &mut thread_exit,
+            &mut thread_kernel,
+            &mut thread_user,
+        );
+        (process, thread)
     };
-    if ok == 0 {
-        return None;
-    }
+    let after = Instant::now();
+    // 两次查询的中点作为这一对 CPU 计数的采样时刻，不借用调用前已经缓存的 frame 时钟。
+    let at = before + after.saturating_duration_since(before) / 2;
     let ticks =
         |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    let ticks = ticks(kernel).saturating_add(ticks(user));
-    // FILETIME 的单位是 100 ns；先拆秒，避免把运行很久的进程总量直接乘 100 而溢出。
-    Some(Duration::new(
-        ticks / 10_000_000,
-        ((ticks % 10_000_000) * 100) as u32,
-    ))
+    let duration = |kernel, user| {
+        let ticks = ticks(kernel).saturating_add(ticks(user));
+        // FILETIME 单位为 100 ns；拆秒避免运行很久的进程总量乘 100 后溢出。
+        Duration::new(ticks / 10_000_000, ((ticks % 10_000_000) * 100) as u32)
+    };
+    CpuSample {
+        at,
+        process: (process_ok != 0).then(|| duration(kernel, user)),
+        ui_thread: (thread_ok != 0).then(|| duration(thread_kernel, thread_user)),
+    }
 }
 
 #[cfg(not(windows))]
-fn process_cpu_time() -> Option<Duration> {
-    None
+fn cpu_sample() -> CpuSample {
+    CpuSample {
+        at: Instant::now(),
+        process: None,
+        ui_thread: None,
+    }
 }
 
 /// 每次只打开、追加一个短行后关闭，避免多个窗口长期持有句柄阻碍 Windows 上的轮换。
@@ -451,6 +646,7 @@ mod tests {
                 log: self.log(),
                 session: None,
                 frame_started: None,
+                frame_prepare: None,
                 layout_started: None,
                 pending_work_resets: 0,
             }
@@ -481,11 +677,174 @@ mod tests {
     }
 
     #[test]
+    fn paired_cpu_samples_split_ui_and_background_and_reject_missing_counters() {
+        let at = Instant::now();
+        let start = CpuSample {
+            at,
+            process: Some(Duration::from_secs(10)),
+            ui_thread: Some(Duration::from_secs(2)),
+        };
+        let end = CpuSample {
+            at: at + Duration::from_secs(1),
+            process: Some(Duration::from_millis(10_600)),
+            ui_thread: Some(Duration::from_millis(2_200)),
+        };
+        let delta = CpuDelta::between(Some(start), end);
+        assert_eq!(delta.process, Some(Duration::from_millis(600)));
+        assert_eq!(delta.ui_thread, Some(Duration::from_millis(200)));
+        assert_eq!(delta.background, Some(Duration::from_millis(400)));
+        assert_eq!(delta.percent(delta.process, Some(4)), "15.000");
+        assert_eq!(delta.percent(delta.ui_thread, Some(4)), "5.000");
+        assert_eq!(delta.percent(delta.background, Some(4)), "10.000");
+        assert_eq!(delta.percent(delta.process, None), "unknown");
+
+        for start in [None, Some(end)] {
+            let missing = CpuDelta::between(start, end);
+            assert!(missing.process.is_none());
+            assert!(missing.ui_thread.is_none());
+            assert!(missing.background.is_none());
+            assert_eq!(missing.percent(missing.process, Some(4)), "unknown");
+        }
+        let missing_ui = CpuDelta::between(
+            Some(start),
+            CpuSample {
+                ui_thread: None,
+                ..end
+            },
+        );
+        assert!(missing_ui.process.is_some());
+        assert!(missing_ui.ui_thread.is_none());
+        assert!(missing_ui.background.is_none());
+        let too_much_ui = CpuDelta::between(
+            Some(start),
+            CpuSample {
+                ui_thread: Some(Duration::from_secs(3)),
+                ..end
+            },
+        );
+        assert!(
+            too_much_ui.background.is_none(),
+            "采样计数异常不能误报零后台开销"
+        );
+        let regressed = CpuDelta::between(
+            Some(start),
+            CpuSample {
+                process: Some(Duration::from_secs(9)),
+                ..end
+            },
+        );
+        assert!(regressed.process.is_none());
+        assert!(regressed.background.is_none());
+    }
+
+    #[test]
+    fn frame_stages_include_prepare_and_distinguish_setup_and_present_failures() {
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        let at = Instant::now();
+        for (offset, prepare, timings) in [
+            (
+                0,
+                3,
+                winc_render::DrawTimings {
+                    setup_wall: Duration::from_millis(1),
+                    paint_wall: Duration::from_millis(4),
+                    present_wall: Duration::from_millis(2),
+                    painted: true,
+                    presented: true,
+                },
+            ),
+            (
+                20,
+                5,
+                winc_render::DrawTimings {
+                    setup_wall: Duration::from_millis(6),
+                    ..winc_render::DrawTimings::default()
+                },
+            ),
+            (
+                40,
+                2,
+                winc_render::DrawTimings {
+                    setup_wall: Duration::from_millis(2),
+                    paint_wall: Duration::from_millis(8),
+                    present_wall: Duration::from_millis(7),
+                    painted: true,
+                    presented: false,
+                },
+            ),
+        ] {
+            let frame = at + Duration::from_millis(offset);
+            diagnostics.frame_started = Some(frame);
+            diagnostics.frame_prepare = None;
+            diagnostics.end_prepare_at(frame + Duration::from_millis(prepare));
+            // 重复调用不能扩大已经结束的 prepare；首帧 prepare 结束时尚无布局会话。
+            diagnostics.end_prepare_at(frame + Duration::from_millis(prepare + 1));
+            diagnostics.begin_layout(7, key(), 100, true);
+            diagnostics.end_layout(LayoutSample {
+                remaining_blocks: 100,
+                ..LayoutSample::default()
+            });
+            diagnostics.end_frame_at(frame + Duration::from_millis(20), Some(timings));
+        }
+        let session = diagnostics.session.as_ref().unwrap();
+        assert_eq!(session.prepare_calls, 3);
+        assert_eq!(session.prepare.total, Duration::from_millis(10));
+        assert_eq!(session.prepare.max, Duration::from_millis(5));
+        assert_eq!(session.renderer_setup.total, Duration::from_millis(9));
+        assert_eq!(session.renderer_setup.max, Duration::from_millis(6));
+        assert_eq!(session.paint.total, Duration::from_millis(12));
+        assert_eq!(session.paint.max, Duration::from_millis(8));
+        assert_eq!(session.present.total, Duration::from_millis(9));
+        assert_eq!(session.present.max, Duration::from_millis(7));
+        assert_eq!(
+            (session.draw_attempts, session.painted, session.presented),
+            (3, 2, 1)
+        );
+        assert_eq!((session.setup_failures, session.present_failures), (1, 1));
+        diagnostics.end_frame_at(at + SUMMARY_INTERVAL, None);
+        let text = output.text();
+        assert!(text.contains("schema=2 "));
+        assert!(text.contains("prepare_calls=3 prepare_wall_ms=10.000 prepare_max_ms=5.000 "));
+        assert!(text.contains(
+            "draw_attempts=3 painted=2 presented=1 setup_failures=1 present_failures=1 "
+        ));
+    }
+
+    #[test]
+    fn expected_new_work_samples_before_layout_and_unexpected_work_stays_unknown() {
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        diagnostics.begin_layout(7, key(), 0, true);
+        diagnostics.end_layout(LayoutSample::default());
+        diagnostics.end_frame(None);
+        let first = diagnostics.session.as_ref().unwrap().id;
+        diagnostics.begin_layout(7, key(), 0, false);
+        diagnostics.end_layout(LayoutSample::default());
+        assert_eq!(diagnostics.session.as_ref().unwrap().id, first);
+        diagnostics.begin_layout(7, key(), 0, true);
+        let new = diagnostics.session.as_ref().unwrap();
+        assert_ne!(new.id, first);
+        assert!(new.cpu.is_some(), "预先已知的图片更新等工作必须先采CPU基线");
+        diagnostics.end_layout(LayoutSample::default());
+        diagnostics.end_frame(None);
+        diagnostics.begin_layout(7, key(), 0, false);
+        diagnostics.end_layout(LayoutSample {
+            rebuilt: true,
+            ..LayoutSample::default()
+        });
+        assert!(
+            diagnostics.session.as_ref().unwrap().cpu.is_none(),
+            "事后才发现的新工作不能用后补基线误报零CPU"
+        );
+    }
+
+    #[test]
     fn summaries_are_periodic_completion_is_once_and_parse_cost_is_latest() {
         let output = TestLog::new();
         let mut diagnostics = output.diagnostics();
         diagnostics.begin_frame();
-        diagnostics.begin_layout(7, key(), 100);
+        diagnostics.begin_layout(7, key(), 100, true);
         let started = diagnostics.session.as_ref().unwrap().started;
         diagnostics.end_layout(LayoutSample {
             rebuilt: true,
@@ -494,11 +853,11 @@ mod tests {
             parse_wall: Some(Duration::from_millis(12)),
             ..LayoutSample::default()
         });
-        diagnostics.end_frame_at(started + Duration::from_millis(999));
+        diagnostics.end_frame_at(started + Duration::from_millis(999), None);
         assert!(!output.path.exists(), "一秒内不应逐帧写盘");
 
         diagnostics.begin_frame();
-        diagnostics.begin_layout(7, key(), 100);
+        diagnostics.begin_layout(7, key(), 100, true);
         diagnostics.record_work_resets(2);
         diagnostics.end_layout(LayoutSample {
             resumed: true,
@@ -508,7 +867,7 @@ mod tests {
             parse_wall: Some(Duration::from_millis(12)),
             ..LayoutSample::default()
         });
-        diagnostics.end_frame_at(started + SUMMARY_INTERVAL);
+        diagnostics.end_frame_at(started + SUMMARY_INTERVAL, None);
         let summary = output.text();
         assert_eq!(summary.lines().count(), 1);
         assert!(summary.contains("event=summary "));
@@ -517,18 +876,18 @@ mod tests {
             "解析耗时不能按帧累加"
         );
         assert!(summary.contains("work_resets=5 "));
-        diagnostics.end_frame_at(started + Duration::from_millis(1500));
+        diagnostics.end_frame_at(started + Duration::from_millis(1500), None);
         assert_eq!(output.text(), summary, "距上次汇总不足一秒不再写入");
 
         diagnostics.begin_frame();
-        diagnostics.begin_layout(7, key(), 100);
+        diagnostics.begin_layout(7, key(), 100, true);
         diagnostics.end_layout(LayoutSample {
             resumed: true,
             ready_blocks: 100,
             parse_wall: Some(Duration::from_millis(7)),
             ..LayoutSample::default()
         });
-        diagnostics.end_frame_at(started + Duration::from_millis(1600));
+        diagnostics.end_frame_at(started + Duration::from_millis(1600), None);
         let completed = output.text();
         assert_eq!(completed.lines().count(), 2);
         let last = completed.lines().last().unwrap();
@@ -537,12 +896,12 @@ mod tests {
         assert!(last.contains("blocks_ready=100 blocks_remaining=0 "));
 
         diagnostics.begin_frame();
-        diagnostics.begin_layout(7, key(), 100);
+        diagnostics.begin_layout(7, key(), 100, false);
         diagnostics.end_layout(LayoutSample {
             ready_blocks: 100,
             ..LayoutSample::default()
         });
-        diagnostics.end_frame_at(started + Duration::from_secs(3));
+        diagnostics.end_frame_at(started + Duration::from_secs(3), None);
         diagnostics.cancel("finished-preview");
         assert_eq!(
             output.text(),
@@ -562,7 +921,7 @@ mod tests {
         let output = TestLog::new();
         let mut diagnostics = output.diagnostics();
         diagnostics.begin_frame();
-        diagnostics.begin_layout(9, key(), 20);
+        diagnostics.begin_layout(9, key(), 20, true);
         diagnostics.end_layout(LayoutSample {
             ready_blocks: 3,
             remaining_blocks: 17,

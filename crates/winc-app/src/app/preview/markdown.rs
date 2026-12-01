@@ -74,11 +74,23 @@ enum Done {
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、读取结果。
-    Loaded(PathBuf, Result<Arc<Picture>, String>),
+    Loaded(
+        PathBuf,
+        Result<Arc<Picture>, String>,
+        Option<Box<diagnostics::images::Sample>>,
+    ),
     /// 图片、按显示大小（物理像素）绘制的像素。
-    Drawn(PathBuf, Arc<Pixels>),
+    Drawn(
+        PathBuf,
+        Arc<Pixels>,
+        Option<Box<diagnostics::images::Sample>>,
+    ),
     /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
-    Undrawn(PathBuf, (u32, u32)),
+    Undrawn(
+        PathBuf,
+        (u32, u32),
+        Option<Box<diagnostics::images::Sample>>,
+    ),
 }
 
 pub(crate) use winc_typeset::ImageSlot;
@@ -270,6 +282,8 @@ pub(crate) struct MarkdownPreview {
     pub catch_up: scroll::CatchUp,
     /// 仅在启用预览性能诊断时创建；关闭后立即释放日志与统计状态。
     pub(crate) diagnostics: Option<diagnostics::Diagnostics>,
+    /// 图片任务独立于布局完成状态，关闭时撤销全部未回收诊断票据。
+    pub(crate) image_diagnostics: Option<diagnostics::images::ImageDiagnostics>,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
     /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
@@ -469,6 +483,7 @@ impl Default for MarkdownPreview {
             toc_list: scroll::TocList::default(),
             catch_up: scroll::CatchUp::default(),
             diagnostics: None,
+            image_diagnostics: None,
             toc_flash: None,
             anchor_flash: None,
             diagram: None,
@@ -510,6 +525,12 @@ impl Default for MarkdownPreview {
 }
 
 impl MarkdownPreview {
+    /// 诊断状态随窗格移动；设置开关需对前台和暂存窗格一起同步。
+    pub(in crate::app) fn sync_diagnostics(&mut self, enabled: Option<bool>) {
+        diagnostics::Diagnostics::sync(&mut self.diagnostics, enabled);
+        diagnostics::images::ImageDiagnostics::sync(&mut self.image_diagnostics, enabled);
+    }
+
     /// 图片是否有可在独立标签打开的路径。
     pub(crate) fn picture_can_open(&self, path: &Path) -> bool {
         !self.embedded.contains_key(path)
@@ -580,6 +601,9 @@ impl MarkdownPreview {
 
     /// 丢弃已读取的图片（联网设置改变时调用）：下次绘制时重新排版并重新读取。
     pub fn forget_images(&mut self) {
+        if let Some(diagnostics) = &mut self.image_diagnostics {
+            diagnostics.reset();
+        }
         self.images.clear();
         self.urls.clear();
         self.images_version += 1;
@@ -716,10 +740,30 @@ pub(crate) fn shown_area(app: &App) -> Option<winc_render::Rect> {
 impl App {
     /// 配置开关只控制诊断实例的存在；关闭时不创建日志、计时器或统计缓冲。
     pub(crate) fn sync_markdown_diagnostics(&mut self) {
-        diagnostics::Diagnostics::sync(
-            &mut self.preview.markdown.diagnostics,
-            self.config.markdown_diagnostics,
-        );
+        let enabled = self.config.markdown_diagnostics;
+        for markdown in self.markdown_previews_mut() {
+            markdown.sync_diagnostics(enabled);
+        }
+    }
+
+    /// 窗口帧的生命周期通知同时送给所有窗格，诊断实例随窗格交换也不会漏掉收尾。
+    pub(in crate::app) fn for_markdown_diagnostics(
+        &mut self,
+        mut visit: impl FnMut(&mut diagnostics::Diagnostics),
+    ) {
+        for markdown in self.markdown_previews_mut() {
+            if let Some(diagnostics) = &mut markdown.diagnostics {
+                visit(diagnostics);
+            }
+        }
+    }
+
+    /// 各会话共享整窗口的帧耗时；这些数值不能跨窗格相加。
+    pub(in crate::app) fn end_markdown_diagnostic_frame(
+        &mut self,
+        timings: Option<winc_render::DrawTimings>,
+    ) {
+        self.for_markdown_diagnostics(|diagnostics| diagnostics.end_frame(timings));
     }
 
     /// 独立预览缩略图开关；默认关闭，不影响源码的缩略图。
@@ -980,9 +1024,13 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result) => {
+                Done::Loaded(path, result, sample) => {
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
-                    if !matches!(md.images.get(&path), Some(ImageSlot::Loading)) {
+                    let applied = matches!(md.images.get(&path), Some(ImageSlot::Loading));
+                    if let Some(diagnostics) = &mut md.image_diagnostics {
+                        diagnostics.finish(sample, result.is_ok(), applied);
+                    }
+                    if !applied {
                         continue;
                     }
                     let slot = match result {
@@ -999,7 +1047,11 @@ impl App {
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
                 }
-                Done::Drawn(path, drawn) => {
+                Done::Drawn(path, drawn, sample) => {
+                    let applied = matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
+                    if let Some(diagnostics) = &mut md.image_diagnostics {
+                        diagnostics.finish(sample, true, applied);
+                    }
                     if let Some(ImageSlot::Ready {
                         pixels, drawing, ..
                     }) = md.images.get_mut(&path)
@@ -1011,13 +1063,20 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, size) => {
+                Done::Undrawn(path, size, sample) => {
+                    let applied = matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
+                    if let Some(diagnostics) = &mut md.image_diagnostics {
+                        diagnostics.finish(sample, false, applied);
+                    }
                     if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path) {
                         drawing.retain(|&d| d != size);
                     }
                 }
             }
             changed = true;
+        }
+        if let Some(diagnostics) = &mut self.preview.markdown.image_diagnostics {
+            diagnostics.poll();
         }
         // EPUB 的目录随转换结果送到，大纲重新列出。
         if converted {

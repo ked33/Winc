@@ -834,9 +834,7 @@ impl App {
     /// 绘制一帧之前推进动画、滚动和预览，并重新排版。
     pub(in crate::app) fn prepare_frame(&mut self) {
         self.sync_markdown_diagnostics();
-        if let Some(diagnostics) = &mut self.preview.markdown.diagnostics {
-            diagnostics.begin_frame();
-        }
+        self.for_markdown_diagnostics(|diagnostics| diagnostics.begin_frame());
         self.vim_sync();
         self.settle_animations();
         self.advance_wheel_glide();
@@ -853,17 +851,24 @@ impl App {
         self.run_when_loaded();
         self.advance_search();
         self.advance_images();
+        self.for_markdown_diagnostics(|diagnostics| diagnostics.end_prepare());
     }
 
     /// 按各区域在屏幕上的滚动位置（见 `App::begin_scroll_frame`）用 `renderer` 绘制并提交一帧，
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut Renderer) -> bool {
         let scrolled = self.begin_scroll_frame();
-        let drawn = renderer.draw(|frame| view::draw(self, frame));
+        let profiled = self
+            .markdown_previews_mut()
+            .any(|markdown| markdown.diagnostics.is_some());
+        let (drawn, timings) = if profiled {
+            let (drawn, timings) = renderer.draw_profiled(|frame| view::draw(self, frame));
+            (drawn, Some(timings))
+        } else {
+            (renderer.draw(|frame| view::draw(self, frame)), None)
+        };
         self.end_scroll_frame(scrolled);
-        if let Some(diagnostics) = &mut self.preview.markdown.diagnostics {
-            diagnostics.end_frame();
-        }
+        self.end_markdown_diagnostic_frame(timings);
         drawn
     }
 
@@ -893,6 +898,7 @@ impl App {
         self.frame.dirty = false;
 
         let Some(mut renderer) = self.frame.renderer.take() else {
+            self.end_markdown_diagnostic_frame(None);
             return;
         };
         let started = Instant::now();

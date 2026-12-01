@@ -1,5 +1,6 @@
 //! Markdown 预览中的图片：后台读取与解码、按显示大小绘制，以及释放屏幕之外的图片数据。
 
+use super::diagnostics::images::{Kind, Sample, Stage, Ticket};
 use super::*;
 
 impl App {
@@ -11,6 +12,10 @@ impl App {
         let md = &mut self.preview.markdown;
         md.images.insert(path.to_path_buf(), ImageSlot::Loading);
         md.urls.insert(path.to_path_buf(), url.to_owned());
+        let ticket = md
+            .image_diagnostics
+            .as_mut()
+            .map(|diagnostics| diagnostics.request(Kind::Load, md.images_version));
         let (sender, proxy, path) = (
             md.sender.clone(),
             self.link.proxy.clone(),
@@ -18,9 +23,9 @@ impl App {
         );
         let read = self.markdown_image_reader(&path, url);
         let load = move || {
-            if sender
-                .send(Done::Loaded(path, read().map(Arc::new)))
-                .is_ok()
+            let mut sample = ticket.and_then(Ticket::start);
+            let result = read(sample.as_deref_mut()).map(Arc::new);
+            if sender.send(Done::Loaded(path, result, sample)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -41,20 +46,38 @@ impl App {
         &self,
         path: &Path,
         url: &str,
-    ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
+    ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, String> + Send + 'static {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
-        move || match (&remote, embedded) {
-            (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
-            (_, Some(bytes)) => image::load_bytes(&bytes),
-            (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
-            (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
-            (None, None) => image::load(&path),
+        move |mut sample: Option<&mut Sample>| {
+            if let Some(url) = remote.as_ref().filter(|_| embedded.is_none()) {
+                let started = sample.as_deref().and_then(Sample::clock);
+                let result = match sample.as_deref_mut() {
+                    Some(sample) => targets::download_profiled(url, &path, Some(sample)),
+                    None => download(url, &path),
+                };
+                if let Some(sample) = sample.as_deref_mut() {
+                    sample.finish_stage(Stage::Download, started);
+                }
+                result?;
+            }
+            let started = sample.as_deref().and_then(Sample::clock);
+            let result = match (&remote, embedded) {
+                (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
+                (_, Some(bytes)) => image::load_bytes(&bytes),
+                (Some(_), None) => load_downloaded(&path),
+                (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
+                (None, None) => image::load(&path),
+            };
+            if let Some(sample) = sample {
+                sample.finish_stage(Stage::ReadDecode, started);
+            }
+            result
         }
     }
 
@@ -78,6 +101,11 @@ impl App {
         }
         drawing.push(size);
         let picture = picture.clone();
+        let md = &mut self.preview.markdown;
+        let ticket = md
+            .image_diagnostics
+            .as_mut()
+            .map(|diagnostics| diagnostics.request(Kind::Draw, md.images_version));
         let url = self.preview.markdown.urls.get(path).cloned();
         let reread = picture.is_none().then(|| {
             let url = url.as_deref().unwrap_or_default();
@@ -90,14 +118,22 @@ impl App {
         );
         let remote = reread.as_ref().is_some_and(|(remote, _)| *remote);
         let draw = move || {
+            let mut sample = ticket.and_then(Ticket::start);
             let picture = match (picture, reread) {
                 (Some(picture), _) => Ok(picture),
-                (None, Some((_, read))) => read().map(Arc::new),
+                (None, Some((_, read))) => read(sample.as_deref_mut()).map(Arc::new),
                 (None, None) => Err(String::new()),
             };
             let done = match picture {
-                Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size),
+                Ok(picture) => {
+                    let started = sample.as_deref().and_then(Sample::clock);
+                    let pixels = Arc::new(picture.render(size.0, size.1));
+                    if let Some(sample) = &mut sample {
+                        sample.finish_stage(Stage::Render, started);
+                    }
+                    Done::Drawn(path, pixels, sample)
+                }
+                Err(_) => Done::Undrawn(path, size, sample),
             };
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy

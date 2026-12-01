@@ -73,9 +73,6 @@ pub(super) fn resolve_layout(
         toggled,
         refold,
     } = input;
-    if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
-        diagnostics.begin_layout(source, key, parsed.blocks.len());
-    }
     let image_events = loaded.len();
     let mut resumed_layout = false;
     let mut rebuilt = false;
@@ -95,6 +92,17 @@ pub(super) fn resolve_layout(
             && !refold
             && !laid.pending()
     };
+    if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
+        // 只在确实要推进排版时为已完成的会话建立新 CPU 基线；静止帧不查询 CPU。
+        let work_expected = app.preview.markdown.layout.as_ref().is_none_or(|laid| {
+            !unchanged(laid)
+                || laid
+                    .near
+                    .as_ref()
+                    .is_some_and(|kept| !kept.covers(&near, area.h))
+        });
+        diagnostics.begin_layout(source, key, parsed.blocks.len(), work_expected);
+    }
     let laid = match app.preview.markdown.layout.take() {
         Some(laid)
             if unchanged(&laid)

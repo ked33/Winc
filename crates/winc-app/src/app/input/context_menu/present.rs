@@ -1474,6 +1474,8 @@ impl App {
             self.declare_base(&mut renderer);
             self.draw_scrolled(&mut renderer);
             self.frame.renderer = Some(renderer);
+        } else {
+            self.end_markdown_diagnostic_frame(None);
         }
     }
 }

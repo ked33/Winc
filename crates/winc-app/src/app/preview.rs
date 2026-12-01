@@ -97,6 +97,11 @@ impl std::fmt::Debug for PanePreview {
 }
 
 impl PanePreview {
+    /// 窗格暂存时仍需同步 Markdown 诊断开关和窗口帧的生命周期。
+    pub(in crate::app) fn markdown_mut(&mut self) -> &mut markdown::MarkdownPreview {
+        &mut self.markdown
+    }
+
     /// 让未在前台的窗格下次绘制时按新主题重新生成预览颜色。
     pub(in crate::app) fn clear_colors(&mut self) {
         self.markdown.clear_colors();

@@ -6,6 +6,7 @@ use winc_i18n::t;
 use winc_preview::image::{self, Picture};
 use winc_preview::svg;
 
+use super::diagnostics;
 use crate::app::preview::images::system_glyphs;
 
 /// 网址图片的下载缓存目录，文件名为网址的哈希。
@@ -61,12 +62,26 @@ const CACHE_MAX: u64 = 200 * 1024 * 1024;
 /// （[`clean_cache`]）。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
 pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
+    download_profiled(url, path, None)
+}
+
+/// 与普通下载相同；可选样本区分缓存维护、缓存命中和实际 curl 等待。
+#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
+pub(super) fn download_profiled(
+    url: &str,
+    path: &Path,
+    mut sample: Option<&mut diagnostics::images::Sample>,
+) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
     static CLEANED: std::sync::Once = std::sync::Once::new();
     CLEANED.call_once(|| clean_cache(dir, std::time::SystemTime::now()));
-    if path.is_file() {
+    let cached = path.is_file();
+    if let Some(sample) = sample.as_deref_mut() {
+        sample.cache_checked(cached);
+    }
+    if cached {
         if let Ok(file) = std::fs::File::options().write(true).open(path) {
             let _ = file.set_modified(std::time::SystemTime::now());
         }
@@ -84,7 +99,17 @@ pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let status = command.status().map_err(|e| e.to_string())?;
+    let started = sample
+        .as_deref()
+        .and_then(diagnostics::images::Sample::clock);
+    if let Some(sample) = sample.as_deref_mut() {
+        sample.network_started();
+    }
+    let status = command.status().map_err(|e| e.to_string());
+    if let Some(sample) = sample {
+        sample.finish_stage(diagnostics::images::Stage::Network, started);
+    }
+    let status = status?;
     if !status.success() {
         let _ = std::fs::remove_file(&part);
         return Err(t!("preview-markdown-download-failed").to_owned());
