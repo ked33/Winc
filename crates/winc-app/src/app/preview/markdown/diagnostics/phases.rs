@@ -78,6 +78,9 @@ pub(crate) enum Counter {
     TocEnabled,
     FitReuses,
     FitRebuilds,
+    FitFullBuilds,
+    FitPartialBuilds,
+    FitRows,
     FixedDraws,
 }
 
@@ -98,6 +101,9 @@ const COUNTER_NAMES: [&str; Counter::FixedDraws as usize + 1] = [
     "preview_toc_enabled",
     "minimap_fit_reuses",
     "minimap_fit_rebuilds",
+    "minimap_fit_full_builds",
+    "minimap_fit_partial_builds",
+    "minimap_fit_rows",
     "minimap_fixed_draws",
 ];
 
@@ -213,5 +219,31 @@ mod tests {
             )
         );
         assert!(line.contains(" resume_block_attempts=6 "));
+    }
+
+    #[test]
+    fn fit_work_counters_keep_build_kinds_and_recomputed_rows_separate() {
+        let at = Instant::now();
+        let mut totals = Totals::default();
+        for (full, partial, rows) in [(1, 0, 800), (0, 1, 12), (0, 1, 30), (0, 0, 0)] {
+            let mut trace = Trace::new_at(at);
+            trace.add_count(Counter::FitFullBuilds, full);
+            trace.add_count(Counter::FitPartialBuilds, partial);
+            trace.add_count(Counter::FitRows, rows);
+            trace.add_count(Counter::FitRebuilds, full + partial);
+            trace.add_count(Counter::FitReuses, usize::from(full + partial == 0));
+            totals.merge(trace.totals);
+        }
+        let mut line = String::new();
+        totals.append_to(&mut line);
+        for expected in [
+            "minimap_fit_full_builds=1",
+            "minimap_fit_partial_builds=2",
+            "minimap_fit_rows=842",
+            "minimap_fit_rebuilds=3",
+            "minimap_fit_reuses=1",
+        ] {
+            assert!(line.split_whitespace().any(|field| field == expected));
+        }
     }
 }

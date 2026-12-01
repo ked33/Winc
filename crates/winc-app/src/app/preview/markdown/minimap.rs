@@ -359,12 +359,12 @@ impl Minimap {
 
     #[cfg(test)]
     pub(crate) fn fit_revision(&self) -> u64 {
-        self.fit_builds()
+        self.fit.borrow().builds
     }
 
-    /// 诊断只在开启时读取，不另外维护或分配诊断状态。
-    pub(crate) fn fit_builds(&self) -> u64 {
-        self.fit.borrow().builds
+    /// 已有位图工作量快照；关闭诊断时绘制入口不读取它。
+    pub(crate) fn fit_work(&self) -> fit::Work {
+        self.fit.borrow().work
     }
 }
 

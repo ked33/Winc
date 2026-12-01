@@ -40,6 +40,13 @@ impl Minimap {
             self.rebuild(laid, parsed, frame, fit_mode);
             return true;
         }
+        if height_from.is_some() {
+            // 高度变化保守全量重建，避免逐个后缀标记投影到即将失效的旧几何。
+            self.fit.get_mut().invalidate();
+        } else {
+            // 在覆盖任何旧轮廓前核对位图版本；连续多次更新会合并到下一次绘制的脏行。
+            self.fit.get_mut().begin_update(self.revision);
+        }
         // 处理顺序与全量 add 一致，重复 hash 的摘要复用也遵守文档次序。
         let mut completed = completed.to_vec();
         completed.sort_unstable();
@@ -67,6 +74,7 @@ impl Minimap {
             // 后续完整重建仍能在 begin 前按需计算旧指纹；本路径不遍历未变标记做哈希。
             self.scene_stamp = None;
         }
+        self.fit.get_mut().end_update(self.revision);
         false
     }
 
@@ -103,15 +111,28 @@ impl Minimap {
         }
         // 同数量修改直接写原位置，不搬动任何未变标记；增删才移动有界 Vec 的后缀。
         if end - start == count {
+            let fit = self.fit.get_mut();
             for (i, (mark, origin)) in self.scene[start..end]
                 .iter_mut()
                 .zip(&mut self.origins[start..end])
                 .enumerate()
             {
-                *mark = absolute(i);
+                let next = absolute(i);
+                if !same_mark(mark, &next) {
+                    fit.dirty_mark(mark);
+                    fit.dirty_mark(&next);
+                    *mark = next;
+                }
                 origin.local_y = sample(i).rect.y;
             }
         } else {
+            let fit = self.fit.get_mut();
+            for mark in &self.scene[start..end] {
+                fit.dirty_mark(mark);
+            }
+            for i in 0..count {
+                fit.dirty_mark(&absolute(i));
+            }
             // 首次分帧常连续新增数百块，把相邻插入合成一次，避免每个块都搬动后缀。
             if patches.last().is_none_or(|patch| patch.range.end != start) {
                 patches.push(Patch {
@@ -161,11 +182,16 @@ impl Minimap {
             .origins
             .partition_point(|origin| (origin.block as usize) < first);
         let mut changed = false;
+        let fit = self.fit.get_mut();
         for (mark, origin) in self.scene[start..].iter_mut().zip(&self.origins[start..]) {
             // 与完整 add 保持完全相同的 f32 加法；不能对旧绝对 y 反复累加高度差。
             let y = origin.local_y + tops[origin.block as usize];
-            changed |= mark.rect.y.to_bits() != y.to_bits();
-            mark.rect.y = y;
+            if mark.rect.y.to_bits() != y.to_bits() {
+                fit.dirty_mark(mark);
+                mark.rect.y = y;
+                fit.dirty_mark(mark);
+                changed = true;
+            }
         }
         changed
     }

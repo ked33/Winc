@@ -29,21 +29,27 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
 
     if map.fit {
-        let builds = trace
+        let work = trace
             .as_ref()
-            .map(|_| app.preview.markdown.minimap.fit_builds());
+            .map(|_| app.preview.markdown.minimap.fit_work());
         let image = app
             .preview
             .markdown
             .minimap
             .fit_image(area, &map, laid.pad, frame.scale());
-        if let (Some(trace), Some(builds)) = (&mut trace, builds) {
-            let counter = if app.preview.markdown.minimap.fit_builds() == builds {
-                Counter::FitReuses
-            } else {
+        if let (Some(trace), Some(before)) = (&mut trace, work) {
+            let after = app.preview.markdown.minimap.fit_work();
+            let full = after.full_builds != before.full_builds;
+            let partial = after.partial_builds != before.partial_builds;
+            let counter = if full || partial {
                 Counter::FitRebuilds
+            } else {
+                Counter::FitReuses
             };
             trace.add_count(counter, 1);
+            trace.add_count(Counter::FitFullBuilds, usize::from(full));
+            trace.add_count(Counter::FitPartialBuilds, usize::from(partial));
+            trace.add_count(Counter::FitRows, after.rows);
             trace.mark(Phase::MinimapFitPrepare);
         }
         frame.pixels_scaled(area, image.width, image.height, &image.rgba, area);

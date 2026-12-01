@@ -482,6 +482,20 @@ fn assert_minimap_matches_full(app: &mut App) {
     app.frame.renderer = Some(renderer);
 }
 
+fn update_deferred_minimap(
+    app: &mut App,
+    minimap: &mut crate::app::preview::markdown::minimap::Minimap,
+    completed: &[usize],
+) {
+    let mut renderer = app.frame.renderer.take().unwrap();
+    assert!(renderer.draw(|frame| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        assert!(!minimap.update(laid, parsed, completed, None, frame, true));
+    }));
+    app.frame.renderer = Some(renderer);
+}
+
 fn enable_fit(app: &mut App) {
     app.config.minimap_mode = None;
     app.settings_toggle(Setting::MarkdownMinimap);
@@ -492,6 +506,7 @@ fn enable_fit(app: &mut App) {
 #[test]
 fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixels() {
     use crate::app::preview::markdown::ImageSlot;
+    use crate::app::preview::markdown::minimap::Minimap;
 
     let indices = [2, 30, 58];
     let text: String = (0..64)
@@ -512,6 +527,19 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
     app.scroll_markdown_to(scroll);
     draw_minimap_once(&mut app);
     assert_minimap_matches_full(&mut app);
+    let initial_work = app.preview.markdown.minimap.fit_work();
+    let area = app.layout.markdown_minimap;
+    let mapping = app.markdown_minimap_mapping().unwrap();
+    let mut deferred = Minimap::default();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    assert!(renderer.draw(|frame| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        deferred.ensure(laid, parsed, frame, true);
+        drop(deferred.fit_image(area, &mapping, laid.pad, frame.scale()));
+    }));
+    app.frame.renderer = Some(renderer);
+    let deferred_work = deferred.fit_work();
 
     app.preview
         .markdown
@@ -537,10 +565,37 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
     assert_eq!(image_width(indices[1]), 64.0);
     assert_eq!(image_width(indices[0]), 0.0);
     assert_eq!(image_width(indices[2]), 0.0);
+    let ready_work = app.preview.markdown.minimap.fit_work();
+    assert_eq!(ready_work.full_builds, initial_work.full_builds);
+    assert_eq!(ready_work.partial_builds, initial_work.partial_builds + 1);
+    assert!(ready_work.rows > 0 && ready_work.rows < (area.h * SCALE).ceil() as usize);
+    update_deferred_minimap(&mut app, &mut deferred, &[indices[1]]);
     assert_minimap_matches_full(&mut app);
     app.preview.markdown.catch_up.budget = None;
     draw_minimap_once(&mut app);
     assert!(!app.preview.markdown.layout.as_ref().unwrap().pending());
+    update_deferred_minimap(&mut app, &mut deferred, &[indices[0], indices[2]]);
+    // 两批场景更新之间不读取 deferred 位图，所有旧、新行都必须合并到下一次 prepare。
+    assert_eq!(
+        deferred.fit_work().partial_builds,
+        deferred_work.partial_builds
+    );
+    let mut renderer = app.frame.renderer.take().unwrap();
+    assert!(renderer.draw(|frame| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let actual = deferred.fit_image(area, &mapping, laid.pad, frame.scale());
+        let expected =
+            app.preview
+                .markdown
+                .minimap
+                .fit_image(area, &mapping, laid.pad, frame.scale());
+        assert_eq!(actual.rgba, expected.rgba);
+        let work = deferred.fit_work();
+        assert_eq!(work.full_builds, deferred_work.full_builds);
+        assert_eq!(work.partial_builds, deferred_work.partial_builds + 1);
+        assert!(work.rows > 0 && work.rows < actual.height as usize);
+    }));
+    app.frame.renderer = Some(renderer);
     assert_minimap_matches_full(&mut app);
 
     // 重复收到同尺寸同内容的结果仍会重排图片块，但不能令场景或整图缓存失效。
@@ -554,8 +609,10 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
     draw_minimap_once(&mut app);
     assert_eq!(app.preview.markdown.minimap.revision, revision);
     assert_eq!(app.preview.markdown.minimap.fit_revision(), builds);
+    assert_eq!(app.preview.markdown.minimap.fit_work().rows, 0);
     assert_minimap_matches_full(&mut app);
 
+    let before_failed = app.preview.markdown.minimap.fit_work();
     app.preview
         .markdown
         .images
@@ -569,6 +626,10 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
             .iter()
             .all(|&i| laid.blocks[i].1.text.contains("small image"))
     );
+    let failed_work = app.preview.markdown.minimap.fit_work();
+    assert_eq!(failed_work.full_builds, before_failed.full_builds);
+    assert_eq!(failed_work.partial_builds, before_failed.partial_builds + 1);
+    assert!(failed_work.rows > 0 && failed_work.rows < (area.h * SCALE).ceil() as usize);
     assert_minimap_matches_full(&mut app);
 
     // 模式切换不改正文或布局条件；ensure 必须把已有增量场景转换为固定模式查询索引。
@@ -600,6 +661,7 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
         draw_minimap_once(&mut app);
     }
     let before = app.preview.markdown.layout.as_ref().unwrap().tops[1];
+    let before_growth = app.preview.markdown.minimap.fit_work().full_builds;
     app.preview
         .markdown
         .images
@@ -607,6 +669,11 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     app.preview.markdown.loaded.push(image.clone());
     draw_minimap_once(&mut app);
     assert!(app.preview.markdown.layout.as_ref().unwrap().tops[1] > before);
+    assert_eq!(
+        app.preview.markdown.minimap.fit_work().full_builds,
+        before_growth + 1,
+        "图片增高改变全文适应比例，必须回退完整位图重建"
+    );
     assert_minimap_matches_full(&mut app);
 
     app.preview.markdown.catch_up.budget = None;
@@ -616,6 +683,7 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     assert!(laid.blocks[0].1.height >= 96.0);
     assert_minimap_matches_full(&mut app);
 
+    let before_shrink = app.preview.markdown.minimap.fit_work().full_builds;
     app.preview
         .markdown
         .images
@@ -626,6 +694,11 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     assert!(!laid.pending());
     assert!(laid.blocks[0].1.text.contains("small image"));
     assert_eq!(laid.tops[1].to_bits(), before.to_bits());
+    assert_eq!(
+        app.preview.markdown.minimap.fit_work().full_builds,
+        before_shrink + 1,
+        "图片变矮后仍按新几何完整重建，不能沿用旧比例的脏行"
+    );
     assert_minimap_matches_full(&mut app);
     let _ = std::fs::remove_dir_all(&dir);
 }

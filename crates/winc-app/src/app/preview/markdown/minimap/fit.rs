@@ -4,6 +4,9 @@ use winc_render::Rect;
 
 use super::{Kind, Mark};
 
+mod rows;
+use rows::DirtyRows;
+
 const WIDTH_MAX: usize = 256;
 const HEIGHT_MAX: usize = 4096;
 
@@ -30,15 +33,65 @@ struct Key {
     geometry: [u32; 5],
 }
 
+impl Key {
+    fn same_geometry(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.geometry == other.geometry
+    }
+}
+
+/// 位图实际生成次数及最近一次 prepare 重算的像素行数，诊断按调用前后差分读取。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Work {
+    pub(crate) full_builds: u64,
+    pub(crate) partial_builds: u64,
+    pub(crate) rows: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     key: Option<Key>,
     pub image: Image,
     pub builds: u64,
+    pub work: Work,
+    // 从最后一张位图起，所有 scene 修改都被完整记录时才允许局部更新。
+    tracked_revision: Option<u64>,
+    dirty: DirtyRows,
 }
 
 impl Cache {
+    pub(super) fn invalidate(&mut self) {
+        self.tracked_revision = None;
+        self.dirty.clear();
+    }
+
+    pub(super) fn begin_update(&mut self, revision: u64) {
+        if self.key.is_none() || self.tracked_revision != Some(revision) {
+            self.invalidate();
+        }
+    }
+
+    /// 必须在覆盖旧轮廓前分别记录旧、新轮廓；投影使用现有位图的几何条件。
+    pub(super) fn dirty_mark(&mut self, mark: &Mark) {
+        if self.tracked_revision.is_none() {
+            return;
+        }
+        let Some(key) = &self.key else { return };
+        let height = key.height;
+        Projection::new(key).visit(mark, |rect| self.dirty.add(rect.top, rect.bottom));
+        if self.dirty.count() > height / 2 {
+            // 既然已决定全图生成，就不再给后续变化轮廓重复投影/累计脏行。
+            self.invalidate();
+        }
+    }
+
+    pub(super) fn end_update(&mut self, revision: u64) {
+        if self.tracked_revision.is_some() {
+            self.tracked_revision = Some(revision);
+        }
+    }
+
     pub fn prepare(&mut self, marks: &[Mark], revision: u64, geometry: Geometry) {
+        self.work.rows = 0;
         let Geometry {
             area,
             scale_x,
@@ -57,43 +110,132 @@ impl Cache {
         if self.key.as_ref() == Some(&key) {
             return;
         }
-        // 主题颜色已存于场景；clear_colors 会清空场景和本缓存。位置/滚动/光标不参与键。
-        let sx = width as f32 / area.w.max(1.0);
-        let sy = height as f32 / area.h.max(1.0);
-        let mut raster = Raster::new(width, height);
-        for mark in marks {
-            let rect = Rect::new(
-                (4.0 + mark.rect.x * scale_x) * sx,
-                (pad + mark.rect.y) * scale_y * sy,
-                mark.rect.w * scale_x * sx,
-                (mark.rect.h * scale_y * sy).max(1.0),
-            );
-            let opacity = if mark.kind == Kind::Image { 0.55 } else { 0.75 };
-            let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as i32;
-            let color = [
-                channel(mark.color.r),
-                channel(mark.color.g),
-                channel(mark.color.b),
-                channel(mark.color.a * opacity),
-                1,
-            ];
-            if mark.outline {
-                let edge = 1.0_f32.min(rect.w / 2.0).min(rect.h / 2.0);
-                for line in [
-                    Rect::new(rect.x, rect.y, rect.w, edge),
-                    Rect::new(rect.x, rect.bottom() - edge, rect.w, edge),
-                    Rect::new(rect.x, rect.y, edge, rect.h),
-                    Rect::new(rect.right() - edge, rect.y, edge, rect.h),
-                ] {
-                    raster.add(line, color);
+        let projection = Projection::new(&key);
+        let tracked = self.tracked_revision == Some(revision)
+            && self.key.as_ref().is_some_and(|old| old.same_geometry(&key));
+        let count = self.dirty.count();
+        if tracked && count <= height / 2 {
+            if count > 0 {
+                let rows = self.dirty.indices(height);
+                let mut raster = Raster::new(width, rows.len());
+                // 所有覆盖这些行的贡献都重算，包括未变轮廓；不能从平均后的RGBA减去旧色。
+                for mark in marks {
+                    projection.visit(mark, |mut rect| {
+                        rect.top = rows.partition_point(|&row| row < rect.top);
+                        rect.bottom = rows.partition_point(|&row| row < rect.bottom);
+                        raster.add_coverage(rect);
+                    });
                 }
-            } else {
-                raster.add(rect, color);
+                raster.finish_rows(&mut self.image, &rows);
+                self.builds = self.builds.wrapping_add(1);
+                self.work.partial_builds = self.work.partial_builds.wrapping_add(1);
+                self.work.rows = rows.len();
             }
+            // 完全在位图外的变化不需要写像素，仍要确认新版本已被完整消费。
+        } else {
+            let mut raster = Raster::new(width, height);
+            for mark in marks {
+                projection.visit(mark, |rect| raster.add_coverage(rect));
+            }
+            raster.finish(&mut self.image);
+            self.builds = self.builds.wrapping_add(1);
+            self.work.full_builds = self.work.full_builds.wrapping_add(1);
+            self.work.rows = height;
         }
-        raster.finish(&mut self.image);
         self.key = Some(key);
-        self.builds = self.builds.wrapping_add(1);
+        self.tracked_revision = Some(revision);
+        self.dirty.clear();
+    }
+}
+
+/// 全量、脏行标记和局部生成共用完全相同的浮点运算顺序与整数像素裁剪。
+struct Projection {
+    width: usize,
+    height: usize,
+    scale_x: f32,
+    scale_y: f32,
+    pad: f32,
+    sx: f32,
+    sy: f32,
+}
+
+impl Projection {
+    fn new(key: &Key) -> Self {
+        let [area_w, area_h, scale_x, scale_y, pad] = key.geometry.map(f32::from_bits);
+        // 主题颜色已存于场景；clear_colors 会清空场景和本缓存。位置/滚动/光标不参与键。
+        Self {
+            width: key.width,
+            height: key.height,
+            scale_x,
+            scale_y,
+            pad,
+            sx: key.width as f32 / area_w.max(1.0),
+            sy: key.height as f32 / area_h.max(1.0),
+        }
+    }
+
+    fn visit(&self, mark: &Mark, mut emit: impl FnMut(Coverage)) {
+        let rect = Rect::new(
+            (4.0 + mark.rect.x * self.scale_x) * self.sx,
+            (self.pad + mark.rect.y) * self.scale_y * self.sy,
+            mark.rect.w * self.scale_x * self.sx,
+            (mark.rect.h * self.scale_y * self.sy).max(1.0),
+        );
+        let opacity = if mark.kind == Kind::Image { 0.55 } else { 0.75 };
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as i32;
+        let color = [
+            channel(mark.color.r),
+            channel(mark.color.g),
+            channel(mark.color.b),
+            channel(mark.color.a * opacity),
+            1,
+        ];
+        let mut add = |rect| {
+            if let Some(coverage) = Coverage::new(rect, color, self.width, self.height) {
+                emit(coverage);
+            }
+        };
+        if mark.outline {
+            let edge = 1.0_f32.min(rect.w / 2.0).min(rect.h / 2.0);
+            for line in [
+                Rect::new(rect.x, rect.y, rect.w, edge),
+                Rect::new(rect.x, rect.bottom() - edge, rect.w, edge),
+                Rect::new(rect.x, rect.y, edge, rect.h),
+                Rect::new(rect.right() - edge, rect.y, edge, rect.h),
+            ] {
+                add(line);
+            }
+        } else {
+            add(rect);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Coverage {
+    left: usize,
+    right: usize,
+    top: usize,
+    bottom: usize,
+    color: [i32; 5],
+}
+
+impl Coverage {
+    fn new(rect: Rect, color: [i32; 5], width: usize, height: usize) -> Option<Self> {
+        if rect.w <= 0.0 || rect.h <= 0.0 || color[3] == 0 {
+            return None;
+        }
+        let left = rect.x.floor().clamp(0.0, width as f32) as usize;
+        let right = rect.right().ceil().clamp(0.0, width as f32) as usize;
+        let top = rect.y.floor().clamp(0.0, height as f32) as usize;
+        let bottom = rect.bottom().ceil().clamp(0.0, height as f32) as usize;
+        (left < right && top < bottom).then_some(Self {
+            left,
+            right,
+            top,
+            bottom,
+            color,
+        })
     }
 }
 
@@ -113,14 +255,21 @@ impl Raster {
         }
     }
 
+    #[cfg(test)]
     fn add(&mut self, rect: Rect, color: [i32; 5]) {
-        if rect.w <= 0.0 || rect.h <= 0.0 || color[3] == 0 {
-            return;
+        if let Some(rect) = Coverage::new(rect, color, self.width, self.height) {
+            self.add_coverage(rect);
         }
-        let left = rect.x.floor().clamp(0.0, self.width as f32) as usize;
-        let right = rect.right().ceil().clamp(0.0, self.width as f32) as usize;
-        let top = rect.y.floor().clamp(0.0, self.height as f32) as usize;
-        let bottom = rect.bottom().ceil().clamp(0.0, self.height as f32) as usize;
+    }
+
+    fn add_coverage(&mut self, rect: Coverage) {
+        let Coverage {
+            left,
+            right,
+            top,
+            bottom,
+            color,
+        } = rect;
         if left >= right || top >= bottom {
             return;
         }
@@ -137,13 +286,24 @@ impl Raster {
         }
     }
 
-    fn finish(mut self, image: &mut Image) {
+    fn finish(self, image: &mut Image) {
         image.width = self.width as u32;
         image.height = self.height as u32;
-        image.rgba.clear();
+        // 后面的逐行写回统一负责清零；旧容量继续复用，不额外清空整幅图两次。
         image.rgba.resize(self.width * self.height * 4, 0);
+        self.finish_into(image, |y| y);
+    }
+
+    fn finish_rows(self, image: &mut Image, rows: &[usize]) {
+        self.finish_into(image, |y| rows[y]);
+    }
+
+    fn finish_into(mut self, image: &mut Image, row_at: impl Fn(usize) -> usize) {
         let stride = self.width + 1;
         for y in 0..self.height {
+            let target = row_at(y) * self.width * 4;
+            // 删除或透明化轮廓后可能没有任何贡献，必须清掉旧像素，不能留下残影。
+            image.rgba[target..target + self.width * 4].fill(0);
             let mut row = [0; 5];
             for x in 0..self.width {
                 let index = y * stride + x;
@@ -159,7 +319,7 @@ impl Raster {
                 }
                 self.sums[index] = total;
                 if total[4] > 0 {
-                    let offset = (y * self.width + x) * 4;
+                    let offset = target + x * 4;
                     for (channel, value) in total[..4].iter().enumerate() {
                         image.rgba[offset + channel] = (value / total[4]).clamp(0, 255) as u8;
                     }
@@ -170,76 +330,4 @@ impl Raster {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use winc_render::Color;
-
-    fn geometry() -> Geometry {
-        Geometry {
-            area: Rect::new(100.0, 10.0, 72.0, 600.0),
-            scale_x: 0.08,
-            scale_y: 0.01,
-            pad: 0.0,
-            pixel_scale: 1.0,
-        }
-    }
-
-    #[test]
-    fn fit_image_keeps_the_document_tail_and_reuses_unchanged_geometry() {
-        let marks = [0.0, 59000.0].map(|y| Mark {
-            rect: Rect::new(0.0, y, 100.0, 16.0),
-            color: Color::hex(0xff8800),
-            kind: Kind::Text,
-            outline: false,
-        });
-        let mut cache = Cache::default();
-        cache.prepare(&marks, 1, geometry());
-        let pixel = (590 * cache.image.width as usize + 4) * 4;
-        assert!(cache.image.rgba[pixel + 3] > 0);
-        cache.prepare(
-            &marks,
-            1,
-            Geometry {
-                area: Rect::new(200.0, 30.0, 72.0, 600.0),
-                ..geometry()
-            },
-        );
-        assert_eq!(cache.builds, 1, "平移不重建");
-        cache.prepare(&marks, 2, geometry());
-        assert_eq!(cache.builds, 2, "内容变化重建");
-        cache.prepare(
-            &marks,
-            2,
-            Geometry {
-                pixel_scale: 2.0,
-                ..geometry()
-            },
-        );
-        assert_eq!(cache.builds, 3, "显示比例变化重建");
-        assert!(cache.image.rgba.len() <= WIDTH_MAX * HEIGHT_MAX * 4);
-    }
-
-    #[test]
-    fn rectangle_aggregation_averages_overlap_and_leaves_outline_centres_empty() {
-        let mut raster = Raster::new(12, 12);
-        raster.add(Rect::new(1.0, 1.0, 5.0, 5.0), [255, 0, 0, 128, 1]);
-        raster.add(Rect::new(4.0, 4.0, 5.0, 5.0), [0, 0, 255, 128, 1]);
-        let mut image = Image::default();
-        raster.finish(&mut image);
-        assert_eq!(
-            &image.rgba[(4 * 12 + 4) * 4..(4 * 12 + 5) * 4],
-            &[127, 0, 127, 128]
-        );
-        assert_eq!(image.rgba[3], 0);
-        let mark = Mark {
-            rect: Rect::new(0.0, 0.0, 500.0, 20000.0),
-            color: Color::hex(0xffffff),
-            kind: Kind::Image,
-            outline: true,
-        };
-        let mut cache = Cache::default();
-        cache.prepare(&[mark], 1, geometry());
-        assert_eq!(cache.image.rgba[(100 * 72 + 20) * 4 + 3], 0);
-        assert!(cache.image.rgba[(100 * 72 + 4) * 4 + 3] > 0);
-    }
-}
+mod tests;
