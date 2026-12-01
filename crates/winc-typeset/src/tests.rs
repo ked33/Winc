@@ -929,3 +929,68 @@ fn a_live_cell_hides_its_padding_and_shows_typed_spaces() {
     assert_eq!(shown("甲", 0), Some("甲"));
     assert_eq!(shown("   ", 1), None);
 }
+
+#[test]
+fn image_dependencies_include_loading_and_generated_images_after_shedding() {
+    let mut items = vec![Item::Fill {
+        rect: Rect::new(0.0, 0.0, 100.0, 20.0),
+        color: TEXT,
+        radius: 0.0,
+    }];
+    let mut paths = Vec::new();
+    for (name, source, size) in [
+        ("source-ready.png", true, 40.0),
+        ("generated-ready.png", false, 40.0),
+        ("source-loading.png", true, 0.0),
+        ("generated-loading.png", false, 0.0),
+    ] {
+        let path = PathBuf::from(name);
+        paths.push(path.clone());
+        items.push(Item::Image {
+            rect: Rect::new(0.0, 0.0, size, size),
+            path,
+            at: source.then_some((0, 0)),
+            source_end: source.then_some(1),
+            caret: (0.0, 16.0),
+        });
+    }
+    let block = LaidBlock::new(40.0, items, Vec::new(), "".into(), 0, Box::default());
+    assert_eq!(
+        block.image_items,
+        [1, 3],
+        "光标索引仍只包含有原文位置的图片"
+    );
+    let shed = block.shed();
+    assert!(shed.items.is_empty() && shed.image_items.is_empty());
+    for block in [&block, &shed] {
+        assert!(block.has_images());
+        for path in &paths {
+            assert!(block.uses_any(std::slice::from_ref(path)), "{path:?}");
+        }
+        assert!(!block.uses_any(&[PathBuf::from("unrelated.png")]));
+        assert!(!block.uses_any(&[]));
+    }
+}
+
+#[test]
+fn default_and_non_image_blocks_have_no_image_dependencies() {
+    let plain = LaidBlock::new(
+        20.0,
+        vec![Item::Fill {
+            rect: Rect::new(0.0, 0.0, 100.0, 20.0),
+            color: TEXT,
+            radius: 0.0,
+        }],
+        Vec::new(),
+        "".into(),
+        0,
+        Box::default(),
+    );
+    for block in [LaidBlock::default(), plain] {
+        assert!(!block.has_images());
+        assert!(!block.uses_any(&[PathBuf::from("missing.png")]));
+        let shed = block.shed();
+        assert!(!shed.has_images());
+        assert!(!shed.uses_any(&[PathBuf::from("missing.png")]));
+    }
+}

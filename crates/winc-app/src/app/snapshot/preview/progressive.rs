@@ -27,6 +27,14 @@ fn open(name: &str, text: &str, budget: Option<Duration>) -> (App, PathBuf) {
 }
 
 fn open_loading_image(name: &str, text: &str) -> (App, PathBuf, PathBuf) {
+    open_loading_image_with_budget(name, text, None)
+}
+
+fn open_loading_image_with_budget(
+    name: &str,
+    text: &str,
+    budget: Option<Duration>,
+) -> (App, PathBuf, PathBuf) {
     use crate::app::preview::markdown::ImageSlot;
 
     let dir = sample_folder(name);
@@ -42,8 +50,21 @@ fn open_loading_image(name: &str, text: &str) -> (App, PathBuf, PathBuf) {
         .markdown
         .images
         .insert(image.clone(), ImageSlot::Loading);
+    app.preview.markdown.catch_up.budget = budget;
     draw_once(&mut app);
     (app, dir, image)
+}
+
+fn ready_image(height: u32) -> crate::app::preview::markdown::ImageSlot {
+    crate::app::preview::markdown::ImageSlot::Ready {
+        width: 64,
+        height,
+        density: 1,
+        picture: None,
+        pixels: Vec::new(),
+        // 占住像素任务槽位，避免布局测试发起真正的后台读取或绘制。
+        drawing: vec![(1, 1)],
+    }
 }
 
 fn finish(app: &mut App) {
@@ -345,6 +366,170 @@ fn unrelated_image_results_preserve_unfinished_toc_progress() {
     same_layout(&app, &sync);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&sync_dir);
+}
+
+#[test]
+fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
+    use crate::app::preview::markdown::ImageSlot;
+    use std::sync::Arc;
+
+    let text = "![first image](pending.svg)\n\nUnrelated paragraph stays cached.\n\n![second image](pending.svg)\n";
+    let (mut app, dir, image) = open_loading_image("md-progress-shared-image", text);
+    let before = app.preview.markdown.layout.as_ref().unwrap().blocks.clone();
+    assert_eq!(before.len(), 3);
+    assert!(before[0].1.has_images() && before[2].1.has_images());
+    assert!(!before[1].1.has_images());
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_image(96));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let ready = app.preview.markdown.layout.as_ref().unwrap().blocks.clone();
+    for i in [0, 2] {
+        assert!(ready[i].1.height >= 96.0, "同图的每个顶层块都必须更新尺寸");
+        assert!(!Arc::ptr_eq(&before[i].1, &ready[i].1));
+    }
+    assert!(
+        Arc::ptr_eq(&before[1].1, &ready[1].1),
+        "图片返回不应重排无关段落"
+    );
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_once(&mut app);
+    let failed = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(failed.blocks[0].1.text.contains("first image"));
+    assert!(failed.blocks[2].1.text.contains("second image"));
+    assert!(!failed.blocks[0].1.has_images() && !failed.blocks[2].1.has_images());
+    assert!(Arc::ptr_eq(&ready[1].1, &failed.blocks[1].1));
+    assert!(!failed.pending());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let mut text: String = (0..80)
+        .map(|i| format!("- Item {i} with unique text\n"))
+        .collect();
+    text.push_str("- ![late image alternative](pending.svg)\n\nTail marker\n");
+    let (mut app, dir, image) =
+        open_loading_image_with_budget("md-progress-unreached-image", &text, Some(Duration::ZERO));
+    for _ in 0..6 {
+        draw_once(&mut app);
+    }
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.incomplete() && !laid.blocks[0].1.has_images(),
+        "图片尚未进入只读草稿"
+    );
+    let work = &laid.work.get(&0).unwrap().1;
+    assert!(work.uses_any(std::slice::from_ref(&image)));
+    let completed = work.memo_keys().len();
+    assert!(completed > 2, "先积累足以辨别重新开始的有效进度");
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_image(96));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.work.get(&0).unwrap().1.memo_keys().len() < completed,
+        "即使块候选为空，work中的未到达图片依赖也必须令旧进度失效"
+    );
+    finish(&mut app);
+    assert!(
+        app.preview.markdown.layout.as_ref().unwrap().blocks[0]
+            .1
+            .has_images()
+    );
+    // 首次分帧提交之后还会再次收到图片结果，候选必须随完整块加入。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_once(&mut app);
+    finish(&mut app);
+    let shown = laid::full_text(&app).unwrap();
+    assert!(shown.contains("late image alternative") && shown.contains("Tail marker"));
+    assert!(
+        !app.preview.markdown.layout.as_ref().unwrap().blocks[0]
+            .1
+            .has_images()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shed_image_dependencies_survive_restore_and_later_image_results() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let body: String = (0..600).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    let text = format!("{body}![distant image alternative](pending.svg)\n\nTail marker\n");
+    let (mut app, dir, image) = open_loading_image("md-progress-distant-image", &text);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let index = laid.blocks.len() - 2;
+    assert!(laid.blocks[index].1.is_shed() && laid.blocks[index].1.has_images());
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_image(96));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks[index].1.is_shed(),
+        "屏外图片更新后仍应释放绘制项"
+    );
+    assert!(
+        laid.blocks[index].1.height >= 96.0,
+        "已shed的图片仍需响应返回尺寸"
+    );
+    let top = laid.tops[index];
+    app.scroll_markdown_to(top);
+    draw_once(&mut app);
+    finish(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.blocks[index].1.is_shed() && laid.blocks[index].1.has_images());
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_image(160));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks[index].1.height >= 160.0,
+        "refresh_near恢复的块仍需参与图片失效"
+    );
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_once(&mut app);
+    finish(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks[index]
+            .1
+            .text
+            .contains("distant image alternative")
+    );
+    assert!(!laid.blocks[index].1.has_images());
+    assert!(!laid.pending());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

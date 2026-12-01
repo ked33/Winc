@@ -601,7 +601,7 @@ pub(crate) fn lay_out(
         repeats,
         gaps,
     } = batch;
-    let progress = Progress::new(&stale, &unresolved, repeats, gaps, hidden);
+    let progress = Progress::new(&blocks, &stale, &unresolved, repeats, gaps, hidden);
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);
     }
@@ -722,6 +722,7 @@ impl Laid {
                         false => 0,
                     };
                     self.blocks[i].1 = Arc::new(lay_block(cx, block, key.width, env, None));
+                    self.progress.track_images(i, &self.blocks[i].1);
                     worked = true;
                 }
                 std::mem::take(&mut cx.wanted)

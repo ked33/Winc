@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use winc_preview::markdown::Markdown;
 use winc_render::Frame;
+use winc_typeset::LaidBlock;
 
 use super::block::{lay_block, live_raw, with_cx};
 use super::{Laid, Near, SHED_BLOCKS};
@@ -16,6 +17,8 @@ use crate::app::preview::markdown::LiveLeaf;
 #[derive(Default)]
 pub(crate) struct Progress {
     todo: BTreeSet<usize>,
+    /// 当前块仍引用图片的槽位；图片返回时不检查纯文字块。
+    images: BTreeSet<usize>,
     repeats: Vec<u32>,
     gaps: Vec<f32>,
     hidden: Vec<bool>,
@@ -24,6 +27,7 @@ pub(crate) struct Progress {
 
 impl Progress {
     pub(super) fn new(
+        blocks: &[(u64, Arc<LaidBlock>)],
         stale: &[bool],
         unresolved: &[bool],
         repeats: Vec<u32>,
@@ -36,6 +40,11 @@ impl Progress {
                 .enumerate()
                 .filter_map(|(i, &waiting)| waiting.then_some(i))
                 .collect(),
+            images: blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, block))| block.has_images().then_some(i))
+                .collect(),
             repeats,
             gaps,
             hidden,
@@ -45,6 +54,15 @@ impl Progress {
 
     pub(super) fn queue(&mut self, i: usize) {
         self.todo.insert(i);
+    }
+
+    /// 块提交、草稿替换或恢复绘制项后更新候选；释放绘制项不改变图片依赖。
+    pub(super) fn track_images(&mut self, i: usize, block: &LaidBlock) {
+        if block.has_images() {
+            self.images.insert(i);
+        } else {
+            self.images.remove(&i);
+        }
     }
 }
 
@@ -69,7 +87,15 @@ impl Laid {
         let near = (self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
         if !loaded.is_empty() {
-            for i in 0..self.blocks.len() {
+            // 大块的图片可能尚未进入可见草稿，因此同时检查正在进行的排版。
+            let candidates: BTreeSet<_> = self
+                .progress
+                .images
+                .iter()
+                .copied()
+                .chain(self.work.keys().copied())
+                .collect();
+            for i in candidates {
                 if self.progress.hidden[i] {
                     continue;
                 }
@@ -155,6 +181,7 @@ impl Laid {
                 };
                 let Some(done) = done else { break };
                 text_changed |= self.blocks[i].1.text != done.text;
+                self.progress.track_images(i, &done);
                 self.blocks[i].1 = Arc::new(done);
                 self.work.remove(&i);
                 self.stale[i] = false;
@@ -193,6 +220,7 @@ impl Laid {
                     let top = self.tops[i];
                     let draft = work.preview(old.height, rows.0 - top, rows.1 - top);
                     drafted |= !old.items.is_empty() || !draft.items.is_empty();
+                    self.progress.track_images(i, &draft);
                     self.blocks[i].1 = Arc::new(draft);
                 }
             }

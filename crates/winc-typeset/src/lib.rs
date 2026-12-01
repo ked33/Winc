@@ -68,6 +68,8 @@ pub struct LaidBlock {
     pub tables: Vec<u32>,
     /// 有原文位置的图片项序号，光标定位时直接使用。
     pub image_items: Vec<u32>,
+    /// 全部图片项序号，包含无原文位置和仍在加载的零尺寸图片；依赖检查不扫描文字项。
+    images: Vec<u32>,
     /// 标题的锚点（小写、空格换成 `-`、去掉标点）和所在高度，`[跳转](#标题)` 用。
     pub anchors: Vec<(String, f32)>,
     /// 块里能选中的文字连起来：段落、单元格、代码行之间是换行，折行处不加。
@@ -162,11 +164,16 @@ impl LaidBlock {
         memo: Box<[u64]>,
     ) -> LaidBlock {
         let (mut tall, mut short) = (Vec::new(), Vec::new());
-        let (mut tables, mut image_items) = (Vec::new(), Vec::new());
+        let (mut tables, mut image_items, mut images) = (Vec::new(), Vec::new(), Vec::new());
         for (i, item) in items.iter().enumerate() {
             match item {
                 Item::Table { .. } => tables.push(i as u32),
-                Item::Image { at: Some(_), .. } => image_items.push(i as u32),
+                Item::Image { at, .. } => {
+                    images.push(i as u32);
+                    if at.is_some() {
+                        image_items.push(i as u32);
+                    }
+                }
                 _ => {}
             }
             let (top, bottom) = item.span_y();
@@ -182,6 +189,7 @@ impl LaidBlock {
             items,
             tables,
             image_items,
+            images,
             anchors,
             text,
             chars,
@@ -200,10 +208,7 @@ impl LaidBlock {
     /// 很长的文档中离视口远的块以这种形式保留，占用的内存只与文字的长度有关；回到视口附近时
     /// 重新排版。
     pub fn shed(&self) -> LaidBlock {
-        let images = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path.clone()),
-            _ => None,
-        });
+        let images = self.image_paths().cloned();
         let links = self.items.iter().filter_map(|item| match item {
             Item::Link { rect, url } => Some((Arc::clone(url), rect.y, rect.h)),
             _ => None,
@@ -244,14 +249,31 @@ impl LaidBlock {
         self.scrolls.iter().position(|s| s.items.contains(&item))
     }
 
+    /// 块里是否有图片依赖，包含无原文位置、仍在加载和已释放绘制项的图片。
+    pub fn has_images(&self) -> bool {
+        !self.images.is_empty()
+            || self
+                .shed
+                .as_ref()
+                .is_some_and(|shed| !shed.images.is_empty())
+    }
+
     /// 块里有没有用到 `paths` 里的图片（排版时还在读的也算）。
     pub fn uses_any(&self, paths: &[PathBuf]) -> bool {
         let kept = self.shed.iter().flat_map(|shed| shed.images.iter());
-        let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path),
-            _ => None,
-        });
-        !paths.is_empty() && kept.chain(drawn).any(|path| paths.contains(path))
+        !paths.is_empty()
+            && kept
+                .chain(self.image_paths())
+                .any(|path| paths.contains(path))
+    }
+
+    fn image_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.images
+            .iter()
+            .filter_map(move |&i| match &self.items[i as usize] {
+                Item::Image { path, .. } => Some(path),
+                _ => None,
+            })
     }
 
     /// 块里有没有指向 `url` 的链接。
