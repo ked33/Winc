@@ -33,7 +33,7 @@
 ## 布局与帧耗时
 
 布局 `summary`、`complete` 和 `cancel` 记录标有 `schema=4`，追加下文的阶段细分字段，
-包括 Fit 位图的全量／局部生成次数和重算像素行数；
+包括 Fit 位图的全量／局部生成次数、重算像素行数及预览准备阶段的子区间；
 窗口与图片记录仍使用 `schema=3`，同一文件内可以混合不同类型和版本的记录。
 按 `pid`、`session` 识别布局会话；同一会话的 `summary` 和 `complete` 是累计快照，
 统计时取最终记录，不能相加。`complete` 只表示当前
@@ -78,6 +78,14 @@
 补排，该路径及新建、重建布局不由 `resume_*` 完整覆盖。
 各组总和也不等于布局会话经过时间，其中不包含帧间等待。
 
+`prepare_entry`、`prepare_background`、`prepare_parse`、`prepare_outline`、`prepare_geometry`、
+`prepare_caret`、`prepare_place`、`prepare_near` 是 `preview_prepare` 的八个连续子区间，
+不属于整窗口的 `prepare_wall_ms`。末子段和父区间共用结束时间戳：同一调用内，八段未经
+舍入的累计耗时之和等于父区间耗时；输出的三位小数可能有舍入差。各子段最大值可能来自
+不同帧，**不能把子段的 `max_ms` 相加当成父区间峰值**，也不能与父区间或整帧重复相加。
+每次完整绘制仅增加七个固定计时边界，不在正文块、字符或像素循环内采样；关闭诊断时不读取
+这些时钟或记录计数。解析结果尚未返回而提前结束绘制时，本地父子样本一起丢弃。
+
 以下表格列出阶段前缀；例如 `preview_toc` 对应 `preview_toc_samples`、
 `preview_toc_wall_ms` 和 `preview_toc_max_ms`。
 
@@ -94,6 +102,21 @@
 | `preview_toc` | 浮动大纲绘制入口，包含关闭或无可用标题时的快速返回 |
 | `preview_minimap` | 预览缩略图绘制入口 |
 | `preview_scrollbar` | 预览区域主滚动条绘制 |
+
+| 预览准备子阶段 | 计时范围 |
+| --- | --- |
+| `prepare_entry` | 绘制入口、关闭大纲时清理状态、取得配色与背景颜色 |
+| `prepare_background` | `frame.rect` 同步填充预览背景；这不是仅提交绘制命令 |
+| `prepare_parse` | 记录预览区域与光标归属、同步解析检查及取得当前解析结果；不包含此前的后台解析耗时 |
+| `prepare_outline` | 大纲标题跳转准备，必要时定位并展开折叠标题 |
+| `prepare_geometry` | 正文宽度、标题列表空间、左边缘过渡、字号、排版条件和搜索条留白 |
+| `prepare_caret` | 选区是否保持滚动、活动叶段定位与对应排版键 |
+| `prepare_place` | 阅读位置准备，必要时从已有布局捕获阅读锚点 |
+| `prepare_near` | 取出图片与折叠事件，构造视口、选区、光标和阅读锚点附近的排版保留范围 |
+
+这些子计时仍为经过时间，包含线程抢占或等待；单次慢样本不能直接证明相应函数消耗了同等
+CPU。计数用于区分路径：同步解析函数返回成功也可能只是版本已最新，因此解析变化只按
+调用前后的 `parse_serial` 比较；日志仅记录变化次数，不记录版本标识或文档内容。
 
 | 续排阶段 | 计时范围 |
 | --- | --- |
@@ -161,6 +184,10 @@ Fit 位图继续保留原有 RGBA 缓存；本轮为脏行标记新增 512 B 常
 | `resume_memo_cleanups` | 实际执行缓存保留或清理的次数 |
 | `resume_image_requests` | 续排收尾调用图片请求入口的次数，已有槽位可能直接返回，不等于新增任务或网络请求数 |
 | `preview_toc_enabled` | 调用浮动大纲绘制入口时，其开关实际开启的次数；不表示大纲一定可见或已经绘出 |
+| `prepare_parse_changes` | 准备阶段调用同步解析入口后，解析版本实际改变的次数；零表示该入口未更换解析结果，不表示此前没有后台解析 |
+| `prepare_outline_aligns` | 大纲跳转准备返回本帧仍需定位的次数；保持已有定位也计入，不等于新跳转次数 |
+| `prepare_live_leaves` | 光标准备实际找到活动叶段的次数；没有进入编辑状态或没有找到叶段时记零 |
+| `prepare_place_holds` | 阅读位置准备后仍持有阅读锚点的次数；包含已有锚点，不等于新捕获次数 |
 | `minimap_fit_reuses` / `minimap_fit_rebuilds` | Fit 调用中无需像素更新的缓存复用或实际像素生成次数；不含延期。生成包含全量和局部两类，仅诊断开启时比较调用前后的累计构建计数，不等于概览数据更新次数 |
 | `minimap_fit_deferred` | 初始渐进排版中等待下一次位图刷新而暂用旧图的调用次数；不表示场景未变化，不计入缓存命中或像素生成 |
 | `minimap_fit_full_builds` / `minimap_fit_partial_builds` | Fit 位图实际全量生成或局部脏行重算的次数，两者之和等于 `minimap_fit_rebuilds` |

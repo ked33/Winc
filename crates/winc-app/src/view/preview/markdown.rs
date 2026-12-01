@@ -104,11 +104,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &palette;
     let background = p.markdown_bg();
+    if let Some(trace) = &mut trace {
+        trace.mark_detail(Phase::PrepareEntry);
+    }
     frame.rect(area, background);
+    if let Some(trace) = &mut trace {
+        trace.mark_detail(Phase::PrepareBackground);
+    }
     app.preview.markdown.area = area;
     // 分栏右侧只是映射出的光标，不能覆盖左侧源码编辑器的主光标动画。
     let owns_caret = area == app.layout.markdown_content() && !app.panes.drawing_background;
     // 可编辑的预览在排版之前取得当前文字的解析结果，本帧即按最新的结构显示。
+    // 返回 true 也可能只是版本已最新；仅在诊断开启时比较实际解析版本。
+    let parse_before = trace.as_ref().map(|_| app.preview.markdown.parse_serial);
     app.parse_markdown_inline();
     // 第一次解析还没回来：先留空。
     let Some(parsed) = app.preview.markdown.parsed.clone() else {
@@ -117,7 +125,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
         return;
     };
+    if let Some(trace) = &mut trace {
+        trace.add_count(
+            Counter::PrepareParseChanges,
+            usize::from(parse_before != Some(app.preview.markdown.parse_serial)),
+        );
+        trace.mark_detail(Phase::PrepareParse);
+    }
     let align_outline = app.prepare_outline_heading();
+    if let Some(trace) = &mut trace {
+        trace.add_count(Counter::PrepareOutlineAligns, usize::from(align_outline));
+        trace.mark_detail(Phase::PrepareOutline);
+    }
     let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
     let widest = match app.config.markdown_text_width.unwrap_or_default() {
         winc_config::TextWidth::Standard => MAX_WIDTH,
@@ -167,6 +186,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad
     };
     let source = app.preview.markdown.parse_serial;
+    if let Some(trace) = &mut trace {
+        trace.mark_detail(Phase::PrepareGeometry);
+    }
     let keep_scroll = app.live_selection_keeps_scroll();
     let caret_leaf = app.live_editing().then(|| app.live_leaf()).flatten();
     let live = caret_leaf
@@ -174,11 +196,25 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .filter(|leaf| !leaf.table || !app.live_table_selection_keeps_layout());
     let live_key = live.map(|l| live_key(l, app.preedit_at(Focus::Editor)));
     let blank = live.is_some_and(|l| l.blank);
+    if let Some(trace) = &mut trace {
+        trace.add_count(
+            Counter::PrepareLiveLeaves,
+            usize::from(caret_leaf.is_some()),
+        );
+        trace.mark_detail(Phase::PrepareCaret);
+    }
     app.prepare_markdown_place(
         area == app.layout.markdown_content(),
         key,
         live_key.as_ref(),
     );
+    if let Some(trace) = &mut trace {
+        trace.add_count(
+            Counter::PreparePlaceHolds,
+            usize::from(app.preview.markdown.holds_place()),
+        );
+        trace.mark_detail(Phase::PreparePlace);
+    }
     let loaded = std::mem::take(&mut app.preview.markdown.loaded);
     let toggled = app.preview.markdown.toggled_now.take();
     let refold = std::mem::take(&mut app.preview.markdown.refold);
@@ -202,7 +238,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
     };
     if let Some(trace) = &mut trace {
-        trace.mark(Phase::PreviewPrepare);
+        trace.finish_detail(Phase::PrepareNear, Phase::PreviewPrepare);
     }
     let layout::LayoutOutput {
         mut laid,

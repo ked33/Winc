@@ -750,6 +750,38 @@ mod tests {
         trace
     }
 
+    fn prepare_trace(millis: u64) -> phases::Trace {
+        use phases::Phase;
+
+        let at = Instant::now();
+        let mut trace = phases::Trace::new_at(at);
+        trace.mark_detail_at(Phase::PrepareEntry, at + Duration::from_millis(millis));
+        trace.mark_detail_at(Phase::PrepareParse, at + Duration::from_millis(millis * 3));
+        trace.finish_detail_at(
+            Phase::PrepareNear,
+            Phase::PreviewPrepare,
+            at + Duration::from_millis(millis * 6),
+        );
+        trace
+    }
+
+    fn assert_prepare_phases(line: &str, millis: u64) {
+        for (name, factor) in [
+            ("preview_prepare", 6),
+            ("prepare_entry", 1),
+            ("prepare_parse", 2),
+            ("prepare_near", 3),
+        ] {
+            let wall = millis * factor;
+            assert!(
+                line.contains(&format!(
+                    "{name}_samples=1 {name}_wall_ms={wall}.000 {name}_max_ms={wall}.000 "
+                )),
+                "{name} 未保留当前会话的单次父子阶段样本：{line}"
+            );
+        }
+    }
+
     #[test]
     fn source_change_discards_old_phases_but_keeps_new_local_draw_and_prepare() {
         use phases::Phase;
@@ -764,8 +796,9 @@ mod tests {
             ..LayoutSample::default()
         });
         diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        diagnostics.record_phases(prepare_trace(50));
         // 新 draw 的 prelude 在本地，直到 begin_layout 确定 source 后才提交。
-        let prelude = phase_trace(Phase::PreviewPrepare, 2);
+        let prelude = prepare_trace(2);
         diagnostics.begin_layout(2, key(), 1, true);
         diagnostics.record_phases(phase_trace(Phase::ResumeBlocks, 3));
         diagnostics.end_layout(LayoutSample {
@@ -782,7 +815,7 @@ mod tests {
         let completed = text.lines().last().unwrap();
         assert!(completed.contains("event=complete "));
         assert!(completed.contains("prepare_calls=1 prepare_wall_ms=4.000 "));
-        assert!(completed.contains("preview_prepare_samples=1 preview_prepare_wall_ms=2.000 "));
+        assert_prepare_phases(completed, 2);
         assert!(completed.contains("resume_blocks_samples=1 resume_blocks_wall_ms=3.000 "));
         assert!(completed.contains("preview_body_samples=0 preview_body_wall_ms=0.000 "));
     }
@@ -803,12 +836,14 @@ mod tests {
         diagnostics.begin_layout(7, key(), 1, false);
         diagnostics.end_layout(LayoutSample::default());
         diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        diagnostics.record_phases(prepare_trace(50));
         diagnostics.end_frame(None);
         assert_eq!(output.text(), first, "完成后的普通绘制不新增日志");
 
         diagnostics.begin_frame();
         diagnostics.begin_layout(7, key(), 1, false);
         diagnostics.record_phases(phase_trace(Phase::ResumeBlocks, 3));
+        diagnostics.record_phases(prepare_trace(1));
         // 直到返回时才确认有新工作，Session 会被替换，当前帧样本仍须保留。
         diagnostics.end_layout(LayoutSample {
             resumed: true,
@@ -819,6 +854,7 @@ mod tests {
         let text = output.text();
         assert_eq!(text.lines().count(), 2);
         let completed = text.lines().last().unwrap();
+        assert_prepare_phases(completed, 1);
         assert!(completed.contains("resume_blocks_samples=1 resume_blocks_wall_ms=3.000 "));
         assert!(completed.contains("preview_body_samples=1 preview_body_wall_ms=2.000 "));
         diagnostics.end_frame(None);
@@ -832,19 +868,24 @@ mod tests {
         let output = TestLog::new();
         let mut diagnostics = output.diagnostics();
         diagnostics.record_phases(phase_trace(Phase::PreviewToc, 50));
+        diagnostics.record_phases(prepare_trace(50));
         diagnostics.begin_frame();
         diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        diagnostics.record_phases(prepare_trace(60));
         diagnostics.end_frame(None); // 尚未建立布局会话。
         diagnostics.begin_frame();
         diagnostics.record_phases(phase_trace(Phase::PreviewLinks, 50));
+        diagnostics.record_phases(prepare_trace(70));
         diagnostics.begin_frame(); // 上帧被打断，没有 end_frame。
         diagnostics.begin_layout(7, key(), 1, true);
         diagnostics.end_layout(LayoutSample::default());
         diagnostics.record_phases(phase_trace(Phase::PreviewResolve, 2));
+        diagnostics.record_phases(prepare_trace(2));
         diagnostics.end_frame(None);
 
         let text = output.text();
         assert_eq!(text.lines().count(), 1);
+        assert_prepare_phases(&text, 2);
         assert!(text.contains("preview_toc_samples=0 "));
         assert!(text.contains("preview_body_samples=0 "));
         assert!(text.contains("preview_links_samples=0 "));
@@ -864,6 +905,7 @@ mod tests {
             let mut trace = phase_trace(Phase::PreviewToc, (i + 1) as u64);
             trace.add_count(Counter::TocEnabled, i + 1);
             diagnostics.record_phases(trace);
+            diagnostics.record_phases(prepare_trace((i + 1) as u64));
         }
         panes.swap(0, 1);
         for diagnostics in &mut panes {
@@ -872,6 +914,7 @@ mod tests {
         for (i, output) in outputs.iter().enumerate() {
             let text = output.text();
             assert_eq!(text.lines().count(), 1);
+            assert_prepare_phases(&text, (i + 1) as u64);
             assert!(text.contains(&format!(
                 "preview_toc_samples=1 preview_toc_wall_ms={}.000 ",
                 i + 1
