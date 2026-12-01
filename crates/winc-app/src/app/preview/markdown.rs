@@ -741,6 +741,7 @@ impl App {
     /// 配置开关只控制诊断实例的存在；关闭时不创建日志、计时器或统计缓冲。
     pub(crate) fn sync_markdown_diagnostics(&mut self) {
         let enabled = self.config.markdown_diagnostics;
+        diagnostics::window::WindowDiagnostics::sync(&mut self.frame.window_diagnostics, enabled);
         for markdown in self.markdown_previews_mut() {
             markdown.sync_diagnostics(enabled);
         }
@@ -763,6 +764,9 @@ impl App {
         &mut self,
         timings: Option<winc_render::DrawTimings>,
     ) {
+        if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+            diagnostics.end_frame(timings);
+        }
         self.for_markdown_diagnostics(|diagnostics| diagnostics.end_frame(timings));
     }
 

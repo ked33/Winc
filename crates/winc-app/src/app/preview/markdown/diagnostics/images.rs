@@ -1,12 +1,14 @@
 //! 图片后台任务的匿名诊断。与布局会话独立，加载结束不等于整篇文档的图片已显示。
 //! 只有启用时才创建任务票据；关闭或重置后，旧任务在阶段边界停止诊断计时。
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    CpuDelta, CpuSample, Log, SUMMARY_INTERVAL, cpu_sample, milliseconds, optional_milliseconds,
+    CPU_PERCENT_MIN_WALL, CpuDelta, CpuSample, Log, SUMMARY_INTERVAL, cpu_sample,
+    current_thread_cpu_time, milliseconds, optional_milliseconds,
 };
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -22,9 +24,32 @@ pub(crate) enum Kind {
 pub(crate) enum Stage {
     Download,
     Network,
+    CommandPrepare,
+    NetworkSpawn,
+    NetworkWait,
     ReadDecode,
     Render,
 }
+
+/// 固定类别，不保留命令行、地址、路径或系统错误原文。
+#[derive(Clone, Copy)]
+pub(crate) enum DownloadFailure {
+    MissingParent,
+    CachePrepare,
+    Spawn,
+    Wait,
+    Exit,
+    Commit,
+}
+
+const FAILURE_NAMES: [&str; 6] = [
+    "missing_parent",
+    "cache_prepare",
+    "spawn",
+    "wait",
+    "exit",
+    "commit",
+];
 
 /// 开始后台任务前创建，只在诊断启用时存在。
 pub(crate) struct Ticket {
@@ -44,12 +69,19 @@ impl Ticket {
             enabled: self.enabled,
             kind: self.kind,
             queue: self.queued.elapsed(),
+            worker_started: current_thread_cpu_time(),
+            worker_cpu: None,
             download: None,
             network: None,
+            command_prepare: None,
+            network_spawn: None,
+            network_wait: None,
             read_decode: None,
             render: None,
             cache_hit: None,
             network_attempt: false,
+            exit_code: None,
+            failure: None,
         }))
     }
 }
@@ -60,17 +92,43 @@ pub(crate) struct Sample {
     enabled: Arc<AtomicBool>,
     kind: Kind,
     queue: Duration,
+    worker_started: Option<Duration>,
+    worker_cpu: Option<Duration>,
     download: Option<Duration>,
     network: Option<Duration>,
+    command_prepare: Option<Duration>,
+    network_spawn: Option<Duration>,
+    network_wait: Option<Duration>,
     read_decode: Option<Duration>,
     render: Option<Duration>,
     cache_hit: Option<bool>,
     network_attempt: bool,
+    /// 外层 None 表示没有退出结果；内层 None 表示进程没有数字退出码。
+    exit_code: Option<Option<i32>>,
+    failure: Option<DownloadFailure>,
 }
 
 impl Sample {
+    pub(crate) fn active(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn clock(&self) -> Option<Instant> {
-        self.enabled.load(Ordering::Relaxed).then(Instant::now)
+        self.active().then(Instant::now)
+    }
+
+    /// 与 `Ticket::start` 在同一工作线程上调用；不含 curl 子进程和解码器辅助线程。
+    pub(crate) fn finish_worker(&mut self) {
+        self.finish_worker_with(current_thread_cpu_time);
+    }
+
+    fn finish_worker_with(&mut self, read: impl FnOnce() -> Option<Duration>) {
+        if self.active() {
+            self.worker_cpu = self
+                .worker_started
+                .zip(read())
+                .and_then(|(started, finished)| finished.checked_sub(started));
+        }
     }
 
     pub(crate) fn finish_stage(&mut self, stage: Stage, started: Option<Instant>) {
@@ -81,6 +139,9 @@ impl Sample {
         match stage {
             Stage::Download => self.download = elapsed,
             Stage::Network => self.network = elapsed,
+            Stage::CommandPrepare => self.command_prepare = elapsed,
+            Stage::NetworkSpawn => self.network_spawn = elapsed,
+            Stage::NetworkWait => self.network_wait = elapsed,
             Stage::ReadDecode => self.read_decode = elapsed,
             Stage::Render => self.render = elapsed,
         }
@@ -96,6 +157,100 @@ impl Sample {
         if self.enabled.load(Ordering::Relaxed) {
             self.network_attempt = true;
         }
+    }
+
+    pub(crate) fn exited(&mut self, code: Option<i32>) {
+        if self.active() {
+            self.exit_code = Some(code);
+        }
+    }
+
+    pub(crate) fn download_failed(&mut self, failure: DownloadFailure) {
+        if self.active() {
+            self.failure = Some(failure);
+        }
+    }
+}
+
+#[derive(Default)]
+struct WorkerCpu {
+    samples: u64,
+    unknown: u64,
+    total: Duration,
+}
+
+impl WorkerCpu {
+    fn add(&mut self, cpu: Option<Duration>) {
+        if let Some(cpu) = cpu {
+            self.samples += 1;
+            self.total += cpu;
+        } else {
+            self.unknown += 1;
+        }
+    }
+
+    fn fields(&self, name: &str) -> String {
+        let total = optional_milliseconds((self.samples > 0).then_some(self.total));
+        format!(
+            "{name}_samples={} {name}_unknown={} {name}_partial={} {name}_ms={total}",
+            self.samples,
+            self.unknown,
+            self.samples > 0 && self.unknown > 0
+        )
+    }
+}
+
+/// 最多保留 32 种数字退出码；Windows 的较大退出码也保留，超出的不同值归入 other。
+#[derive(Default)]
+struct DownloadResults {
+    exits: BTreeMap<i32, u64>,
+    other: u64,
+    no_code: u64,
+    failures: [u64; 6],
+}
+
+impl DownloadResults {
+    fn add(&mut self, sample: &Sample) {
+        if let Some(code) = sample.exit_code {
+            match code {
+                Some(code) => {
+                    if let Some(count) = self.exits.get_mut(&code) {
+                        *count += 1;
+                    } else if self.exits.len() < 32 {
+                        self.exits.insert(code, 1);
+                    } else {
+                        self.other += 1;
+                    }
+                }
+                None => self.no_code += 1,
+            }
+        }
+        if let Some(failure) = sample.failure {
+            self.failures[failure as usize] += 1;
+        }
+    }
+
+    fn fields(&self) -> String {
+        let codes: Vec<_> = self
+            .exits
+            .iter()
+            .map(|(code, count)| format!("{code}:{count}"))
+            .collect();
+        let codes = if codes.is_empty() {
+            "none".to_owned()
+        } else {
+            codes.join(",")
+        };
+        let failures = FAILURE_NAMES
+            .iter()
+            .zip(self.failures)
+            .map(|(name, count)| format!("download_{name}_failures={count}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "curl_exit_codes={codes} curl_exit_other={} curl_exit_no_code={} {failures}",
+            self.other, self.no_code
+        )
     }
 }
 
@@ -150,10 +305,16 @@ struct Activity {
     cache_hits: u64,
     cache_checks: u64,
     network_attempts: u64,
+    load_worker_cpu: WorkerCpu,
+    draw_worker_cpu: WorkerCpu,
+    download_results: DownloadResults,
     load_queue: Timing,
     draw_queue: Timing,
     download: Timing,
     network: Timing,
+    command_prepare: Timing,
+    network_spawn: Timing,
+    network_wait: Timing,
     read_decode: Timing,
     render: Timing,
 }
@@ -179,10 +340,16 @@ impl Activity {
             cache_hits: 0,
             cache_checks: 0,
             network_attempts: 0,
+            load_worker_cpu: WorkerCpu::default(),
+            draw_worker_cpu: WorkerCpu::default(),
+            download_results: DownloadResults::default(),
             load_queue: Timing::default(),
             draw_queue: Timing::default(),
             download: Timing::default(),
             network: Timing::default(),
+            command_prepare: Timing::default(),
+            network_spawn: Timing::default(),
+            network_wait: Timing::default(),
             read_decode: Timing::default(),
             render: Timing::default(),
         }
@@ -197,6 +364,12 @@ pub(crate) struct ImageDiagnostics {
 }
 
 impl ImageDiagnostics {
+    pub(crate) fn has_inflight(&self) -> bool {
+        self.activity
+            .as_ref()
+            .is_some_and(|activity| activity.inflight > 0)
+    }
+
     pub(crate) fn sync(slot: &mut Option<Self>, enabled: Option<bool>) {
         if enabled == Some(true) {
             slot.get_or_insert_with(|| Self {
@@ -262,16 +435,26 @@ impl ImageDiagnostics {
             (Kind::Draw, false) => activity.draw_failed += 1,
         }
         match sample.kind {
-            Kind::Load => activity.load_queue.add(Some(sample.queue)),
-            Kind::Draw => activity.draw_queue.add(Some(sample.queue)),
+            Kind::Load => {
+                activity.load_queue.add(Some(sample.queue));
+                activity.load_worker_cpu.add(sample.worker_cpu);
+            }
+            Kind::Draw => {
+                activity.draw_queue.add(Some(sample.queue));
+                activity.draw_worker_cpu.add(sample.worker_cpu);
+            }
         }
         if let Some(hit) = sample.cache_hit {
             activity.cache_checks += 1;
             activity.cache_hits += u64::from(hit);
         }
         activity.network_attempts += u64::from(sample.network_attempt);
+        activity.download_results.add(&sample);
         activity.download.add(sample.download);
         activity.network.add(sample.network);
+        activity.command_prepare.add(sample.command_prepare);
+        activity.network_spawn.add(sample.network_spawn);
+        activity.network_wait.add(sample.network_wait);
         activity.read_decode.add(sample.read_decode);
         activity.render.add(sample.render);
     }
@@ -313,12 +496,13 @@ impl ImageDiagnostics {
         let processors = a
             .logical_processors
             .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+        let cpu_percent_min_wall = CPU_PERCENT_MIN_WALL.as_millis();
         let line = format!(
-            "schema=2 unix_ms={unix_ms} pid={} event={event} reason={reason} image_activity={} image_epoch={} image_version={} wall_ms={:.3} \
+            "schema=3 unix_ms={unix_ms} pid={} event={event} reason={reason} image_activity={} image_epoch={} image_version={} wall_ms={:.3} cpu_percent_min_wall_ms={cpu_percent_min_wall} \
              process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={cpu_sample_wall} \
              ui_thread_cpu_ms={ui_cpu_ms} ui_thread_cpu_avg_percent={ui_cpu_percent} background_cpu_ms={background_cpu_ms} background_cpu_avg_percent={background_cpu_percent} \
              load_requested={} load_ok={} load_failed={} draw_requested={} draw_ok={} draw_failed={} inflight={} peak_inflight={} discarded={} \
-             cache_checks={} cache_hits={} network_attempts={} {} {} {} {} {} {}\n",
+             cache_checks={} cache_hits={} network_attempts={} {} {} {} {} {} {} {} {} {} {} {} {}\n",
             std::process::id(),
             a.id,
             self.epoch,
@@ -336,10 +520,16 @@ impl ImageDiagnostics {
             a.cache_checks,
             a.cache_hits,
             a.network_attempts,
+            a.load_worker_cpu.fields("load_worker_cpu"),
+            a.draw_worker_cpu.fields("draw_worker_cpu"),
+            a.download_results.fields(),
             a.load_queue.fields("load_queue"),
             a.draw_queue.fields("draw_queue"),
             a.download.fields("download"),
             a.network.fields("network"),
+            a.command_prepare.fields("command_prepare"),
+            a.network_spawn.fields("network_spawn"),
+            a.network_wait.fields("network_wait"),
             a.read_decode.fields("read_decode"),
             a.render.fields("render"),
         );
@@ -434,5 +624,85 @@ mod tests {
             activity.render.fields("render"),
             "render_samples=0 render_wall_ms=unknown render_max_ms=unknown"
         );
+    }
+
+    #[test]
+    fn worker_cpu_keeps_unknown_and_cancellation_separate_from_zero() {
+        let mut diagnostics = enabled();
+        let mut load = diagnostics.request(Kind::Load, 4).start().unwrap();
+        load.worker_started = Some(Duration::from_millis(10));
+        load.finish_worker_with(|| Some(Duration::from_millis(16)));
+        diagnostics.finish(Some(load), true, true);
+
+        let mut missing = diagnostics.request(Kind::Load, 4).start().unwrap();
+        missing.worker_started = None;
+        missing.finish_worker_with(|| Some(Duration::from_millis(20)));
+        diagnostics.finish(Some(missing), false, true);
+        let activity = diagnostics.activity.as_ref().unwrap();
+        assert_eq!(
+            activity.load_worker_cpu.fields("load_worker_cpu"),
+            "load_worker_cpu_samples=1 load_worker_cpu_unknown=1 load_worker_cpu_partial=true load_worker_cpu_ms=6.000"
+        );
+        assert_eq!(
+            activity.draw_worker_cpu.fields("draw_worker_cpu"),
+            "draw_worker_cpu_samples=0 draw_worker_cpu_unknown=0 draw_worker_cpu_partial=false draw_worker_cpu_ms=unknown"
+        );
+
+        let mut draw = diagnostics.request(Kind::Draw, 4).start().unwrap();
+        draw.worker_started = Some(Duration::from_millis(20));
+        draw.finish_worker_with(|| Some(Duration::from_millis(10)));
+        assert!(draw.worker_cpu.is_none(), "倒退的累计 CPU 不能截成零");
+        diagnostics.reset();
+        draw.finish_worker_with(|| panic!("取消后不能再调用线程 CPU API"));
+        assert!(draw.worker_cpu.is_none());
+    }
+
+    #[test]
+    fn download_results_keep_exit_numbers_and_failure_classes_bounded() {
+        let mut diagnostics = enabled();
+        for (code, failure) in [
+            (Some(Some(60)), Some(DownloadFailure::Exit)),
+            (Some(Some(60)), Some(DownloadFailure::Exit)),
+            (None, Some(DownloadFailure::Spawn)),
+            (None, Some(DownloadFailure::Wait)),
+            (Some(Some(0)), Some(DownloadFailure::Commit)),
+            (Some(None), Some(DownloadFailure::Exit)),
+            (None, Some(DownloadFailure::CachePrepare)),
+            (None, Some(DownloadFailure::MissingParent)),
+        ] {
+            let mut sample = diagnostics.request(Kind::Load, 5).start().unwrap();
+            if let Some(code) = code {
+                sample.exited(code);
+            }
+            if let Some(failure) = failure {
+                sample.download_failed(failure);
+            }
+            diagnostics.finish(Some(sample), false, true);
+        }
+        let results = &diagnostics.activity.as_ref().unwrap().download_results;
+        assert_eq!(results.exits.get(&60), Some(&2));
+        assert_eq!(results.exits.get(&0), Some(&1));
+        assert_eq!(results.no_code, 1);
+        assert_eq!(results.failures, [1, 1, 1, 1, 3, 1]);
+
+        for code in 300..340 {
+            let mut sample = diagnostics.request(Kind::Load, 5).start().unwrap();
+            sample.exited(Some(code));
+            diagnostics.finish(Some(sample), false, true);
+        }
+        let results = &diagnostics.activity.as_ref().unwrap().download_results;
+        assert_eq!(results.exits.len(), 32);
+        assert_eq!(
+            results.exits.get(&300),
+            Some(&1),
+            "保留 Windows 较大的数字退出码"
+        );
+        assert_eq!(results.other, 10);
+
+        let mut cancelled = diagnostics.request(Kind::Load, 5).start().unwrap();
+        diagnostics.reset();
+        cancelled.exited(Some(28));
+        cancelled.download_failed(DownloadFailure::Exit);
+        assert!(cancelled.exit_code.is_none() && cancelled.failure.is_none());
     }
 }

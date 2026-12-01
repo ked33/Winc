@@ -38,6 +38,9 @@ pub(crate) struct FrameState {
     pub(in crate::app) bench: Bench,
     /// 帧日志（`WINC_FRAME_LOG`）。
     frame_log: crate::frame_log::FrameLog,
+    /// 预览性能诊断启用时的整窗口帧统计；每个窗口一份，不随窗格切换。
+    pub(in crate::app) window_diagnostics:
+        Option<crate::app::preview::markdown::diagnostics::window::WindowDiagnostics>,
     /// 已呈现的帧数，供测量钩子与首帧加载判断使用。
     pub(in crate::app) presented: usize,
     /// 是否需要重新绘制。

@@ -149,6 +149,9 @@ impl App {
 
     /// 窗口不可见时取消下一帧的唤醒；保留待重绘标记，恢复显示后再绘制。
     pub(in crate::app) fn pause_window_frames(&mut self) {
+        if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+            diagnostics.flush("window-paused");
+        }
         self.frame.next_frame = None;
         #[cfg(any(target_os = "macos", windows))]
         if let Some(link) = &mut self.frame.display_link {
@@ -834,6 +837,12 @@ impl App {
     /// 绘制一帧之前推进动画、滚动和预览，并重新排版。
     pub(in crate::app) fn prepare_frame(&mut self) {
         self.sync_markdown_diagnostics();
+        if self.frame.window_diagnostics.is_some() {
+            let snapshot = self.window_diagnostic_snapshot();
+            if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+                diagnostics.begin_frame(snapshot);
+            }
+        }
         self.for_markdown_diagnostics(|diagnostics| diagnostics.begin_frame());
         self.vim_sync();
         self.settle_animations();
@@ -851,16 +860,50 @@ impl App {
         self.run_when_loaded();
         self.advance_search();
         self.advance_images();
+        if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+            diagnostics.end_prepare();
+        }
         self.for_markdown_diagnostics(|diagnostics| diagnostics.end_prepare());
+    }
+
+    /// 只在诊断启用时读取现有状态；各项可能同时为真，不能当作重绘原因。
+    fn window_diagnostic_snapshot(
+        &mut self,
+    ) -> crate::app::preview::markdown::diagnostics::window::Snapshot {
+        use crate::app::preview::markdown::diagnostics::window::Snapshot;
+        let mut snapshot = Snapshot {
+            dirty: self.frame.dirty,
+            animating: self.animating(),
+            ..Snapshot::default()
+        };
+        for markdown in self.markdown_previews_mut() {
+            snapshot.layout_pending |= markdown.catch_up.pending;
+            snapshot.tracked_images_pending |= markdown
+                .image_diagnostics
+                .as_ref()
+                .is_some_and(|images| images.has_inflight());
+        }
+        snapshot
+    }
+
+    /// 正常帧的调度和其他收尾完成后补写活动尾段；失败重试路径不调用。
+    pub(in crate::app) fn finish_window_diagnostic_activity(&mut self) {
+        if self.frame.window_diagnostics.is_some() {
+            let snapshot = self.window_diagnostic_snapshot();
+            if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+                diagnostics.finish_activity(snapshot);
+            }
+        }
     }
 
     /// 按各区域在屏幕上的滚动位置（见 `App::begin_scroll_frame`）用 `renderer` 绘制并提交一帧，
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut Renderer) -> bool {
         let scrolled = self.begin_scroll_frame();
-        let profiled = self
-            .markdown_previews_mut()
-            .any(|markdown| markdown.diagnostics.is_some());
+        let profiled = self.frame.window_diagnostics.is_some()
+            || self
+                .markdown_previews_mut()
+                .any(|markdown| markdown.diagnostics.is_some());
         let (drawn, timings) = if profiled {
             let (drawn, timings) = renderer.draw_profiled(|frame| view::draw(self, frame));
             (drawn, Some(timings))
@@ -1055,6 +1098,7 @@ impl App {
         if self.frame.bench.on_wheel_frame(scroll) {
             self.closing.quit_requested = true;
         }
+        self.finish_window_diagnostic_activity();
     }
 
     /// 滚轮测量：到达送出时刻时，在编辑区上送出一格向下的鼠标滚轮滚动；返回之后需要唤醒的时刻。

@@ -72,9 +72,14 @@ pub(super) fn download_profiled(
     path: &Path,
     mut sample: Option<&mut diagnostics::images::Sample>,
 ) -> Result<(), String> {
-    let dir = path
-        .parent()
-        .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
+    use diagnostics::images::{DownloadFailure, Sample, Stage};
+
+    let Some(dir) = path.parent() else {
+        if let Some(sample) = sample.as_deref_mut() {
+            sample.download_failed(DownloadFailure::MissingParent);
+        }
+        return Err(t!("preview-markdown-cache-folder-invalid").to_owned());
+    };
     static CLEANED: std::sync::Once = std::sync::Once::new();
     CLEANED.call_once(|| clean_cache(dir, std::time::SystemTime::now()));
     let cached = path.is_file();
@@ -87,8 +92,14 @@ pub(super) fn download_profiled(
         }
         return Ok(());
     }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        if let Some(sample) = sample.as_deref_mut() {
+            sample.download_failed(DownloadFailure::CachePrepare);
+        }
+        return Err(error.to_string());
+    }
     let part = path.with_extension(format!("part{}", std::process::id()));
+    let prepare_started = sample.as_deref().and_then(Sample::clock);
     let mut command = crate::web::curl();
     command
         .args(["-fsSL", "--proto", "=http,https"])
@@ -99,22 +110,55 @@ pub(super) fn download_profiled(
         .arg(url)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let started = sample
-        .as_deref()
-        .and_then(diagnostics::images::Sample::clock);
+    let started = sample.as_deref().and_then(Sample::clock);
     if let Some(sample) = sample.as_deref_mut() {
+        sample.finish_stage(Stage::CommandPrepare, prepare_started);
         sample.network_started();
     }
-    let status = command.status().map_err(|e| e.to_string());
-    if let Some(sample) = sample {
-        sample.finish_stage(diagnostics::images::Stage::Network, started);
+    let status = match sample.as_deref_mut().filter(|sample| sample.active()) {
+        Some(sample) => {
+            let spawning = sample.clock();
+            let child = command.spawn();
+            sample.finish_stage(Stage::NetworkSpawn, spawning);
+            match child {
+                Ok(mut child) => {
+                    let waiting = sample.clock();
+                    let result = child.wait();
+                    sample.finish_stage(Stage::NetworkWait, waiting);
+                    if result.is_err() {
+                        sample.download_failed(DownloadFailure::Wait);
+                    }
+                    result
+                }
+                Err(error) => {
+                    sample.download_failed(DownloadFailure::Spawn);
+                    Err(error)
+                }
+            }
+        }
+        None => command.status(),
+    };
+    if let Some(sample) = sample.as_deref_mut() {
+        sample.finish_stage(Stage::Network, started);
     }
-    let status = status?;
+    let status = status.map_err(|error| error.to_string())?;
+    if let Some(sample) = sample.as_deref_mut() {
+        sample.exited(status.code());
+    }
     if !status.success() {
+        if let Some(sample) = sample.as_deref_mut() {
+            sample.download_failed(DownloadFailure::Exit);
+        }
         let _ = std::fs::remove_file(&part);
         return Err(t!("preview-markdown-download-failed").to_owned());
     }
-    winc_config::files::replace_file(&part, path).map_err(|e| e.to_string())
+    let result = winc_config::files::replace_file(&part, path);
+    if result.is_err()
+        && let Some(sample) = sample
+    {
+        sample.download_failed(DownloadFailure::Commit);
+    }
+    result.map_err(|error| error.to_string())
 }
 
 /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；

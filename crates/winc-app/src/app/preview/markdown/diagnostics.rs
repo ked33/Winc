@@ -7,6 +7,7 @@
 //! 进程和当前 UI 线程的内核态与用户态 CPU 时间；`background_cpu` 是同一采样区间的两者差。
 //! 只在会话开始和写日志时成对查询，并使用与查询配对的时钟。三种百分比均按本进程可用的
 //! 逻辑处理器数归一化，表示机器容量占比，不能当作 Markdown 独占成本或任务管理器瞬时值。
+//! CPU 采样区间不足 250 ms 时百分比记为 unknown，保留原始 CPU 时间与采样区间。
 //! `paint_wall` 包含布局，`renderer_setup_wall` 包含取得像素缓冲，`present_wall` 表示提交及
 //! 同步等待，不能用它判断图像何时实际显示在屏幕上；这些经过时间不能与 CPU 时间直接相加。
 //! 每秒最多追加一条进度汇总，完成和取消另记一条；不逐帧写盘，不主动 `sync_all`。
@@ -21,8 +22,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::laid::Key;
 
 pub(crate) mod images;
+pub(crate) mod window;
 
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
+/// 避免系统 CPU 计数粒度放大短区间百分比；原始计数始终保留。
+const CPU_PERCENT_MIN_WALL: Duration = Duration::from_millis(250);
 const LOG_LIMIT: u64 = 1024 * 1024;
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
@@ -374,7 +378,7 @@ impl CpuDelta {
     fn percent(&self, cpu: Option<Duration>, processors: Option<usize>) -> String {
         cpu.zip(self.wall)
             .zip(processors)
-            .filter(|((_, wall), processors)| !wall.is_zero() && *processors > 0)
+            .filter(|((_, wall), processors)| *wall >= CPU_PERCENT_MIN_WALL && *processors > 0)
             .map_or_else(
                 || "unknown".to_owned(),
                 |((cpu, wall), processors)| {
@@ -436,9 +440,10 @@ impl Log {
         let processors = session
             .logical_processors
             .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
+        let cpu_percent_min_wall = CPU_PERCENT_MIN_WALL.as_millis();
         let line = format!(
-            "schema=2 unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
-             process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={cpu_sample_wall} \
+            "schema=3 unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
+             process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={cpu_sample_wall} cpu_percent_min_wall_ms={cpu_percent_min_wall} \
              ui_thread_cpu_ms={ui_cpu_ms} ui_thread_cpu_avg_percent={ui_cpu_percent} background_cpu_ms={background_cpu_ms} background_cpu_avg_percent={background_cpu_percent} \
              parse_wall_ms={parse_wall} layout_calls={} layout_wall_ms={:.3} layout_max_ms={:.3} resumes={} rebuilds={} \
              blocks_total={} blocks_ready={} blocks_remaining={} work_resets={} image_events={} \
@@ -553,17 +558,10 @@ fn cpu_sample() -> CpuSample {
     let after = Instant::now();
     // 两次查询的中点作为这一对 CPU 计数的采样时刻，不借用调用前已经缓存的 frame 时钟。
     let at = before + after.saturating_duration_since(before) / 2;
-    let ticks =
-        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-    let duration = |kernel, user| {
-        let ticks = ticks(kernel).saturating_add(ticks(user));
-        // FILETIME 单位为 100 ns；拆秒避免运行很久的进程总量乘 100 后溢出。
-        Duration::new(ticks / 10_000_000, ((ticks % 10_000_000) * 100) as u32)
-    };
     CpuSample {
         at,
-        process: (process_ok != 0).then(|| duration(kernel, user)),
-        ui_thread: (thread_ok != 0).then(|| duration(thread_kernel, thread_user)),
+        process: (process_ok != 0).then(|| cpu_duration(kernel, user)),
+        ui_thread: (thread_ok != 0).then(|| cpu_duration(thread_kernel, thread_user)),
     }
 }
 
@@ -574,6 +572,54 @@ fn cpu_sample() -> CpuSample {
         process: None,
         ui_thread: None,
     }
+}
+
+/// 当前工作线程的内核态与用户态累计 CPU 时间；不读取时钟，不包含它启动的子进程。
+#[cfg(windows)]
+#[allow(
+    unsafe_code,
+    reason = "只读取当前工作线程的内核态和用户态 CPU 累计时间"
+)]
+pub(super) fn current_thread_cpu_time() -> Option<Duration> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: 当前线程伪句柄在调用期间有效且无需关闭；四个输出指针指向独立、已初始化且
+    // 可写的 FILETIME，系统仅在同步调用期间使用。失败时忽略输出值。
+    let ok = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    (ok != 0).then(|| cpu_duration(kernel, user))
+}
+
+/// 其他平台没有实现工作线程 CPU 采样，保留为未知值。
+#[cfg(not(windows))]
+pub(super) fn current_thread_cpu_time() -> Option<Duration> {
+    None
+}
+
+#[cfg(windows)]
+fn cpu_duration(
+    kernel: windows_sys::Win32::Foundation::FILETIME,
+    user: windows_sys::Win32::Foundation::FILETIME,
+) -> Duration {
+    let ticks = |time: windows_sys::Win32::Foundation::FILETIME| {
+        (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+    };
+    let ticks = ticks(kernel).saturating_add(ticks(user));
+    // FILETIME 单位为 100 ns；拆秒避免运行很久的进程总量乘 100 后溢出。
+    Duration::new(ticks / 10_000_000, ((ticks % 10_000_000) * 100) as u32)
 }
 
 /// 每次只打开、追加一个短行后关闭，避免多个窗口长期持有句柄阻碍 Windows 上的轮换。
@@ -738,6 +784,43 @@ mod tests {
     }
 
     #[test]
+    fn cpu_percent_requires_at_least_250_ms_and_preserves_raw_counters() {
+        let at = Instant::now();
+        let start = CpuSample {
+            at,
+            process: Some(Duration::ZERO),
+            ui_thread: Some(Duration::ZERO),
+        };
+        let short = CpuDelta::between(
+            Some(start),
+            CpuSample {
+                at: at + Duration::from_millis(4),
+                process: Some(Duration::from_micros(15_625)),
+                ui_thread: Some(Duration::from_micros(15_625)),
+            },
+        );
+        assert_eq!(short.wall, Some(Duration::from_millis(4)));
+        assert_eq!(short.process, Some(Duration::from_micros(15_625)));
+        assert_eq!(short.ui_thread, Some(Duration::from_micros(15_625)));
+        for cpu in [short.process, short.ui_thread, short.background] {
+            assert_eq!(short.percent(cpu, Some(4)), "unknown");
+        }
+        for (micros, expected) in [(249_999, "unknown"), (250_000, "25.000")] {
+            let delta = CpuDelta::between(
+                Some(start),
+                CpuSample {
+                    at: at + Duration::from_micros(micros),
+                    process: Some(Duration::from_millis(250)),
+                    ui_thread: Some(Duration::from_millis(250)),
+                },
+            );
+            assert_eq!(delta.percent(delta.process, Some(4)), expected);
+            assert_eq!(delta.percent(delta.ui_thread, Some(4)), expected);
+            assert_eq!(delta.process, Some(Duration::from_millis(250)));
+        }
+    }
+
+    #[test]
     fn frame_stages_include_prepare_and_distinguish_setup_and_present_failures() {
         let output = TestLog::new();
         let mut diagnostics = output.diagnostics();
@@ -804,7 +887,8 @@ mod tests {
         assert_eq!((session.setup_failures, session.present_failures), (1, 1));
         diagnostics.end_frame_at(at + SUMMARY_INTERVAL, None);
         let text = output.text();
-        assert!(text.contains("schema=2 "));
+        assert!(text.contains("schema=3 "));
+        assert!(text.contains("cpu_percent_min_wall_ms=250 "));
         assert!(text.contains("prepare_calls=3 prepare_wall_ms=10.000 prepare_max_ms=5.000 "));
         assert!(text.contains(
             "draw_attempts=3 painted=2 presented=1 setup_failures=1 present_failures=1 "

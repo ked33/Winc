@@ -25,6 +25,9 @@ impl App {
         let load = move || {
             let mut sample = ticket.and_then(Ticket::start);
             let result = read(sample.as_deref_mut()).map(Arc::new);
+            if let Some(sample) = &mut sample {
+                sample.finish_worker();
+            }
             if sender.send(Done::Loaded(path, result, sample)).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -130,10 +133,16 @@ impl App {
                     let pixels = Arc::new(picture.render(size.0, size.1));
                     if let Some(sample) = &mut sample {
                         sample.finish_stage(Stage::Render, started);
+                        sample.finish_worker();
                     }
                     Done::Drawn(path, pixels, sample)
                 }
-                Err(_) => Done::Undrawn(path, size, sample),
+                Err(_) => {
+                    if let Some(sample) = &mut sample {
+                        sample.finish_worker();
+                    }
+                    Done::Undrawn(path, size, sample)
+                }
             };
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy

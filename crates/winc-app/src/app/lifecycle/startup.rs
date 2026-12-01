@@ -242,6 +242,7 @@ impl App {
                 frame_interval: Duration::from_micros(16_667),
                 bench,
                 frame_log: crate::frame_log::FrameLog::from_env(),
+                window_diagnostics: None,
                 presented: 0,
                 dirty: true,
             },
