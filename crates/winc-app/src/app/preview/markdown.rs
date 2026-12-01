@@ -229,6 +229,8 @@ pub(crate) struct MarkdownPreview {
     pub toggled_now: Option<String>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
+    /// 分帧期间延后的文内跳转；与待跳转目标吻合时，完成后沿用脚注留白与定位提示。
+    pending_anchor_jump: Option<(DocumentId, String)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
@@ -280,6 +282,8 @@ pub(crate) struct MarkdownPreview {
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
     pub selection: Option<(usize, usize)>,
+    /// 首次排版未完成时收到的全文全选：文字偏移稳定后执行。
+    pending_select_all: bool,
     /// 最近一次局部全选的范围与发起位置，用于继续扩展或取消全选。
     pub(in crate::app) scoped_selection: Option<select_all::ScopedSelection>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
@@ -447,6 +451,7 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            pending_anchor_jump: None,
             toc_fade: None,
             toc_rest: None,
             toc_shown: false,
@@ -468,6 +473,7 @@ impl Default for MarkdownPreview {
             area: winc_render::Rect::default(),
             height: 0.0,
             selection: None,
+            pending_select_all: false,
             scoped_selection: None,
             focused: false,
             menu_source: None,
@@ -586,6 +592,11 @@ impl MarkdownPreview {
         self.doc = doc;
         self.align = self.align.filter(|(id, _)| Some(*id) == doc);
         self.scoped_selection = None;
+        self.pending_select_all = false;
+        if self.pending_anchor == self.pending_anchor_jump {
+            self.pending_anchor = None;
+        }
+        self.pending_anchor_jump = None;
         self.enter_place();
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
@@ -1031,7 +1042,10 @@ impl App {
             }
             match anchor {
                 Some(anchor) if shown_area(app).is_none() => drop(app.go_to_heading(&anchor)),
-                Some(anchor) => app.preview.markdown.pending_anchor = Some((id, anchor)),
+                Some(anchor) => {
+                    app.preview.markdown.pending_anchor = Some((id, anchor));
+                    app.preview.markdown.pending_anchor_jump = None;
+                }
                 None => {}
             }
         });
@@ -1053,7 +1067,8 @@ impl App {
             return false;
         }
         if *key == Key::Named(NamedKey::Escape) {
-            if self.preview.markdown.selection.take().is_some() {
+            let pending = std::mem::take(&mut self.preview.markdown.pending_select_all);
+            if self.preview.markdown.selection.take().is_some() || pending {
                 self.request_redraw();
                 return true;
             }
@@ -1070,6 +1085,7 @@ impl App {
         if split && typing {
             self.preview.markdown.focused = false;
             self.preview.markdown.selection = None;
+            self.preview.markdown.pending_select_all = false;
             return false;
         }
         let step = self.fonts.line_height * 2.0;
@@ -1185,7 +1201,12 @@ impl App {
             return;
         }
         self.preview.markdown.focused = true;
+        self.preview.markdown.pending_select_all = false;
         self.request_redraw();
+        if !self.markdown_selection_ready() {
+            self.preview.markdown.selection = None;
+            return;
+        }
         let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y) else {
             self.preview.markdown.selection = None;
             return;
@@ -1342,7 +1363,13 @@ impl App {
             return true;
         }
         self.preview.markdown.focused = true;
+        self.preview.markdown.pending_select_all = false;
         self.preview.markdown.menu_source = self.current_source_at(x, y);
+        if !self.markdown_selection_ready() {
+            self.preview.markdown.selection = None;
+            self.request_redraw();
+            return true;
+        }
         let at = crate::app::preview::markdown::laid::offset_at(self, x, y);
         let inside = self
             .preview
@@ -1405,6 +1432,10 @@ impl App {
             self.request_redraw();
             return;
         }
+        if !self.markdown_selection_ready() {
+            self.preview.markdown.selection = None;
+            return;
+        }
         if let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y)
             && let Some((anchor, _)) = self.preview.markdown.selection
         {
@@ -1415,6 +1446,9 @@ impl App {
 
     /// 返回预览中选中的文字；没有选中时返回 `None`。
     pub(crate) fn markdown_selected_text(&self) -> Option<String> {
+        if !self.markdown_selection_ready() {
+            return None;
+        }
         let (a, b) = self.preview.markdown.selection?;
         let text = self
             .preview
@@ -1425,22 +1459,44 @@ impl App {
         (!text.is_empty()).then_some(text)
     }
 
-    /// 选中预览中的全部文字（⌘A）。
-    pub(crate) fn markdown_select_all(&mut self) {
-        let chars = self
-            .preview
+    /// 全文的字符偏移是否已稳定；首次分帧排版期间不能保存渲染文字的偏移。
+    fn markdown_selection_ready(&self) -> bool {
+        self.preview
             .markdown
             .layout
             .as_ref()
-            .map_or(0, |l| l.chars());
-        self.preview.markdown.selection = Some((0, chars));
+            .is_some_and(|laid| !laid.incomplete())
+    }
+
+    /// 全文排版完成后执行等待中的全选；由预览绘制在放回新排版后调用。
+    pub(crate) fn finish_markdown_selection(&mut self) {
+        if !self.markdown_selection_ready() {
+            self.preview.markdown.selection = None;
+            return;
+        }
+        let md = &mut self.preview.markdown;
+        if std::mem::take(&mut md.pending_select_all)
+            && let Some(laid) = md.layout.as_ref()
+        {
+            md.selection = Some((0, laid.chars()));
+        }
+    }
+
+    /// 选中预览中的全部文字（⌘A）；首次排版尚未完成时等到全文可用。
+    pub(crate) fn markdown_select_all(&mut self) {
+        self.preview.markdown.pending_select_all = true;
+        self.finish_markdown_selection();
         self.request_redraw();
     }
 
     /// 返回查找用的预览文字（见 [`MarkdownPreview::find_doc`]），尚未装入时立即装入。
     ///
-    /// 尚未排版时返回 `None`。
+    /// 全文尚未排版完成时返回 `None`，不缓存部分文字。
     pub(crate) fn markdown_find_doc(&mut self) -> Option<&winc_editor::Document> {
+        if !self.markdown_selection_ready() {
+            self.preview.markdown.find_doc = None;
+            return None;
+        }
         if self.preview.markdown.find_doc.is_none() {
             let text = crate::app::preview::markdown::laid::full_text(self)?;
             let md = &mut self.preview.markdown;
@@ -1455,6 +1511,10 @@ impl App {
     /// 选中预览中第 `from` 到 `to` 个字符（查找跳转到的匹配）并滚动使其可见：已在屏幕内时
     /// 不滚动，否则滚动到距顶部三分之一屏处。
     pub(crate) fn select_in_markdown(&mut self, from: usize, to: usize) {
+        if !self.markdown_selection_ready() {
+            return;
+        }
+        self.preview.markdown.pending_select_all = false;
         self.preview.markdown.selection = Some((from, to));
         if let Some(y) = crate::app::preview::markdown::laid::offset_top(self, from) {
             let md = &mut self.preview.markdown;

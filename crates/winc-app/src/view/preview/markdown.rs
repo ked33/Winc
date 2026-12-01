@@ -255,6 +255,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);
+    app.finish_markdown_selection();
     app.follow_live_caret(keep_scroll || aligned);
     // 分栏时右边跟着左边滚。
     if !full {

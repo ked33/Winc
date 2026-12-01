@@ -239,6 +239,8 @@ mod tests {
             hscroll: Default::default(),
             followed: None,
             stale: Vec::new(),
+            unresolved: Vec::new(),
+            work: Default::default(),
             near: None,
             sections: vec![None, None],
         }

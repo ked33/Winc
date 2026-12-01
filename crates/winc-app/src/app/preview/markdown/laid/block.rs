@@ -168,10 +168,26 @@ pub(super) fn lay_block(
     });
     cx.preedit = false;
     cx.cell = None;
-    let mut flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
+    // 活动目录占位没有生成目录的原文映射，最终只显示短短的 [TOC] 原文。
+    // 不必先同步排完几千项目录，再由下面的 fallback 丢弃这些结果。
+    let toc_source = raw.is_some_and(|raw| {
+        let text = raw.text.trim();
+        matches!(block, Block::List(..))
+            && (text.eq_ignore_ascii_case("[toc]") || text.eq_ignore_ascii_case("[[toc]]"))
+    });
+    let mut flow = if toc_source {
+        if let Some(raw) = cx.raw.as_mut() {
+            raw.leaf = 0..raw.block.len();
+            raw.parsed_end = raw.block.len();
+            raw.kind = raw.guess();
+        }
+        cx.raw_with_preview(block, 0.0, 0.0, width, env, &mut out)
+    } else {
+        cx.block(block, 0.0, 0.0, width, env, &mut out)
+    };
     // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
     // 顶层块显示原文。
-    if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done) {
+    if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done && !toc_source) {
         raw.leaf = 0..raw.block.len();
         raw.parsed_end = raw.block.len();
         raw.kind = raw.guess();

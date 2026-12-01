@@ -8,14 +8,19 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use winc_render::{Color, Frame, Rect};
-use winc_typeset::{Item, LaidBlock, Span, margins};
+use winc_typeset::{Item, LaidBlock, Span};
 
 pub(crate) use winc_typeset::{DETAILS, Memo};
 
 use crate::app::{App, Focus};
 
+mod batch;
 mod block;
+mod estimate;
 use block::{has_toggles, lay_block, live_raw, with_cx};
+
+/// 尚未提交的大块排版；只属于当前文档和排版条件，不跨模式保留。
+pub(crate) type Work = HashMap<usize, (u64, winc_typeset::StagedBlock)>;
 
 /// 返回预览正文的字号（逻辑像素）：`markdown.size`，未设置时与编辑区字号一致。
 pub(crate) fn body_size(app: &App) -> f32 {
@@ -73,8 +78,12 @@ pub(crate) struct Laid {
     /// 上一次横向滚动使其可见的光标位置（原文字节偏移），见 [`Laid::follow_caret`]。文字和
     /// 光标都未变时重排后沿用。
     pub(crate) followed: Option<usize>,
-    /// 各顶层块是否仍沿用旧条件下的排版结果（见 [`Later`]）；全部按当前条件排好时为空。
+    /// 各顶层块是否仍待排版（旧结果、首次占位或大块续排）；全部排好时为空。
     pub(crate) stale: Vec<bool>,
+    /// 还没有精确排版的占位块；不能拿它的高度或字符数做命中和全文查找。
+    pub(crate) unresolved: Vec<bool>,
+    /// 大目录、表格已经完成的排版步骤；条件改变时丢弃。
+    pub(crate) work: Work,
     /// 排版时保留了排版结果的范围（见 [`Near`]）；文档不长、全部保留时为 `None`。
     pub(crate) near: Option<Near>,
     /// 各顶层块作为标题时下面可以收起的一节（见 `Markdown::sections`）。
@@ -106,13 +115,16 @@ impl StickyHeader {
     }
 }
 
-/// 分帧排版的依据：排版条件变化而文字未变时，视口内的块立即重排，其余的块在超过时限后沿用
-/// 旧结果，由之后的各帧继续重排。
+/// 分帧排版的依据：首次以估计高度占位，后续沿用已完成结果；视口优先，超时后继续下一帧。
 pub(crate) struct Later<'a> {
-    /// 旧的各顶层块，与本次排版的各块一一对应。
+    /// 旧的各顶层块，与本次排版的各块一一对应；首次为空。
     pub(crate) old: &'a [(u64, Arc<LaidBlock>)],
+    /// 旧槽位中尚未排版的占位块。
+    pub(crate) unresolved: &'a [bool],
     /// 必须按当前条件重排的块，即视口内的块。
     pub(crate) window: std::ops::Range<usize>,
+    /// 首次没有旧块坐标时，按估计高度选出视口内的块。
+    pub(crate) rows: (f32, f32),
     /// 截止时刻：此后 `window` 之外的块沿用旧结果。
     pub(crate) deadline: std::time::Instant,
 }
@@ -154,7 +166,7 @@ impl Near {
     }
 }
 
-/// 一帧中排版 [`Later::window`] 之外的块的时限：4 毫秒，约为 60 Hz 下一帧间隔的四分之一。
+/// 一帧的协作式排版预算：4 毫秒；在块、列表叶段、表格测量单元和行之间让出。
 pub(crate) const LAYOUT_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
 
 /// 预览上的一个位置：左边缘（相对内容左边）、所在那一行铺底色的上边缘（和滚动位置同一个
@@ -518,6 +530,7 @@ pub(crate) fn lay_out(
     reuse: Vec<(u64, Arc<LaidBlock>)>,
     later: Option<Later<'_>>,
     near: Option<Near>,
+    mut work: Work,
 ) -> Laid {
     let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
     // 概览只在真正重排时合成；refresh_near 仅恢复同高度的绘制项，不碰此缓存。
@@ -535,102 +548,53 @@ pub(crate) fn lay_out(
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let restore = app.preview.markdown.place_blocks();
     let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
-    let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
-        let mut blocks = Vec::with_capacity(parsed.blocks.len());
-        let mut tops = Vec::with_capacity(parsed.blocks.len());
-        let mut starts = Vec::with_capacity(parsed.blocks.len());
-        let (mut y, mut below, mut chars) = (0.0, None, 0);
-        let mut stale = Vec::new();
-        let mut fresh = 0usize;
-        // 内容相同、有开合状态的块从第二个起使用不同的键，并带上序号，各自记录开合状态；其余
-        // 的块内容相同时共用排版结果。
-        let mut repeats: HashMap<u64, u32> = HashMap::new();
-        for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
-            let repeat = match has_toggles(block) {
-                true => *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0),
-                false => 0,
-            };
-            let hash = match repeat {
-                0 => hash,
-                n => winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, n), h)),
-            };
-            cx.repeat = repeat;
-            // 收起的一节里的块不排版，占一个高度为 0 的空块，换一个键存：展开时重新排。
-            if hidden[i] {
-                starts.push(chars);
-                tops.push(y);
-                let empty =
-                    LaidBlock::new(0.0, Vec::new(), Vec::new(), "".into(), 0, Box::default());
-                blocks.push((!hash, Arc::new(empty)));
-                continue;
-            }
-            let raw = raw.as_ref().filter(|r| r.block == i);
-            // 显示原文的块换一个键存：光标离开后同样内容的块要重新按排版显示。
-            let hash = match raw {
-                Some(raw) => winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, raw), h)),
-                None => hash,
-            };
-            let kept = later.as_ref().and_then(|later| {
-                let (old, block) = later.old.get(i)?;
-                let keep = *old == hash
-                    && !later.window.contains(&i)
-                    && restore.as_ref().is_none_or(|range| !range.contains(&i))
-                    && !reuse.contains_key(&hash)
-                    && std::time::Instant::now() >= later.deadline;
-                keep.then(|| Arc::clone(block))
-            });
-            if kept.is_some() {
-                stale.resize(parsed.blocks.len(), false);
-                stale[i] = true;
-            }
-            // 沿用的结果已经释放了要画的项，而这一块在需要保留的范围内：重新排版。
-            let (margin, _) = margins(block, key.base, false);
-            let top = y + below.map_or(0.0, |below: f32| below.max(margin));
-            let wanted = |laid: &LaidBlock| {
-                let needed = near
-                    .as_ref()
-                    .is_none_or(|near| near.holds(i, top, laid.height));
-                !(needed && laid.is_shed())
-            };
-            let reused = reuse.get(&hash).filter(|laid| wanted(laid)).cloned();
-            let kept = kept.filter(|laid| wanted(laid));
-            let laid = reused.or(kept).unwrap_or_else(|| {
-                // 很长的文档每排完 [`SHED_BLOCKS`] 块清空一次排版缓存，排版期间缓存不随文档增长。
-                fresh += 1;
-                if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
-                    cx.memo.keep_only(std::iter::empty());
-                }
-                Arc::new(lay_block(cx, block, key.width, env, raw))
-            });
-            // 在 shed 丢弃绘制项之前保存真实内容轮廓；按全篇块数公平分配有界预算。
-            if overview_on {
+    let (batch, wanted) = with_cx(app, frame, key, |cx, env| {
+        let mut batch = batch::build(
+            cx,
+            env,
+            parsed,
+            key,
+            raw.as_ref(),
+            &reuse,
+            later.as_ref(),
+            near.as_ref(),
+            restore.as_ref(),
+            &hidden,
+            &mut work,
+        );
+        for (i, (hash, laid)) in batch.blocks.iter_mut().enumerate() {
+            let pending = batch.stale.get(i).copied().unwrap_or(false);
+            let unresolved = batch.unresolved.get(i).copied().unwrap_or(false);
+            let top = batch.tops[i];
+            if overview_on && !unresolved {
                 use super::minimap::Kind;
-                overview.add(i, hash, top, &laid, Kind::of(block), cx.frame);
+                overview.add(i, *hash, top, laid, Kind::of(&parsed.blocks[i]), cx.frame);
             }
-            // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
             let far = near
                 .as_ref()
                 .is_some_and(|near| !near.holds(i, top, laid.height));
-            let laid = if far && raw.is_none() && !laid.is_shed() {
-                Arc::new(laid.shed())
-            } else {
-                laid
-            };
-            starts.push(chars);
-            chars += laid.chars;
-            let (margin_top, margin_bottom) = margins(block, key.base, false);
-            if let Some(below) = below {
-                y += f32::max(below, margin_top);
+            if far && !pending && raw.as_ref().is_none_or(|r| r.block != i) && !laid.is_shed() {
+                *laid = Arc::new(laid.shed());
             }
-            tops.push(y);
-            y += laid.height;
-            below = Some(margin_bottom);
-            blocks.push((hash, laid));
         }
-        cx.memo.sweep(blocks.iter().map(|(_, b)| &*b.memo));
-        let wanted = std::mem::take(&mut cx.wanted);
-        (blocks, tops, starts, chars, y, stale, wanted)
+        cx.memo.sweep(
+            batch
+                .blocks
+                .iter()
+                .map(|(_, b)| &*b.memo)
+                .chain(work.values().map(|(_, staged)| staged.memo_keys())),
+        );
+        (batch, std::mem::take(&mut cx.wanted))
     });
+    let batch::Batch {
+        blocks,
+        tops,
+        starts,
+        chars,
+        height: y,
+        stale,
+        unresolved,
+    } = batch;
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);
     }
@@ -673,6 +637,8 @@ pub(crate) fn lay_out(
         hscroll: HashMap::new(),
         followed: None,
         stale,
+        unresolved,
+        work,
         near,
         sections,
     }
@@ -700,6 +666,9 @@ impl Laid {
         live: Option<&crate::app::preview::markdown::LiveLeaf>,
         near: Near,
     ) {
+        if self.pending() {
+            return;
+        }
         let caret = live.map(|l| l.block);
         let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
         let hidden = hidden_blocks(&self.sections, folded, caret);
@@ -720,15 +689,30 @@ impl Laid {
             .collect();
         if !entering.is_empty() {
             let key = self.key;
+            let deadline = app.preview.markdown.catch_up.deadline();
             let wanted = with_cx(app, frame, key, |cx, env| {
+                let mut worked = false;
                 for i in entering {
                     let (block, hash) = (&parsed.blocks[i], parsed.hashes[i]);
+                    // 再次滚回长目录/表格也按同一预算恢复，保留已知高度和文字。
+                    if let Some(staged) = winc_typeset::StagedBlock::new(block) {
+                        self.work.insert(i, (self.blocks[i].0, staged));
+                        self.stale.resize(self.blocks.len(), false);
+                        self.stale[i] = true;
+                        continue;
+                    }
+                    if worked && std::time::Instant::now() >= deadline {
+                        self.stale.resize(self.blocks.len(), false);
+                        self.stale[i] = true;
+                        continue;
+                    }
                     // 与整篇排版相同：有开合状态的块取它在内容相同的块中的序号。
                     cx.repeat = match has_toggles(block) {
                         true => parsed.hashes[..i].iter().filter(|&&h| h == hash).count() as u32,
                         false => 0,
                     };
                     self.blocks[i].1 = Arc::new(lay_block(cx, block, key.width, env, None));
+                    worked = true;
                 }
                 std::mem::take(&mut cx.wanted)
             });
@@ -739,6 +723,7 @@ impl Laid {
         // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
         let used = self.blocks.iter().map(|(_, laid)| &*laid.memo);
         app.preview.markdown.memo.keep_only(used);
+        app.preview.markdown.catch_up.pending = self.pending();
         self.near = Some(near);
         self.caret.set(None);
     }
@@ -754,9 +739,19 @@ impl Laid {
         blocks
     }
 
-    /// 是否仍有沿用旧结果的块。
+    /// 是否仍有待完成的排版。
     pub(crate) fn pending(&self) -> bool {
         !self.stale.is_empty()
+    }
+
+    /// 是否有尚未提交准确文字与几何的占位块。
+    pub(crate) fn incomplete(&self) -> bool {
+        !self.unresolved.is_empty()
+    }
+
+    /// 此块是否有准确的文字和命中区域。
+    pub(crate) fn resolved(&self, block: usize) -> bool {
+        !self.unresolved.get(block).copied().unwrap_or(false)
     }
 
     /// 返回内容坐标 `y` 所在的顶层块，以及 `y` 到该块上边缘的距离（逻辑像素）。
@@ -1231,6 +1226,9 @@ fn hit_natural(app: &App, x: f32, y: f32) -> Option<Hit> {
     let mut best: Option<((f32, f32), Hit)> = None;
     // 只看鼠标所在的块和上下各一块。
     let i = laid.tops.partition_point(|&t| t <= y).saturating_sub(1);
+    if !laid.resolved(i) || laid.blocks.get(i).is_some_and(|(_, block)| block.is_shed()) {
+        return None;
+    }
     let blocks = i.saturating_sub(1)..(i + 2).min(laid.blocks.len());
     // 点击表格单元格时只在该单元格内查找文字，使光标不会进入相邻单元格；
     // 空单元格中有一段空的原文，可供定位。
@@ -1305,6 +1303,9 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         .ranges
         .iter()
         .rposition(|r| r.start <= source && source <= r.end)?;
+    if !laid.resolved(block) {
+        return None;
+    }
     let upstream = laid.upstream.get() == Some(source);
     let source = source - laid.ranges[block].start;
     // 光标应画在上一显示行的末尾：取原文位置在它之前的最后一段，该段正好在此结束时用其末尾。
@@ -1446,7 +1447,7 @@ pub(crate) fn offset_top(app: &App, offset: usize) -> Option<f32> {
 /// 整份文字（各块的文字连起来），预览里查找用。
 pub(crate) fn full_text(app: &App) -> Option<String> {
     let laid = app.preview.markdown.layout.as_ref()?;
-    Some(laid.blocks.iter().map(|(_, b)| &*b.text).collect())
+    (!laid.incomplete()).then(|| laid.blocks.iter().map(|(_, b)| &*b.text).collect())
 }
 
 /// 复制按钮的「链接」地址前缀，后面接代码：点击时把代码放进剪贴板。

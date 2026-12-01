@@ -26,15 +26,15 @@ pub struct TocList {
 /// 分帧排版的状态，见 [`Later`](super::laid::Later)。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CatchUp {
-    /// 一帧中排版视口之外的块的时限；`None` 时取
+    /// 一帧中首次排版、大块续排和屏外重排的时限；`None` 时取
     /// [`LAYOUT_BUDGET`](super::laid::LAYOUT_BUDGET)，测试中不设时限。
     pub budget: Option<std::time::Duration>,
-    /// 本帧绘制后是否仍有沿用旧结果的块；为真时逐帧重绘，直到全部排完。
+    /// 本帧绘制后是否仍有占位、续排或沿用旧结果的块；为真时逐帧重绘，直到全部排完。
     pub pending: bool,
 }
 
 impl CatchUp {
-    /// 返回本帧排版视口之外的块的截止时刻。
+    /// 返回本帧渐进排版的截止时刻；单个不可中断的排版单元可能超过时限。
     pub fn deadline(&self) -> std::time::Instant {
         let default = if cfg!(test) {
             std::time::Duration::from_secs(3600)
@@ -112,11 +112,45 @@ impl App {
 
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
-        let md = &mut self.preview.markdown;
-        let Some((_, anchor)) = md.pending_anchor.take_if(|(id, _)| md.doc == Some(*id)) else {
+        let md = &self.preview.markdown;
+        let Some((_, anchor)) = md
+            .pending_anchor
+            .as_ref()
+            .filter(|(id, _)| md.doc == Some(*id))
+        else {
             return;
         };
-        match crate::app::preview::markdown::laid::anchor_top(self, &anchor) {
+        let Some(laid) = md.layout.as_ref() else {
+            return;
+        };
+        let exact = crate::app::preview::markdown::laid::anchor_top(self, anchor);
+        if laid.incomplete() {
+            // 未排到的标题仍有解析位置：先把视口带到估计位置，下一帧优先排出目标，全文完成后
+            // 再按最终高度定位。未知锚点也要等全文排完后才能报告不存在。
+            let guessed = (|| {
+                let key = percent_decode(anchor).to_lowercase();
+                let block = md
+                    .parsed
+                    .as_ref()?
+                    .heading_keys()
+                    .iter()
+                    .position(|heading| heading.as_ref() == Some(&key))?;
+                laid.tops.get(block).copied()
+            })();
+            if let Some(y) = exact.or(guessed) {
+                self.scroll_markdown_to(y);
+            }
+            return;
+        }
+        let internal = md.pending_anchor_jump.as_ref() == md.pending_anchor.as_ref();
+        let anchor = anchor.clone();
+        self.preview.markdown.pending_anchor = None;
+        self.preview.markdown.pending_anchor_jump = None;
+        if internal {
+            self.jump_to_anchor(&anchor);
+            return;
+        }
+        match exact {
             Some(y) => self.scroll_markdown_to(y),
             None => self.flash(t!("preview-markdown-heading-not-found")),
         }
@@ -203,6 +237,23 @@ impl App {
     /// 点击标题列表一样铺一层逐渐淡出的底色，标示跳转的目标：脚注集中在文末，滚动到底之后
     /// 仅凭位置看不出是哪一条。
     pub(in crate::app) fn jump_to_anchor(&mut self, anchor: &str) {
+        if self
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .is_some_and(laid::Laid::incomplete)
+            && let Some(id) = self.preview.markdown.doc
+        {
+            self.preview.markdown.pending_anchor = Some((id, anchor.to_owned()));
+            self.preview.markdown.pending_anchor_jump =
+                self.preview.markdown.pending_anchor.clone();
+            if !self.unfold_to_anchor(anchor) {
+                self.scroll_to_pending_anchor();
+            }
+            self.request_redraw();
+            return;
+        }
         let Some((top, height)) = crate::app::preview::markdown::laid::anchor_box(self, anchor)
         else {
             if !self.unfold_to_anchor(anchor) {
@@ -310,9 +361,14 @@ impl App {
                 if md.checked != Some(doc.revision) {
                     return false;
                 }
-                self.live_caret_source()
+                let Some((_, y, h)) = self
+                    .live_caret_source()
                     .and_then(|source| laid.caret_point(source))
-                    .map_or(0.0, |(_, y, h)| y + h / 2.0 - md.area.h / 2.0)
+                else {
+                    // 首次分帧排版尚未排到光标时保留定位请求，不能把缺失位置当作文首。
+                    return false;
+                };
+                y + h / 2.0 - md.area.h / 2.0
             }
         };
         let md = &mut self.preview.markdown;

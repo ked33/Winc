@@ -46,6 +46,7 @@ mod inline;
 mod math;
 mod memo;
 mod raw;
+mod staged;
 mod table;
 
 pub use code::{code_copy_button, token_font};
@@ -53,6 +54,7 @@ pub use colors::Colors;
 pub use diagram::{DiagramColors, DiagramOverrides};
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
+pub use staged::StagedBlock;
 pub use table::cell_content;
 
 /// 一个排好版的顶层块：要画的项，坐标相对块的左上角。

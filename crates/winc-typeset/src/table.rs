@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// 已冻结列宽的表格；逐行追加，完成后才产生交互描述。
+pub(super) struct TableLayout {
+    widths: Vec<f32>,
+    total: f32,
+    x: f32,
+    y: f32,
+    top: f32,
+    view: Option<f32>,
+    first_item: usize,
+    first_baseline: Option<f32>,
+    lines: Vec<f32>,
+    header: Option<std::ops::Range<u32>>,
+}
+
 impl Cx<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn table(
@@ -16,10 +30,6 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
         scrolls: &mut Vec<Scroller>,
     ) -> Flow {
-        // 表格与正文使用相同字号，内边距和行高随字号变化，列宽不足时折行。
-        let base = self.base;
-        let first_item = out.len();
-        let (pad_x, pad_y) = ((base * 0.8125).round(), (base * 0.5).round());
         let cols = rows
             .iter()
             .map(Vec::len)
@@ -32,6 +42,72 @@ impl Cx<'_, '_> {
                 first_baseline: None,
             };
         }
+        let pad_x = (self.base * 0.8125).round();
+        let live = self.caret_cell();
+        let head_color = self.colors.table_head_text.unwrap_or(env.color);
+        let base = self.base;
+        let (min, max) = self.column_bounds(rows, cols, &live, pad_x, |r, c| Para {
+            size: base,
+            bold: head && r == 0,
+            color: if head && r == 0 {
+                head_color
+            } else {
+                env.color
+            },
+            line: 1.5,
+            align: aligns.get(c).copied().unwrap_or(Align::None),
+        });
+        let mut laid = self.table_layout(&min, &max, x, y, width, out.len());
+        for (r, row) in rows.iter().enumerate() {
+            self.table_row(&mut laid, aligns, row, head, r, &live, env, out);
+        }
+        self.table_finish(laid, aligns, &live, out, scrolls)
+    }
+
+    /// 冻结列宽；同步表格和分帧表格共用同一套几何。
+    pub(super) fn table_layout(
+        &self,
+        min: &[f32],
+        max: &[f32],
+        x: f32,
+        y: f32,
+        width: f32,
+        first_item: usize,
+    ) -> TableLayout {
+        let (left, right) = self.table_bleed(x);
+        let room = (width + left + right - 1.0).max(0.0);
+        let widths = column_widths(min, max, room, self.base);
+        let total = widths.iter().sum::<f32>() + 1.0;
+        let (x, view) = self.table_place(x, width, total);
+        TableLayout {
+            widths,
+            total,
+            x,
+            y,
+            top: y,
+            view,
+            first_item,
+            first_baseline: None,
+            lines: vec![y],
+            header: None,
+        }
+    }
+
+    /// 排完整的一行；半行不会发布给表格命中、吸顶或水平滚动。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn table_row(
+        &mut self,
+        laid: &mut TableLayout,
+        aligns: &[Align],
+        row: &[Inline],
+        head: bool,
+        r: usize,
+        live: &Option<CaretCell>,
+        env: Env,
+        out: &mut Vec<Item>,
+    ) {
+        let base = self.base;
+        let (pad_x, pad_y) = ((base * 0.8125).round(), (base * 0.5).round());
         let head_color = self.colors.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             size: base,
@@ -40,7 +116,6 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
         };
-        let live = self.caret_cell();
         let drift = self.drift();
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {
@@ -53,104 +128,122 @@ impl Cx<'_, '_> {
                 descent: m.descent,
             }
         };
-        let (min, max) =
-            self.column_bounds(rows, cols, &live, pad_x, |r, c| para(head && r == 0, c));
-        let (left, right) = self.table_bleed(x);
-        // 列共享可显示的总宽度（含两侧留白），先扣掉外框，避免恰好铺满时多出 1 像素。
-        let room = (width + left + right - 1.0).max(0.0);
-        let widths = column_widths(&min, &max, room, base);
-        let total: f32 = widths.iter().sum::<f32>() + 1.0;
-        let (x, view) = self.table_place(x, width, total);
-        let mut top = y;
-        let mut first_baseline = None;
-        let mut lines = vec![top];
-        let mut header = None;
-        for (r, row) in rows.iter().enumerate() {
-            let start = out.len();
-            let mut cell_x = x;
-            let mut row_h: f32 = 0.0;
-            for (c, w) in widths.iter().enumerate() {
-                if let Some(cell) = row.get(c) {
-                    let first = out.len();
-                    let live_here = live
-                        .as_ref()
-                        .is_some_and(|(lr, lc, ..)| (*lr, *lc) == (r, c));
-                    let cell = match &live {
-                        Some((_, _, source, None)) if live_here => Err(*source),
-                        Some((_, _, _, Some(live))) if live_here => Ok(live),
-                        // 空单元格同样保留一段空的原文，使其可点击，光标也有绘制位置。
-                        _ if cell.text.is_empty() => Err(cell.source),
-                        _ => Ok(cell),
-                    };
-                    let flow = match cell {
-                        Err(source) => {
-                            let row = raw_row(w - pad_x * 2.0, self);
-                            let source = u32::try_from(source).unwrap_or(0);
-                            let mut state = winc_syntax::LineState::default();
-                            let piece = self.code_piece("", source, None, &mut state, row);
-                            self.paste(&piece, cell_x + pad_x, top + pad_y, source, out);
-                            Flow {
-                                height: piece.height,
-                                first_baseline: piece.first_baseline.map(|b| top + pad_y + b),
-                            }
-                        }
-                        Ok(cell) => self.flow(
-                            cell,
-                            cell_x + pad_x,
-                            top + pad_y,
-                            w - pad_x * 2.0,
-                            para(head && r == 0, c),
-                            out,
-                        ),
-                    };
-                    // 光标所在的单元格按当前文字排出；其余单元格按解析结果排出，原文位置需要换算。
-                    if !live_here && drift != Drift::NONE {
-                        for item in &mut out[first..] {
-                            item.shift_source(drift);
+        let widths = &laid.widths;
+        let cols = widths.len();
+        let (x, total, mut top) = (laid.x, laid.total, laid.top);
+        let mut first_baseline = laid.first_baseline;
+        let mut header = laid.header.clone();
+        let lines = &mut laid.lines;
+        let start = out.len();
+        let mut cell_x = x;
+        let mut row_h: f32 = 0.0;
+        for (c, w) in widths.iter().enumerate() {
+            if let Some(cell) = row.get(c) {
+                let first = out.len();
+                let live_here = live
+                    .as_ref()
+                    .is_some_and(|(lr, lc, ..)| (*lr, *lc) == (r, c));
+                let cell = match live {
+                    Some((_, _, source, None)) if live_here => Err(*source),
+                    Some((_, _, _, Some(live))) if live_here => Ok(live),
+                    // 空单元格同样保留一段空的原文，使其可点击，光标也有绘制位置。
+                    _ if cell.text.is_empty() => Err(cell.source),
+                    _ => Ok(cell),
+                };
+                let flow = match cell {
+                    Err(source) => {
+                        let row = raw_row(w - pad_x * 2.0, self);
+                        let source = u32::try_from(source).unwrap_or(0);
+                        let mut state = winc_syntax::LineState::default();
+                        let piece = self.code_piece("", source, None, &mut state, row);
+                        self.paste(&piece, cell_x + pad_x, top + pad_y, source, out);
+                        Flow {
+                            height: piece.height,
+                            first_baseline: piece.first_baseline.map(|b| top + pad_y + b),
                         }
                     }
-                    row_h = row_h.max(flow.height);
-                    if r == 0 {
-                        first_baseline = first_baseline.or(flow.first_baseline);
+                    Ok(cell) => self.flow(
+                        cell,
+                        cell_x + pad_x,
+                        top + pad_y,
+                        w - pad_x * 2.0,
+                        para(head && r == 0, c),
+                        out,
+                    ),
+                };
+                // 光标所在的单元格按当前文字排出；其余单元格按解析结果排出，原文位置需要换算。
+                if !live_here && drift != Drift::NONE {
+                    for item in &mut out[first..] {
+                        item.shift_source(drift);
                     }
                 }
-                cell_x += w;
-            }
-            let row_h = row_h.max(base * 1.5) + pad_y * 2.0;
-            let header_row = head && r == 0;
-            // 表头铺底色（上方两角与外框同为圆角），与正文各行区分。
-            if header_row {
-                out.insert(
-                    start,
-                    Item::Corners {
-                        rect: Rect::new(x, top, total, row_h),
-                        color: self.colors.table_head,
-                        radii: [TABLE_RADIUS, TABLE_RADIUS, 0.0, 0.0],
-                    },
-                );
-            }
-            let bottom = top + row_h;
-            // 竖线与横线同色同宽；每行顶部跳过 1 像素，避免交点重复叠加半透明颜色。
-            let verticals = |from: f32, to: f32, out: &mut Vec<Item>| {
-                let mut line_x = x;
-                for w in widths.iter().take(cols - 1) {
-                    line_x += w;
-                    out.push(Item::Fill {
-                        rect: Rect::new(line_x, from, 1.0, to - from),
-                        color: self.colors.table_line,
-                        radius: 0.0,
-                    });
+                row_h = row_h.max(flow.height);
+                if r == 0 {
+                    first_baseline = first_baseline.or(flow.first_baseline);
                 }
-            };
-            verticals(top + 1.0, bottom - if header_row { 1.0 } else { 0.0 }, out);
-            if header_row {
-                header = Some(start as u32..out.len() as u32);
-                // 吸顶表头已有底边；末尾 1 像素只在自然表格补齐，不纳入吸顶复制范围。
-                verticals(bottom - 1.0, bottom, out);
             }
-            top = bottom;
-            lines.push(top);
+            cell_x += w;
         }
+        let row_h = row_h.max(base * 1.5) + pad_y * 2.0;
+        let header_row = head && r == 0;
+        // 表头铺底色（上方两角与外框同为圆角），与正文各行区分。
+        if header_row {
+            out.insert(
+                start,
+                Item::Corners {
+                    rect: Rect::new(x, top, total, row_h),
+                    color: self.colors.table_head,
+                    radii: [TABLE_RADIUS, TABLE_RADIUS, 0.0, 0.0],
+                },
+            );
+        }
+        let bottom = top + row_h;
+        // 竖线与横线同色同宽；每行顶部跳过 1 像素，避免交点重复叠加半透明颜色。
+        let verticals = |from: f32, to: f32, out: &mut Vec<Item>| {
+            let mut line_x = x;
+            for w in widths.iter().take(cols - 1) {
+                line_x += w;
+                out.push(Item::Fill {
+                    rect: Rect::new(line_x, from, 1.0, to - from),
+                    color: self.colors.table_line,
+                    radius: 0.0,
+                });
+            }
+        };
+        verticals(top + 1.0, bottom - if header_row { 1.0 } else { 0.0 }, out);
+        if header_row {
+            header = Some(start as u32..out.len() as u32);
+            // 吸顶表头已有底边；末尾 1 像素只在自然表格补齐，不纳入吸顶复制范围。
+            verticals(bottom - 1.0, bottom, out);
+        }
+        top = bottom;
+        lines.push(top);
+        laid.top = top;
+        laid.first_baseline = first_baseline;
+        laid.header = header;
+    }
+
+    /// 行都完成后一次提交完整表格描述、边框和滚动范围。
+    pub(super) fn table_finish(
+        &self,
+        laid: TableLayout,
+        aligns: &[Align],
+        live: &Option<CaretCell>,
+        out: &mut Vec<Item>,
+        scrolls: &mut Vec<Scroller>,
+    ) -> Flow {
+        let TableLayout {
+            widths,
+            total,
+            x,
+            y,
+            top,
+            view,
+            first_item,
+            first_baseline,
+            lines,
+            header,
+        } = laid;
         // 圆角外框与行间横线；横线填满交点，竖线的各段与它们相邻而不重叠。
         for &line_y in &lines[1..lines.len() - 1] {
             out.push(Item::Fill {
@@ -263,26 +356,31 @@ impl Cx<'_, '_> {
                     Some((lr, lc, _, live)) if (*lr, *lc) == (r, c) => live.as_ref(),
                     _ => Some(cell),
                 };
-                let style = para(r, c);
-                let (lo, hi) = match cell {
-                    Some(cell) => self.measure(cell, style),
-                    None => (0.0, 0.0),
-                };
-                // 普通文字可在必要时断词，长网址、路径和代码不应撑宽整表。含公式的单元格保留
-                // 原有不可断宽度：公式是一个不可拆的排版项，压窄会覆盖相邻列。
-                let math =
-                    cell.is_some_and(|cell| cell.runs().any(|(_, style)| style.has(Style::MATH)));
-                let lo = if math { lo } else { lo.min(style.size * 5.0) };
-                min[c] = min[c].max(lo + pad_x * 2.0);
-                max[c] = max[c].max(hi + pad_x * 2.0).max(min[c]);
+                let (lo, hi) = self.table_cell_bounds(cell, para(r, c), pad_x);
+                min[c] = min[c].max(lo);
+                max[c] = max[c].max(hi).max(min[c]);
             }
         }
         (min, max)
     }
+
+    /// 单格的列宽约束；分帧测量和同步测量共用，含左右内边距。
+    pub(super) fn table_cell_bounds(
+        &mut self,
+        cell: Option<&Inline>,
+        style: Para,
+        pad_x: f32,
+    ) -> (f32, f32) {
+        let (lo, hi) = cell.map_or((0.0, 0.0), |cell| self.measure(cell, style));
+        // 公式不可拆分；普通长网址、路径和代码允许折行，避免撑宽整表。
+        let math = cell.is_some_and(|cell| cell.runs().any(|(_, style)| style.has(Style::MATH)));
+        let lo = if math { lo } else { lo.min(style.size * 5.0) };
+        (lo + pad_x * 2.0, hi + pad_x * 2.0)
+    }
 }
 
 /// 光标所在的单元格：（行，列，内容在原文中的起点，按排版显示的内容）。
-type CaretCell = (usize, usize, usize, Option<Inline>);
+pub(super) type CaretCell = (usize, usize, usize, Option<Inline>);
 
 /// 把宽度 `width` 分给各列，返回各列的宽度（逻辑像素）。
 ///

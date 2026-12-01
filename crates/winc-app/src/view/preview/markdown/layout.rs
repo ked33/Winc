@@ -101,7 +101,7 @@ pub(super) fn resolve_layout(
             laid.refresh_near(app, frame, parsed, live, near);
             laid
         }
-        old => {
+        mut old => {
             let hscroll = old.as_ref().map(|l| l.hscroll.clone()).unwrap_or_default();
             let followed = old
                 .as_ref()
@@ -160,7 +160,8 @@ pub(super) fn resolve_layout(
                 Some((i, off / room_below(l, i).max(1.0)))
             });
             let mut window = same.map(|l| l.blocks_in(top - l.pad - area.h, top + area.h * 2.0));
-            let mut kept = same.map(|l| l.blocks.clone());
+            let mut kept = same.map(|l| l.blocks.clone()).unwrap_or_default();
+            let mut unresolved = same.map(|l| l.unresolved.clone()).unwrap_or_default();
             let was_pending = same.is_some_and(Laid::pending);
             // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要重排；
             // 其余块沿用上次的结果。
@@ -173,16 +174,37 @@ pub(super) fn resolve_layout(
                     })
                     .collect()
             });
+            let mut work = if resumed {
+                old.as_mut()
+                    .map(|l| std::mem::take(&mut l.work))
+                    .unwrap_or_default()
+            } else {
+                Work::new()
+            };
+            // 光标目标可能在文档末尾，首次也直接优先排该块，不先从头追赶。
+            if window.is_none() {
+                window = app
+                    .live_caret_source()
+                    .and_then(|at| {
+                        parsed
+                            .ranges
+                            .iter()
+                            .rposition(|r| r.start <= at && at <= r.end)
+                    })
+                    .map(|i| i..i + 1);
+            }
             let deadline = app.preview.markdown.catch_up.deadline();
             // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
             let mut laid = loop {
-                let later = (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
-                    old,
-                    window,
+                let later = Some(Later {
+                    old: &kept,
+                    unresolved: &unresolved,
+                    window: window.clone().unwrap_or(0..0),
+                    rows: (top - pad, top - pad + area.h),
                     deadline,
                 });
                 let fresh = reuse.take().unwrap_or_default();
-                let laid = lay_out(
+                let mut laid = lay_out(
                     app,
                     frame,
                     parsed,
@@ -192,18 +214,30 @@ pub(super) fn resolve_layout(
                     fresh,
                     later,
                     Some(near.clone()),
+                    work,
                 );
                 let y = held.map_or(top - pad, |(i, share)| {
                     laid.tops[i] + share.min(1.0) * room_below(&laid, i)
                 });
                 let seen = laid.blocks_in(y, y + area.h);
                 let waits = |i: usize| laid.stale.get(i).copied().unwrap_or(false);
-                if window.as_ref() == Some(&seen) || !seen.clone().any(waits) {
+                if window.as_ref() == Some(&seen)
+                    || !seen.clone().any(waits)
+                    || std::time::Instant::now() >= deadline
+                {
                     break laid;
                 }
                 (reuse, window) = (Some(laid.fresh()), Some(seen));
-                kept = Some(laid.blocks);
+                unresolved = laid.unresolved.clone();
+                work = std::mem::take(&mut laid.work);
+                kept = laid.blocks;
             };
+            // 占位没有准确字符数；补齐期间不能沿用由部分文字构造的查找/选区索引。
+            if laid.incomplete() || old.as_ref().is_some_and(Laid::incomplete) {
+                app.preview.markdown.find_doc = None;
+                app.preview.markdown.selection = None;
+                before = None;
+            }
             if let Some(old) = old.as_ref().filter(|_| toggled.is_none() && !refold) {
                 toc_delta = laid.toc_scroll_delta(app, old);
             }
@@ -217,7 +251,11 @@ pub(super) fn resolve_layout(
             app.preview.markdown.catch_up.pending = laid.pending();
             // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
             if laid.near.is_some() {
-                let used = laid.blocks.iter().map(|(_, block)| &*block.memo);
+                let used = laid
+                    .blocks
+                    .iter()
+                    .map(|(_, block)| &*block.memo)
+                    .chain(laid.work.values().map(|(_, staged)| staged.memo_keys()));
                 app.preview.markdown.memo.keep_only(used);
             }
             laid.hscroll = hscroll;
