@@ -119,6 +119,14 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
     let revision = app.preview.markdown.minimap.revision;
     let builds = app.preview.markdown.minimap.fit_work().full_builds;
     assert!(!scene.is_empty());
+    let assert_minimap = |app: &App| {
+        let now = app.preview.markdown.minimap.scene();
+        assert_eq!(now.len(), scene.len(), "缓存恢复应保留全部缩略图标记");
+        let different = now.iter().zip(&scene).position(|(now, old)| now != old);
+        assert_eq!(different, None, "缩略图标记发生变化的首个位置");
+        assert_eq!(app.preview.markdown.minimap.revision, revision);
+        assert_eq!(app.preview.markdown.minimap.fit_work().full_builds, builds);
+    };
     app.preview.markdown.selection = Some((2, 8));
     let second = second_tab(&mut app, &dir);
     assert!(app.preview.markdown.selection.is_none());
@@ -149,9 +157,27 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
         assert_eq!(fingerprint(&app), before);
         assert!((app.preview.markdown.scroll() - scroll).abs() < 1.0);
         assert_eq!(app.editor.active().unwrap().selection, selection);
-        assert_eq!(app.preview.markdown.minimap.scene(), scene.as_slice());
-        assert_eq!(app.preview.markdown.minimap.revision, revision);
-        assert_eq!(app.preview.markdown.minimap.fit_work().full_builds, builds);
+        assert_minimap(&app);
+
+        // 源码模式的 relayout 也不能在保存缓存前清掉缩略图。
+        app.set_preview_mode(PreviewMode::Source);
+        app.advance_markdown();
+        assert!(app.preview.markdown_cache.contains(first));
+        assert!(app.preview.markdown.parsed.is_none());
+        app.set_preview_mode(PreviewMode::Preview);
+        app.advance_markdown();
+        assert!(!app.preview.markdown_cache.contains(first));
+        assert!(Arc::ptr_eq(
+            &parsed,
+            app.preview.markdown.parsed.as_ref().unwrap()
+        ));
+        draw_once(&mut app);
+        assert_eq!(fingerprint(&app), before);
+        assert_minimap(&app);
+        // 后续标签往返仍使用同一基线阅读位置。
+        app.scroll_markdown_to(scroll);
+        draw_once(&mut app);
+        assert_minimap(&app);
         app.preview.markdown.selection = Some((2, 8));
         switch_to(&mut app, second);
         finish(&mut app);

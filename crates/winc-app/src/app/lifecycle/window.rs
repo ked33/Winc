@@ -598,7 +598,11 @@ impl App {
                 MINIMAP_W - SCROLLBAR_HIT,
                 area.h,
             );
-        } else {
+        } else if !self.markdown_minimap_on()
+            || self.config.markdown_keep_preview_cache == Some(false)
+        {
+            // 切标签后的几何更新可能早于预览入库；开启缓存时保留仍属于旧标签的有界缩略图。
+            // 暂时隐藏同一标签的缩略图也沿用缓存生命周期，关闭缩略图开关仍立即释放当前数据。
             self.preview.markdown.minimap.clear();
         }
         let shows_code = self.editor.active().is_some_and(|doc| {

@@ -180,7 +180,13 @@ fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
         assert_eq!(app.live_caret_source(), Some(source));
         assert!(app.live_caret_shown() && app.ime.cursor.is_some());
         let md = &app.preview.markdown;
-        let (_, y, h) = md.layout.as_ref().unwrap().caret_point(source).unwrap();
+        let laid = md.layout.as_ref().unwrap();
+        let live = laid.live.as_ref().expect("活动端所在块应显示原文");
+        assert!(
+            laid.blocks[live.0].1.text.contains("**加粗**"),
+            "切回缓存后仍显示活动编辑块的原文标记"
+        );
+        let (_, y, h) = laid.caret_point(source).unwrap();
         assert!((y + h / 2.0 - md.scroll() - md.area.h / 2.0).abs() <= 1.0);
 
         // 后续滚动留在用户指定的位置；切回源码仍以选区活动端定位。

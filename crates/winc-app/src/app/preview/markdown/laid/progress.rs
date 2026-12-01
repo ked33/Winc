@@ -72,6 +72,10 @@ impl Laid {
     pub(in crate::app::preview::markdown) fn trim_for_cache(&mut self, memo: &mut super::Memo) {
         let Some(near) = &mut self.near else { return };
         near.blocks.clear();
+        // 活动编辑块必须保留：其绘制项含原文，与普通 shed 块的格式化恢复路径不同。
+        if let Some((i, ..)) = &self.live {
+            near.blocks.push(*i..i + 1);
+        }
         let mut trimmed = false;
         for (i, (_, block)) in self.blocks.iter_mut().enumerate() {
             if !block.is_shed() && !near.holds(i, self.tops[i], block.height) {
