@@ -239,7 +239,7 @@ fn list_size(block: &Block) -> Option<usize> {
 
 /// 路径的每一对下标是（列表项，该项中的块）；首个空路径就是顶层列表。
 fn at_path<'a>(mut block: &'a Block, path: &[usize]) -> &'a Block {
-    for pair in path.chunks_exact(2) {
+    for pair in path.as_chunks::<2>().0 {
         let Block::List(_, items) = block else {
             unreachable!("分帧列表的结构在续排期间不变");
         };
