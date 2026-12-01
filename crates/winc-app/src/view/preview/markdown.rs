@@ -231,7 +231,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.mark(Phase::PreviewResolve);
     }
     if app.layout.markdown_minimap.w > 0.0 {
-        app.preview.markdown.minimap.ensure(&laid, &parsed, frame);
+        let fit_mode = app.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit;
+        app.preview
+            .markdown
+            .minimap
+            .ensure(&laid, &parsed, frame, fit_mode);
     }
     laid.left = left;
     if laid.pad != pad {

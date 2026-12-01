@@ -539,9 +539,10 @@ pub(crate) fn lay_out(
     let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
     // 概览只在真正重排时合成；refresh_near 仅恢复同高度的绘制项，不碰此缓存。
     let overview_on = app.layout.markdown_minimap.w > 0.0;
+    let fit_mode = app.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit;
     let mut overview = std::mem::take(&mut app.preview.markdown.minimap);
     if overview_on {
-        overview.begin(key, parsed.blocks.len());
+        overview.begin_mode(key, parsed.blocks.len(), fit_mode);
     } else {
         overview.clear();
     }

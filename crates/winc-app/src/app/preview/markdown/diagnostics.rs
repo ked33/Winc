@@ -876,7 +876,8 @@ mod tests {
                 "preview_toc_samples=1 preview_toc_wall_ms={}.000 ",
                 i + 1
             )));
-            assert!(text.contains(&format!("preview_toc_enabled={}\n", i + 1)));
+            let expected = format!("preview_toc_enabled={}", i + 1);
+            assert!(text.split_whitespace().any(|field| field == expected));
         }
     }
 

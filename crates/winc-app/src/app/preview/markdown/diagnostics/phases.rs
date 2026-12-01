@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::milliseconds;
 
-/// 各调用内部互不重叠的连续区间；`Resume*` 嵌套在预览绘制内，不能跨层相加。
+/// 各调用内部互不重叠的连续区间；`Resume*`、`Minimap*` 嵌套在预览绘制内，不能跨层相加。
 #[derive(Clone, Copy)]
 pub(crate) enum Phase {
     ResumeInvalidate,
@@ -28,9 +28,12 @@ pub(crate) enum Phase {
     PreviewToc,
     PreviewMinimap,
     PreviewScrollbar,
+    MinimapFitPrepare,
+    MinimapFitBlit,
+    MinimapFixedDraw,
 }
 
-const PHASE_NAMES: [&str; Phase::PreviewScrollbar as usize + 1] = [
+const PHASE_NAMES: [&str; Phase::MinimapFixedDraw as usize + 1] = [
     "resume_invalidate",
     "resume_setup",
     "resume_blocks",
@@ -51,6 +54,9 @@ const PHASE_NAMES: [&str; Phase::PreviewScrollbar as usize + 1] = [
     "preview_toc",
     "preview_minimap",
     "preview_scrollbar",
+    "minimap_fit_prepare",
+    "minimap_fit_blit",
+    "minimap_fixed_draw",
 ];
 
 /// 从现有集合长度或循环取得的工作量；仅诊断开启时累计，不增加全文遍历。
@@ -64,14 +70,18 @@ pub(crate) enum Counter {
     HeightSuffix,
     CharsSuffix,
     DraftBlocks,
+    MinimapUpdates,
     MinimapRebuilds,
     ShedBlocks,
     MemoCleanups,
     ImageRequests,
     TocEnabled,
+    FitReuses,
+    FitRebuilds,
+    FixedDraws,
 }
 
-const COUNTER_NAMES: [&str; Counter::TocEnabled as usize + 1] = [
+const COUNTER_NAMES: [&str; Counter::FixedDraws as usize + 1] = [
     "resume_image_candidates",
     "resume_image_checked",
     "resume_image_affected",
@@ -80,11 +90,15 @@ const COUNTER_NAMES: [&str; Counter::TocEnabled as usize + 1] = [
     "resume_height_suffix",
     "resume_chars_suffix",
     "resume_draft_blocks",
+    "resume_minimap_updates",
     "resume_minimap_rebuilds",
     "resume_shed_blocks",
     "resume_memo_cleanups",
     "resume_image_requests",
     "preview_toc_enabled",
+    "minimap_fit_reuses",
+    "minimap_fit_rebuilds",
+    "minimap_fixed_draws",
 ];
 
 #[derive(Clone, Copy, Default)]

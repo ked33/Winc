@@ -157,6 +157,7 @@ impl Laid {
             live.filter(|live| self.progress.todo.contains(&live.block)),
         );
         let overview_on = app.layout.markdown_minimap.w > 0.0;
+        let fit_mode = app.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit;
         let mut overview = std::mem::take(&mut app.preview.markdown.minimap);
         let rows = {
             let md = &app.preview.markdown;
@@ -297,24 +298,13 @@ impl Laid {
             if let Some(trace) = &mut trace {
                 trace.mark(Phase::ResumeDrafts);
             }
-            // 无完整块提交时不重建概览；长表格的测宽帧尤其不应重复整理全文。
+            // 完整块在释放绘制项之前更新摘要；同高度更新仅替换本帧完成的槽位。
             if !completed.is_empty() && overview_on {
-                overview.begin(key, self.blocks.len());
-                for (i, (hash, block)) in self.blocks.iter().enumerate() {
-                    if self.resolved(i) {
-                        overview.add(
-                            i,
-                            *hash,
-                            self.tops[i],
-                            block,
-                            crate::app::preview::markdown::minimap::Kind::of(&parsed.blocks[i]),
-                            cx.frame,
-                        );
-                    }
-                }
-                overview.finish();
+                let rebuilt =
+                    overview.update(self, parsed, &completed, height_from, cx.frame, fit_mode);
                 if let Some(trace) = &mut trace {
-                    trace.add_count(Counter::MinimapRebuilds, 1);
+                    trace.add_count(Counter::MinimapUpdates, 1);
+                    trace.add_count(Counter::MinimapRebuilds, usize::from(rebuilt));
                 }
             }
             if let Some(trace) = &mut trace {

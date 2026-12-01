@@ -362,11 +362,360 @@ fn minimap_scroll_moves_its_window_without_rescaling_the_content() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn draw_minimap_once(app: &mut App) {
+    app.prepare_frame();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    assert!(app.draw_scrolled(&mut renderer));
+    app.frame.renderer = Some(renderer);
+}
+
+fn pending_image_preview(
+    name: &str,
+    text: &str,
+    budget: Option<Duration>,
+) -> (App, PathBuf, PathBuf) {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let dir = sample_folder(name);
+    let path = dir.join("MINIMAP.md");
+    let image = dir.join("pending.svg");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.config.markdown_minimap = Some(true);
+    app.config.minimap_mode = Some(MinimapMode::Fit);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.wait_for_markdown();
+    // 结果由测试注入；首次绘制前占住槽位，不读取本地图片或发起网络请求。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Loading);
+    app.preview.markdown.catch_up.budget = budget;
+    draw_minimap_once(&mut app);
+    assert!(app.layout.markdown_minimap.w > 0.0);
+    (app, dir, image)
+}
+
+fn ready_minimap_image(height: u32) -> crate::app::preview::markdown::ImageSlot {
+    crate::app::preview::markdown::ImageSlot::Ready {
+        width: 64,
+        height,
+        density: 1,
+        picture: None,
+        pixels: Vec::new(),
+        drawing: vec![(1, 1)],
+    }
+}
+
+fn mark_bits(mark: &crate::app::preview::markdown::minimap::Mark) -> ([u32; 8], u8, bool) {
+    let rect = mark.rect;
+    let color = mark.color;
+    (
+        [
+            rect.x, rect.y, rect.w, rect.h, color.r, color.g, color.b, color.a,
+        ]
+        .map(f32::to_bits),
+        mark.kind as u8,
+        mark.outline,
+    )
+}
+
+fn assert_minimap_matches_full(app: &mut App) {
+    use crate::app::preview::markdown::minimap::Minimap;
+
+    let area = app.layout.markdown_minimap;
+    let mapping = app.markdown_minimap_mapping().unwrap();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    assert!(renderer.draw(|frame| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        let mut full = Minimap::default();
+        // 沿用完整构建和排序路径作对照，不复用增量接口或其槽位索引。
+        full.begin(laid.key, laid.blocks.len());
+        for (i, (hash, block)) in laid.blocks.iter().enumerate() {
+            if laid.resolved(i) {
+                full.add(
+                    i,
+                    *hash,
+                    laid.tops[i],
+                    block,
+                    Kind::of(&parsed.blocks[i]),
+                    frame,
+                );
+            }
+        }
+        full.finish();
+        let current = &app.preview.markdown.minimap;
+        let mut actual: Vec<_> = current.scene().iter().map(mark_bits).collect();
+        let mut expected: Vec<_> = full.scene().iter().map(mark_bits).collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "增量概览不能遗漏、重复或移动未变化的轮廓");
+        if mapping.fit {
+            let actual = current.fit_image(area, &mapping, laid.pad, frame.scale());
+            let expected = full.fit_image(area, &mapping, laid.pad, frame.scale());
+            assert_eq!(
+                (actual.width, actual.height),
+                (expected.width, expected.height)
+            );
+            assert_eq!(
+                actual.rgba, expected.rgba,
+                "不同轮廓存储顺序不能改变聚合像素"
+            );
+        } else {
+            let first = mapping.first - laid.pad;
+            let mut actual: Vec<_> = current
+                .visible(first, first + mapping.visible)
+                .map(mark_bits)
+                .collect();
+            let mut expected: Vec<_> = full
+                .visible(first, first + mapping.visible)
+                .map(mark_bits)
+                .collect();
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected, "切换固定模式后必须建立完整的可见范围索引");
+        }
+    }));
+    app.frame.renderer = Some(renderer);
+}
+
 fn enable_fit(app: &mut App) {
     app.config.minimap_mode = None;
     app.settings_toggle(Setting::MarkdownMinimap);
     settle(app);
     assert!(app.markdown_minimap_mapping().unwrap().fit);
+}
+
+#[test]
+fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixels() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let indices = [2, 30, 58];
+    let text: String = (0..64)
+        .map(|i| {
+            if indices.contains(&i) {
+                "Before ![small image](pending.svg) after.\n\n".to_owned()
+            } else {
+                format!("Paragraph {i}: {}\n\n", "正文 English words。".repeat(6))
+            }
+        })
+        .collect();
+    let (mut app, dir, image) = pending_image_preview("md-minimap-incremental-images", &text, None);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(laid.blocks[indices[0]].0, laid.blocks[indices[1]].0);
+    assert_eq!(laid.blocks[indices[1]].0, laid.blocks[indices[2]].0);
+    let height = laid.height.to_bits();
+    let scroll = laid.tops[indices[1]] + laid.pad;
+    app.scroll_markdown_to(scroll);
+    draw_minimap_once(&mut app);
+    assert_minimap_matches_full(&mut app);
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_minimap_image(1));
+    app.preview.markdown.loaded.push(image.clone());
+    app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
+    draw_minimap_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(laid.pending(), "先提交中间可见的图片，其余槽位等待下一帧");
+    assert_eq!(laid.height.to_bits(), height);
+    let image_width = |i: usize| {
+        laid.blocks[i]
+            .1
+            .items
+            .iter()
+            .find_map(|item| match item {
+                winc_typeset::Item::Image { rect, .. } => Some(rect.w),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(image_width(indices[1]), 64.0);
+    assert_eq!(image_width(indices[0]), 0.0);
+    assert_eq!(image_width(indices[2]), 0.0);
+    assert_minimap_matches_full(&mut app);
+    app.preview.markdown.catch_up.budget = None;
+    draw_minimap_once(&mut app);
+    assert!(!app.preview.markdown.layout.as_ref().unwrap().pending());
+    assert_minimap_matches_full(&mut app);
+
+    // 重复收到同尺寸同内容的结果仍会重排图片块，但不能令场景或整图缓存失效。
+    let revision = app.preview.markdown.minimap.revision;
+    let builds = app.preview.markdown.minimap.fit_revision();
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_minimap_image(1));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_minimap_once(&mut app);
+    assert_eq!(app.preview.markdown.minimap.revision, revision);
+    assert_eq!(app.preview.markdown.minimap.fit_revision(), builds);
+    assert_minimap_matches_full(&mut app);
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_minimap_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(laid.height.to_bits(), height);
+    assert!(
+        indices
+            .iter()
+            .all(|&i| laid.blocks[i].1.text.contains("small image"))
+    );
+    assert_minimap_matches_full(&mut app);
+
+    // 模式切换不改正文或布局条件；ensure 必须把已有增量场景转换为固定模式查询索引。
+    for mode in [MinimapMode::Fixed, MinimapMode::Fit] {
+        app.config.minimap_mode = Some(mode);
+        draw_minimap_once(&mut app);
+        assert_eq!(
+            app.markdown_minimap_mapping().unwrap().fit,
+            mode == MinimapMode::Fit
+        );
+        assert_minimap_matches_full(&mut app);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_height() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let mut text = "Before ![small image](pending.svg) after.\n\n".to_owned();
+    text.push_str(&paragraphs(120));
+    text.push_str("Before ![small image](pending.svg) after.\n\nTail marker\n");
+    let (mut app, dir, image) =
+        pending_image_preview("md-minimap-progressive-images", &text, Some(Duration::ZERO));
+    for _ in 0..5 {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert!(laid.pending() && laid.incomplete());
+        assert_minimap_matches_full(&mut app);
+        draw_minimap_once(&mut app);
+    }
+    let before = app.preview.markdown.layout.as_ref().unwrap().tops[1];
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_minimap_image(96));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_minimap_once(&mut app);
+    assert!(app.preview.markdown.layout.as_ref().unwrap().tops[1] > before);
+    assert_minimap_matches_full(&mut app);
+
+    app.preview.markdown.catch_up.budget = None;
+    draw_minimap_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.pending() && !laid.incomplete());
+    assert!(laid.blocks[0].1.height >= 96.0);
+    assert_minimap_matches_full(&mut app);
+
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_minimap_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.pending());
+    assert!(laid.blocks[0].1.text.contains("small image"));
+    assert_eq!(laid.tops[1].to_bits(), before.to_bits());
+    assert_minimap_matches_full(&mut app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cold_fit_minimap_includes_a_visible_draft_until_its_first_update() {
+    use crate::app::preview::markdown::minimap::Minimap;
+
+    let mut text: String = (0..100)
+        .map(|i| format!("- Item {i}: visible unfinished list text.\n"))
+        .collect();
+    text.push_str("\nTail marker\n");
+    let (mut app, dir, _) =
+        pending_image_preview("md-minimap-cold-draft", &text, Some(Duration::ZERO));
+    for _ in 0..3 {
+        draw_minimap_once(&mut app);
+    }
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(laid.pending() && laid.incomplete());
+    assert!(!laid.resolved(0));
+    assert!(
+        laid.blocks[0]
+            .1
+            .items
+            .iter()
+            .any(|item| matches!(item, winc_typeset::Item::Text { text, .. } if !text.is_empty())),
+        "样本必须包含未提交列表的可见文字草稿"
+    );
+
+    let area = app.layout.markdown_minimap;
+    let mapping = app.markdown_minimap_mapping().unwrap();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    assert!(renderer.draw(|frame| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        let mut with_drafts = Minimap::default();
+        let mut resolved = Minimap::default();
+        with_drafts.begin(laid.key, laid.blocks.len());
+        resolved.begin(laid.key, laid.blocks.len());
+        for (i, (hash, block)) in laid.blocks.iter().enumerate() {
+            let kind = Kind::of(&parsed.blocks[i]);
+            with_drafts.add(i, *hash, laid.tops[i], block, kind, frame);
+            if laid.resolved(i) {
+                resolved.add(i, *hash, laid.tops[i], block, kind, frame);
+            }
+        }
+        with_drafts.finish();
+        resolved.finish();
+        assert!(
+            with_drafts.scene().len() > resolved.scene().len(),
+            "未完成草稿必须实际贡献缩略图轮廓，不能只比较两个空场景"
+        );
+
+        let mut cold = Minimap::default();
+        cold.ensure(laid, parsed, frame, true);
+        let same_scene = |actual: &Minimap, expected: &Minimap| {
+            let mut actual: Vec<_> = actual.scene().iter().map(mark_bits).collect();
+            let mut expected: Vec<_> = expected.scene().iter().map(mark_bits).collect();
+            actual.sort_unstable();
+            expected.sort_unstable();
+            assert_eq!(actual, expected);
+        };
+        same_scene(&cold, &with_drafts);
+        {
+            let actual = cold.fit_image(area, &mapping, laid.pad, frame.scale());
+            let expected = with_drafts.fit_image(area, &mapping, laid.pad, frame.scale());
+            assert_eq!(actual.rgba, expected.rgba);
+        }
+        // 没有新块完成前只切换模式，冷初始化收录的草稿不能提前消失。
+        cold.ensure(laid, parsed, frame, false);
+        same_scene(&cold, &with_drafts);
+        cold.ensure(laid, parsed, frame, true);
+        same_scene(&cold, &with_drafts);
+        {
+            let actual = cold.fit_image(area, &mapping, laid.pad, frame.scale());
+            let expected = with_drafts.fit_image(area, &mapping, laid.pad, frame.scale());
+            assert_eq!(actual.rgba, expected.rgba);
+        }
+        // 直接以空完成列表触发接口，隔离验证冷草稿标记强制第一次更新走完整重建。
+        assert!(cold.update(laid, parsed, &[], None, frame, true));
+        same_scene(&cold, &resolved);
+        {
+            let actual = cold.fit_image(area, &mapping, laid.pad, frame.scale());
+            let expected = resolved.fit_image(area, &mapping, laid.pad, frame.scale());
+            assert_eq!(actual.rgba, expected.rgba);
+        }
+        assert!(!cold.update(laid, parsed, &[], None, frame, true));
+    }));
+    app.frame.renderer = Some(renderer);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -13,6 +13,7 @@ use crate::app::{App, Drag, Hover, ScrollTarget};
 
 mod fallback;
 mod fit;
+mod incremental;
 mod mapping;
 mod outline;
 pub(crate) use mapping::Mapping;
@@ -66,7 +67,12 @@ pub(crate) struct Minimap {
     swept: bool,
     generation: u64,
     scene: Vec<Mark>,
-    scene_stamp: u64,
+    scene_stamp: Option<u64>,
+    /// Fit 的场景按块顺序保存，以有限的归属索引支持局部替换。
+    origins: Vec<incremental::Origin>,
+    incremental: bool,
+    /// 冷开启沿用原有可见草稿；下一次完整块提交时回到只含完整块的场景。
+    cold_drafts: bool,
     /// 按 y 排序后的最大底边索引，跨整个大块的竖线不会迫使每帧扫描全部文字。
     bottoms: Vec<f32>,
     fit: RefCell<fit::Cache>,
@@ -78,7 +84,15 @@ impl Minimap {
         *self = Self::default();
     }
 
+    #[cfg(test)]
     pub(crate) fn begin(&mut self, key: Key, blocks: usize) {
+        self.begin_mode(key, blocks, false);
+    }
+
+    pub(crate) fn begin_mode(&mut self, key: Key, blocks: usize, fit_mode: bool) {
+        if self.revision != 0 && self.scene_stamp.is_none() {
+            self.scene_stamp = Some(self.stamp());
+        }
         if self.key != Some(key) {
             self.cached.clear();
             self.marks = 0;
@@ -88,6 +102,16 @@ impl Minimap {
         self.swept = false;
         self.scene.clear();
         self.bottoms.clear();
+        self.origins.clear();
+        self.cold_drafts = false;
+        // 每个标记只需 8 字节归属信息，最多 MARKS_MAX 项；极端块数退回原路径。
+        self.incremental = fit_mode && u32::try_from(blocks).is_ok();
+        if self.incremental {
+            // Fit 不查询固定模式的底边树，用归属索引替换它，不同时保留两套索引容量。
+            self.bottoms = Vec::new();
+        } else {
+            self.origins = Vec::new();
+        }
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -116,14 +140,43 @@ impl Minimap {
         if quota == 0 || block.height <= 0.0 {
             return;
         }
-        let marks = if let Some(kept) = self.cached.get_mut(&hash)
+        let marks = self.summarize(index, hash, block, kind, frame);
+        let count = marks.len().min(quota);
+        for i in 0..count {
+            let mut mark = marks[outline::sample(i, count, marks.len())];
+            if self.incremental {
+                self.origins.push(incremental::Origin {
+                    block: index as u32,
+                    local_y: mark.rect.y,
+                });
+            }
+            mark.rect.y += top;
+            self.scene.push(mark);
+        }
+    }
+
+    fn summarize(
+        &mut self,
+        index: usize,
+        hash: u64,
+        block: &Arc<LaidBlock>,
+        kind: Kind,
+        frame: &mut Frame<'_>,
+    ) -> Arc<[Mark]> {
+        let quota = self.quota(index);
+        if quota == 0 || block.height <= 0.0 {
+            return Arc::from([]);
+        }
+        if let Some(kept) = self.cached.get_mut(&hash)
             && kept.height == block.height
             && (block.is_shed() || kept.block.ptr_eq(&Arc::downgrade(block)))
         {
             kept.generation = self.generation;
             Arc::clone(&kept.marks)
         } else {
-            let Some(key) = self.key else { return };
+            let Some(key) = self.key else {
+                return Arc::from([]);
+            };
             let marks = if block.is_shed() {
                 fallback::summarize(block, kind, key, quota)
             } else {
@@ -155,31 +208,36 @@ impl Minimap {
                 );
             }
             marks
-        };
-        let count = marks.len().min(quota);
-        for i in 0..count {
-            let mut mark = marks[outline::sample(i, count, marks.len())];
-            mark.rect.y += top;
-            self.scene.push(mark);
         }
     }
 
     pub(crate) fn finish(&mut self) {
-        self.scene
-            .sort_unstable_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
-        let leaves = self.scene.len().next_power_of_two();
-        self.bottoms.clear();
-        self.bottoms.resize(leaves * 2, f32::NEG_INFINITY);
-        for (index, mark) in self.scene.iter().enumerate() {
-            self.bottoms[leaves + index] = mark.rect.bottom();
-        }
-        for node in (1..leaves).rev() {
-            self.bottoms[node] = self.bottoms[node * 2].max(self.bottoms[node * 2 + 1]);
+        if !self.incremental {
+            // Fixed 的同高度标记可能半透明重叠，保留原排序及绘制顺序。
+            self.scene
+                .sort_unstable_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+            let leaves = self.scene.len().next_power_of_two();
+            self.bottoms.clear();
+            self.bottoms.resize(leaves * 2, f32::NEG_INFINITY);
+            for (index, mark) in self.scene.iter().enumerate() {
+                self.bottoms[leaves + index] = mark.rect.bottom();
+            }
+            for node in (1..leaves).rev() {
+                self.bottoms[node] = self.bottoms[node * 2].max(self.bottoms[node * 2 + 1]);
+            }
         }
         self.cached
             .retain(|_, cached| cached.generation == self.generation);
         self.marks = self.cached.values().map(|cached| cached.marks.len()).sum();
         // 光标移动也可能触发原文块重排；轮廓未变化时不让全文图片缓存跟着失效。
+        let stamp = self.stamp();
+        if self.revision == 0 || self.scene_stamp != Some(stamp) {
+            self.revision = self.revision.wrapping_add(1);
+            self.scene_stamp = Some(stamp);
+        }
+    }
+
+    fn stamp(&self) -> u64 {
         let mut stamp = std::collections::hash_map::DefaultHasher::new();
         self.scene.len().hash(&mut stamp);
         for mark in &self.scene {
@@ -192,11 +250,7 @@ impl Minimap {
             .hash(&mut stamp);
             (mark.kind as u8, mark.outline).hash(&mut stamp);
         }
-        let stamp = stamp.finish();
-        if self.revision == 0 || self.scene_stamp != stamp {
-            self.revision = self.revision.wrapping_add(1);
-            self.scene_stamp = stamp;
-        }
+        stamp.finish()
     }
 
     /// 正文宽度没变时可直接用现有布局初始化，不解析或重新排版。
@@ -205,11 +259,40 @@ impl Minimap {
         laid: &super::laid::Laid,
         parsed: &winc_preview::markdown::Markdown,
         frame: &mut Frame<'_>,
+        fit_mode: bool,
     ) {
-        if self.revision != 0 {
+        let incremental = fit_mode && u32::try_from(laid.blocks.len()).is_ok();
+        if self.revision != 0 && self.incremental == incremental {
             return;
         }
-        self.begin(laid.key, laid.blocks.len());
+        self.build(
+            laid,
+            parsed,
+            frame,
+            fit_mode,
+            self.revision == 0 || self.cold_drafts,
+        );
+    }
+
+    fn rebuild(
+        &mut self,
+        laid: &super::laid::Laid,
+        parsed: &winc_preview::markdown::Markdown,
+        frame: &mut Frame<'_>,
+        fit_mode: bool,
+    ) {
+        self.build(laid, parsed, frame, fit_mode, false);
+    }
+
+    fn build(
+        &mut self,
+        laid: &super::laid::Laid,
+        parsed: &winc_preview::markdown::Markdown,
+        frame: &mut Frame<'_>,
+        fit_mode: bool,
+        include_drafts: bool,
+    ) {
+        self.begin_mode(laid.key, laid.blocks.len(), fit_mode);
         for (index, (((hash, block), &top), source)) in laid
             .blocks
             .iter()
@@ -217,7 +300,12 @@ impl Minimap {
             .zip(&parsed.blocks)
             .enumerate()
         {
-            self.add(index, *hash, top, block, Kind::of(source), frame);
+            let resolved = laid.resolved(index);
+            if resolved || include_drafts {
+                let before = self.scene.len();
+                self.add(index, *hash, top, block, Kind::of(source), frame);
+                self.cold_drafts |= !resolved && self.scene.len() > before;
+            }
         }
         self.finish();
     }
@@ -271,6 +359,11 @@ impl Minimap {
 
     #[cfg(test)]
     pub(crate) fn fit_revision(&self) -> u64 {
+        self.fit_builds()
+    }
+
+    /// 诊断只在开启时读取，不另外维护或分配诊断状态。
+    pub(crate) fn fit_builds(&self) -> u64 {
         self.fit.borrow().builds
     }
 }
