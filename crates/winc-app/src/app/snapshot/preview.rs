@@ -6,6 +6,7 @@ use winc_editor::PreviewMode;
 use super::*;
 
 mod appearance;
+mod background;
 mod backspace_boundaries;
 mod backspace_marks;
 mod blank_lines;

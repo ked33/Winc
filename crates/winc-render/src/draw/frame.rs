@@ -37,8 +37,10 @@ pub struct Frame<'a> {
     pub(crate) toward: Option<(Color, f32)>,
     /// 背景色，`0xAARRGGBB`。
     pub(crate) background: u32,
-    /// 已随背景色绘制的底色矩形（物理像素），见 [`Frame::base`]。
+    /// 已声明的底色矩形（物理像素），除显式跳过区域外已随背景色绘制，见 [`Frame::base`]。
     pub(crate) based: &'a [(IRect, u32)],
+    /// 底色预填时实际跳过的像素数；只记录初始预填，不随后续绘制变化。
+    pub(crate) base_prefill_skipped_pixels: usize,
     /// 窗口背景图的图层；没有背景图时为 `None`。
     pub(crate) wall: Option<Wall<'a>>,
     /// 透出背景图的底色（`0xAARRGGBB`）及其加在图层像素上的值，见 `Renderer::set_wallpaper`。
@@ -66,6 +68,14 @@ impl Frame<'_> {
     /// 窗口绘制时即整个窗口。
     pub fn bounds(&self) -> Rect {
         self.bounds
+    }
+
+    /// 返回本帧依据 [`Renderer::base_next_frame_with_cover`] 实际跳过预填的物理像素数。
+    ///
+    /// 供诊断计数使用，不证明当前像素已填色或尚未被覆盖；即使 [`Self::base`] 因声明不匹配
+    /// 而完整重填，也保留初始跳过的数量。未采用该声明或透明离屏绘制时为 0。
+    pub fn base_prefill_skipped_pixels(&self) -> usize {
+        self.base_prefill_skipped_pixels
     }
 
     /// 在 `clip` 之内执行 `paint`，结束后恢复调用前的裁剪区域，返回 `paint` 的结果。
@@ -264,6 +274,8 @@ impl Frame<'_> {
     ///
     /// `rects` 与 [`Renderer::base_next_frame`] 声明的一致时已由渲染器绘制，直接返回；未声明时
     /// 逐个绘制；不一致时重新填充背景色后绘制。三种情况的画面相同。
+    /// 使用 [`Renderer::base_next_frame_with_cover`] 时，匹配声明中显式跳过的区域仍须由调用方
+    /// 随后不透明覆盖；不匹配时照常完整重填。
     pub fn base(&mut self, rects: &[(Rect, Color)]) {
         let scale = self.scale;
         let painted = self.based.len() == rects.len()

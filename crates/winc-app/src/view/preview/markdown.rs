@@ -105,6 +105,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &palette;
     let background = p.markdown_bg();
     if let Some(trace) = &mut trace {
+        trace.add_count(
+            Counter::PreparePrefillSkippedPixels,
+            frame.base_prefill_skipped_pixels(),
+        );
         trace.mark_detail(Phase::PrepareEntry);
     }
     frame.rect(area, background);

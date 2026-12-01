@@ -427,6 +427,351 @@ fn declared_base_rects_are_painted_for_one_frame_only() {
     assert_eq!(colors(&renderer), (0x101010, 0x101010));
 }
 
+/// 预先声明的不透明覆盖区只减少初始填充；最终整张图（包括 alpha）与原路径相同。
+mod base_prefill_cover {
+    use super::*;
+
+    const BACKGROUND: Color = Color::hex(0x102030);
+    const MARKDOWN: Color = Color::hex(0xe4d2b8);
+
+    fn renderer(scale: f32) -> Renderer {
+        Renderer::offscreen(32.0, 20.0, scale, BACKGROUND, None, None).unwrap()
+    }
+
+    fn base() -> [(Rect, Color); 3] {
+        [
+            (Rect::new(0.0, 0.0, 12.4, 20.0), Color::hex(0x223344)),
+            (Rect::new(7.3, 3.6, 24.5, 12.2), Color::hex(0x556677)),
+            (Rect::new(18.0, -2.0, 8.8, 16.0), Color::hex(0x8899aa)),
+        ]
+    }
+
+    fn seed(renderer: &mut Renderer) {
+        assert!(renderer.draw(|frame| {
+            frame.rect(frame.bounds(), Color::hex(0xff00ff));
+            frame.rect(Rect::new(5.0, 2.0, 17.0, 13.0), Color::hex(0x00ff80));
+        }));
+    }
+
+    fn paint(
+        renderer: &mut Renderer,
+        base: &[(Rect, Color)],
+        rect: Rect,
+        clip: Rect,
+        markdown: Color,
+    ) -> usize {
+        let mut skipped = usize::MAX;
+        assert!(renderer.draw(|frame| {
+            skipped = frame.base_prefill_skipped_pixels();
+            frame.base(base);
+            frame.within(clip, |frame| {
+                frame.rect_clipped(rect, markdown, 0.0, frame.bounds());
+                // 半透明内容应混合到新的 Markdown 底色上。
+                frame.rect(
+                    Rect::new(9.25, 5.5, 7.5, 4.75),
+                    Color::hex(0x204080).alpha(0.4),
+                );
+            });
+            assert_eq!(frame.base_prefill_skipped_pixels(), skipped);
+        }));
+        skipped
+    }
+
+    fn same_pixels(actual: &Renderer, expected: &Renderer) {
+        let actual = actual.image().unwrap();
+        let expected = expected.image().unwrap();
+        assert_eq!(
+            (actual.width, actual.height),
+            (expected.width, expected.height)
+        );
+        assert_eq!(actual.pixels, expected.pixels);
+    }
+
+    #[test]
+    fn scaled_and_clipped_covers_preserve_all_pixels_and_skip_real_work() {
+        let base = base();
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let covers = [
+            (Rect::new(4.0, 3.0, 20.0, 12.0), bounds),
+            (Rect::new(2.2, 1.3, 23.4, 15.2), bounds),
+            (Rect::new(-4.5, -2.25, 43.0, 26.0), bounds),
+            (
+                Rect::new(-5.4, -2.2, 40.0, 30.0),
+                Rect::new(3.2, 2.6, 15.4, 9.7),
+            ),
+            (
+                Rect::new(23.2, 12.3, 14.1, 12.2),
+                Rect::new(20.4, 10.6, 18.0, 15.0),
+            ),
+        ];
+        for (scale, integer_skip) in [(1.0, 180), (1.25, 299), (2.0, 836)] {
+            let (mut actual, mut expected) = (renderer(scale), renderer(scale));
+            for markdown in [MARKDOWN, base[1].1] {
+                for (index, &(rect, clip)) in covers.iter().enumerate() {
+                    seed(&mut actual);
+                    seed(&mut expected);
+                    let cover = if index == 2 {
+                        rect // 画布之外的原始覆盖区也必须安全裁剪。
+                    } else {
+                        rect.intersect(clip)
+                    };
+                    actual.base_next_frame_with_cover(&base, cover);
+                    expected.base_next_frame(&base);
+                    let skipped = paint(&mut actual, &base, rect, clip, markdown);
+                    assert!(skipped > 0, "scale={scale} case={index}");
+                    if index == 0 {
+                        // 四边各保留一个物理像素，而不是一个逻辑像素。
+                        assert_eq!(skipped, integer_skip, "scale={scale}");
+                    }
+                    assert_eq!(paint(&mut expected, &base, rect, clip, markdown), 0);
+                    same_pixels(&actual, &expected);
+                    // 下一帧没有声明，不能沿用刚才的覆盖区或计数。
+                    assert_eq!(paint(&mut actual, &base, rect, clip, markdown), 0);
+                    assert_eq!(paint(&mut expected, &base, rect, clip, markdown), 0);
+                    same_pixels(&actual, &expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_tiny_off_canvas_and_invalid_covers_fall_back() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let covers = [
+            Rect::new(2.0, 3.0, 0.0, 8.0),
+            Rect::new(2.0, 3.0, 8.0, 0.0),
+            Rect::new(2.0, 3.0, -8.0, 8.0),
+            Rect::new(2.0, 3.0, 8.0, -8.0),
+            Rect::new(2.0, 3.0, 0.25, 8.0),
+            Rect::new(2.0, 3.0, 8.0, 0.25),
+            Rect::new(-20.0, -20.0, 8.0, 8.0),
+            Rect::new(40.0, 30.0, 8.0, 8.0),
+            Rect::new(f32::NAN, 3.0, 8.0, 8.0),
+            Rect::new(2.0, f32::NAN, 8.0, 8.0),
+            Rect::new(2.0, 3.0, f32::NAN, 8.0),
+            Rect::new(2.0, 3.0, 8.0, f32::NAN),
+            Rect::new(f32::INFINITY, 3.0, 8.0, 8.0),
+            Rect::new(2.0, f32::NEG_INFINITY, 8.0, 8.0),
+            Rect::new(2.0, 3.0, f32::INFINITY, 8.0),
+            Rect::new(2.0, 3.0, 8.0, f32::INFINITY),
+        ];
+        for scale in [1.0, 1.25, 2.0] {
+            let (mut actual, mut expected) = (renderer(scale), renderer(scale));
+            for cover in covers {
+                seed(&mut actual);
+                seed(&mut expected);
+                actual.base_next_frame_with_cover(&base, cover);
+                expected.base_next_frame(&base);
+                assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 0);
+                assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+                same_pixels(&actual, &expected);
+            }
+        }
+    }
+
+    #[test]
+    fn base_mismatch_restores_the_entire_background_before_drawing() {
+        let declared = base();
+        let actual_base = [
+            (Rect::new(1.2, 2.4, 9.6, 11.2), Color::hex(0x994422)),
+            (Rect::new(6.8, 7.2, 20.4, 9.6), Color::hex(0x336699)),
+        ];
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let (mut covered, mut declared_only, mut undeclared) =
+            (renderer(1.25), renderer(1.25), renderer(1.25));
+        for actual_base in [&actual_base[..], &[][..]] {
+            seed(&mut covered);
+            seed(&mut declared_only);
+            seed(&mut undeclared);
+            covered.base_next_frame_with_cover(&declared, rect);
+            declared_only.base_next_frame(&declared);
+            assert!(paint(&mut covered, actual_base, rect, bounds, MARKDOWN) > 0);
+            assert_eq!(
+                paint(&mut declared_only, actual_base, rect, bounds, MARKDOWN),
+                0
+            );
+            assert_eq!(
+                paint(&mut undeclared, actual_base, rect, bounds, MARKDOWN),
+                0
+            );
+            same_pixels(&covered, &declared_only);
+            same_pixels(&covered, &undeclared);
+        }
+    }
+
+    #[test]
+    fn replacing_the_base_declaration_clears_or_replaces_its_cover() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let (mut actual, mut expected) = (renderer(1.0), renderer(1.0));
+        for clear in [false, true] {
+            let replacement = if clear { &[][..] } else { &base[..] };
+            seed(&mut actual);
+            seed(&mut expected);
+            actual.base_next_frame_with_cover(&base, bounds);
+            actual.base_next_frame(replacement);
+            expected.base_next_frame(replacement);
+            assert_eq!(paint(&mut actual, replacement, rect, bounds, MARKDOWN), 0);
+            assert_eq!(paint(&mut expected, replacement, rect, bounds, MARKDOWN), 0);
+            same_pixels(&actual, &expected);
+        }
+        actual.base_next_frame_with_cover(&base, bounds);
+        actual.base_next_frame_with_cover(&base, rect);
+        expected.base_next_frame(&base);
+        assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 180);
+        assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+        same_pixels(&actual, &expected);
+    }
+
+    #[test]
+    fn transparent_or_absent_bases_never_skip_initial_pixels() {
+        let opaque = base();
+        let transparent = [opaque[0], (opaque[1].0, opaque[1].1.alpha(0.5)), opaque[2]];
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let (mut actual, mut expected) = (renderer(1.25), renderer(1.25));
+        for base in [&transparent[..], &[][..]] {
+            seed(&mut actual);
+            seed(&mut expected);
+            // 第二次声明也必须清除先前已接受的不透明 base/cover。
+            actual.base_next_frame_with_cover(&opaque, bounds);
+            actual.base_next_frame_with_cover(base, rect);
+            expected.base_next_frame(base);
+            assert_eq!(paint(&mut actual, base, rect, bounds, MARKDOWN), 0);
+            assert_eq!(paint(&mut expected, base, rect, bounds, MARKDOWN), 0);
+            same_pixels(&actual, &expected);
+        }
+    }
+
+    #[test]
+    fn wallpaper_always_preserves_the_original_prefill_path() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let rgba = [255, 30, 50, 255, 20, 200, 90, 255];
+        let all = [BACKGROUND, base[0].1, base[1].1, base[2].1, MARKDOWN];
+        let mixed = [BACKGROUND, base[0].1];
+        for fit in [
+            WallpaperFit::Fill,
+            WallpaperFit::Fit,
+            WallpaperFit::Stretch,
+            WallpaperFit::Tile,
+        ] {
+            let (mut actual, mut expected) = (renderer(1.25), renderer(1.25));
+            for surfaces in [&all[..], &mixed[..], &[][..]] {
+                let wall = Arc::new(Wallpaper::new((2, 1), &rgba, 0.6, fit).unwrap());
+                actual.set_wallpaper(Some(Arc::clone(&wall)), surfaces);
+                expected.set_wallpaper(Some(wall), surfaces);
+                seed(&mut actual);
+                seed(&mut expected);
+                actual.base_next_frame_with_cover(&base, rect);
+                expected.base_next_frame(&base);
+                assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 0);
+                assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+                same_pixels(&actual, &expected);
+            }
+            actual.set_wallpaper(None, &[]);
+            expected.set_wallpaper(None, &[]);
+            actual.base_next_frame_with_cover(&base, rect);
+            expected.base_next_frame(&base);
+            assert!(paint(&mut actual, &base, rect, bounds, MARKDOWN) > 0);
+            assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+            same_pixels(&actual, &expected);
+        }
+    }
+
+    #[test]
+    fn wallpaper_changes_after_declaration_cannot_reuse_a_cover() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let rgba = [255, 30, 50, 255, 20, 200, 90, 255];
+        let wall = Arc::new(Wallpaper::new((2, 1), &rgba, 0.6, WallpaperFit::Fill).unwrap());
+        let surfaces = [BACKGROUND, base[0].1];
+        let (mut actual, mut expected) = (renderer(1.25), renderer(1.25));
+
+        actual.base_next_frame_with_cover(&base, rect);
+        expected.base_next_frame(&base);
+        actual.set_wallpaper(Some(Arc::clone(&wall)), &surfaces);
+        expected.set_wallpaper(Some(wall), &surfaces);
+        assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 0);
+        assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+        same_pixels(&actual, &expected);
+
+        // 壁纸存在时拒绝的声明不能在壁纸移除后重新生效。
+        actual.base_next_frame_with_cover(&base, rect);
+        expected.base_next_frame(&base);
+        actual.set_wallpaper(None, &[]);
+        expected.set_wallpaper(None, &[]);
+        assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 0);
+        assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+        same_pixels(&actual, &expected);
+    }
+
+    #[test]
+    fn legacy_cover_is_ignored_while_a_base_is_declared() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let (mut actual, mut expected) = (renderer(1.0), renderer(1.0));
+        for legacy_first in [false, true] {
+            seed(&mut actual);
+            seed(&mut expected);
+            // 旧声明比真正覆盖区更大，base 的优先级必须保证外围仍填充完整。
+            if legacy_first {
+                actual.cover_next_frame(bounds);
+            }
+            actual.base_next_frame_with_cover(&base, rect);
+            if !legacy_first {
+                actual.cover_next_frame(bounds);
+            }
+            expected.cover_next_frame(bounds);
+            expected.base_next_frame(&base);
+            assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 180);
+            assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+            same_pixels(&actual, &expected);
+            assert_eq!(paint(&mut actual, &base, rect, bounds, MARKDOWN), 0);
+            assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+            same_pixels(&actual, &expected);
+        }
+        // 没有 base 时仍可独立使用旧 cover；它不计入新 API 的省略像素数。
+        actual.base_next_frame_with_cover(&[], rect);
+        actual.cover_next_frame(rect);
+        expected.cover_next_frame(rect);
+        assert_eq!(paint(&mut actual, &[], rect, bounds, MARKDOWN), 0);
+        assert_eq!(paint(&mut expected, &[], rect, bounds, MARKDOWN), 0);
+        same_pixels(&actual, &expected);
+    }
+
+    #[test]
+    fn transparent_image_drawing_has_no_prefill_cover_state() {
+        let base = base();
+        let rect = Rect::new(4.0, 3.0, 20.0, 12.0);
+        let bounds = Rect::new(0.0, 0.0, 32.0, 20.0);
+        let (mut actual, mut expected) = (renderer(1.25), renderer(1.25));
+        actual.base_next_frame_with_cover(&base, rect);
+        expected.base_next_frame(&base);
+        let draw_icon = |frame: &mut Frame<'_>| {
+            assert_eq!(frame.base_prefill_skipped_pixels(), 0);
+            frame.rect(
+                Rect::new(1.0, 2.0, 4.0, 3.0),
+                Color::hex(0xffcc00).alpha(0.5),
+            );
+        };
+        let actual_icon = actual.draw_transparent(8.0, 8.0, draw_icon);
+        let expected_icon = expected.draw_transparent(8.0, 8.0, draw_icon);
+        assert_eq!(actual_icon.pixels, expected_icon.pixels);
+        // 独立小图不消费为下一次普通 draw 声明的底色和覆盖区。
+        assert!(paint(&mut actual, &base, rect, bounds, MARKDOWN) > 0);
+        assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
+        same_pixels(&actual, &expected);
+    }
+}
+
 /// 字重对有字重轴的字体、没有字重轴的字体和轮廓由系统提供的字体都生效，字宽不变；有字重轴或
 /// 命名实例时还能调细。
 #[cfg(target_os = "macos")]

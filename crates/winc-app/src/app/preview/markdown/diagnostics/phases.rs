@@ -97,6 +97,7 @@ pub(crate) enum Counter {
     PrepareOutlineAligns,
     PrepareLiveLeaves,
     PreparePlaceHolds,
+    PreparePrefillSkippedPixels,
     FitReuses,
     FitDeferred,
     FitRebuilds,
@@ -125,6 +126,7 @@ const COUNTER_NAMES: [&str; Counter::FixedDraws as usize + 1] = [
     "prepare_outline_aligns",
     "prepare_live_leaves",
     "prepare_place_holds",
+    "prepare_prefill_skipped_pixels",
     "minimap_fit_reuses",
     "minimap_fit_deferred",
     "minimap_fit_rebuilds",
@@ -344,8 +346,8 @@ mod tests {
         let at = Instant::now();
         let mut totals = Totals::default();
         for (millis, counts) in [
-            ([7, 1, 0, 0, 0, 0, 0, 0], [1, 2, 3, 4]),
-            ([1, 7, 0, 0, 0, 0, 0, 0], [2, 3, 4, 5]),
+            ([7, 1, 0, 0, 0, 0, 0, 0], [1, 2, 3, 4, 100]),
+            ([1, 7, 0, 0, 0, 0, 0, 0], [2, 3, 4, 5, 200]),
         ] {
             let mut trace = Trace::new_at(at);
             prepare_at(&mut trace, at, millis);
@@ -354,6 +356,7 @@ mod tests {
                 Counter::PrepareOutlineAligns,
                 Counter::PrepareLiveLeaves,
                 Counter::PreparePlaceHolds,
+                Counter::PreparePrefillSkippedPixels,
             ]
             .into_iter()
             .zip(counts)
@@ -387,6 +390,7 @@ mod tests {
             "prepare_outline_aligns=5",
             "prepare_live_leaves=7",
             "prepare_place_holds=9",
+            "prepare_prefill_skipped_pixels=300",
         ] {
             assert!(line.split_whitespace().any(|field| field == expected));
         }

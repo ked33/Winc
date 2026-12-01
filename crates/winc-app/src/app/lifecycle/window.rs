@@ -829,6 +829,8 @@ impl App {
         if self.settings_reuses_base(window, scale) {
             // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
             renderer.cover_next_frame(window);
+        } else if let Some(cover) = view::markdown_background_cover(self) {
+            renderer.base_next_frame_with_cover(&view::base(self), cover);
         } else {
             renderer.base_next_frame(&view::base(self));
         }

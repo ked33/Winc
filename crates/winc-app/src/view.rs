@@ -83,6 +83,45 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     ]
 }
 
+/// 本帧必由 Markdown 原位不透明清底覆盖的区域，用于省去渲染器提前写入的底色。
+///
+/// 仅声明单窗格原生 Markdown 完整预览；其入口在解析尚未返回时也会先填充背景。
+/// 设置快照、窗格切换和其他预览入口保持完整预填充，不依赖上帧像素或初始底色相同。
+pub(crate) fn markdown_background_cover(app: &App) -> Option<Rect> {
+    if app.settings.open
+        || app.settings.motion.is_some()
+        || app.editor.panes.is_split()
+        || !app.panes.rects.is_empty()
+        || app.panes.card.is_some()
+        || app.panes.motion.is_some()
+        || app.panes.drawing_background
+        || app.git.merge.panes.is_some()
+        || app.layout.split.w > 0.0
+        || app.palette.markdown_bg().a != 1.0
+    {
+        return None;
+    }
+    // 与 editor::draw_surface 的分支顺序对应，排除所有可在原生 Markdown 之前返回的文档。
+    let doc = app.editor.active()?;
+    if doc.terminal
+        || doc.picture.is_some()
+        || doc.reading.is_some()
+        || doc.unsupported.is_some()
+        || doc.table.is_some()
+        || doc.preview_kind() != Some(winc_editor::PreviewKind::Markdown)
+        || doc.preview_mode() != winc_editor::PreviewMode::Preview
+    {
+        return None;
+    }
+    let area = app.layout.markdown_content().intersect(app.layout.editor);
+    (area.w > 0.0
+        && area.h > 0.0
+        && [area.x, area.y, area.w, area.h, area.right(), area.bottom()]
+            .into_iter()
+            .all(f32::is_finite))
+    .then_some(area)
+}
+
 /// 绘制编辑区；差异和日志的点击区域裁剪在编辑区内，包括终端最大化后的零宽、零高区域。
 fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
     if app.editor.active().is_some_and(|doc| doc.terminal) {

@@ -273,6 +273,8 @@ pub struct Renderer {
     cover: Option<Rect>,
     /// 下一帧的底色矩形（物理像素），见 [`Self::base_next_frame`]。
     base: Vec<(IRect, u32)>,
+    /// 下一帧底色预填时跳过的区域（逻辑像素），见 [`Self::base_next_frame_with_cover`]。
+    base_cover: Option<Rect>,
     /// `Canvas::fill_layered` 复用的行缓冲。
     row: Vec<u32>,
     /// 窗口背景图，见 [`Self::set_wallpaper`]；多个窗口可以共用同一张。
@@ -496,6 +498,7 @@ impl Renderer {
             background: background.argb(),
             cover: None,
             base: Vec::new(),
+            base_cover: None,
             row: Vec::new(),
             wallpaper: None,
             surfaces: Vec::new(),
@@ -542,6 +545,7 @@ impl Renderer {
             background: background.argb(),
             cover: None,
             base: Vec::new(),
+            base_cover: None,
             row: Vec::new(),
             wallpaper: None,
             surfaces: Vec::new(),
@@ -762,9 +766,27 @@ impl Renderer {
     /// [`Self::cover_next_frame`]。
     pub fn base_next_frame(&mut self, rects: &[(Rect, Color)]) {
         self.base.clear();
+        self.base_cover = None;
         if rects.iter().all(|(_, color)| color.a >= 1.0) {
             let scale = self.scale;
             (self.base).extend(rects.iter().map(|&(r, c)| (r.to_pixels(scale), c.argb())));
+        }
+    }
+
+    /// 声明下一帧的底色，并跳过随后必然被不透明内容完全覆盖的 `cover` 内部。
+    ///
+    /// 调用方须保证 `paint` 在当前裁剪和不透明度下完整覆盖该区域；覆盖前不得读取其中的
+    /// 旧像素并用于区域之外或保存供以后使用，例如提前调用 [`Frame::snapshot`]。
+    /// [`Frame::base`] 的匹配声明不再保证此区域已填色；后续的不透明填充仍须正常绘制。
+    ///
+    /// 仅在底色声明非空、全部不透明且没有背景图时采用。绘制时再次验证条件，先将区域四边
+    /// 各内缩一个物理像素，再裁剪到画布；无效或空区域不跳过。声明只用于下一次 `draw`
+    /// 或 `draw_profiled`（失败也消耗），再次声明底色会替换它；不改变
+    /// [`Self::cover_next_frame`] 与底色声明的优先顺序。
+    pub fn base_next_frame_with_cover(&mut self, rects: &[(Rect, Color)], cover: Rect) {
+        self.base_next_frame(rects);
+        if !self.base.is_empty() && self.wallpaper.is_none() {
+            self.base_cover = Some(cover);
         }
     }
 
@@ -805,6 +827,7 @@ impl Renderer {
                 (area.x0 + 1, area.y0 + 1, area.x1 - 1, area.y1 - 1);
             Covered::new(area, 0.0)
         });
+        let base_cover = self.base_cover.take();
         let (based, row) = (&self.base, &mut self.row);
         let (wallpaper, surfaces) = (self.wallpaper.as_deref(), &self.surfaces);
         let (wall_map, wall_rects) = (&mut self.wall_map, &mut self.wall_rects);
@@ -839,6 +862,26 @@ impl Renderer {
             let layered = wall
                 .zip(tint(background))
                 .filter(|_| wall_rects.len() == based.len());
+            let base_cover = base_cover
+                .filter(|_| wall.is_none() && !based.is_empty())
+                .filter(|rect| {
+                    rect.w > 0.0
+                        && rect.h > 0.0
+                        && [rect.x, rect.y, rect.w, rect.h, rect.right(), rect.bottom()]
+                            .into_iter()
+                            .all(f32::is_finite)
+                })
+                .and_then(|rect| {
+                    let area = rect.to_pixels(scale);
+                    let area = IRect {
+                        x0: area.x0.saturating_add(1).clamp(0, all.x1),
+                        y0: area.y0.saturating_add(1).clamp(0, all.y1),
+                        x1: area.x1.saturating_sub(1).clamp(0, all.x1),
+                        y1: area.y1.saturating_sub(1).clamp(0, all.y1),
+                    };
+                    (area.x0 < area.x1 && area.y0 < area.y1).then_some(area)
+                });
+            let mut base_prefill_skipped_pixels = 0;
             if let Some((wall, k)) = layered {
                 // 整个窗口随后被不透明的内容覆盖时（见 `cover_next_frame`），跳过这些像素。
                 let plain = background | 0xff00_0000;
@@ -854,7 +897,8 @@ impl Renderer {
             } else if based.is_empty() {
                 canvas.fill_except(background, cover);
             } else {
-                canvas.fill_layered(background, based, row);
+                base_prefill_skipped_pixels =
+                    canvas.fill_layered_except(background, based, base_cover, row);
             }
             paint(&mut Frame {
                 canvas,
@@ -869,6 +913,7 @@ impl Renderer {
                 toward: None,
                 background,
                 based,
+                base_prefill_skipped_pixels,
                 wall,
                 surfaces,
             });
@@ -935,6 +980,7 @@ impl Renderer {
                 toward: None,
                 background,
                 based: &[],
+                base_prefill_skipped_pixels: 0,
                 wall: None,
                 surfaces: &[],
             });

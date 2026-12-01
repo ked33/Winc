@@ -721,20 +721,37 @@ impl Canvas<'_> {
     /// 上下边将画布分为若干横带，带内各行相同，在 `row` 中生成一行后逐行复制。逐个填充时写入
     /// 地址不连续，实测（M4 Pro，2560 × 1640，三个矩形）耗时 0.95 ms，本方法 0.15 ms。
     pub fn fill_layered(&mut self, background: u32, rects: &[(IRect, u32)], row: &mut Vec<u32>) {
+        self.fill_layered_except(background, rects, None, row);
+    }
+
+    /// 与 [`Self::fill_layered`] 相同，但跳过 `covered` 中随后必然被不透明内容覆盖的像素，
+    /// 返回实际跳过的像素数。覆盖前不得读取这些旧像素用于区域之外或保存供以后使用。
+    pub fn fill_layered_except(
+        &mut self,
+        background: u32,
+        rects: &[(IRect, u32)],
+        covered: Option<IRect>,
+        row: &mut Vec<u32>,
+    ) -> usize {
         if self.stride == 0 {
-            return;
+            return 0;
         }
         let (w, h) = (self.width as i32, self.height as i32);
+        let covered = covered
+            .map(|area| area.intersect(IRect::new(0, 0, w, h)))
+            .filter(|area| !area.is_empty());
         let n = (self.stride * self.height).min(self.px.len());
         row.clear();
         row.resize(self.stride, 0);
 
         let mut y = 0;
+        let mut skipped = 0;
         while y < h {
-            // 横带止于下一条矩形边界。
+            // 横带止于下一条底色或跳过区域的边界，带内各行的像素及跳过范围相同。
             let end = rects
                 .iter()
                 .flat_map(|(r, _)| [r.y0, r.y1])
+                .chain(covered.into_iter().flat_map(|area| [area.y0, area.y1]))
                 .filter(|&edge| edge > y)
                 .fold(h, i32::min);
             row.fill(background | 0xff00_0000);
@@ -745,11 +762,23 @@ impl Canvas<'_> {
                 }
             }
             let (from, to) = (y as usize * self.stride, end as usize * self.stride);
-            for line in self.px[from.min(n)..to.min(n)].chunks_mut(self.stride) {
-                line.copy_from_slice(&row[..line.len()]);
+            let lines = self.px[from.min(n)..to.min(n)].chunks_mut(self.stride);
+            if let Some(area) = covered.filter(|area| area.y0 <= y && y < area.y1) {
+                for line in lines {
+                    let len = line.len();
+                    let (a, b) = ((area.x0 as usize).min(len), (area.x1 as usize).min(len));
+                    line[..a].copy_from_slice(&row[..a]);
+                    line[b..].copy_from_slice(&row[b..len]);
+                    skipped += b - a;
+                }
+            } else {
+                for line in lines {
+                    line.copy_from_slice(&row[..line.len()]);
+                }
             }
             y = end;
         }
+        skipped
     }
 
     /// 与 [`Self::fill_layered`] 相同，但各处透出背景图：`background` 和 `rects` 中的颜色都是
