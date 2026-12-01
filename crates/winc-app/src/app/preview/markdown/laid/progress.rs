@@ -12,6 +12,7 @@ use super::block::{lay_block, live_raw, with_cx};
 use super::{Laid, Near, SHED_BLOCKS};
 use crate::app::App;
 use crate::app::preview::markdown::LiveLeaf;
+use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
 
 /// 当前块槽位的稳定元数据；重新解析或排版条件变化时随整篇排版替换。
 #[derive(Default)]
@@ -83,6 +84,13 @@ impl Laid {
         near: Near,
         loaded: &[PathBuf],
     ) -> bool {
+        // 本地样本不借用 App；关闭诊断时不新增诊断时钟，也不累计下面的阶段与计数。
+        let mut trace = app
+            .preview
+            .markdown
+            .diagnostics
+            .as_ref()
+            .map(|_| Trace::new());
         let key = self.key;
         let near = (self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
@@ -96,9 +104,15 @@ impl Laid {
                 .copied()
                 .chain(self.work.keys().copied())
                 .collect();
+            if let Some(trace) = &mut trace {
+                trace.add_count(Counter::ImageCandidates, candidates.len());
+            }
             for i in candidates {
                 if self.progress.hidden[i] {
                     continue;
+                }
+                if let Some(trace) = &mut trace {
+                    trace.add_count(Counter::ImageChecked, 1);
                 }
                 let affected = self.blocks[i].1.uses_any(loaded)
                     || self
@@ -106,6 +120,9 @@ impl Laid {
                         .get(&i)
                         .is_some_and(|(_, work)| work.uses_any(loaded));
                 if affected {
+                    if let Some(trace) = &mut trace {
+                        trace.add_count(Counter::ImageAffected, 1);
+                    }
                     if let Some((_, work)) = self.work.remove(&i) {
                         memo_refs_changed |= !work.memo_keys().is_empty();
                         discarded = true;
@@ -118,6 +135,9 @@ impl Laid {
                     self.progress.queue(i);
                 }
             }
+        }
+        if let Some(trace) = &mut trace {
+            trace.mark(Phase::ResumeInvalidate);
         }
         // 只检查新保留范围内的块，滚到已释放的内容时加入待办；不扫描全文找候选。
         if let Some(near) = &near {
@@ -153,6 +173,10 @@ impl Laid {
         let wanted = with_cx(app, frame, key, |cx, env| {
             // 在 prepare 之后取基线。纯图片更新可能不增删任何排版缓存或其引用。
             let memo_len = cx.memo.len();
+            if let Some(trace) = &mut trace {
+                // 包含 with_cx 构造上下文与 prepare，块排版阶段从此处开始。
+                trace.mark(Phase::ResumeSetup);
+            }
             while !self.progress.todo.is_empty() {
                 let selected = self
                     .progress
@@ -169,6 +193,9 @@ impl Laid {
                     })
                     .or_else(|| self.progress.todo.first().copied());
                 let Some(i) = selected else { break };
+                if let Some(trace) = &mut trace {
+                    trace.add_count(Counter::BlockAttempts, 1);
+                }
                 let block = &parsed.blocks[i];
                 let raw = raw.as_ref().filter(|raw| raw.block == i);
                 cx.repeat = self.progress.repeats[i];
@@ -216,8 +243,23 @@ impl Laid {
                     break;
                 }
             }
+            if let Some(trace) = &mut trace {
+                trace.add_count(Counter::BlocksCompleted, completed.len());
+                // 整个循环只取一次结束时钟，包含选块、续排、完整块提交与局部 TOC 更新。
+                trace.mark(Phase::ResumeBlocks);
+            }
             // 尺寸和字符数分别失效；同尺寸图片更新或恢复绘制项不重算未变的全文索引。
             self.update_positions(height_from, chars_from);
+            if let Some(trace) = &mut trace {
+                trace.add_count(
+                    Counter::HeightSuffix,
+                    height_from.map_or(0, |first| self.blocks.len() - first),
+                );
+                trace.add_count(
+                    Counter::CharsSuffix,
+                    chars_from.map_or(0, |first| self.blocks.len() - first),
+                );
+            }
             if !completed.is_empty() {
                 // 即使尺寸、字符数相同，换行、字形与原文映射仍可能变化。
                 self.caret.set(None);
@@ -235,6 +277,9 @@ impl Laid {
                     }
                 }
             }
+            if let Some(trace) = &mut trace {
+                trace.mark(Phase::ResumePositions);
+            }
             for (&i, (_, work)) in &self.work {
                 if self.unresolved.get(i).copied().unwrap_or(false) {
                     let old = &self.blocks[i].1;
@@ -244,7 +289,13 @@ impl Laid {
                     memo_refs_changed |= old.memo != draft.memo;
                     self.progress.track_images(i, &draft);
                     self.blocks[i].1 = Arc::new(draft);
+                    if let Some(trace) = &mut trace {
+                        trace.add_count(Counter::DraftBlocks, 1);
+                    }
                 }
+            }
+            if let Some(trace) = &mut trace {
+                trace.mark(Phase::ResumeDrafts);
             }
             // 无完整块提交时不重建概览；长表格的测宽帧尤其不应重复整理全文。
             if !completed.is_empty() && overview_on {
@@ -262,6 +313,12 @@ impl Laid {
                     }
                 }
                 overview.finish();
+                if let Some(trace) = &mut trace {
+                    trace.add_count(Counter::MinimapRebuilds, 1);
+                }
+            }
+            if let Some(trace) = &mut trace {
+                trace.mark(Phase::ResumeMinimap);
             }
             // 已离开保留范围的旧块，以及本帧在屏外刚完成的块，沿用原有释放策略。
             for i in leaving
@@ -280,7 +337,13 @@ impl Laid {
                     memo_refs_changed |= !block.memo.is_empty();
                     self.blocks[i].1 = Arc::new(block.shed());
                     discarded = true;
+                    if let Some(trace) = &mut trace {
+                        trace.add_count(Counter::ShedBlocks, 1);
+                    }
                 }
+            }
+            if let Some(trace) = &mut trace {
+                trace.mark(Phase::ResumeShed);
             }
             // 保留原有清理规则；缓存与引用均未变化时，清理结果也不会变，避免全文扫描。
             if (discarded || !completed.is_empty())
@@ -296,6 +359,12 @@ impl Laid {
                 } else {
                     cx.memo.sweep(used);
                 }
+                if let Some(trace) = &mut trace {
+                    trace.add_count(Counter::MemoCleanups, 1);
+                }
+            }
+            if let Some(trace) = &mut trace {
+                trace.mark(Phase::ResumeMemo);
             }
             std::mem::take(&mut cx.wanted)
         });
@@ -303,6 +372,10 @@ impl Laid {
         if text_changed {
             app.preview.markdown.find_doc = None;
             app.preview.markdown.selection = None;
+        }
+        if let Some(trace) = &mut trace {
+            // 请求函数可能发现已有槽位直接返回；这里统计调用次数，不代表新启动的后台任务。
+            trace.add_count(Counter::ImageRequests, wanted.len());
         }
         for (path, url) in wanted {
             app.request_markdown_image(&path, &url);
@@ -314,6 +387,12 @@ impl Laid {
             self.unresolved.clear();
         }
         app.preview.markdown.catch_up.pending = self.pending();
+        if let Some(mut trace) = trace {
+            trace.mark(Phase::ResumeFinalize);
+            if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
+                diagnostics.record_phases(trace);
+            }
+        }
         !completed.is_empty() || drafted
     }
 

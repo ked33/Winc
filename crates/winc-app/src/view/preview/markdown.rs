@@ -10,6 +10,7 @@ use winc_render::{Color, FontKind, Frame, Rect, Stroke};
 
 use crate::app::Hover;
 use crate::app::animation::CaretTarget;
+use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
 use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
@@ -91,6 +92,12 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；
 /// 需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    let mut trace = app
+        .preview
+        .markdown
+        .diagnostics
+        .as_ref()
+        .map(|_| Trace::new());
     if !app.markdown_toc_on() {
         app.clear_markdown_toc();
     }
@@ -194,6 +201,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 .collect(),
         }
     };
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewPrepare);
+    }
     let layout::LayoutOutput {
         mut laid,
         still,
@@ -217,6 +227,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             refold,
         },
     );
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewResolve);
+    }
     if app.layout.markdown_minimap.w > 0.0 {
         app.preview.markdown.minimap.ensure(&laid, &parsed, frame);
     }
@@ -267,6 +280,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.apply_live_find_match();
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewRestore);
+    }
 
     let max = (app.preview.markdown.height - area.h).max(0.0);
     let scroll = app.preview.markdown.scroll().min(max);
@@ -692,6 +708,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             }
         }
     }
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewBody);
+    }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
@@ -839,11 +858,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else if owns_caret {
         app.caret_hidden();
     }
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewControls);
+    }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
     for (path, size) in wanted {
         app.request_markdown_pixels(&path, size);
     }
     app.release_markdown_images(&images, &missing);
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewImages);
+    }
     draw_table_scrollbar(app, frame, chosen, area);
     let covered = draw_heading_folds(app, frame, area, caret_bar);
     if let Some(bar) = caret_bar.filter(|bar| {
@@ -863,9 +888,26 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
         crate::view::editor::caret_stroke(frame, bar, ColorKey::MarkdownCaret.get(p), clip);
     }
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewDecorations);
+    }
     draw_broken_links(app, frame, area);
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewLinks);
+    }
+    if let Some(trace) = &mut trace
+        && app.markdown_toc_on()
+    {
+        trace.add_count(Counter::TocEnabled, 1);
+    }
     draw_toc(app, frame, area, pad);
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewToc);
+    }
     minimap::draw(app, frame);
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewMinimap);
+    }
 
     // 滚动条位于整块预览最右侧；缩略图独立占一列，不改变正文排版宽度。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);
@@ -880,6 +922,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         scroll,
         content,
     );
+    if let Some(trace) = &mut trace {
+        trace.mark(Phase::PreviewScrollbar);
+    }
+    if let Some(trace) = trace
+        && let Some(diagnostics) = app.preview.markdown.diagnostics.as_mut()
+    {
+        diagnostics.record_phases(trace);
+    }
 }
 
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。

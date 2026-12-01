@@ -22,6 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::laid::Key;
 
 pub(crate) mod images;
+pub(crate) mod phases;
 pub(crate) mod window;
 
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
@@ -52,6 +53,7 @@ pub(crate) struct Diagnostics {
     frame_prepare: Option<Duration>,
     layout_started: Option<Instant>,
     pending_work_resets: u64,
+    pending_phases: phases::Totals,
 }
 
 struct Session {
@@ -86,6 +88,7 @@ struct Session {
     presented: u64,
     setup_failures: u64,
     present_failures: u64,
+    phases: phases::Totals,
     complete: bool,
     finished: bool,
 }
@@ -101,6 +104,7 @@ impl Diagnostics {
                 frame_prepare: None,
                 layout_started: None,
                 pending_work_resets: 0,
+                pending_phases: phases::Totals::default(),
             });
         } else if let Some(mut diagnostics) = slot.take() {
             diagnostics.cancel("disabled");
@@ -111,6 +115,7 @@ impl Diagnostics {
     pub(crate) fn begin_frame(&mut self) {
         self.frame_started = Some(Instant::now());
         self.frame_prepare = None;
+        self.pending_phases = phases::Totals::default();
     }
 
     /// 放在 prepare 结束处。本帧尚未建立布局会话时先保留样本，在帧结束时一起归入会话。
@@ -161,6 +166,13 @@ impl Diagnostics {
     /// 本次布局内部按实际失效数量记录进度丢弃，供图片更新等局部重置路径使用。
     pub(crate) fn record_work_resets(&mut self, count: usize) {
         self.pending_work_resets = self.pending_work_resets.saturating_add(count as u64);
+    }
+
+    /// 本地样本只归当前窗格；延至帧末合并，避免新会话替换丢失本帧的细分耗时。
+    pub(crate) fn record_phases(&mut self, trace: phases::Trace) {
+        if self.frame_started.is_some() {
+            self.pending_phases.merge(trace.totals);
+        }
     }
 
     /// 放在排版返回处；完成记录延至 `end_frame`，以便包含最后一帧的绘制耗时。
@@ -223,12 +235,15 @@ impl Diagnostics {
             .take()
             .map(|started| now.saturating_duration_since(started));
         let prepare = self.frame_prepare.take();
+        // 无会话、已完成会话或绘制失败也必须消费样本，不能串到后续图片更新会话。
+        let phases = std::mem::take(&mut self.pending_phases);
         let Some(session) = &mut self.session else {
             return;
         };
         if session.finished {
             return;
         }
+        session.phases.merge(phases);
         if let Some(elapsed) = frame {
             session.frames = session.frames.saturating_add(1);
             session.frame_wall = session.frame_wall.saturating_add(elapsed);
@@ -267,6 +282,8 @@ impl Diagnostics {
     pub(crate) fn cancel(&mut self, reason: &'static str) {
         self.layout_started = None;
         self.pending_work_resets = 0;
+        // 丢弃被打断帧的局部样本；新 draw 的准备仍在本地 Trace，稍后归入新会话。
+        self.pending_phases = phases::Totals::default();
         if let Some(session) = self.session.take()
             && !session.finished
         {
@@ -309,6 +326,7 @@ impl Session {
             presented: 0,
             setup_failures: 0,
             present_failures: 0,
+            phases: phases::Totals::default(),
             complete: false,
             finished: false,
         }
@@ -441,8 +459,8 @@ impl Log {
             .logical_processors
             .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
         let cpu_percent_min_wall = CPU_PERCENT_MIN_WALL.as_millis();
-        let line = format!(
-            "schema=3 unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
+        let mut line = format!(
+            "schema=4 unix_ms={unix_ms} pid={} session={} event={event} reason={reason} wall_ms={:.3} \
              process_cpu_ms={cpu_ms} process_cpu_avg_percent={cpu_percent} logical_processors={processors} process_cpu_sample_wall_ms={cpu_sample_wall} cpu_percent_min_wall_ms={cpu_percent_min_wall} \
              ui_thread_cpu_ms={ui_cpu_ms} ui_thread_cpu_avg_percent={ui_cpu_percent} background_cpu_ms={background_cpu_ms} background_cpu_avg_percent={background_cpu_percent} \
              parse_wall_ms={parse_wall} layout_calls={} layout_wall_ms={:.3} layout_max_ms={:.3} resumes={} rebuilds={} \
@@ -450,7 +468,7 @@ impl Log {
              frames={} frame_wall_ms={:.3} frame_max_ms={:.3} \
              prepare_calls={} prepare_wall_ms={:.3} prepare_max_ms={:.3} \
              renderer_setup_wall_ms={:.3} renderer_setup_max_ms={:.3} paint_wall_ms={:.3} paint_max_ms={:.3} present_wall_ms={:.3} present_max_ms={:.3} \
-             draw_attempts={} painted={} presented={} setup_failures={} present_failures={} width={:.2} base={:.2} image_version={}\n",
+             draw_attempts={} painted={} presented={} setup_failures={} present_failures={} width={:.2} base={:.2} image_version={}",
             std::process::id(),
             session.id,
             milliseconds(wall),
@@ -485,6 +503,8 @@ impl Log {
             session.key.base,
             session.key.images,
         );
+        session.phases.append_to(&mut line);
+        line.push('\n');
         self.write_line(&line);
     }
 
@@ -695,6 +715,7 @@ mod tests {
                 frame_prepare: None,
                 layout_started: None,
                 pending_work_resets: 0,
+                pending_phases: phases::Totals::default(),
             }
         }
 
@@ -719,6 +740,143 @@ mod tests {
             numbers: false,
             tall: f32::INFINITY,
             bleed: (0.0, 0.0),
+        }
+    }
+
+    fn phase_trace(phase: phases::Phase, millis: u64) -> phases::Trace {
+        let at = Instant::now();
+        let mut trace = phases::Trace::new_at(at);
+        trace.mark_at(phase, at + Duration::from_millis(millis));
+        trace
+    }
+
+    #[test]
+    fn source_change_discards_old_phases_but_keeps_new_local_draw_and_prepare() {
+        use phases::Phase;
+
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        diagnostics.begin_frame();
+        diagnostics.frame_prepare = Some(Duration::from_millis(4));
+        diagnostics.begin_layout(1, key(), 1, true);
+        diagnostics.end_layout(LayoutSample {
+            remaining_blocks: 1,
+            ..LayoutSample::default()
+        });
+        diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        // 新 draw 的 prelude 在本地，直到 begin_layout 确定 source 后才提交。
+        let prelude = phase_trace(Phase::PreviewPrepare, 2);
+        diagnostics.begin_layout(2, key(), 1, true);
+        diagnostics.record_phases(phase_trace(Phase::ResumeBlocks, 3));
+        diagnostics.end_layout(LayoutSample {
+            rebuilt: true,
+            ready_blocks: 1,
+            ..LayoutSample::default()
+        });
+        diagnostics.record_phases(prelude);
+        diagnostics.end_frame(None);
+
+        let text = output.text();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.lines().next().unwrap().contains("event=cancel "));
+        let completed = text.lines().last().unwrap();
+        assert!(completed.contains("event=complete "));
+        assert!(completed.contains("prepare_calls=1 prepare_wall_ms=4.000 "));
+        assert!(completed.contains("preview_prepare_samples=1 preview_prepare_wall_ms=2.000 "));
+        assert!(completed.contains("resume_blocks_samples=1 resume_blocks_wall_ms=3.000 "));
+        assert!(completed.contains("preview_body_samples=0 preview_body_wall_ms=0.000 "));
+    }
+
+    #[test]
+    fn idle_phases_do_not_leak_and_unexpected_work_keeps_current_frame_phases() {
+        use phases::Phase;
+
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        diagnostics.begin_frame();
+        diagnostics.begin_layout(7, key(), 1, true);
+        diagnostics.end_layout(LayoutSample::default());
+        diagnostics.end_frame(None);
+        let first = output.text();
+
+        diagnostics.begin_frame();
+        diagnostics.begin_layout(7, key(), 1, false);
+        diagnostics.end_layout(LayoutSample::default());
+        diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        diagnostics.end_frame(None);
+        assert_eq!(output.text(), first, "完成后的普通绘制不新增日志");
+
+        diagnostics.begin_frame();
+        diagnostics.begin_layout(7, key(), 1, false);
+        diagnostics.record_phases(phase_trace(Phase::ResumeBlocks, 3));
+        // 直到返回时才确认有新工作，Session 会被替换，当前帧样本仍须保留。
+        diagnostics.end_layout(LayoutSample {
+            resumed: true,
+            ..LayoutSample::default()
+        });
+        diagnostics.record_phases(phase_trace(Phase::PreviewBody, 2));
+        diagnostics.end_frame(None);
+        let text = output.text();
+        assert_eq!(text.lines().count(), 2);
+        let completed = text.lines().last().unwrap();
+        assert!(completed.contains("resume_blocks_samples=1 resume_blocks_wall_ms=3.000 "));
+        assert!(completed.contains("preview_body_samples=1 preview_body_wall_ms=2.000 "));
+        diagnostics.end_frame(None);
+        assert_eq!(output.text(), text, "重复结束帧不能重复合并或写盘");
+    }
+
+    #[test]
+    fn orphaned_and_abandoned_frame_phases_are_consumed() {
+        use phases::Phase;
+
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        diagnostics.record_phases(phase_trace(Phase::PreviewToc, 50));
+        diagnostics.begin_frame();
+        diagnostics.record_phases(phase_trace(Phase::PreviewBody, 50));
+        diagnostics.end_frame(None); // 尚未建立布局会话。
+        diagnostics.begin_frame();
+        diagnostics.record_phases(phase_trace(Phase::PreviewLinks, 50));
+        diagnostics.begin_frame(); // 上帧被打断，没有 end_frame。
+        diagnostics.begin_layout(7, key(), 1, true);
+        diagnostics.end_layout(LayoutSample::default());
+        diagnostics.record_phases(phase_trace(Phase::PreviewResolve, 2));
+        diagnostics.end_frame(None);
+
+        let text = output.text();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("preview_toc_samples=0 "));
+        assert!(text.contains("preview_body_samples=0 "));
+        assert!(text.contains("preview_links_samples=0 "));
+        assert!(text.contains("preview_resolve_samples=1 preview_resolve_wall_ms=2.000 "));
+    }
+
+    #[test]
+    fn interleaved_panes_keep_local_phases_when_exchanged() {
+        use phases::{Counter, Phase};
+
+        let outputs = [TestLog::new(), TestLog::new()];
+        let mut panes = [outputs[0].diagnostics(), outputs[1].diagnostics()];
+        for (i, diagnostics) in panes.iter_mut().enumerate() {
+            diagnostics.begin_frame();
+            diagnostics.begin_layout(i, key(), 1, true);
+            diagnostics.end_layout(LayoutSample::default());
+            let mut trace = phase_trace(Phase::PreviewToc, (i + 1) as u64);
+            trace.add_count(Counter::TocEnabled, i + 1);
+            diagnostics.record_phases(trace);
+        }
+        panes.swap(0, 1);
+        for diagnostics in &mut panes {
+            diagnostics.end_frame(None);
+        }
+        for (i, output) in outputs.iter().enumerate() {
+            let text = output.text();
+            assert_eq!(text.lines().count(), 1);
+            assert!(text.contains(&format!(
+                "preview_toc_samples=1 preview_toc_wall_ms={}.000 ",
+                i + 1
+            )));
+            assert!(text.contains(&format!("preview_toc_enabled={}\n", i + 1)));
         }
     }
 
@@ -887,7 +1045,7 @@ mod tests {
         assert_eq!((session.setup_failures, session.present_failures), (1, 1));
         diagnostics.end_frame_at(at + SUMMARY_INTERVAL, None);
         let text = output.text();
-        assert!(text.contains("schema=3 "));
+        assert!(text.contains("schema=4 "));
         assert!(text.contains("cpu_percent_min_wall_ms=250 "));
         assert!(text.contains("prepare_calls=3 prepare_wall_ms=10.000 prepare_max_ms=5.000 "));
         assert!(text.contains(
