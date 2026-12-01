@@ -111,6 +111,30 @@ impl Diagnostics {
         }
     }
 
+    /// 切换到预览时记录缓存结果；调用方仅传固定标签，不传文档标识或路径。
+    ///
+    /// 独立于布局会话，不读取 CPU、不采样耗时；`layout` 表示恢复了排版数据，后续仍须校验
+    /// 排版条件。`cached_documents` 为恢复后仍留在后台缓存中的文档数。
+    pub(crate) fn preview_cache(
+        &mut self,
+        outcome: &'static str,
+        layout: bool,
+        cached_documents: usize,
+    ) {
+        if self.log.failed || !matches!(outcome, "hit" | "miss" | "disabled") {
+            return;
+        }
+        let unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let line = format!(
+            "schema=4 unix_ms={unix_ms} pid={} event=preview_cache outcome={outcome} layout_retained={layout} cached_documents={cached_documents}\n",
+            std::process::id(),
+        );
+        self.log.write_line(&line);
+    }
+
     /// 放在整帧绘制入口；即使本帧不需要重新排版，也能反映排版期间的绘制总成本。
     pub(crate) fn begin_frame(&mut self) {
         self.frame_started = Some(Instant::now());
@@ -780,6 +804,60 @@ mod tests {
                 "{name} 未保留当前会话的单次父子阶段样本：{line}"
             );
         }
+    }
+
+    #[test]
+    fn preview_cache_events_are_standalone_and_preserve_layout_totals() {
+        let output = TestLog::new();
+        let mut diagnostics = output.diagnostics();
+        diagnostics.preview_cache("miss", false, 0);
+        diagnostics.preview_cache("disabled", false, 0);
+        assert!(diagnostics.session.is_none());
+        assert!(diagnostics.frame_started.is_none());
+        assert!(diagnostics.layout_started.is_none());
+
+        diagnostics.begin_frame();
+        diagnostics.frame_prepare = Some(Duration::from_millis(4));
+        diagnostics.begin_layout(7, key(), 1, true);
+        let session = diagnostics.session.as_ref().unwrap().id;
+        let frame = diagnostics.frame_started;
+        let layout = diagnostics.layout_started;
+        diagnostics.record_work_resets(2);
+        diagnostics.record_phases(phase_trace(phases::Phase::PreviewBody, 3));
+        diagnostics.preview_cache("hit", true, 2);
+        diagnostics.preview_cache("hit", false, 1);
+        assert_eq!(diagnostics.session.as_ref().unwrap().id, session);
+        assert_eq!(diagnostics.frame_started, frame);
+        assert_eq!(diagnostics.layout_started, layout);
+        assert_eq!(diagnostics.pending_work_resets, 2);
+        diagnostics.end_layout(LayoutSample {
+            ready_blocks: 1,
+            ..LayoutSample::default()
+        });
+        diagnostics.end_frame(None);
+
+        let text = output.text();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 5);
+        for (line, fields) in lines.iter().zip([
+            "outcome=miss layout_retained=false cached_documents=0",
+            "outcome=disabled layout_retained=false cached_documents=0",
+            "outcome=hit layout_retained=true cached_documents=2",
+            "outcome=hit layout_retained=false cached_documents=1",
+        ]) {
+            assert!(line.starts_with("schema=4 unix_ms="));
+            assert!(line.contains(&format!("pid={} event=preview_cache ", std::process::id())));
+            assert!(line.ends_with(fields));
+            assert_eq!(line.split_whitespace().count(), 7);
+            assert!(!line.contains("session="));
+            assert!(!line.contains("cpu_"));
+        }
+        let complete = lines[4];
+        assert!(complete.contains("event=complete "));
+        assert!(complete.contains("layout_calls=1 "));
+        assert!(complete.contains("work_resets=2 "));
+        assert!(complete.contains("prepare_calls=1 prepare_wall_ms=4.000 "));
+        assert!(complete.contains("preview_body_samples=1 preview_body_wall_ms=3.000 "));
     }
 
     #[test]

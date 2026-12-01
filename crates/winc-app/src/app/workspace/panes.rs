@@ -330,6 +330,7 @@ impl App {
 
     /// 主题变化后清理所有窗格的预览颜色和已截图的过渡画面。
     pub(in crate::app) fn clear_preview_colors(&mut self) {
+        self.preview.markdown_cache.clear_layouts();
         self.preview.markdown.clear_colors();
         for parked in &mut self.panes.parked {
             parked.preview.clear_colors();

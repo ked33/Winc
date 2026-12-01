@@ -68,6 +68,34 @@ impl Progress {
 }
 
 impl Laid {
+    /// 后台标签不因全选等临时保留范围而留下全文绘制项，仍保留视口附近的正常工作集。
+    pub(in crate::app::preview::markdown) fn trim_for_cache(&mut self, memo: &mut super::Memo) {
+        let Some(near) = &mut self.near else { return };
+        near.blocks.clear();
+        let mut trimmed = false;
+        for (i, (_, block)) in self.blocks.iter_mut().enumerate() {
+            if !block.is_shed() && !near.holds(i, self.tops[i], block.height) {
+                *block = Arc::new(block.shed());
+                trimmed = true;
+            }
+        }
+        if trimmed {
+            memo.keep_only(self.blocks.iter().map(|(_, block)| &*block.memo));
+        }
+    }
+
+    /// 标签恢复时只重排含图片的块：重新读取磁盘、重试失败请求，并更新可能变化的尺寸。
+    pub(in crate::app::preview::markdown) fn reload_image_blocks(&mut self, images: &[usize]) {
+        for &i in images {
+            if i >= self.blocks.len() || self.progress.hidden[i] {
+                continue;
+            }
+            self.stale.resize(self.blocks.len(), false);
+            self.stale[i] = true;
+            self.progress.queue(i);
+        }
+    }
+
     /// 待排版块数；诊断无需再次扫描全文标记。
     pub(crate) fn remaining(&self) -> usize {
         self.progress.todo.len()

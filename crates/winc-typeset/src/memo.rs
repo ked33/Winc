@@ -57,6 +57,23 @@ impl Memo {
         }
     }
 
+    /// 将已知的旧签名迁移到等价的新签名，返回是否保留了缓存。
+    ///
+    /// 调用方必须确认已有条目的度量和绘制结果不受变化影响，例如只替换无图片缓存的图片
+    /// 任务代次。当前签名不是 `expected` 时清空并采用 `key`，不复用来源不明的条目。
+    pub fn rebind_key(&mut self, expected: u64, key: u64) -> bool {
+        if self.key == expected {
+            self.key = key;
+            true
+        } else {
+            *self = Memo {
+                key,
+                ..Memo::default()
+            };
+            false
+        }
+    }
+
     /// 记录读取或写入的条目 `key`。
     pub fn touch(&mut self, key: u64) {
         self.touched.push(key);
@@ -385,3 +402,61 @@ impl Cx<'_, '_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rebind_tests {
+    use super::*;
+
+    fn populated(key: u64) -> (Memo, Arc<Piece>) {
+        let piece = Arc::new(Piece {
+            items: Vec::new(),
+            text: "cached".into(),
+            chars: 6,
+            height: 12.0,
+            first_baseline: Some(9.0),
+            source: 7,
+        });
+        let mut memo = Memo::default();
+        memo.prepare(key);
+        memo.flows.insert(11, Arc::clone(&piece));
+        memo.lines
+            .insert(12, (Arc::clone(&piece), winc_syntax::LineState::Normal));
+        memo.measures.insert(13, (8.0, 40.0));
+        memo.touch(11);
+        (memo, piece)
+    }
+
+    #[test]
+    fn next_layout_keeps_all_entries_after_equivalent_rebind() {
+        let (mut memo, piece) = populated(10);
+        assert!(memo.rebind_key(10, 20));
+        memo.prepare(20);
+        assert_eq!(memo.len(), 3);
+        assert!(Arc::ptr_eq(&memo.flows[&11], &piece));
+        assert!(Arc::ptr_eq(&memo.lines[&12].0, &piece));
+        assert_eq!(memo.measures[&13], (8.0, 40.0));
+        assert_eq!(&*memo.take_touched(), &[11]);
+    }
+
+    #[test]
+    fn wrong_old_signature_drops_entries_even_if_new_signature_matches() {
+        for current in [20, 30] {
+            let (mut memo, piece) = populated(current);
+            assert!(!memo.rebind_key(10, 20));
+            memo.prepare(20);
+            assert!(memo.is_empty());
+            assert!(memo.take_touched().is_empty());
+            assert_eq!(Arc::strong_count(&piece), 1);
+        }
+    }
+
+    #[test]
+    fn changed_layout_conditions_still_clear_rebound_entries() {
+        let (mut memo, piece) = populated(10);
+        assert!(memo.rebind_key(10, 20));
+        memo.prepare(30);
+        assert!(memo.is_empty());
+        assert!(memo.take_touched().is_empty());
+        assert_eq!(Arc::strong_count(&piece), 1);
+    }
+}

@@ -43,6 +43,9 @@ impl App {
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::MarkdownKeepPreviewCache => {
+                self.config.markdown_keep_preview_cache != Some(false)
+            }
             Setting::MarkdownDiagnostics => self.config.markdown_diagnostics == Some(true),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
@@ -144,6 +147,10 @@ impl App {
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
+            Setting::MarkdownKeepPreviewCache => {
+                self.config.markdown_keep_preview_cache = Some(on);
+                self.sync_markdown_preview_cache();
+            }
             Setting::MarkdownDiagnostics => {
                 self.config.markdown_diagnostics = Some(on);
                 self.sync_markdown_diagnostics();
@@ -261,7 +268,10 @@ impl App {
             self.apply_compact_folders();
         }
         if setting == Setting::RemoteImages {
-            self.preview.markdown.forget_images();
+            self.preview.markdown_cache.clear_layouts();
+            for markdown in self.markdown_previews_mut() {
+                markdown.forget_images();
+            }
         }
         if setting == Setting::GitModule {
             self.git_folder_changed();

@@ -33,6 +33,7 @@ use crate::app::{App, Drag, Focus, Hover, UserEvent};
 use crate::system;
 
 mod book;
+pub(crate) mod cache;
 pub(crate) mod diagnostics;
 mod folds;
 mod images;
@@ -554,6 +555,10 @@ impl MarkdownPreview {
         self.forget_place(id);
         self.scrolls.remove(&id);
         self.folds.remove(&id);
+        if self.doc == Some(id) {
+            self.reset(None);
+            self.forget_place(id);
+        }
     }
 
     /// 和 `other` 交换各本书的阅读位置。
@@ -611,9 +616,8 @@ impl MarkdownPreview {
 
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
     ///
-    /// 释放上一个文档的解析结果、排版和图片，再次显示时重新解析和排版；滚动位置保留。约 1 MB 的
-    /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
-    /// 网络图片再次预览时从磁盘缓存读取。
+    /// 清理前台预览和后台任务接收端；开启标签缓存时，可复用的纯数据已先移入缓存。
+    /// 滚动位置保留，图片像素始终释放；网络图片再次预览时从磁盘缓存读取。
     fn reset(&mut self, doc: Option<DocumentId>) {
         if let Some(diagnostics) = &mut self.diagnostics {
             diagnostics.cancel("preview-reset");
@@ -623,6 +627,23 @@ impl MarkdownPreview {
         self.doc = doc;
         self.align = self.align.filter(|(id, _)| Some(*id) == doc);
         self.scoped_selection = None;
+        self.selection = None;
+        self.live_drag = None;
+        self.goal = None;
+        self.line_end = None;
+        self.synced = None;
+        self.menu_source = None;
+        self.menu_picture = None;
+        self.menu_image = None;
+        self.resizing = None;
+        self.code_hover = None;
+        self.image_hover = None;
+        self.clicked = None;
+        self.slide = false;
+        self.last_table = None;
+        self.anchor_flash = None;
+        self.refold = false;
+        self.toggled_now = None;
         self.pending_select_all = false;
         if self.pending_anchor == self.pending_anchor_jump {
             self.pending_anchor = None;
@@ -649,6 +670,9 @@ impl MarkdownPreview {
         self.failed = None;
         self.contents = None;
         self.loaded.clear();
+        self.catch_up.pending = false;
+        // 旧 worker 仍可结束，但接收端已断开：不会积压大图片或回填同路径的新请求。
+        (self.sender, self.receiver) = mpsc::channel();
     }
 }
 
@@ -817,7 +841,7 @@ impl App {
 
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。
     ///
-    /// 不再显示预览时释放预览占用的内存，见 [`MarkdownPreview::reset`]。
+    /// 不再显示时释放图片及临时状态；开启标签缓存时保留可复用数据，见 `cache`。
     ///
     /// 每次绘制前调用。
     pub(crate) fn advance_markdown(&mut self) {
@@ -827,19 +851,18 @@ impl App {
                 self.scroll
                     .pane_glides
                     .retain(|glide| glide.target != ScrollTarget::Markdown);
-                self.preview.markdown.reset(None);
+                self.switch_markdown_document(None);
             }
             return;
         };
         let (id, revision) = (doc.id, doc.revision);
-        let md = &mut self.preview.markdown;
-        if md.doc != Some(id) {
+        if self.preview.markdown.doc != Some(id) {
             self.scroll
                 .pane_glides
                 .retain(|glide| glide.target != ScrollTarget::Markdown);
-            md.reset(Some(id));
+            self.switch_markdown_document(Some(id));
         }
-        if md.checked == Some(revision) {
+        if self.preview.markdown.checked == Some(revision) {
             return;
         }
         if self.parse_markdown_inline() || self.preview.markdown.pending.is_some() {

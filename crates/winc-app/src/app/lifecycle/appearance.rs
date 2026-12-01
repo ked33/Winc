@@ -217,8 +217,10 @@ impl App {
             renderer.set_prose_fonts(&prose);
         }
         // 预览的排版和测量结果按旧字体算出，全部重排。
-        self.preview.markdown.layout = None;
-        self.preview.markdown.memo = Default::default();
+        self.preview.markdown_cache.clear_layouts();
+        for markdown in self.markdown_previews_mut() {
+            markdown.clear_colors();
+        }
 
         self.apply_font_sizes();
         Ok(())

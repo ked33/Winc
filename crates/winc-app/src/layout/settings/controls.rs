@@ -217,6 +217,7 @@ impl Setting {
             | Setting::QuitOnLastTabClose
             | Setting::SmoothScrolling
             | Setting::RemoteImages
+            | Setting::MarkdownKeepPreviewCache
             | Setting::MarkdownDiagnostics
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownMinimap

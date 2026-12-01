@@ -516,7 +516,10 @@ impl App {
         }
         if let Some(doc) = self.editor.close(index) {
             self.forget_git_document(doc.id, doc.path.as_deref());
-            self.preview.markdown.forget(doc.id);
+            self.preview.markdown_cache.forget(doc.id);
+            for markdown in self.markdown_previews_mut() {
+                markdown.forget(doc.id);
+            }
             self.preview.latex.forget(doc.id);
         }
         self.bars.search.current = None;
@@ -544,7 +547,10 @@ impl App {
                 self.close_editor_terminal_session(doc.id);
             }
             self.forget_git_document(doc.id, doc.path.as_deref());
-            self.preview.markdown.forget(doc.id);
+            self.preview.markdown_cache.forget(doc.id);
+            for markdown in self.markdown_previews_mut() {
+                markdown.forget(doc.id);
+            }
             self.preview.latex.forget(doc.id);
         }
         self.bars.search.current = None;

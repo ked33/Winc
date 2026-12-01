@@ -18,6 +18,7 @@ mod batch;
 mod block;
 mod estimate;
 mod progress;
+pub(super) use block::rebind_memo_images;
 use block::{has_toggles, lay_block, live_raw, with_cx};
 pub(crate) use progress::Progress;
 

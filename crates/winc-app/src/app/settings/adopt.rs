@@ -10,6 +10,7 @@ impl App {
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         self.sync_markdown_diagnostics();
+        self.sync_markdown_preview_cache();
         if !self.markdown_toc_on() {
             self.clear_markdown_toc();
         }
@@ -120,7 +121,10 @@ impl App {
         }
         winc_editor::proxy::follow_system_proxy(self.config.system_proxy != Some(false));
         if images {
-            self.preview.markdown.forget_images();
+            self.preview.markdown_cache.clear_layouts();
+            for markdown in self.markdown_previews_mut() {
+                markdown.forget_images();
+            }
         }
         if git {
             self.git_folder_changed();

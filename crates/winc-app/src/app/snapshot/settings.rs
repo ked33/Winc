@@ -1165,6 +1165,46 @@ fn markdown_minimap_is_listed_and_toggles_independently() {
     assert!(app.switch_on(Setting::Minimap));
 }
 
+/// 标签预览缓存默认开启，设置页可持久化关闭，重载与恢复默认立即更新开关。
+#[test]
+fn markdown_preview_cache_is_listed_persisted_and_enabled_by_default() {
+    let dir = sample_folder("settings-markdown-preview-cache");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::MarkdownKeepPreviewCache;
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(setting.key(), Some("markdown.keepPreviewCache"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(app.switch_on(setting));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    for enabled in [false, true] {
+        app.settings_toggle(setting);
+        assert_eq!(app.config.markdown_keep_preview_cache, Some(enabled));
+        assert_eq!(app.switch_on(setting), enabled);
+        let (saved, problems) = Config::load_from(&config_path);
+        assert!(problems.is_empty());
+        assert_eq!(saved.markdown_keep_preview_cache, Some(enabled));
+    }
+
+    let mut config = app.config.clone();
+    config.markdown_keep_preview_cache = Some(false);
+    app.adopt_config(config);
+    assert!(!app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_keep_preview_cache, None);
+    assert!(app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.markdown_keep_preview_cache, None);
+
+    drop(app);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 诊断日志默认关闭，设置页可开关并持久化，重载与恢复默认立即更新开关。
 #[test]
 fn markdown_diagnostics_is_listed_persisted_and_resettable() {

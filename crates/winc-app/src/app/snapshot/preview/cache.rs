@@ -1,0 +1,438 @@
+//! 跨标签预览缓存：复用已完成排版，失效时保留正确性，图片重新读取且不保留后台工作。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::*;
+use crate::app::preview::markdown::{ImageSlot, laid};
+use crate::keymap::Action;
+
+fn paragraphs(count: usize) -> String {
+    (0..count)
+        .map(|i| format!("第 {i:03} 段：缓存中的中文与 English 正文。\n\n"))
+        .collect()
+}
+
+fn draw_once(app: &mut App) {
+    app.prepare_frame();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    assert!(app.draw_scrolled(&mut renderer));
+    app.frame.renderer = Some(renderer);
+}
+
+fn finish(app: &mut App) {
+    app.wait_for_markdown();
+    app.preview.markdown.catch_up.budget = None;
+    for _ in 0..8 {
+        draw_once(app);
+        if app
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .is_some_and(|layout| !layout.pending() && !layout.incomplete())
+        {
+            return;
+        }
+    }
+    panic!("恢复正常预算后预览仍未完成");
+}
+
+fn open(name: &str, text: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let path = dir.join("FIRST.md");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    app.config.ui_preview_animations = Some(false);
+    app.config.markdown_minimap = Some(true);
+    app.config.minimap_mode = Some(winc_config::MinimapMode::Fit);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    finish(&mut app);
+    (app, dir)
+}
+
+fn switch_to(app: &mut App, id: DocumentId) {
+    app.activate_tab(app.editor.index_of(id).unwrap());
+    app.advance_markdown();
+}
+
+fn second_tab(app: &mut App, dir: &Path) -> DocumentId {
+    let path = dir.join("SECOND.md");
+    std::fs::write(&path, "# Second\n\n另一个标签的正文。\n").unwrap();
+    app.open_path(&path);
+    paint(app);
+    app.set_preview_mode(PreviewMode::Preview);
+    finish(app);
+    app.editor.active().unwrap().id
+}
+
+fn layout(app: &App) -> &laid::Laid {
+    app.preview.markdown.layout.as_ref().unwrap()
+}
+
+fn fingerprint(app: &App) -> (Vec<u32>, Vec<usize>, u32, String) {
+    let layout = layout(app);
+    (
+        layout.tops.iter().map(|value| value.to_bits()).collect(),
+        layout.starts.clone(),
+        layout.height.to_bits(),
+        layout.text(0, layout.chars()),
+    )
+}
+
+#[test]
+fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
+    let (mut app, dir) = open("md-cache-roundtrip", &paragraphs(600));
+    assert!(app.config.markdown_keep_preview_cache.is_none());
+    let first = app.editor.active().unwrap().id;
+    app.scroll_markdown_to(300.0);
+    finish(&mut app);
+    let scroll = app.preview.markdown.scroll();
+    let selection = app.editor.active().unwrap().selection;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let blocks: Vec<_> = layout(&app)
+        .blocks
+        .iter()
+        .map(|(_, b)| Arc::clone(b))
+        .collect();
+    let visible_start = scroll - layout(&app).pad;
+    let visible_end = visible_start + app.preview.markdown.area.h;
+    let visible: Vec<_> = layout(&app)
+        .tops
+        .iter()
+        .zip(&blocks)
+        .map(|(&top, block)| top < visible_end && top + block.height > visible_start)
+        .collect();
+    assert!(visible.iter().any(|&visible| visible));
+    assert!(
+        blocks
+            .iter()
+            .zip(&visible)
+            .all(|(block, &visible)| !visible || !block.is_shed())
+    );
+    assert!(blocks.iter().any(|block| block.is_shed()));
+    let before = fingerprint(&app);
+    let scene = app.preview.markdown.minimap.scene().to_vec();
+    let revision = app.preview.markdown.minimap.revision;
+    let builds = app.preview.markdown.minimap.fit_work().full_builds;
+    assert!(!scene.is_empty());
+    app.preview.markdown.selection = Some((2, 8));
+    let second = second_tab(&mut app, &dir);
+    assert!(app.preview.markdown.selection.is_none());
+    assert!(app.preview.markdown_cache.contains(first));
+
+    for _ in 0..2 {
+        app.preview.markdown.selection = Some((1, 4));
+        switch_to(&mut app, first);
+        assert!(app.preview.markdown.selection.is_none());
+        assert!(!app.preview.markdown_cache.contains(first));
+        assert!(Arc::ptr_eq(
+            &parsed,
+            app.preview.markdown.parsed.as_ref().unwrap()
+        ));
+        assert!(!layout(&app).pending());
+        assert_eq!(layout(&app).blocks.len(), blocks.len());
+        assert!(layout(&app).blocks.iter().zip(&blocks).zip(&visible).all(
+            |(((_, now), old), &visible)| {
+                if visible || old.is_shed() {
+                    Arc::ptr_eq(now, old)
+                } else {
+                    // 缓存可释放仅因光标、选区而保留的视口外绘制项。
+                    Arc::ptr_eq(now, old) || now.is_shed()
+                }
+            }
+        ));
+        draw_once(&mut app);
+        assert_eq!(fingerprint(&app), before);
+        assert!((app.preview.markdown.scroll() - scroll).abs() < 1.0);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert_eq!(app.preview.markdown.minimap.scene(), scene.as_slice());
+        assert_eq!(app.preview.markdown.minimap.revision, revision);
+        assert_eq!(app.preview.markdown.minimap.fit_work().full_builds, builds);
+        app.preview.markdown.selection = Some((2, 8));
+        switch_to(&mut app, second);
+        finish(&mut app);
+        assert!(app.preview.markdown.selection.is_none());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn editing_an_inactive_document_rejects_its_old_parse_and_layout() {
+    let text = paragraphs(40);
+    let (mut app, dir) = open("md-cache-revision", &text);
+    let first = app.editor.active().unwrap().id;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    second_tab(&mut app, &dir);
+    assert!(app.preview.markdown_cache.contains(first));
+    let added = "# Added while inactive\n\n";
+    let doc = app.editor.document_mut(first).unwrap();
+    doc.selection = winc_core::Selection::point(0);
+    doc.execute(Command::Insert(added.into()), 20, 4);
+    switch_to(&mut app, first);
+    finish(&mut app);
+    assert!(!Arc::ptr_eq(
+        &parsed,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    assert_eq!(doc_text(&app), format!("{added}{text}"));
+    assert!(fingerprint(&app).3.contains("Added while inactive"));
+    assert!(!app.preview.markdown_cache.contains(first));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn changing_an_inactive_documents_path_rejects_its_cache_without_a_revision_change() {
+    let text = paragraphs(40);
+    let (mut app, dir) = open("md-cache-path", &text);
+    let first = app.editor.active().unwrap().id;
+    let revision = app.editor.active().unwrap().revision;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let block = Arc::clone(&layout(&app).blocks[0].1);
+    second_tab(&mut app, &dir);
+    assert!(app.preview.markdown_cache.contains(first));
+
+    let renamed = dir.join("RENAMED.md");
+    std::fs::write(&renamed, &text).unwrap();
+    // 模拟后台另存为、移动的元数据变化：正文和 revision 都未改变。
+    app.editor.document_mut(first).unwrap().path = Some(renamed.clone());
+    assert_eq!(app.editor.document(first).unwrap().revision, revision);
+    switch_to(&mut app, first);
+    finish(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&renamed));
+    assert_eq!(doc.revision, revision);
+    assert_eq!(doc_text(&app), text);
+    assert!(!Arc::ptr_eq(
+        &parsed,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    assert!(!Arc::ptr_eq(&block, &layout(&app).blocks[0].1));
+    assert!(fingerprint(&app).3.contains("第 039 段"));
+    assert!(!app.preview.markdown_cache.contains(first));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn changed_width_theme_and_size_keep_the_parse_but_rebuild_cached_layout() {
+    let (mut app, dir) = open("md-cache-appearance", &paragraphs(40));
+    let first = app.editor.active().unwrap().id;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let second = second_tab(&mut app, &dir);
+    for change in 0..3 {
+        switch_to(&mut app, first);
+        finish(&mut app);
+        let old_key = layout(&app).key;
+        let old_block = Arc::clone(&layout(&app).blocks[0].1);
+        switch_to(&mut app, second);
+        finish(&mut app);
+        match change {
+            0 => {
+                app.frame.renderer = Some(
+                    Renderer::offscreen(850.0, SIZE.1, SCALE, app.palette.frame_bg, None, None)
+                        .unwrap(),
+                );
+                app.relayout();
+            }
+            1 => app.set_theme_choice(winc_config::ThemeChoice::Dark),
+            _ => {
+                let mut config = app.config.clone();
+                config.markdown_size = Some(old_key.base + 3.0);
+                app.adopt_config(config);
+            }
+        }
+        finish(&mut app);
+        switch_to(&mut app, first);
+        finish(&mut app);
+        assert!(Arc::ptr_eq(
+            &parsed,
+            app.preview.markdown.parsed.as_ref().unwrap()
+        ));
+        assert!(!Arc::ptr_eq(&old_block, &layout(&app).blocks[0].1));
+        match change {
+            0 => assert!(layout(&app).key.width < old_key.width),
+            1 => assert_ne!(layout(&app).key.background, old_key.background),
+            _ => assert_eq!(layout(&app).key.base, old_key.base + 3.0),
+        }
+        assert!(fingerprint(&app).3.contains("第 039 段"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn disabling_and_closing_documents_release_their_cached_entries() {
+    let (mut app, dir) = open("md-cache-lifetime", &paragraphs(20));
+    let first = app.editor.active().unwrap().id;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let second = second_tab(&mut app, &dir);
+    assert!(app.preview.markdown_cache.contains(first));
+    app.settings_toggle(Setting::MarkdownKeepPreviewCache);
+    assert_eq!(app.config.markdown_keep_preview_cache, Some(false));
+    assert_eq!(app.preview.markdown_cache.len(), 0);
+    switch_to(&mut app, first);
+    finish(&mut app);
+    assert!(!Arc::ptr_eq(
+        &parsed,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    switch_to(&mut app, second);
+    finish(&mut app);
+    assert_eq!(app.preview.markdown_cache.len(), 0);
+
+    app.settings_toggle(Setting::MarkdownKeepPreviewCache);
+    assert_eq!(app.config.markdown_keep_preview_cache, Some(true));
+    switch_to(&mut app, first);
+    finish(&mut app);
+    let current = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    switch_to(&mut app, second);
+    finish(&mut app);
+    assert!(app.preview.markdown_cache.contains(first));
+    app.close_documents(&[first]);
+    assert!(app.editor.document(first).is_none());
+    assert!(!app.preview.markdown_cache.contains(first));
+    app.open_path(&dir.join("FIRST.md"));
+    app.set_preview_mode(PreviewMode::Preview);
+    finish(&mut app);
+    assert_ne!(app.editor.active().unwrap().id, first);
+    assert!(!Arc::ptr_eq(
+        &current,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cached_image_blocks_retry_failures_reload_changed_sizes_and_release_pixels() {
+    let source = "before text\n\n![local](changing.png)\n\nafter text\n";
+    let (mut app, dir) = open("md-cache-images", source);
+    settle(&mut app);
+    let first = app.editor.active().unwrap().id;
+    let path = dir.join("changing.png");
+    assert!(matches!(
+        app.preview.markdown.images.get(&path),
+        Some(ImageSlot::Failed)
+    ));
+    let plain = layout(&app)
+        .blocks
+        .iter()
+        .position(|(_, block)| block.text.contains("after text"))
+        .unwrap();
+    let kept = Arc::clone(&layout(&app).blocks[plain].1);
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let second = second_tab(&mut app, &dir);
+
+    for height in [60u32, 180] {
+        let png = winc_editor::paste::encode_png(
+            40,
+            height as usize,
+            &vec![200; 40 * height as usize * 4],
+        )
+        .unwrap();
+        std::fs::write(&path, png).unwrap();
+        switch_to(&mut app, first);
+        assert!(app.preview.markdown.images.is_empty());
+        assert!(app.preview.markdown.urls.is_empty());
+        assert!(Arc::ptr_eq(
+            &parsed,
+            app.preview.markdown.parsed.as_ref().unwrap()
+        ));
+        assert_eq!(layout(&app).remaining(), 1, "只失效含图片的顶层块");
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].1));
+        finish(&mut app);
+        settle(&mut app);
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].1));
+        let Some(ImageSlot::Ready {
+            width,
+            height: actual_height,
+            pixels,
+            ..
+        }) = app.preview.markdown.images.get(&path)
+        else {
+            panic!("本地图片未重新加载")
+        };
+        assert_eq!((*width, *actual_height), (40, height));
+        let old_pixels: Vec<_> = pixels.iter().map(Arc::downgrade).collect();
+        assert!(!old_pixels.is_empty(), "可见图片已生成显示像素");
+        switch_to(&mut app, second);
+        finish(&mut app);
+        assert!(old_pixels.iter().all(|pixels| pixels.upgrade().is_none()));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unfinished_layout_is_discarded_while_its_completed_parse_is_reused() {
+    let dir = sample_folder("md-cache-incomplete");
+    let path = dir.join("FIRST.md");
+    std::fs::write(&path, paragraphs(600)).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
+    draw_once(&mut app);
+    assert!(layout(&app).pending() && layout(&app).incomplete());
+    let first = app.editor.active().unwrap().id;
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    second_tab(&mut app, &dir);
+    assert!(app.preview.markdown_cache.contains(first));
+    switch_to(&mut app, first);
+    assert!(Arc::ptr_eq(
+        &parsed,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    assert!(app.preview.markdown.layout.is_none());
+    assert!(app.preview.markdown.minimap.scene().is_empty());
+    assert_eq!(app.preview.markdown.memo.len(), 0);
+    finish(&mut app);
+    assert!(fingerprint(&app).3.contains("第 599 段"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn returning_in_one_pane_does_not_replace_the_other_panes_active_layout() {
+    let (mut app, dir) = open("md-cache-panes", &paragraphs(40));
+    let first = app.editor.active().unwrap().id;
+    app.set_text_width(winc_config::TextWidth::Full);
+    app.run_action(Action::SplitRight);
+    paint(&mut app);
+    let [left, right] = app.panes.rects[..] else {
+        panic!("未建立两个窗格")
+    };
+    let divider = app.panes.dividers[0].line;
+    let y = divider.y + 80.0;
+    app.on_mouse_move(divider.x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(divider.x - 80.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    finish(&mut app);
+    let (left_block, left_width) = app.with_pane(left.id, |app| {
+        finish(app);
+        (Arc::clone(&layout(app).blocks[0].1), layout(app).key.width)
+    });
+    app.focus_pane(right.id);
+    finish(&mut app);
+    let right_block = Arc::clone(&layout(&app).blocks[0].1);
+    let right_width = layout(&app).key.width;
+    assert_ne!(left_width, right_width);
+    second_tab(&mut app, &dir);
+    app.with_pane(left.id, |app| {
+        assert_eq!(app.editor.active().unwrap().id, first);
+        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].1));
+    });
+    switch_to(&mut app, first);
+    draw_once(&mut app);
+    assert!(Arc::ptr_eq(&right_block, &layout(&app).blocks[0].1));
+    assert_eq!(layout(&app).key.width, right_width);
+    app.with_pane(left.id, |app| {
+        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].1));
+        assert_eq!(layout(app).key.width, left_width);
+    });
+    assert!(!app.preview.markdown_cache.contains(first));
+    let _ = std::fs::remove_dir_all(&dir);
+}

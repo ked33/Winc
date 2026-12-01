@@ -81,6 +81,13 @@ pub(crate) struct Minimap {
 }
 
 impl Minimap {
+    /// 标签恢复只更换图片任务代次；原有场景在图片块重新提交前仍描述同一份几何。
+    pub(super) fn rebind_images(&mut self, version: u64) {
+        if let Some(key) = &mut self.key {
+            key.images = version;
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
     }

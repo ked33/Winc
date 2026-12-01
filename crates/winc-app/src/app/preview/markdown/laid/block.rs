@@ -77,6 +77,33 @@ pub(super) fn has_toggles(block: &Block) -> bool {
     }
 }
 
+/// 与正常排版共用签名，标签恢复时只迁移图片任务代次。
+fn memo_key(key: Key) -> u64 {
+    winc_typeset::memo_key(|h| {
+        use std::hash::Hash;
+        for v in [key.width, key.base, key.tall] {
+            v.to_bits().hash(h);
+        }
+        for c in [key.text, key.background] {
+            [c.r, c.g, c.b, c.a].map(f32::to_bits).hash(h);
+        }
+        key.images.hash(h);
+        key.numbers.hash(h);
+    })
+}
+
+/// 标签恢复时保留测量缓存：含图片的行内文字不会进入 Memo，代码行也不依赖图片状态。
+///
+/// 只更换图片代次，其余条件沿用缓存布局；旧签名不符时安全清空。实际排版条件变化仍由
+/// `with_cx` 的 `prepare` 作废，调用前应先独立处理字体、主题等无签名的失效条件。
+pub(in crate::app::preview::markdown) fn rebind_memo_images(
+    memo: &mut super::Memo,
+    key: Key,
+    images: u64,
+) -> bool {
+    memo.rebind_key(memo_key(key), memo_key(Key { images, ..key }))
+}
+
 /// 按排版条件 `key` 准备排版缓存，以当前的配色、图片和开合状态构造排版上下文，交给 `f`。
 ///
 /// 排版条件与上次不同时缓存全部失效（见 [`winc_typeset::Memo::prepare`]）。
@@ -87,17 +114,7 @@ pub(super) fn with_cx<R>(
     f: impl FnOnce(&mut Cx<'_, '_>, Env) -> R,
 ) -> R {
     let markdown = &mut app.preview.markdown;
-    markdown.memo.prepare(winc_typeset::memo_key(|h| {
-        use std::hash::Hash;
-        for v in [key.width, key.base, key.tall] {
-            v.to_bits().hash(h);
-        }
-        for c in [key.text, key.background] {
-            [c.r, c.g, c.b, c.a].map(f32::to_bits).hash(h);
-        }
-        key.images.hash(h);
-        key.numbers.hash(h);
-    }));
+    markdown.memo.prepare(memo_key(key));
     let p = &app.palette;
     let doc = app.editor.active().and_then(|d| d.path.clone());
     let remote = app.config.markdown_remote_images != Some(false);

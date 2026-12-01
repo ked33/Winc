@@ -100,6 +100,31 @@ fn smooth_caret_switch_preserves_legacy_preferences_and_round_trips() {
     assert!(!problems.is_empty());
 }
 
+/// 预览缓存缺省保留，显式值校验为布尔值，持久化和恢复默认不丢失语义。
+#[test]
+fn markdown_preview_cache_round_trips_and_unsets() {
+    let default = Config::default();
+    assert_eq!(default.markdown_keep_preview_cache, None);
+    assert!(!default.is_set("markdown.keepPreviewCache"));
+    assert!(!default.to_json().contains("keepPreviewCache"));
+    for enabled in [true, false] {
+        let source = format!(r#"{{"markdown":{{"keepPreviewCache":{enabled}}}}}"#);
+        let (mut config, problems) = Config::parse(&source);
+        assert!(problems.is_empty());
+        assert_eq!(config.markdown_keep_preview_cache, Some(enabled));
+        assert!(config.is_set("markdown.keepPreviewCache"));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset("markdown.keepPreviewCache");
+        assert_eq!(config.markdown_keep_preview_cache, None);
+        assert!(!config.to_json().contains("keepPreviewCache"));
+    }
+    let (config, problems) = Config::parse(r#"{"markdown":{"keepPreviewCache":"true"}}"#);
+    assert_eq!(config.markdown_keep_preview_cache, None);
+    assert!(!problems.is_empty());
+}
+
 /// 预览诊断默认不保存，显式开关按布尔值校验，写回与恢复默认保留其语义。
 #[test]
 fn markdown_diagnostics_is_opt_in_and_round_trips() {
@@ -566,6 +591,7 @@ fn round_trips_through_json() {
         ]),
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
+        markdown_keep_preview_cache: Some(false),
         markdown_diagnostics: Some(true),
         markdown_text_width: Some(TextWidth::Wide),
         markdown_font: Some("LXGW Neo XiHei".to_string()),

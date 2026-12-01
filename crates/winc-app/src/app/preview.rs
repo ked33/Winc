@@ -69,6 +69,8 @@ pub(crate) struct PreviewState {
     pub(crate) split: images::SplitPreview,
     /// Markdown 预览（分栏右侧或仅预览模式）。
     pub(crate) markdown: markdown::MarkdownPreview,
+    /// 已打开标签的纯预览数据；不随窗格交换，不保留后台任务或图片像素。
+    pub(in crate::app) markdown_cache: markdown::cache::PreviewCache,
     /// 当前标签的 PDF 预览。
     pub(crate) pdf: pdf::PdfPreview,
     /// LaTeX 文档的编译，各窗格共用。
