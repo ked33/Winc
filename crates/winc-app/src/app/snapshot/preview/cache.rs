@@ -93,27 +93,45 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
     let scroll = app.preview.markdown.scroll();
     let selection = app.editor.active().unwrap().selection;
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
-    let blocks: Vec<_> = layout(&app)
-        .blocks
-        .iter()
-        .map(|(_, b)| Arc::clone(b))
-        .collect();
-    let visible_start = scroll - layout(&app).pad;
-    let visible_end = visible_start + app.preview.markdown.area.h;
-    let visible: Vec<_> = layout(&app)
-        .tops
-        .iter()
-        .zip(&blocks)
-        .map(|(&top, block)| top < visible_end && top + block.height > visible_start)
-        .collect();
-    assert!(visible.iter().any(|&visible| visible));
-    assert!(
-        blocks
+    let capture_blocks = |app: &App| {
+        let laid = layout(app);
+        let visible_start = app.preview.markdown.scroll() - laid.pad;
+        let visible_end = visible_start + app.preview.markdown.area.h;
+        let blocks: Vec<_> = laid
+            .blocks
             .iter()
-            .zip(&visible)
-            .all(|(block, &visible)| !visible || !block.is_shed())
-    );
-    assert!(blocks.iter().any(|block| block.is_shed()));
+            .zip(&laid.tops)
+            .map(|((_, block), &top)| {
+                let visible = top < visible_end && top + block.height > visible_start;
+                (Arc::clone(block), visible)
+            })
+            .collect();
+        assert!(blocks.iter().any(|(_, visible)| *visible));
+        assert!(
+            blocks
+                .iter()
+                .all(|(block, visible)| !*visible || !block.is_shed())
+        );
+        assert!(blocks.iter().any(|(block, _)| block.is_shed()));
+        blocks
+    };
+    let assert_blocks = |app: &App, saved: &[(Arc<winc_typeset::LaidBlock>, bool)]| {
+        let laid = layout(app);
+        assert!(!laid.pending());
+        assert_eq!(laid.blocks.len(), saved.len());
+        for (i, ((_, now), (old, visible))) in laid.blocks.iter().zip(saved).enumerate() {
+            if *visible || old.is_shed() {
+                assert!(Arc::ptr_eq(now, old), "第 {i} 块未复用本次离开前的布局");
+            } else {
+                // 缓存可释放仅因光标、选区而保留的视口外绘制项。
+                assert!(
+                    Arc::ptr_eq(now, old) || now.is_shed(),
+                    "第 {i} 块既未复用本次离开前的布局，也未裁剪"
+                );
+            }
+        }
+    };
+    let mut blocks = capture_blocks(&app);
     let before = fingerprint(&app);
     let scene = app.preview.markdown.minimap.scene().to_vec();
     let revision = app.preview.markdown.minimap.revision;
@@ -141,18 +159,7 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
             &parsed,
             app.preview.markdown.parsed.as_ref().unwrap()
         ));
-        assert!(!layout(&app).pending());
-        assert_eq!(layout(&app).blocks.len(), blocks.len());
-        assert!(layout(&app).blocks.iter().zip(&blocks).zip(&visible).all(
-            |(((_, now), old), &visible)| {
-                if visible || old.is_shed() {
-                    Arc::ptr_eq(now, old)
-                } else {
-                    // 缓存可释放仅因光标、选区而保留的视口外绘制项。
-                    Arc::ptr_eq(now, old) || now.is_shed()
-                }
-            }
-        ));
+        assert_blocks(&app, &blocks);
         draw_once(&mut app);
         assert_eq!(fingerprint(&app), before);
         assert!((app.preview.markdown.scroll() - scroll).abs() < 1.0);
@@ -160,6 +167,7 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
         assert_minimap(&app);
 
         // 源码模式的 relayout 也不能在保存缓存前清掉缩略图。
+        let source_blocks = capture_blocks(&app);
         app.set_preview_mode(PreviewMode::Source);
         app.advance_markdown();
         assert!(app.preview.markdown_cache.contains(first));
@@ -171,6 +179,7 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
             &parsed,
             app.preview.markdown.parsed.as_ref().unwrap()
         ));
+        assert_blocks(&app, &source_blocks);
         draw_once(&mut app);
         assert_eq!(fingerprint(&app), before);
         assert_minimap(&app);
@@ -178,6 +187,8 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
         app.scroll_markdown_to(scroll);
         draw_once(&mut app);
         assert_minimap(&app);
+        // 模式定位、滚动可能补排已裁剪块；下次恢复应复用这次离开前的结果。
+        blocks = capture_blocks(&app);
         app.preview.markdown.selection = Some((2, 8));
         switch_to(&mut app, second);
         finish(&mut app);

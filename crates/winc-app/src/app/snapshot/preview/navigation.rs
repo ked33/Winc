@@ -156,7 +156,10 @@ fn switching_modes_keeps_the_place() {
 
 #[test]
 fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
+    use std::sync::Arc;
     use winc_core::Selection;
+
+    use crate::app::preview::markdown::laid::LiveKey;
 
     let text: String = (0..620)
         .map(|i| format!("第 {i} 段 **加粗** 正文。\n\n"))
@@ -169,11 +172,20 @@ fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
     let source = text.find("第 450 段").unwrap() + "第 450 段 **".len();
     let head = text[..source].chars().count();
     let anchor = text[..text.find("第 463 段").unwrap()].chars().count();
+    let mut cached_live: Option<(LiveKey, Arc<winc_typeset::LaidBlock>)> = None;
     for selection in [Selection::point(head), Selection::new(anchor, head)] {
         app.editor.active_mut().unwrap().selection = selection;
         app.focus = Focus::Tree;
         app.toggle_preview();
         assert!(app.preview.markdown.parsed.is_none());
+        if let Some((live, block)) = &cached_live {
+            // 绘制之前检查缓存本身，避免后续重排掩盖切离时误释放活动编辑块的问题。
+            app.advance_markdown();
+            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            assert_eq!(laid.live.as_ref(), Some(live));
+            assert!(Arc::ptr_eq(&laid.blocks[live.0].1, block));
+            assert!(!laid.blocks[live.0].1.is_shed());
+        }
         settle(&mut app);
         assert_eq!(app.focus, Focus::Editor);
         assert_eq!(app.editor.active().unwrap().selection, selection);
@@ -181,11 +193,9 @@ fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
         assert!(app.live_caret_shown() && app.ime.cursor.is_some());
         let md = &app.preview.markdown;
         let laid = md.layout.as_ref().unwrap();
-        let live = laid.live.as_ref().expect("活动端所在块应显示原文");
-        assert!(
-            laid.blocks[live.0].1.text.contains("**加粗**"),
-            "切回缓存后仍显示活动编辑块的原文标记"
-        );
+        let live = laid.live.as_ref().expect("活动端所在块应保留编辑布局");
+        assert!(!laid.blocks[live.0].1.is_shed());
+        cached_live = Some((live.clone(), Arc::clone(&laid.blocks[live.0].1)));
         let (_, y, h) = laid.caret_point(source).unwrap();
         assert!((y + h / 2.0 - md.scroll() - md.area.h / 2.0).abs() <= 1.0);
 
