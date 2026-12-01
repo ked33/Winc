@@ -662,6 +662,9 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     }
     let before = app.preview.markdown.layout.as_ref().unwrap().tops[1];
     let before_growth = app.preview.markdown.minimap.fit_work().full_builds;
+    // 悬停时必须立即刷新，独立验证渐进排版期间图片增高的几何回退。
+    let hover = app.pointer.hover;
+    app.pointer.hover = Hover::MarkdownMinimap;
     app.preview
         .markdown
         .images
@@ -676,12 +679,20 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     );
     assert_minimap_matches_full(&mut app);
 
+    app.pointer.hover = hover;
     app.preview.markdown.catch_up.budget = None;
     draw_minimap_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(!laid.pending() && !laid.incomplete());
     assert!(laid.blocks[0].1.height >= 96.0);
+    assert!(!app.preview.markdown.minimap.fit_work().deferred);
+    let settled = app.preview.markdown.minimap.fit_revision();
     assert_minimap_matches_full(&mut app);
+    assert_eq!(
+        app.preview.markdown.minimap.fit_revision(),
+        settled,
+        "完成帧应已生成最新位图，读取对照结果不能补做刷新"
+    );
 
     let before_shrink = app.preview.markdown.minimap.fit_work().full_builds;
     app.preview

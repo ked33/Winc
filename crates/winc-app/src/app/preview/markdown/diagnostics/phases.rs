@@ -77,6 +77,7 @@ pub(crate) enum Counter {
     ImageRequests,
     TocEnabled,
     FitReuses,
+    FitDeferred,
     FitRebuilds,
     FitFullBuilds,
     FitPartialBuilds,
@@ -100,6 +101,7 @@ const COUNTER_NAMES: [&str; Counter::FixedDraws as usize + 1] = [
     "resume_image_requests",
     "preview_toc_enabled",
     "minimap_fit_reuses",
+    "minimap_fit_deferred",
     "minimap_fit_rebuilds",
     "minimap_fit_full_builds",
     "minimap_fit_partial_builds",
@@ -225,13 +227,23 @@ mod tests {
     fn fit_work_counters_keep_build_kinds_and_recomputed_rows_separate() {
         let at = Instant::now();
         let mut totals = Totals::default();
-        for (full, partial, rows) in [(1, 0, 800), (0, 1, 12), (0, 1, 30), (0, 0, 0)] {
+        for (full, partial, rows, deferred) in [
+            (1, 0, 800, false),
+            (0, 1, 12, false),
+            (0, 1, 30, false),
+            (0, 0, 0, false),
+            (0, 0, 0, true),
+        ] {
             let mut trace = Trace::new_at(at);
             trace.add_count(Counter::FitFullBuilds, full);
             trace.add_count(Counter::FitPartialBuilds, partial);
             trace.add_count(Counter::FitRows, rows);
             trace.add_count(Counter::FitRebuilds, full + partial);
-            trace.add_count(Counter::FitReuses, usize::from(full + partial == 0));
+            trace.add_count(
+                Counter::FitReuses,
+                usize::from(full + partial == 0 && !deferred),
+            );
+            trace.add_count(Counter::FitDeferred, usize::from(deferred));
             totals.merge(trace.totals);
         }
         let mut line = String::new();
@@ -242,6 +254,7 @@ mod tests {
             "minimap_fit_rows=842",
             "minimap_fit_rebuilds=3",
             "minimap_fit_reuses=1",
+            "minimap_fit_deferred=1",
         ] {
             assert!(line.split_whitespace().any(|field| field == expected));
         }

@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, Instant};
 use winc_render::Color;
 
 fn geometry() -> Geometry {
@@ -330,4 +331,293 @@ fn dirty_row_thresholds_empty_updates_and_geometry_changes_choose_safe_paths() {
         assert_eq!((cache.work.full_builds, cache.work.partial_builds), (2, 0));
         assert_full_image(&cache, &[new], 2, geometry);
     }
+}
+
+fn initial_policy() -> UpdatePolicy {
+    UpdatePolicy {
+        initial_incomplete: true,
+        force: false,
+    }
+}
+
+#[test]
+fn initial_refresh_uses_latest_scene_at_a_fixed_fifty_millisecond_deadline() {
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let mut mark = ink(Rect::new(0.0, 2.0, 3.0, 1.0), 0x123456);
+    cache.prepare_at(&[mark], 1, pixel_geometry(32), initial_policy(), now);
+    assert_eq!(cache.builds, 1, "首张位图立即生成");
+    assert!(!cache.work.deferred);
+    let first_image = cache.image.rgba.clone();
+
+    for (revision, millis, y) in [(1, 10, 6.0), (2, 40, 10.0), (3, 49, 14.0)] {
+        let old = mark;
+        mark.rect.y = y;
+        record_change(&mut cache, revision, &[old], &[mark]);
+        cache.prepare_at(
+            &[mark],
+            revision + 1,
+            pixel_geometry(32),
+            initial_policy(),
+            now + Duration::from_millis(millis),
+        );
+        assert!(cache.work.deferred, "截止前保留上一张位图");
+        assert_eq!(cache.builds, 1);
+        assert_eq!(cache.work.rows, 0);
+        assert_eq!(cache.image.rgba, first_image);
+    }
+
+    cache.prepare_at(
+        &[mark],
+        4,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(50),
+    );
+    assert!(!cache.work.deferred, "49ms的更新不能把原来的50ms截止推迟");
+    assert_eq!(
+        (cache.builds, cache.work.partial_builds, cache.work.rows),
+        (2, 1, 4)
+    );
+    assert_full_image(&cache, &[mark], 4, pixel_geometry(32));
+    cache.prepare_at(
+        &[mark],
+        4,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(51),
+    );
+    assert!(!cache.work.deferred, "真正命中缓存与延期必须可区分");
+    assert_eq!((cache.builds, cache.work.rows), (2, 0));
+}
+
+#[test]
+fn completion_flushes_deferred_geometry_and_later_image_changes_are_immediate() {
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let old = ink(Rect::new(0.0, 2.0, 3.0, 1.0), 0x123456);
+    let mut mark = Mark {
+        rect: Rect::new(0.0, 6.0, 3.0, 1.0),
+        ..old
+    };
+    cache.prepare_at(&[old], 1, pixel_geometry(32), initial_policy(), now);
+    record_change(&mut cache, 1, &[old], &[mark]);
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(10),
+    );
+    assert!(cache.work.deferred);
+    let fitted = || Geometry {
+        scale_y: 0.5,
+        ..pixel_geometry(32)
+    };
+    // 初次排版中的文档高度变化只改变纵向比例，仍可合并到同一个截止。
+    cache.prepare_at(
+        &[mark],
+        2,
+        fitted(),
+        initial_policy(),
+        now + Duration::from_millis(11),
+    );
+    assert!(cache.work.deferred);
+    assert_eq!(cache.builds, 1);
+    cache.prepare_at(
+        &[mark],
+        2,
+        fitted(),
+        UpdatePolicy::default(),
+        now + Duration::from_millis(12),
+    );
+    assert!(
+        !cache.work.deferred,
+        "排版完成必须立即消费延期版本与最新纵向比例"
+    );
+    assert_eq!((cache.builds, cache.work.full_builds), (2, 2));
+    assert_full_image(&cache, &[mark], 2, fitted());
+
+    let old = mark;
+    mark.rect.y = 10.0;
+    record_change(&mut cache, 2, &[old], &[mark]);
+    cache.prepare_at(
+        &[mark],
+        3,
+        fitted(),
+        UpdatePolicy::default(),
+        now + Duration::from_millis(13),
+    );
+    assert!(!cache.work.deferred, "完成后的图片变化不等待50ms");
+    assert_eq!(
+        (cache.builds, cache.work.partial_builds, cache.work.rows),
+        (3, 1, 2)
+    );
+    assert_full_image(&cache, &[mark], 3, fitted());
+}
+
+#[test]
+fn geometry_and_document_resets_bypass_an_initial_pending_refresh() {
+    let now = Instant::now();
+    let old = ink(Rect::new(0.0, 2.0, 3.0, 1.0), 0x123456);
+    let mark = Mark {
+        color: Color::hex(0xabcdef),
+        ..old
+    };
+    for changed in [
+        Geometry {
+            area: Rect::new(0.0, 0.0, 17.0, 32.0),
+            ..pixel_geometry(32)
+        },
+        Geometry {
+            area: Rect::new(0.0, 0.0, 16.0, 33.0),
+            ..pixel_geometry(32)
+        },
+        Geometry {
+            scale_x: 0.5,
+            ..pixel_geometry(32)
+        },
+        Geometry {
+            pad: 1.0,
+            ..pixel_geometry(32)
+        },
+        Geometry {
+            pixel_scale: 2.0,
+            ..pixel_geometry(32)
+        },
+    ] {
+        let mut cache = Cache::default();
+        cache.prepare_at(&[old], 1, pixel_geometry(32), initial_policy(), now);
+        record_change(&mut cache, 1, &[old], &[mark]);
+        cache.prepare_at(
+            &[mark],
+            2,
+            pixel_geometry(32),
+            initial_policy(),
+            now + Duration::from_millis(10),
+        );
+        assert!(cache.work.deferred);
+        let expected_geometry = Geometry {
+            area: changed.area,
+            scale_x: changed.scale_x,
+            scale_y: changed.scale_y,
+            pad: changed.pad,
+            pixel_scale: changed.pixel_scale,
+        };
+        cache.prepare_at(
+            &[mark],
+            2,
+            changed,
+            initial_policy(),
+            now + Duration::from_millis(11),
+        );
+        assert!(!cache.work.deferred);
+        assert_eq!((cache.builds, cache.work.full_builds), (2, 2));
+        assert_full_image(&cache, &[mark], 2, expected_geometry);
+    }
+
+    let mut cache = Cache::default();
+    cache.prepare_at(&[old], 1, pixel_geometry(32), initial_policy(), now);
+    record_change(&mut cache, 1, &[old], &[mark]);
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(10),
+    );
+    assert!(cache.work.deferred);
+    cache.reset_cadence();
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(11),
+    );
+    assert!(!cache.work.deferred, "显式重建不能沿用上一次排版的刷新截止");
+    assert_eq!(cache.builds, 2);
+    assert_full_image(&cache, &[mark], 2, pixel_geometry(32));
+
+    cache = Cache::default();
+    cache.prepare_at(
+        &[mark],
+        1,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(12),
+    );
+    assert!(!cache.work.deferred, "新文档的首张立即生成");
+    assert_eq!(cache.builds, 1);
+    assert_full_image(&cache, &[mark], 1, pixel_geometry(32));
+}
+
+#[test]
+fn forced_interaction_refreshes_immediately_without_turning_deferral_into_a_hit() {
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let old = ink(Rect::new(0.0, 2.0, 3.0, 1.0), 0x123456);
+    let mut mark = Mark {
+        rect: Rect::new(0.0, 6.0, 3.0, 1.0),
+        ..old
+    };
+    cache.prepare_at(&[old], 1, pixel_geometry(32), initial_policy(), now);
+    record_change(&mut cache, 1, &[old], &[mark]);
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(10),
+    );
+    assert!(cache.work.deferred);
+    // hover与drag由绘制入口转换为同一个force策略。
+    let forced = UpdatePolicy {
+        force: true,
+        ..initial_policy()
+    };
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        forced,
+        now + Duration::from_millis(11),
+    );
+    assert!(!cache.work.deferred);
+    assert_eq!(cache.builds, 2);
+    assert_full_image(&cache, &[mark], 2, pixel_geometry(32));
+    cache.prepare_at(
+        &[mark],
+        2,
+        pixel_geometry(32),
+        forced,
+        now + Duration::from_millis(12),
+    );
+    assert!(!cache.work.deferred);
+    assert_eq!((cache.builds, cache.work.rows), (2, 0));
+
+    let old = mark;
+    mark.rect.y = 10.0;
+    record_change(&mut cache, 2, &[old], &[mark]);
+    for millis in [20, 60] {
+        cache.prepare_at(
+            &[mark],
+            3,
+            pixel_geometry(32),
+            initial_policy(),
+            now + Duration::from_millis(millis),
+        );
+        assert!(cache.work.deferred, "下一次截止从11ms的实际刷新开始");
+        assert_eq!(cache.builds, 2);
+    }
+    cache.prepare_at(
+        &[mark],
+        3,
+        pixel_geometry(32),
+        initial_policy(),
+        now + Duration::from_millis(61),
+    );
+    assert!(!cache.work.deferred, "缓存命中和延期均不能重新延长截止");
+    assert_eq!(cache.builds, 3);
+    assert_full_image(&cache, &[mark], 3, pixel_geometry(32));
 }

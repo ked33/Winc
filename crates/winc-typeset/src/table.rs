@@ -16,6 +16,16 @@ pub(super) struct TableLayout {
     header: Option<std::ops::Range<u32>>,
 }
 
+/// 尚未提交的一行；只保留逐格排版的标量状态，绘制项仍按列序追加。
+pub(super) struct TableRow {
+    next: usize,
+    start: usize,
+    cell_x: f32,
+    height: f32,
+    first_baseline: Option<f32>,
+    drift: Drift,
+}
+
 impl Cx<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn table(
@@ -106,6 +116,36 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Vec<Item>,
     ) {
+        let mut state = self.table_row_start(laid, out.len());
+        while !self.table_row_step(laid, &mut state, aligns, row, head, r, live, env, out) {}
+    }
+
+    /// 开始一行，固定源位置漂移；未完成行不更新表头、行高或滚动范围。
+    pub(super) fn table_row_start(&self, laid: &TableLayout, start: usize) -> TableRow {
+        TableRow {
+            next: 0,
+            start,
+            cell_x: laid.x,
+            height: 0.0,
+            first_baseline: laid.first_baseline,
+            drift: self.drift(),
+        }
+    }
+
+    /// 排一个单元格；末格之后提交整行几何，返回是否完成。单格和行收尾仍不可中断。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn table_row_step(
+        &mut self,
+        laid: &mut TableLayout,
+        state: &mut TableRow,
+        aligns: &[Align],
+        row: &[Inline],
+        head: bool,
+        r: usize,
+        live: &Option<CaretCell>,
+        env: Env,
+        out: &mut Vec<Item>,
+    ) -> bool {
         let base = self.base;
         let (pad_x, pad_y) = ((base * 0.8125).round(), (base * 0.5).round());
         let head_color = self.colors.table_head_text.unwrap_or(env.color);
@@ -116,7 +156,7 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
         };
-        let drift = self.drift();
+        let drift = state.drift;
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {
             let m = cx.frame.metrics(FontKind::Mono, mono);
@@ -130,61 +170,63 @@ impl Cx<'_, '_> {
         };
         let widths = &laid.widths;
         let cols = widths.len();
-        let (x, total, mut top) = (laid.x, laid.total, laid.top);
-        let mut first_baseline = laid.first_baseline;
-        let mut header = laid.header.clone();
-        let lines = &mut laid.lines;
-        let start = out.len();
-        let mut cell_x = x;
-        let mut row_h: f32 = 0.0;
-        for (c, w) in widths.iter().enumerate() {
-            if let Some(cell) = row.get(c) {
-                let first = out.len();
-                let live_here = live
-                    .as_ref()
-                    .is_some_and(|(lr, lc, ..)| (*lr, *lc) == (r, c));
-                let cell = match live {
-                    Some((_, _, source, None)) if live_here => Err(*source),
-                    Some((_, _, _, Some(live))) if live_here => Ok(live),
-                    // 空单元格同样保留一段空的原文，使其可点击，光标也有绘制位置。
-                    _ if cell.text.is_empty() => Err(cell.source),
-                    _ => Ok(cell),
-                };
-                let flow = match cell {
-                    Err(source) => {
-                        let row = raw_row(w - pad_x * 2.0, self);
-                        let source = u32::try_from(source).unwrap_or(0);
-                        let mut state = winc_syntax::LineState::default();
-                        let piece = self.code_piece("", source, None, &mut state, row);
-                        self.paste(&piece, cell_x + pad_x, top + pad_y, source, out);
-                        Flow {
-                            height: piece.height,
-                            first_baseline: piece.first_baseline.map(|b| top + pad_y + b),
-                        }
-                    }
-                    Ok(cell) => self.flow(
-                        cell,
-                        cell_x + pad_x,
-                        top + pad_y,
-                        w - pad_x * 2.0,
-                        para(head && r == 0, c),
-                        out,
-                    ),
-                };
-                // 光标所在的单元格按当前文字排出；其余单元格按解析结果排出，原文位置需要换算。
-                if !live_here && drift != Drift::NONE {
-                    for item in &mut out[first..] {
-                        item.shift_source(drift);
+        let (x, total, top) = (laid.x, laid.total, laid.top);
+        let c = state.next;
+        let w = widths[c];
+        let cell_x = state.cell_x;
+        if let Some(cell) = row.get(c) {
+            let first = out.len();
+            let live_here = live
+                .as_ref()
+                .is_some_and(|(lr, lc, ..)| (*lr, *lc) == (r, c));
+            let cell = match live {
+                Some((_, _, source, None)) if live_here => Err(*source),
+                Some((_, _, _, Some(live))) if live_here => Ok(live),
+                // 空单元格同样保留一段空的原文，使其可点击，光标也有绘制位置。
+                _ if cell.text.is_empty() => Err(cell.source),
+                _ => Ok(cell),
+            };
+            let flow = match cell {
+                Err(source) => {
+                    let row = raw_row(w - pad_x * 2.0, self);
+                    let source = u32::try_from(source).unwrap_or(0);
+                    let mut state = winc_syntax::LineState::default();
+                    let piece = self.code_piece("", source, None, &mut state, row);
+                    self.paste(&piece, cell_x + pad_x, top + pad_y, source, out);
+                    Flow {
+                        height: piece.height,
+                        first_baseline: piece.first_baseline.map(|b| top + pad_y + b),
                     }
                 }
-                row_h = row_h.max(flow.height);
-                if r == 0 {
-                    first_baseline = first_baseline.or(flow.first_baseline);
+                Ok(cell) => self.flow(
+                    cell,
+                    cell_x + pad_x,
+                    top + pad_y,
+                    w - pad_x * 2.0,
+                    para(head && r == 0, c),
+                    out,
+                ),
+            };
+            // 光标所在的单元格按当前文字排出；其余单元格按解析结果排出，原文位置需要换算。
+            if !live_here && drift != Drift::NONE {
+                for item in &mut out[first..] {
+                    item.shift_source(drift);
                 }
             }
-            cell_x += w;
+            state.height = state.height.max(flow.height);
+            if r == 0 {
+                state.first_baseline = state.first_baseline.or(flow.first_baseline);
+            }
         }
-        let row_h = row_h.max(base * 1.5) + pad_y * 2.0;
+        state.cell_x += w;
+        state.next += 1;
+        if state.next < cols {
+            return false;
+        }
+        let start = state.start;
+        let mut header = laid.header.clone();
+        let lines = &mut laid.lines;
+        let row_h = state.height.max(base * 1.5) + pad_y * 2.0;
         let header_row = head && r == 0;
         // 表头铺底色（上方两角与外框同为圆角），与正文各行区分。
         if header_row {
@@ -216,11 +258,11 @@ impl Cx<'_, '_> {
             // 吸顶表头已有底边；末尾 1 像素只在自然表格补齐，不纳入吸顶复制范围。
             verticals(bottom - 1.0, bottom, out);
         }
-        top = bottom;
-        lines.push(top);
-        laid.top = top;
-        laid.first_baseline = first_baseline;
+        lines.push(bottom);
+        laid.top = bottom;
+        laid.first_baseline = state.first_baseline;
         laid.header = header;
+        true
     }
 
     /// 行都完成后一次提交完整表格描述、边框和滚动范围。

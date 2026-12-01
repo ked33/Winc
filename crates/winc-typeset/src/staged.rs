@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::*;
-use crate::table::TableLayout;
+use crate::table::{TableLayout, TableRow};
 
 /// 叶段、表格行或单元格数量的分帧阈值；普通小块仍走同步路径。
 const STAGED_MIN: usize = 64;
@@ -17,9 +17,9 @@ const LIST_STRUCTURE_STEPS: usize = 128;
 
 /// 一个尚未完成的大块。调用方保持原解析块和排版条件不变；任何条件变化时丢弃此进度。
 ///
-/// 每次 [`Self::advance`] 推进一个叶段、单元格测量、表格行或有界的空项/容器遍历。
-/// 单个叶段或单元格仍是不可中断的单位，时限用于在这些单位之间让出界面线程，
-/// 并非硬实时保证。
+/// 每次 [`Self::advance`] 在叶段、单元格测量、单元格排版或有界的空项/容器遍历之间检查时限。
+/// 单个叶段、单元格、首次依赖收集以及行/整块收尾仍不可中断，时限用于在这些单位之间让出
+/// 界面线程，并非硬实时保证。半行与未完成表格不会发布为可交互结果。
 pub struct StagedBlock {
     work: Work,
     out: Out,
@@ -521,6 +521,7 @@ struct TableWork {
     min: Vec<f32>,
     max: Vec<f32>,
     layout: Option<TableLayout>,
+    row_work: Option<TableRow>,
 }
 
 impl TableWork {
@@ -532,10 +533,11 @@ impl TableWork {
             min: Vec::new(),
             max: Vec::new(),
             layout: None,
+            row_work: None,
         }
     }
 
-    /// 先逐格测量并冻结列宽，再逐行排版；行高和表头范围与同步路径共用。
+    /// 先逐格测量并冻结列宽，再逐格排版、整行提交；行高和表头范围与同步路径共用。
     fn step(
         &mut self,
         cx: &mut Cx<'_, '_>,
@@ -583,8 +585,12 @@ impl TableWork {
         }
         let layout = self.layout.as_mut().expect("测量结束后列宽已冻结");
         if let Some(row) = rows.get(self.row) {
-            cx.table_row(
+            let state = self
+                .row_work
+                .get_or_insert_with(|| cx.table_row_start(layout, out.items.len()));
+            if !cx.table_row_step(
                 layout,
+                state,
                 aligns,
                 row,
                 *head,
@@ -592,7 +598,10 @@ impl TableWork {
                 &None,
                 env,
                 &mut out.items,
-            );
+            ) {
+                return None;
+            }
+            self.row_work = None;
             self.row += 1;
             if self.row < rows.len() {
                 return None;
@@ -1060,6 +1069,69 @@ mod tests {
         }
         html.push_str("</table>");
         compare(&html, 600.0, (0.0, 0.0));
+    }
+
+    #[test]
+    fn wide_row_yields_between_cells_and_matches_the_complete_table() {
+        let cells: Vec<_> = (0..STAGED_MIN)
+            .map(|i| match i {
+                0 => "FIRST".to_owned(),
+                i if i + 1 == STAGED_MIN => "LAST".to_owned(),
+                _ => format!("格{i} **粗体**"),
+            })
+            .collect();
+        let source = format!(
+            "| {} |\n| {} |\n",
+            cells.join(" | "),
+            (0..STAGED_MIN)
+                .map(|i| [":---", ":---:", "---:"][i % 3])
+                .collect::<Vec<_>>()
+                .join(" | "),
+        );
+        let parsed = winc_preview::markdown::parse(&source);
+        let block = &parsed.blocks[0];
+        let mut work = StagedBlock::new(block).unwrap();
+        with_cx((10.0, 20.0), false, &|_| None, |cx| {
+            let env = Env {
+                color: Color::hex(0x202020),
+                depth: 0,
+            };
+            // 测宽不发布文字；第一次排出单元格时，宽单行仍必须能让出，而非直接完成整表。
+            for _ in 0..STAGED_MIN * 3 {
+                assert!(
+                    work.advance(cx, block, 170.0, env, Instant::now())
+                        .is_none()
+                );
+                if !work.text.is_empty() {
+                    break;
+                }
+            }
+            assert!(work.text.contains("FIRST"), "小预算必须推进到首格正文");
+            assert!(!work.text.contains("LAST"), "不能在一步内排完宽单行");
+            assert!(
+                work.out
+                    .items
+                    .iter()
+                    .all(|item| !matches!(item, Item::Table { .. } | Item::Corners { .. })),
+                "半行不能提前提交表头底色和完整表格描述"
+            );
+            assert_draft(&work, 0.0, 120.0);
+            let chars = work.chars;
+            assert!(
+                work.advance(cx, block, 170.0, env, Instant::now())
+                    .is_none()
+            );
+            assert!(work.chars > chars, "下一次续排必须继续下一格");
+            assert!(!work.text.contains("LAST"));
+        });
+        compare_block(block, 170.0, (10.0, 20.0));
+        // 缺失单元格、显式空格和全空行也必须保留原列宽、行高与源位置处理。
+        let Block::Table(aligns, mut rows, _) = block.clone() else {
+            panic!("宽表测试必须解析为表格");
+        };
+        rows.push(vec![Inline::default(), rows[0][1].clone()]);
+        rows.push(Vec::new());
+        compare_block(&Block::Table(aligns, rows, false), 170.0, (0.0, 0.0));
     }
 
     #[test]

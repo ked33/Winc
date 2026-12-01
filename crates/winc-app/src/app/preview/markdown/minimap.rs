@@ -16,6 +16,7 @@ mod fit;
 mod incremental;
 mod mapping;
 mod outline;
+pub(crate) use fit::UpdatePolicy;
 pub(crate) use mapping::Mapping;
 
 const BLOCKS_MAX: usize = 4096;
@@ -90,6 +91,8 @@ impl Minimap {
     }
 
     pub(crate) fn begin_mode(&mut self, key: Key, blocks: usize, fit_mode: bool) {
+        // 显式整篇重排或切换模式后，首张变化的位图不沿用上一轮的刷新间隔。
+        self.fit.get_mut().reset_cadence();
         if self.revision != 0 && self.scene_stamp.is_none() {
             self.scene_stamp = Some(self.stamp());
         }
@@ -331,6 +334,7 @@ impl Minimap {
     }
 
     /// 全文模式把摘要聚合到一张有界图片；滚动和光标闪烁只复用它。
+    #[cfg(test)]
     pub(crate) fn fit_image(
         &self,
         area: Rect,
@@ -338,9 +342,20 @@ impl Minimap {
         pad: f32,
         pixel_scale: f32,
     ) -> Ref<'_, fit::Image> {
+        self.fit_image_with_policy(area, mapping, pad, pixel_scale, UpdatePolicy::default())
+    }
+
+    pub(crate) fn fit_image_with_policy(
+        &self,
+        area: Rect,
+        mapping: &Mapping,
+        pad: f32,
+        pixel_scale: f32,
+        policy: UpdatePolicy,
+    ) -> Ref<'_, fit::Image> {
         let width = self.key.map_or(1.0, |key| key.width);
         let mut cache = self.fit.borrow_mut();
-        cache.prepare(
+        cache.prepare_at(
             &self.scene,
             self.revision,
             fit::Geometry {
@@ -352,6 +367,8 @@ impl Minimap {
                 pad,
                 pixel_scale,
             },
+            policy,
+            std::time::Instant::now(),
         );
         drop(cache);
         Ref::map(self.fit.borrow(), |cache| &cache.image)

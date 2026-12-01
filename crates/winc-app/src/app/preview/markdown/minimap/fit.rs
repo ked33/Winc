@@ -1,5 +1,7 @@
 //! 全文概览聚合为有界透明图片：颜色按像素平均，压缩很多行时也不反复叠加成实心块。
 
+use std::time::{Duration, Instant};
+
 use winc_render::Rect;
 
 use super::{Kind, Mark};
@@ -9,6 +11,7 @@ use rows::DirtyRows;
 
 const WIDTH_MAX: usize = 256;
 const HEIGHT_MAX: usize = 4096;
+const INITIAL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(crate) struct Image {
@@ -25,6 +28,13 @@ pub(super) struct Geometry {
     pub pixel_scale: f32,
 }
 
+/// 仅首次排版尚有占位块时合并刷新；概览交互始终使用最新场景。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct UpdatePolicy {
+    pub(crate) initial_incomplete: bool,
+    pub(crate) force: bool,
+}
+
 #[derive(PartialEq)]
 struct Key {
     revision: u64,
@@ -37,6 +47,15 @@ impl Key {
     fn same_geometry(&self, other: &Self) -> bool {
         self.width == other.width && self.height == other.height && self.geometry == other.geometry
     }
+
+    fn same_display_geometry(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.height == other.height
+            // 只有全文高度决定的纵向缩放可以等待；尺寸、横向缩放、留白改变立即生成。
+            && [0, 1, 2, 4]
+                .into_iter()
+                .all(|index| self.geometry[index] == other.geometry[index])
+    }
 }
 
 /// 位图实际生成次数及最近一次 prepare 重算的像素行数，诊断按调用前后差分读取。
@@ -45,6 +64,7 @@ pub(crate) struct Work {
     pub(crate) full_builds: u64,
     pub(crate) partial_builds: u64,
     pub(crate) rows: usize,
+    pub(crate) deferred: bool,
 }
 
 #[derive(Default)]
@@ -56,9 +76,14 @@ pub(super) struct Cache {
     // 从最后一张位图起，所有 scene 修改都被完整记录时才允许局部更新。
     tracked_revision: Option<u64>,
     dirty: DirtyRows,
+    last_build: Option<Instant>,
 }
 
 impl Cache {
+    pub(super) fn reset_cadence(&mut self) {
+        self.last_build = None;
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.tracked_revision = None;
         self.dirty.clear();
@@ -90,8 +115,27 @@ impl Cache {
         }
     }
 
+    #[cfg(test)]
     pub fn prepare(&mut self, marks: &[Mark], revision: u64, geometry: Geometry) {
+        self.prepare_at(
+            marks,
+            revision,
+            geometry,
+            UpdatePolicy::default(),
+            Instant::now(),
+        );
+    }
+
+    pub(super) fn prepare_at(
+        &mut self,
+        marks: &[Mark],
+        revision: u64,
+        geometry: Geometry,
+        policy: UpdatePolicy,
+        now: Instant,
+    ) {
         self.work.rows = 0;
+        self.work.deferred = false;
         let Geometry {
             area,
             scale_x,
@@ -110,6 +154,21 @@ impl Cache {
         if self.key.as_ref() == Some(&key) {
             return;
         }
+        if policy.initial_incomplete
+            && !policy.force
+            && self
+                .key
+                .as_ref()
+                .is_some_and(|old| old.same_display_geometry(&key))
+            && self
+                .last_build
+                .is_some_and(|last| now.saturating_duration_since(last) < INITIAL_INTERVAL)
+        {
+            // 不推进版本或清理脏行，下一次到期帧直接消费最新 scene；连续延期不重设起点。
+            self.work.deferred = true;
+            return;
+        }
+        let builds = self.builds;
         let projection = Projection::new(&key);
         let tracked = self.tracked_revision == Some(revision)
             && self.key.as_ref().is_some_and(|old| old.same_geometry(&key));
@@ -145,6 +204,9 @@ impl Cache {
         self.key = Some(key);
         self.tracked_revision = Some(revision);
         self.dirty.clear();
+        if self.builds != builds {
+            self.last_build = Some(now);
+        }
     }
 }
 

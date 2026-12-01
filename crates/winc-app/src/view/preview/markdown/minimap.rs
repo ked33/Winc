@@ -4,7 +4,7 @@ use winc_render::{Frame, Rect};
 
 use crate::app::App;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
-use crate::app::preview::markdown::minimap::Kind;
+use crate::app::preview::markdown::minimap::{Kind, UpdatePolicy};
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let mut trace = app
@@ -32,16 +32,23 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let work = trace
             .as_ref()
             .map(|_| app.preview.markdown.minimap.fit_work());
-        let image = app
-            .preview
-            .markdown
-            .minimap
-            .fit_image(area, &map, laid.pad, frame.scale());
+        let image = app.preview.markdown.minimap.fit_image_with_policy(
+            area,
+            &map,
+            laid.pad,
+            frame.scale(),
+            UpdatePolicy {
+                initial_incomplete: laid.incomplete(),
+                force: active,
+            },
+        );
         if let (Some(trace), Some(before)) = (&mut trace, work) {
             let after = app.preview.markdown.minimap.fit_work();
             let full = after.full_builds != before.full_builds;
             let partial = after.partial_builds != before.partial_builds;
-            let counter = if full || partial {
+            let counter = if after.deferred {
+                Counter::FitDeferred
+            } else if full || partial {
                 Counter::FitRebuilds
             } else {
                 Counter::FitReuses
