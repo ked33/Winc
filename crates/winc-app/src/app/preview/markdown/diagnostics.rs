@@ -587,7 +587,7 @@ mod tests {
         let mut log = output.log();
         let session = Session::new(11, key(), 100, Instant::now());
         let previous = output.path.with_extension("log.1");
-        for fill in [b'x', b'y'] {
+        for fill in *b"xy" {
             std::fs::write(&output.path, vec![fill; LOG_LIMIT as usize]).unwrap();
             log.record(&session, Instant::now(), "summary", "-");
             assert!(!log.failed);
