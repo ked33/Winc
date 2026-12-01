@@ -12,17 +12,21 @@ const STAGED_MIN: usize = 64;
 const TABLE_BYTES: usize = 16 * 1024;
 /// 草稿仅索引矮项，避免长公式或装饰跨越整块后使每次草稿扫描全部前缀。
 const DRAFT_ITEM_HEIGHT: f32 = 120.0;
+/// 没有叶段的深层容器也要有界让出；普通列表项不因追加标记而单独占用一步。
+const LIST_STRUCTURE_STEPS: usize = 128;
 
 /// 一个尚未完成的大块。调用方保持原解析块和排版条件不变；任何条件变化时丢弃此进度。
 ///
-/// 每次 [`Self::advance`] 至少处理一个叶段、单元格测量或表格行。单个叶段或单元格仍是
-/// 不可中断的单位，时限用于在这些单位之间让出界面线程，并非硬实时保证。
+/// 每次 [`Self::advance`] 推进一个叶段、单元格测量、表格行或有界的空项/容器遍历。
+/// 单个叶段或单元格仍是不可中断的单位，时限用于在这些单位之间让出界面线程，
+/// 并非硬实时保证。
 pub struct StagedBlock {
     work: Work,
     out: Out,
     text: String,
     chars: usize,
     memo: Vec<u64>,
+    images: Option<HashSet<PathBuf>>,
     draft: BTreeMap<(u32, usize), ()>,
     finished: bool,
 }
@@ -61,6 +65,7 @@ impl StagedBlock {
             text: String::new(),
             chars: 0,
             memo: Vec::new(),
+            images: None,
             draft: BTreeMap::new(),
             finished: false,
         })
@@ -69,6 +74,15 @@ impl StagedBlock {
     /// 此进度使用过的缓存键。进度本身拥有完成的绘制项，缓存被回收也不会丢失完成的工作。
     pub fn memo_keys(&self) -> &[u64] {
         &self.memo
+    }
+
+    /// 是否依赖任一已变化的图片，包括尚未排到的列表项或表格单元格。
+    ///
+    /// 第一次有效续排时解析整块的图片地址，此后不重扫；尚未开始的进度返回 `false`。
+    pub fn uses_any(&self, paths: &[PathBuf]) -> bool {
+        self.images
+            .as_ref()
+            .is_some_and(|images| paths.iter().any(|path| images.contains(path)))
     }
 
     /// 返回已排好且与 `from..to` 相交的列表草稿，坐标仍相对顶层块，块高采用调用方的估算。
@@ -128,6 +142,8 @@ impl StagedBlock {
         if self.finished || cx.raw.is_some() || cx.cell.is_some() {
             return None;
         }
+        self.images
+            .get_or_insert_with(|| image_dependencies(block, cx));
         // Cx 由同一帧里的其他块共用；只交换缓冲，不复制已完成的文字或绘制项。
         std::mem::swap(&mut cx.text, &mut self.text);
         std::mem::swap(&mut cx.chars, &mut self.chars);
@@ -178,6 +194,37 @@ impl StagedBlock {
         laid.preview = out.preview;
         Some(laid)
     }
+}
+
+fn image_dependencies(root: &Block, cx: &Cx<'_, '_>) -> HashSet<PathBuf> {
+    let mut paths = HashSet::new();
+    let mut add = |inline: &Inline| {
+        for image in &inline.images {
+            let url = match &image.dark {
+                Some(dark) if cx.dark => dark,
+                _ => &image.url,
+            };
+            if let Some(path) = (cx.image_path)(url) {
+                paths.insert(path);
+            }
+        }
+    };
+    let mut blocks = vec![root];
+    while let Some(block) = blocks.pop() {
+        match block {
+            Block::Paragraph(inline) | Block::Heading(_, inline) => add(inline),
+            Block::List(_, items) => {
+                blocks.extend(items.iter().flat_map(|item| &item.blocks));
+            }
+            Block::Table(_, rows, _) => {
+                for cell in rows.iter().flatten() {
+                    add(cell);
+                }
+            }
+            _ => unreachable!("分帧块只包含已检查过的列表或表格内容"),
+        }
+    }
+    paths
 }
 
 fn large_table(rows: &[Vec<Inline>]) -> bool {
@@ -295,7 +342,7 @@ struct BlocksCursor {
 }
 
 impl ListWork {
-    /// 走到下一个叶段为止；只保存递归调用栈和当前位置，不重扫已完成的列表项。
+    /// 走到下一个叶段为止；空项或深层容器有界让出，不重扫已完成的列表项。
     fn step(
         &mut self,
         cx: &mut Cx<'_, '_>,
@@ -314,7 +361,10 @@ impl ListWork {
                 env,
             });
         }
-        while let Some(node) = self.stack.pop() {
+        for _ in 0..LIST_STRUCTURE_STEPS {
+            let Some(node) = self.stack.pop() else {
+                return self.last.take().map(|flow| flow.height);
+            };
             match node {
                 Node::Block {
                     path,
@@ -379,17 +429,16 @@ impl ListWork {
                                 );
                             }
                         }
-                        state.top += flow.height.max(if items[state.next].blocks.is_empty() {
-                            cx.base * 1.5
-                        } else {
-                            0.0
-                        });
+                        let empty = items[state.next].blocks.is_empty();
+                        state.top += flow.height.max(if empty { cx.base * 1.5 } else { 0.0 });
                         state.next += 1;
                         state.waiting = false;
-                        // 空列表项没有叶段可作为让出点；完成一项后也允许让出，避免连续空项
-                        // 在一个 step 中走完整个列表。非空项的标记同样只追加一次。
-                        self.stack.push(Node::List(state));
-                        return None;
+                        // 空项没有叶段可作为让出点；普通项继续排下一叶段，避免预算耗尽时
+                        // 正文和标记各占一次续排调用。很深的容器由外层循环上限保证让出。
+                        if empty {
+                            self.stack.push(Node::List(state));
+                            return None;
+                        }
                     }
                     if state.next == items.len() {
                         self.last = Some(Flow {
@@ -461,7 +510,7 @@ impl ListWork {
                 }
             }
         }
-        self.last.take().map(|flow| flow.height)
+        None
     }
 }
 
@@ -561,10 +610,12 @@ impl TableWork {
 mod tests {
     use super::*;
 
-    fn compare(markdown: &str, width: f32, bleed: (f32, f32)) {
-        let parsed = winc_preview::markdown::parse(markdown);
-        let block = parsed.blocks.first().expect("测试文档含首块");
-        let mut work = StagedBlock::new(block).expect("测试块应分帧");
+    fn with_cx(
+        bleed: (f32, f32),
+        dark: bool,
+        image_path: &dyn Fn(&str) -> Option<PathBuf>,
+        check: impl FnOnce(&mut Cx<'_, '_>),
+    ) {
         let mut renderer =
             winc_render::Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None)
                 .unwrap();
@@ -580,10 +631,10 @@ mod tests {
                 token: &|_| color,
                 surface: Color::hex(0xffffff),
                 accent,
-                colors: Colors::new(color, Color::hex(0x808080), accent, false),
-                dark: false,
+                colors: Colors::new(color, Color::hex(0x808080), accent, dark),
+                dark,
                 images: &images,
-                image_path: &|_| None,
+                image_path,
                 wanted: Vec::new(),
                 memo: &mut memo,
                 toggled: &toggled,
@@ -598,6 +649,20 @@ mod tests {
                 toggles: HashMap::new(),
                 bleed,
             };
+            check(&mut cx);
+        });
+    }
+
+    fn compare(markdown: &str, width: f32, bleed: (f32, f32)) {
+        let parsed = winc_preview::markdown::parse(markdown);
+        let block = parsed.blocks.first().expect("测试文档含首块");
+        compare_block(block, width, bleed);
+    }
+
+    fn compare_block(block: &Block, width: f32, bleed: (f32, f32)) {
+        let mut work = StagedBlock::new(block).expect("测试块应分帧");
+        with_cx(bleed, false, &|_| None, |cx| {
+            let color = Color::hex(0x202020);
             let env = Env { color, depth: 0 };
             let mut out = Out::default();
             let flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
@@ -612,7 +677,7 @@ mod tests {
                 // 已过期的时限强制每次只做一步；即使缓存完全被回收，进度也不重走前缀。
                 cx.memo.keep_only(std::iter::empty());
                 cx.memo.touch(u64::MAX);
-                let next = work.advance(&mut cx, block, width, env, Instant::now());
+                let next = work.advance(cx, block, width, env, Instant::now());
                 assert_eq!((&*cx.text, cx.chars), ("其他块", 3));
                 assert_eq!(&*cx.memo.take_touched(), &[u64::MAX]);
                 if let Some(laid) = next {
@@ -643,7 +708,7 @@ mod tests {
                 assert_eq!((&a.items, a.rect, a.content), (&b.items, b.rect, b.content));
             }
             assert!(
-                work.advance(&mut cx, block, width, env, Instant::now())
+                work.advance(cx, block, width, env, Instant::now())
                     .is_none()
             );
             assert!(work.preview(actual.height, 0.0, 120.0).items.is_empty());
@@ -824,6 +889,143 @@ mod tests {
                 assert_eq!((ar, ap, ac), (br, bp, bc));
             }
             _ => panic!("分帧改变了绘制项的种类或顺序"),
+        }
+    }
+
+    fn list_item(blocks: Vec<Block>) -> ListItem {
+        ListItem {
+            task: None,
+            task_source: 0,
+            blocks,
+            bare: false,
+        }
+    }
+
+    #[test]
+    fn expired_budget_keeps_advancing_list_text_without_marker_only_steps() {
+        for (source, leaves) in [
+            ("- 正文\n".repeat(80), 80),
+            ("1. 正文\n".repeat(80), 80),
+            ("- 正文\n  - 内层正文\n".repeat(80), 160),
+        ] {
+            let parsed = winc_preview::markdown::parse(&source);
+            let block = &parsed.blocks[0];
+            let mut work = StagedBlock::new(block).unwrap();
+            with_cx((0.0, 0.0), false, &|_| None, |cx| {
+                let env = Env {
+                    color: Color::hex(0x202020),
+                    depth: 0,
+                };
+                for _ in 0..leaves {
+                    let chars = work.chars;
+                    assert!(
+                        work.advance(cx, block, 300.0, env, Instant::now())
+                            .is_none()
+                    );
+                    assert!(work.chars > chars, "普通列表的标记不能单独消耗一次续排");
+                }
+                assert!(
+                    work.advance(cx, block, 300.0, env, Instant::now())
+                        .is_some(),
+                    "最后一段之后只需收尾，不应继续为每个标记单独让出"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn empty_items_and_deep_containers_yield_and_keep_final_geometry() {
+        let empty = Block::List(None, vec![list_item(Vec::new()); 80]);
+        let mut deep = empty.clone();
+        for _ in 0..LIST_STRUCTURE_STEPS / 3 + 2 {
+            deep = Block::List(None, vec![list_item(vec![deep])]);
+        }
+        with_cx((0.0, 0.0), false, &|_| None, |cx| {
+            let env = Env {
+                color: Color::hex(0x202020),
+                depth: 0,
+            };
+            let mut work = StagedBlock::new(&empty).unwrap();
+            for items in 1..=80 {
+                assert!(
+                    work.advance(cx, &empty, 300.0, env, Instant::now())
+                        .is_none()
+                );
+                assert_eq!(work.out.items.len(), items, "每步最多完成一个空项");
+            }
+            assert!(
+                work.advance(cx, &empty, 300.0, env, Instant::now())
+                    .is_some()
+            );
+
+            let mut work = StagedBlock::new(&deep).unwrap();
+            assert!(
+                work.advance(cx, &deep, 300.0, env, Instant::now())
+                    .is_none()
+            );
+            assert!(work.out.items.is_empty(), "不能在一步内穿过所有深层容器");
+            let Work::List(list) = &work.work else {
+                unreachable!();
+            };
+            assert!(!list.stack.is_empty(), "让出时必须保留尚未处理的调用栈");
+        });
+        compare_block(&empty, 300.0, (0.0, 0.0));
+        compare_block(&deep, 300.0, (0.0, 0.0));
+    }
+
+    #[test]
+    fn image_dependencies_include_unreached_content_once_and_follow_theme() {
+        let parsed = winc_preview::markdown::parse("![图片](light.png)");
+        let Block::Paragraph(mut picture) = parsed.blocks[0].clone() else {
+            panic!("测试图片应为行内段落");
+        };
+        picture.images[0].dark = Some("dark.png".into());
+        let plain = winc_preview::markdown::parse("普通正文").blocks.remove(0);
+        let mut items = vec![list_item(vec![plain]); 80];
+        items.push(list_item(vec![Block::List(
+            None,
+            vec![list_item(vec![Block::Heading(2, picture.clone())])],
+        )]));
+        let list = Block::List(None, items);
+        let mut cells = vec![Inline::default(); 80];
+        cells.push(picture);
+        let table = Block::Table(Vec::new(), vec![cells], false);
+        for block in [&list, &table] {
+            for dark in [false, true] {
+                let calls = std::cell::Cell::new(0);
+                let resolve = |url: &str| {
+                    calls.set(calls.get() + 1);
+                    Some(PathBuf::from(url))
+                };
+                let selected = PathBuf::from(if dark { "dark.png" } else { "light.png" });
+                let other = PathBuf::from(if dark { "light.png" } else { "dark.png" });
+                let mut work = StagedBlock::new(block).unwrap();
+                assert!(!work.uses_any(std::slice::from_ref(&selected)));
+                with_cx((0.0, 0.0), dark, &resolve, |cx| {
+                    let env = Env {
+                        color: Color::hex(0x202020),
+                        depth: 0,
+                    };
+                    for _ in 0..2 {
+                        assert!(
+                            work.advance(cx, block, 300.0, env, Instant::now())
+                                .is_none()
+                        );
+                        assert!(work.uses_any(std::slice::from_ref(&selected)));
+                        assert!(!work.uses_any(std::slice::from_ref(&other)));
+                        assert!(!work.uses_any(&[PathBuf::from("unrelated.png")]));
+                        assert!(!work.uses_any(&[]));
+                        assert_eq!(calls.get(), 1, "续排不得再次扫描原 AST 的图片");
+                        assert!(cx.wanted.is_empty(), "依赖收集不应提前请求尚未排到的图片");
+                        assert!(
+                            work.out
+                                .items
+                                .iter()
+                                .all(|item| !matches!(item, Item::Image { .. }))
+                        );
+                    }
+                });
+            }
         }
     }
 

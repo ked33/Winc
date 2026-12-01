@@ -100,6 +100,31 @@ fn smooth_caret_switch_preserves_legacy_preferences_and_round_trips() {
     assert!(!problems.is_empty());
 }
 
+/// 预览诊断默认不保存，显式开关按布尔值校验，写回与恢复默认保留其语义。
+#[test]
+fn markdown_diagnostics_is_opt_in_and_round_trips() {
+    let default = Config::default();
+    assert_eq!(default.markdown_diagnostics, None);
+    assert!(!default.is_set("markdown.diagnostics"));
+    assert!(!default.to_json().contains("diagnostics"));
+    for enabled in [true, false] {
+        let source = format!(r#"{{"markdown":{{"diagnostics":{enabled}}}}}"#);
+        let (mut config, problems) = Config::parse(&source);
+        assert!(problems.is_empty());
+        assert_eq!(config.markdown_diagnostics, Some(enabled));
+        assert!(config.is_set("markdown.diagnostics"));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset("markdown.diagnostics");
+        assert_eq!(config.markdown_diagnostics, None);
+        assert!(!config.to_json().contains("diagnostics"));
+    }
+    let (config, problems) = Config::parse(r#"{"markdown":{"diagnostics":"true"}}"#);
+    assert_eq!(config.markdown_diagnostics, None);
+    assert!(!problems.is_empty());
+}
+
 /// 预览结构缩略图默认关闭，与源码缩略图独立，配置按布尔值校验并保持写回值。
 #[test]
 fn markdown_minimap_is_optional_and_independent_of_the_editor_minimap() {
@@ -541,6 +566,7 @@ fn round_trips_through_json() {
         ]),
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
+        markdown_diagnostics: Some(true),
         markdown_text_width: Some(TextWidth::Wide),
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),

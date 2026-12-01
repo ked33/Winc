@@ -437,6 +437,7 @@ const TREE: &[Field] = &[
 /// `markdown` 一节。
 const MARKDOWN: &[Field] = &[
     bool_field!("remoteImages", markdown_remote_images),
+    bool_field!("diagnostics", markdown_diagnostics),
     string_field!("font", markdown_font),
     Field {
         key: "size",

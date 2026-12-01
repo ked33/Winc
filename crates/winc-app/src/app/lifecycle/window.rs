@@ -833,6 +833,10 @@ impl App {
 
     /// 绘制一帧之前推进动画、滚动和预览，并重新排版。
     pub(in crate::app) fn prepare_frame(&mut self) {
+        self.sync_markdown_diagnostics();
+        if let Some(diagnostics) = &mut self.preview.markdown.diagnostics {
+            diagnostics.begin_frame();
+        }
         self.vim_sync();
         self.settle_animations();
         self.advance_wheel_glide();
@@ -857,6 +861,9 @@ impl App {
         let scrolled = self.begin_scroll_frame();
         let drawn = renderer.draw(|frame| view::draw(self, frame));
         self.end_scroll_frame(scrolled);
+        if let Some(diagnostics) = &mut self.preview.markdown.diagnostics {
+            diagnostics.end_frame();
+        }
         drawn
     }
 

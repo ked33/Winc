@@ -17,7 +17,9 @@ use crate::app::{App, Focus};
 mod batch;
 mod block;
 mod estimate;
+mod progress;
 use block::{has_toggles, lay_block, live_raw, with_cx};
+pub(crate) use progress::Progress;
 
 /// 尚未提交的大块排版；只属于当前文档和排版条件，不跨模式保留。
 pub(crate) type Work = HashMap<usize, (u64, winc_typeset::StagedBlock)>;
@@ -84,6 +86,8 @@ pub(crate) struct Laid {
     pub(crate) unresolved: Vec<bool>,
     /// 大目录、表格已经完成的排版步骤；条件改变时丢弃。
     pub(crate) work: Work,
+    /// 稳定排版条件下的待办队列与块间距；续帧原位推进，不重建整篇数据。
+    pub(crate) progress: Progress,
     /// 排版时保留了排版结果的范围（见 [`Near`]）；文档不长、全部保留时为 `None`。
     pub(crate) near: Option<Near>,
     /// 各顶层块作为标题时下面可以收起的一节（见 `Markdown::sections`）。
@@ -594,7 +598,10 @@ pub(crate) fn lay_out(
         height: y,
         stale,
         unresolved,
+        repeats,
+        gaps,
     } = batch;
+    let progress = Progress::new(&stale, &unresolved, repeats, gaps, hidden);
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);
     }
@@ -639,6 +646,7 @@ pub(crate) fn lay_out(
         stale,
         unresolved,
         work,
+        progress,
         near,
         sections,
     }
@@ -699,11 +707,13 @@ impl Laid {
                         self.work.insert(i, (self.blocks[i].0, staged));
                         self.stale.resize(self.blocks.len(), false);
                         self.stale[i] = true;
+                        self.progress.queue(i);
                         continue;
                     }
                     if worked && std::time::Instant::now() >= deadline {
                         self.stale.resize(self.blocks.len(), false);
                         self.stale[i] = true;
+                        self.progress.queue(i);
                         continue;
                     }
                     // 与整篇排版相同：有开合状态的块取它在内容相同的块中的序号。

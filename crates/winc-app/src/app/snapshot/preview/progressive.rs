@@ -26,6 +26,26 @@ fn open(name: &str, text: &str, budget: Option<Duration>) -> (App, PathBuf) {
     (app, dir)
 }
 
+fn open_loading_image(name: &str, text: &str) -> (App, PathBuf, PathBuf) {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let dir = sample_folder(name);
+    let path = dir.join("IMAGE.md");
+    let image = dir.join("pending.svg");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    app.wait_for_markdown();
+    // 首次绘制前占住请求槽位，后续结果完全由测试控制，不启动图片读取线程。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Loading);
+    draw_once(&mut app);
+    (app, dir, image)
+}
+
 fn finish(app: &mut App) {
     app.preview.markdown.catch_up.budget = None;
     for _ in 0..8 {
@@ -44,6 +64,7 @@ fn same_layout(app: &App, expected: &App) {
     assert_eq!(laid.chars(), other.chars());
     assert_eq!(laid.text(0, laid.chars()), other.text(0, other.chars()));
     assert_eq!(laid.tops, other.tops);
+    assert_eq!(laid.starts, other.starts);
     assert_eq!(laid.height, other.height);
     let heights = |layout: &laid::Laid| {
         layout
@@ -239,6 +260,211 @@ fn long_toc(marker: &str) -> String {
             .map(|i| format!("## 标题 {i}：{}\n\n", "用于检验折行和排版宽度。".repeat(6)))
             .collect::<String>()
     )
+}
+
+fn layout_buffers(laid: &laid::Laid) -> [*const (); 6] {
+    [
+        laid.blocks.as_ptr().cast(),
+        laid.tops.as_ptr().cast(),
+        laid.starts.as_ptr().cast(),
+        laid.lines.as_ptr().cast(),
+        laid.ranges.as_ptr().cast(),
+        laid.sections.as_ptr().cast(),
+    ]
+}
+
+#[test]
+fn unchanged_progress_reuses_document_buffers_and_finishes_identically() {
+    let toc = format!("{}\n{}", long_toc("[TOC]"), paragraphs());
+    for (name, text) in [("paragraphs", paragraphs()), ("toc", toc)] {
+        let (mut app, dir) = open(
+            &format!("md-progress-buffers-{name}"),
+            &text,
+            Some(Duration::ZERO),
+        );
+        let buffers = layout_buffers(app.preview.markdown.layout.as_ref().unwrap());
+        // 普通段落每帧提交新块，长目录只推进内部步骤；两者均应沿用全文管理数据。
+        for _ in 0..12 {
+            draw_once(&mut app);
+            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            assert!(laid.pending() && laid.incomplete(), "{name}");
+            assert_eq!(layout_buffers(laid), buffers, "{name}");
+        }
+        finish(&mut app);
+        assert_eq!(
+            layout_buffers(app.preview.markdown.layout.as_ref().unwrap()),
+            buffers,
+            "最后一帧也不能重建全文缓冲：{name}"
+        );
+        let (mut sync, sync_dir) = open(&format!("md-progress-buffers-sync-{name}"), &text, None);
+        finish(&mut sync);
+        same_layout(&app, &sync);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&sync_dir);
+    }
+}
+
+#[test]
+fn unrelated_image_results_preserve_unfinished_toc_progress() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let text = format!("{}\n{}", long_toc("[TOC]"), paragraphs());
+    let (mut app, dir) = open("md-progress-unrelated-image", &text, Some(Duration::ZERO));
+    for _ in 0..8 {
+        draw_once(&mut app);
+    }
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let mut completed = laid.work.get(&0).unwrap().1.memo_keys().len();
+    assert!(completed > 2, "先积累足以区分从头开始的目录进度");
+    let buffers = layout_buffers(laid);
+    // 成功和失败都会进入 loaded 队列；无关图片的任何结果都不能清空目录进度。
+    let ready = ImageSlot::Ready {
+        width: 160,
+        height: 640,
+        density: 1,
+        picture: None,
+        pixels: Vec::new(),
+        drawing: Vec::new(),
+    };
+    for (name, slot) in [("ready", ready), ("failed", ImageSlot::Failed)] {
+        let path = dir.join(format!("unrelated-{name}.png"));
+        let markdown = &mut app.preview.markdown;
+        markdown.images.insert(path.clone(), slot);
+        markdown.loaded.push(path);
+        draw_once(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert!(laid.pending() && laid.incomplete());
+        assert_eq!(layout_buffers(laid), buffers, "{name}");
+        let continued = laid.work.get(&0).unwrap().1.memo_keys().len();
+        assert!(continued >= completed, "图片 {name} 后目录从头开始了");
+        completed = continued;
+    }
+    finish(&mut app);
+    let (mut sync, sync_dir) = open("md-progress-unrelated-image-sync", &text, None);
+    finish(&mut sync);
+    same_layout(&app, &sync);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&sync_dir);
+}
+
+#[test]
+fn failed_image_invalidates_search_and_selection_when_the_table_finishes() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let alt = "加载失败后的替代文字";
+    let rows: String = (0..80).map(|i| format!("| {i} | 表格内容 |\n")).collect();
+    let text = format!(
+        "| 图片 | 说明 |\n| --- | --- |\n| ![{alt}](pending.svg) | 图片所在行 |\n{rows}\nTail marker\n"
+    );
+    let (mut app, dir, image) = open_loading_image("md-progress-image-alt", &text);
+    let before = laid::full_text(&app).unwrap();
+    assert!(!before.contains(alt));
+    assert!(app.markdown_find_doc().is_some());
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.pending() && !laid.incomplete(),
+        "旧表格仍可显示，重排尚未提交"
+    );
+    assert_eq!(laid::full_text(&app).unwrap(), before);
+    // loaded 所在帧清除缓存还不够：续排时用户可能重新查找、选中旧表格的文字。
+    let intermediate = app.markdown_find_doc().unwrap().id;
+    app.markdown_select_all();
+    assert!(app.preview.markdown.selection.is_some());
+    finish(&mut app);
+    assert!(app.preview.markdown.selection.is_none());
+    let shown = laid::full_text(&app).unwrap();
+    assert!(shown.contains(alt));
+    let found = app.markdown_find_doc().unwrap();
+    assert_ne!(found.id, intermediate, "表格提交新文字后必须重建查找文档");
+    assert_eq!(found.text().rope().unwrap().to_string(), shown);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let tail = shown[..shown.find("Tail marker").unwrap()].chars().count();
+    assert_eq!(laid.starts[1], tail, "替代文字必须计入后文的字符起点");
+    assert_eq!(laid.chars(), shown.chars().count());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn image_height_changes_shed_and_restore_blocks_at_the_viewport() {
+    use crate::app::preview::markdown::ImageSlot;
+
+    let body: String = (0..600)
+        .map(|i| format!("Paragraph {i} with enough text to keep a layout cache entry.\n\n"))
+        .collect();
+    let text = format!("![image](pending.svg)\n\n{body}");
+    let (mut app, dir, image) = open_loading_image("md-progress-image-shed", &text);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.pending() && laid.near.is_some());
+    let kept: Vec<_> = laid
+        .blocks
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(i, (_, block))| (!block.is_shed()).then_some(i))
+        .collect();
+    assert!(!kept.is_empty());
+    let cached = app.preview.markdown.memo.len();
+    let height = (app.preview.markdown.area.h * 6.0).ceil() as u32;
+    app.preview.markdown.images.insert(
+        image.clone(),
+        ImageSlot::Ready {
+            width: 64,
+            height,
+            density: 1,
+            picture: None,
+            pixels: Vec::new(),
+            drawing: Vec::new(),
+        },
+    );
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let near = laid.near.as_ref().unwrap();
+    let displaced: Vec<_> = kept
+        .into_iter()
+        .filter(|&i| laid.tops[i] >= near.rows.1 && near.blocks.iter().all(|r| !r.contains(&i)))
+        .collect();
+    assert!(
+        !displaced.is_empty(),
+        "图片增高必须把原保留块推到保留范围之外"
+    );
+    assert!(
+        displaced.iter().all(|&i| laid.blocks[i].1.is_shed()),
+        "按变化后的坐标查旧范围会漏掉这些块，必须在本帧回收"
+    );
+    assert!(
+        app.preview.markdown.memo.len() < cached,
+        "对应排版缓存也应在本帧释放"
+    );
+    let tall = laid.height;
+    // 同图再次变矮，原来已释放的段落进入视口；即使其余待办已空，也必须继续补排。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(laid.height < tall - app.preview.markdown.area.h * 3.0);
+    assert!(laid.pending(), "新进入范围的已释放块必须安排后续帧");
+    finish(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let top = app.preview.markdown.scroll() - laid.pad;
+    let mut visible = laid.blocks_in(top, top + app.preview.markdown.area.h);
+    assert!(
+        visible.clone().any(|i| displaced.contains(&i)),
+        "先前被释放的段落应重新进入视口"
+    );
+    assert!(visible.all(|i| !laid.blocks[i].1.is_shed()));
+    assert!(!laid.pending() && !app.preview.markdown.catch_up.pending);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

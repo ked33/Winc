@@ -17,6 +17,8 @@ pub(super) struct Batch {
     pub height: f32,
     pub stale: Vec<bool>,
     pub unresolved: Vec<bool>,
+    pub repeats: Vec<u32>,
+    pub gaps: Vec<f32>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -144,15 +146,19 @@ pub(super) fn build(
     work.retain(|i, (hash, _)| *i < len && stale[*i] && hashes[*i] == *hash);
     let mut tops = Vec::with_capacity(len);
     let mut starts = Vec::with_capacity(len);
+    let mut gaps = Vec::with_capacity(len);
     let (mut y, mut below, mut chars) = (0.0, None, 0);
     for (i, ((_, laid), block)) in blocks.iter_mut().zip(&parsed.blocks).enumerate() {
         starts.push(chars);
         if hidden[i] {
             tops.push(y);
+            gaps.push(0.0);
             continue;
         }
         let (before, after) = margins(block, key.base, false);
-        let top = y + below.map_or(0.0, |below: f32| below.max(before));
+        let gap = below.map_or(0.0, |below: f32| below.max(before));
+        let top = y + gap;
+        gaps.push(gap);
         if unresolved[i]
             && let Some((_, staged)) = work.get(&i)
             && let Some(later) = later
@@ -179,5 +185,7 @@ pub(super) fn build(
         height: y,
         stale,
         unresolved,
+        repeats,
+        gaps,
     }
 }

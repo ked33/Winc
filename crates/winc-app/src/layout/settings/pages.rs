@@ -249,6 +249,7 @@ impl SettingsPage {
                         S::MarkdownMinimap,
                         S::MarkdownToc,
                         S::RemoteImages,
+                        S::MarkdownDiagnostics,
                     ],
                 ),
                 group(

@@ -166,6 +166,8 @@ pub enum Setting {
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
     RemoteImages,
+    /// Markdown 预览性能诊断日志（`markdown.diagnostics`），默认关闭。
+    MarkdownDiagnostics,
     /// Markdown 预览正文的最大宽度（`markdown.textWidth`）。
     TextWidth,
     /// Markdown 预览正文的字体（`markdown.font`）。
@@ -413,6 +415,7 @@ impl Setting {
             | S::MarkdownSize
             | S::TextWidth
             | S::MarkdownLineNumbers
+            | S::MarkdownDiagnostics
             | S::MarkdownToc
             | S::MarkdownMinimap => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
@@ -529,6 +532,7 @@ impl Setting {
             S::AutoReveal => "tree.autoReveal",
             S::PreviewOnClick => "tree.previewOnClick",
             S::RemoteImages => "markdown.remoteImages",
+            S::MarkdownDiagnostics => "markdown.diagnostics",
             S::TextWidth => "markdown.textWidth",
             S::MarkdownFont => "markdown.font",
             S::MarkdownSize => "markdown.size",
@@ -657,6 +661,7 @@ impl Setting {
             Setting::AutoReveal => t!("settings-auto-reveal"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::RemoteImages => t!("settings-remote-images"),
+            Setting::MarkdownDiagnostics => t!("settings-markdown-diagnostics"),
             Setting::TextWidth => t!("settings-text-width"),
             Setting::MarkdownFont => t!("settings-markdown-font"),
             Setting::MarkdownSize => t!("settings-markdown-size"),
@@ -803,6 +808,7 @@ impl Setting {
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::MarkdownDiagnostics => Some(t!("settings-markdown-diagnostics-desc")),
             Setting::CursorStyle => Some(t!("settings-cursor-style-desc")),
             Setting::SmoothCaretEnabled => Some(t!("settings-smooth-caret-enabled-desc")),
             Setting::SmoothCaret => Some(t!("settings-smooth-caret-desc")),

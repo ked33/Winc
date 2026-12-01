@@ -43,6 +43,7 @@ impl App {
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::MarkdownDiagnostics => self.config.markdown_diagnostics == Some(true),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
             Setting::MarkdownToc => self.markdown_toc_on(),
@@ -143,6 +144,10 @@ impl App {
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
+            Setting::MarkdownDiagnostics => {
+                self.config.markdown_diagnostics = Some(on);
+                self.sync_markdown_diagnostics();
+            }
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownMinimap => self.config.markdown_minimap = Some(on),
             Setting::MarkdownToc => {

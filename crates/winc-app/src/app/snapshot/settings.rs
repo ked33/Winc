@@ -1165,6 +1165,46 @@ fn markdown_minimap_is_listed_and_toggles_independently() {
     assert!(app.switch_on(Setting::Minimap));
 }
 
+/// 诊断日志默认关闭，设置页可开关并持久化，重载与恢复默认立即更新开关。
+#[test]
+fn markdown_diagnostics_is_listed_persisted_and_resettable() {
+    let dir = sample_folder("settings-markdown-diagnostics");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::MarkdownDiagnostics;
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(setting.key(), Some("markdown.diagnostics"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.switch_on(setting));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    for enabled in [true, false] {
+        app.settings_toggle(setting);
+        assert_eq!(app.config.markdown_diagnostics, Some(enabled));
+        assert_eq!(app.switch_on(setting), enabled);
+        let (saved, problems) = Config::load_from(&config_path);
+        assert!(problems.is_empty());
+        assert_eq!(saved.markdown_diagnostics, Some(enabled));
+    }
+
+    let mut config = app.config.clone();
+    config.markdown_diagnostics = Some(true);
+    app.adopt_config(config);
+    assert!(app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_diagnostics, None);
+    assert!(!app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.markdown_diagnostics, None);
+
+    drop(app);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 浮动大纲默认关闭；设置页可独立切换，重新加载和恢复默认也不改变侧栏大纲。
 #[test]
 fn markdown_toc_is_listed_and_independent_of_the_sidebar_outline() {

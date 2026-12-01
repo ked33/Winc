@@ -73,6 +73,13 @@ pub(super) fn resolve_layout(
         toggled,
         refold,
     } = input;
+    if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
+        diagnostics.begin_layout(source, key, parsed.blocks.len());
+    }
+    let image_events = loaded.len();
+    let mut resumed_layout = false;
+    let mut rebuilt = false;
+    let mut work_resets = 0;
     let recolor = app.preview.markdown.recolor.take();
     let mut still = None;
     let mut before = None;
@@ -101,7 +108,36 @@ pub(super) fn resolve_layout(
             laid.refresh_near(app, frame, parsed, live, near);
             laid
         }
+        // 稳定条件下沿用整篇槽位、标题和待办队列。新图片只失效引用它的块，不丢弃其余进度。
+        Some(mut laid)
+            if laid.key == key
+                && laid.source == source
+                && laid.live.as_ref() == live_key
+                && toggled.is_none()
+                && !refold =>
+        {
+            resumed_layout = true;
+            let incomplete = laid.incomplete();
+            let top = drawn_scroll(app.preview.markdown.scroll());
+            let held = laid
+                .place_at(top - laid.pad)
+                .map(|(i, off)| (i, off / room_below(&laid, i).max(1.0)));
+            changed = laid.resume(app, frame, parsed, live, near, &loaded);
+            if !loaded.is_empty() {
+                app.preview.markdown.find_doc = None;
+            }
+            if incomplete || laid.incomplete() {
+                app.preview.markdown.find_doc = None;
+                app.preview.markdown.selection = None;
+            }
+            if changed && let Some((i, share)) = held {
+                let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
+                app.preview.markdown.set_scroll(y);
+            }
+            laid
+        }
         mut old => {
+            rebuilt = true;
             let hscroll = old.as_ref().map(|l| l.hscroll.clone()).unwrap_or_default();
             let followed = old
                 .as_ref()
@@ -179,6 +215,7 @@ pub(super) fn resolve_layout(
                     .map(|l| std::mem::take(&mut l.work))
                     .unwrap_or_default()
             } else {
+                work_resets = old.as_ref().map_or(0, |laid| laid.work.len());
                 Work::new()
             };
             // 光标目标可能在文档末尾，首次也直接优先排该块，不先从头追赶。
@@ -263,6 +300,17 @@ pub(super) fn resolve_layout(
             laid
         }
     };
+    if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
+        diagnostics.end_layout(crate::app::preview::markdown::diagnostics::LayoutSample {
+            resumed: resumed_layout,
+            rebuilt,
+            ready_blocks: parsed.blocks.len().saturating_sub(laid.remaining()),
+            remaining_blocks: laid.remaining(),
+            work_resets,
+            image_events,
+            parse_wall: app.preview.markdown.cost,
+        });
+    }
     LayoutOutput {
         changed,
         laid,

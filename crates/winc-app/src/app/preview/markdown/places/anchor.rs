@@ -241,6 +241,7 @@ mod tests {
             stale: Vec::new(),
             unresolved: Vec::new(),
             work: Default::default(),
+            progress: Default::default(),
             near: None,
             sections: vec![None, None],
         }

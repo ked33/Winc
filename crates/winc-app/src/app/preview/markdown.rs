@@ -33,6 +33,7 @@ use crate::app::{App, Drag, Focus, Hover, UserEvent};
 use crate::system;
 
 mod book;
+pub(crate) mod diagnostics;
 mod folds;
 mod images;
 pub(crate) mod laid;
@@ -267,6 +268,8 @@ pub(crate) struct MarkdownPreview {
     pub toc_list: scroll::TocList,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
+    /// 仅在启用预览性能诊断时创建；关闭后立即释放日志与统计状态。
+    pub(crate) diagnostics: Option<diagnostics::Diagnostics>,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
     /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
@@ -465,6 +468,7 @@ impl Default for MarkdownPreview {
             toc_current: None,
             toc_list: scroll::TocList::default(),
             catch_up: scroll::CatchUp::default(),
+            diagnostics: None,
             toc_flash: None,
             anchor_flash: None,
             diagram: None,
@@ -587,6 +591,9 @@ impl MarkdownPreview {
     /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
     /// 网络图片再次预览时从磁盘缓存读取。
     fn reset(&mut self, doc: Option<DocumentId>) {
+        if let Some(diagnostics) = &mut self.diagnostics {
+            diagnostics.cancel("preview-reset");
+        }
         self.leave_place();
         self.leave_book();
         self.doc = doc;
@@ -707,6 +714,14 @@ pub(crate) fn shown_area(app: &App) -> Option<winc_render::Rect> {
 }
 
 impl App {
+    /// 配置开关只控制诊断实例的存在；关闭时不创建日志、计时器或统计缓冲。
+    pub(crate) fn sync_markdown_diagnostics(&mut self) {
+        diagnostics::Diagnostics::sync(
+            &mut self.preview.markdown.diagnostics,
+            self.config.markdown_diagnostics,
+        );
+    }
+
     /// 独立预览缩略图开关；默认关闭，不影响源码的缩略图。
     pub(crate) fn markdown_minimap_on(&self) -> bool {
         self.config.markdown_minimap == Some(true)
