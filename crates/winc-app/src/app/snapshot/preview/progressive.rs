@@ -81,17 +81,28 @@ fn finish(app: &mut App) {
 fn same_layout(app: &App, expected: &App) {
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     let other = expected.preview.markdown.layout.as_ref().unwrap();
+    same_laid(laid, other);
+}
+
+fn same_laid(laid: &laid::Laid, other: &laid::Laid) {
     assert!(!laid.incomplete() && !laid.pending());
+    assert!(!other.incomplete() && !other.pending());
     assert_eq!(laid.chars(), other.chars());
     assert_eq!(laid.text(0, laid.chars()), other.text(0, other.chars()));
-    assert_eq!(laid.tops, other.tops);
+    let bits = |values: &[f32]| {
+        values
+            .iter()
+            .map(|value| value.to_bits())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(&laid.tops), bits(&other.tops));
     assert_eq!(laid.starts, other.starts);
-    assert_eq!(laid.height, other.height);
+    assert_eq!(laid.height.to_bits(), other.height.to_bits());
     let heights = |layout: &laid::Laid| {
         layout
             .blocks
             .iter()
-            .map(|(_, block)| block.height)
+            .map(|(_, block)| block.height.to_bits())
             .collect::<Vec<_>>()
     };
     assert_eq!(heights(laid), heights(other));
@@ -412,13 +423,167 @@ fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
 }
 
 #[test]
+fn an_image_can_change_its_items_without_changing_document_positions() {
+    use crate::app::preview::markdown::ImageSlot;
+    use std::sync::Arc;
+
+    let text = "Before ![small image](pending.svg) after.\n\nTail marker\n";
+    let (mut app, dir, image) = open_loading_image("md-progress-same-height-image", text);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let before = laid.blocks.clone();
+    let tops: Vec<_> = laid.tops.iter().map(|top| top.to_bits()).collect();
+    let starts = laid.starts.clone();
+    let height = laid.height.to_bits();
+    let chars = laid.chars();
+    let image_size = |block: &winc_typeset::LaidBlock| {
+        block
+            .items
+            .iter()
+            .find_map(|item| match item {
+                winc_typeset::Item::Image { rect, .. } => Some((rect.w, rect.h)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(image_size(&before[0].1), (0.0, 0.0));
+
+    // 一像素高的行内图片不增加正文行高，但零尺寸占位必须换成可绘制的图片项。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ready_image(1));
+    app.preview.markdown.loaded.push(image.clone());
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.pending());
+    assert_eq!(laid.height.to_bits(), height);
+    assert_eq!(laid.chars(), chars);
+    assert_eq!(laid.starts, starts);
+    assert_eq!(
+        laid.tops
+            .iter()
+            .map(|top| top.to_bits())
+            .collect::<Vec<_>>(),
+        tops
+    );
+    assert_eq!(laid.blocks[0].1.text, before[0].1.text);
+    assert!(!Arc::ptr_eq(&laid.blocks[0].1, &before[0].1));
+    assert!(Arc::ptr_eq(&laid.blocks[1].1, &before[1].1));
+    assert_eq!(image_size(&laid.blocks[0].1), (64.0, 1.0));
+
+    // 短替代文字仍占同一行；这次只改变字符偏移，不能因高度相同而跳过 starts。
+    app.preview
+        .markdown
+        .images
+        .insert(image.clone(), ImageSlot::Failed);
+    app.preview.markdown.loaded.push(image);
+    draw_once(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(!laid.pending() && !laid.blocks[0].1.has_images());
+    assert!(laid.blocks[0].1.text.contains("small image"));
+    assert_eq!(laid.height.to_bits(), height);
+    assert_eq!(
+        laid.tops
+            .iter()
+            .map(|top| top.to_bits())
+            .collect::<Vec<_>>(),
+        tops
+    );
+    let added = "small image".chars().count();
+    assert_eq!(laid.starts[1], starts[1] + added);
+    assert_eq!(laid.chars(), chars + added);
+
+    let incremental = app.preview.markdown.layout.take().unwrap();
+    app.preview.markdown.memo = Default::default();
+    draw_once(&mut app);
+    same_laid(&incremental, app.preview.markdown.layout.as_ref().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn out_of_order_image_completions_match_a_fresh_layout() {
+    use crate::app::preview::markdown::ImageSlot;
+    use std::sync::Arc;
+
+    let image_blocks = [2, 30, 58];
+    let alt = "图片失败后出现的替代文字，需要多行显示。".repeat(12);
+    let text: String = (0..64)
+        .map(|i| {
+            if image_blocks.contains(&i) {
+                format!("Image {i}: ![{alt}](pending.svg)\n\n")
+            } else {
+                format!(
+                    "Paragraph {i}: {}\n\n",
+                    "文档正文与 English words。".repeat(5)
+                )
+            }
+        })
+        .collect();
+    // 同一组图片分别在一帧中提交、跨帧提交；两种完成顺序都应与全重建逐位一致。
+    for (name, budget) in [("one-frame", None), ("many-frames", Some(Duration::ZERO))] {
+        let (mut app, dir, image) =
+            open_loading_image(&format!("md-progress-image-order-{name}"), &text);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let middle = image_blocks[1];
+        let scroll = laid.tops[middle] + laid.pad;
+        app.scroll_markdown_to(scroll);
+        draw_once(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let top = crate::layout::drawn_scroll(app.preview.markdown.scroll()) - laid.pad;
+        let visible = laid.blocks_in(top, top + app.preview.markdown.area.h);
+        assert!(visible.contains(&middle));
+        assert!(!visible.contains(&image_blocks[0]) && !visible.contains(&image_blocks[2]));
+        let before = laid.blocks.clone();
+        let starts = laid.starts.clone();
+
+        app.preview
+            .markdown
+            .images
+            .insert(image.clone(), ImageSlot::Failed);
+        app.preview.markdown.loaded.push(image);
+        app.preview.markdown.catch_up.budget = budget;
+        draw_once(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert!(!laid.blocks[middle].1.has_images());
+        if budget.is_some() {
+            assert!(laid.pending());
+            assert!(Arc::ptr_eq(
+                &laid.blocks[image_blocks[0]].1,
+                &before[image_blocks[0]].1
+            ));
+            assert!(Arc::ptr_eq(
+                &laid.blocks[image_blocks[2]].1,
+                &before[image_blocks[2]].1
+            ));
+            assert_eq!(laid.starts[middle], starts[middle]);
+        } else {
+            assert!(!laid.pending(), "同一帧先完成可见块，再回到文档前面的图片");
+        }
+        finish(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        for i in image_blocks {
+            assert!(laid.blocks[i].1.text.contains(&alt));
+            assert!(laid.blocks[i].1.height > before[i].1.height);
+            assert!(laid.blocks[i].1.chars > before[i].1.chars);
+        }
+
+        let incremental = app.preview.markdown.layout.take().unwrap();
+        app.preview.markdown.memo = Default::default();
+        draw_once(&mut app);
+        same_laid(&incremental, app.preview.markdown.layout.as_ref().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     use crate::app::preview::markdown::ImageSlot;
 
     let mut text: String = (0..80)
         .map(|i| format!("- Item {i} with unique text\n"))
         .collect();
-    text.push_str("- ![late image alternative](pending.svg)\n\nTail marker\n");
+    text.push_str("- ![late image alternative](pending.svg)\n\nTail marker\n\n");
+    text.extend((0..600).map(|i| format!("Distant paragraph {i} with unique text.\n\n")));
     let (mut app, dir, image) =
         open_loading_image_with_budget("md-progress-unreached-image", &text, Some(Duration::ZERO));
     for _ in 0..6 {
@@ -429,10 +594,15 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
         laid.incomplete() && !laid.blocks[0].1.has_images(),
         "图片尚未进入只读草稿"
     );
+    assert!(
+        laid.near.is_some(),
+        "超过保留阈值，走只保留有效引用的缓存清理路径"
+    );
     let work = &laid.work.get(&0).unwrap().1;
     assert!(work.uses_any(std::slice::from_ref(&image)));
     let completed = work.memo_keys().len();
     assert!(completed > 2, "先积累足以辨别重新开始的有效进度");
+    let cached = app.preview.markdown.memo.len();
 
     app.preview
         .markdown
@@ -444,6 +614,10 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     assert!(
         laid.work.get(&0).unwrap().1.memo_keys().len() < completed,
         "即使块候选为空，work中的未到达图片依赖也必须令旧进度失效"
+    );
+    assert!(
+        app.preview.markdown.memo.len() < cached,
+        "重置work丢弃的缓存引用必须清理，即使当前帧没有新建缓存条目"
     );
     finish(&mut app);
     assert!(

@@ -1058,9 +1058,7 @@ const TOC_PINNED_BODY: f32 = 600.0 - 2.0 * PAD_NARROW;
 /// 文档是否有标题列表：至少两个文字不为空的标题，与 [`draw_toc`] 的条件相同。
 fn has_outline(parsed: &winc_preview::markdown::Markdown) -> bool {
     let titled = |block: &winc_preview::markdown::Block| match block {
-        winc_preview::markdown::Block::Heading(_, inline) => {
-            !heading_title(&inline.text).is_empty()
-        }
+        winc_preview::markdown::Block::Heading(_, inline) => heading_has_text(&inline.text),
         _ => false,
     };
     parsed
@@ -1101,19 +1099,20 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     if laid.left - area.x < TOC_ROOM {
         return;
     }
-    // 各标题：（级别，文字，所在顶层块的上边缘，块高）。
-    let headings: Vec<(u8, String, f32, f32, usize)> = parsed
+    // 各标题：（级别，原文字，所在顶层块的上边缘，块高，块序号）。只借用文字，
+    // 收起的指示条无需清洗全部标题；展开时只清洗测宽和实际绘制所需的标题。
+    let headings: Vec<(u8, &str, f32, f32, usize)> = parsed
         .blocks
         .iter()
         .zip(laid.tops.iter().zip(&laid.blocks))
         .enumerate()
         .filter_map(|(i, (block, (&top, (_, laid))))| match block {
             winc_preview::markdown::Block::Heading(level, inline) => {
-                Some((*level, heading_title(&inline.text), top, laid.height, i))
+                Some((*level, inline.text.as_str(), top, laid.height, i))
             }
             _ => None,
         })
-        .filter(|(_, title, ..)| !title.is_empty())
+        .filter(|(_, title, ..)| heading_has_text(title))
         .collect();
     if headings.len() < 2 {
         return;
@@ -1179,15 +1178,6 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let pinned = app.state.markdown_toc_pinned;
     // 收起过渡中的列表仍然绘制，展开程度从 1 降到 0。
     let closing = (app.preview.markdown.toc_close).map(|clock| 1.0 - clock.progress());
-    let widest = (hovered || pinned || closing.is_some()).then(|| {
-        (headings.iter())
-            .map(|(level, title, ..)| {
-                depth(*level) * TOC_INDENT + frame.measure(FontKind::Ui, size, title)
-            })
-            .fold(0.0_f32, f32::max)
-    });
-    let natural = widest
-        .map(|w| (w + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1));
     // 钉住的列表靠着正文放在左侧留白里，右边为标题折叠列留出位置，留白不够时变窄（标题省略）；窄于
     // [`TOC_PINNED_MIN`] 时收成指示条，不遮住正文。鼠标停留展开时卡片在指示条处展开、遮住指示条，
     // 不超出预览的左边，钉住的列表与正文始终保留间距。
@@ -1199,6 +1189,15 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let fits = fits_at(app.preview.markdown.toc_left);
     let fitted = app.preview.markdown.toc_slide.is_some_and(fits_at);
     let stays = pinned && fits;
+    // 钉住但放不下时只画指示条，也不需要为隐藏的列表量标题宽度。
+    let open = hovered || stays || closing.is_some();
+    let natural = open.then(|| {
+        let widths = headings.iter().map(|(level, title, ..)| {
+            let title = heading_title(title);
+            depth(*level) * TOC_INDENT + frame.measure(FontKind::Ui, size, &title)
+        });
+        toc_natural_width(widths, inner)
+    });
     // 钉住的程度：0 是鼠标停留展开的样子（卡片盖在指示条上），1 是钉住常驻的样子（靠着正文、
     // 没有卡片的底色和边框）。钉住、取消钉住时在两者之间过渡。
     let pinning = match app.preview.markdown.toc_pin {
@@ -1217,7 +1216,6 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         floating + (w.min(room) - floating) * pinning
     });
     // 列表展开着时，指示条的各条由列表里的横线接替（从原位滑到各行），这里不再画。
-    let open = hovered || stays || closing.is_some();
     if !open {
         app.preview.markdown.toc_top = None;
         app.preview.markdown.toc_list = Default::default();
@@ -1249,7 +1247,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let bars =
         Rect::new(x0 - 8.0, y0 - 8.0, TOC_CURRENT + 16.0, bars_h + 16.0).intersect(bars_clip);
 
-    let mut hits = Vec::new();
+    let mut hits = std::mem::take(&mut app.hits.markdown_toc);
+    hits.clear();
     if let Some(w) = card_w.filter(|_| open) {
         let fit = ((area.h - 16.0 - TOC_PAD * 2.0) / TOC_ROW).floor().max(1.0) as usize;
         let rows = headings.len().min(fit);
@@ -1323,7 +1322,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                 // 第一行的右端是图钉按钮。
                 let pin_room = if n == 0 { TOC_PIN } else { 0.0 };
                 let room = (band.right() - 8.0 - pin_room - tx).max(0.0);
-                let title = crate::view::ellipsize(frame, title, size, room);
+                let title = heading_title(title);
+                let title = crate::view::ellipsize(frame, &title, size, room);
                 // 当前所在一节的标题加粗显示。
                 let faux = winc_render::Faux {
                     bold: current == Some(i),
@@ -1393,9 +1393,37 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     }
     hits.push((bars, TocTarget::Bars));
     app.hits.markdown_toc = hits;
-    app.hits.markdown_toc_tops = headings.iter().map(|h| h.2).collect();
-    app.hits.markdown_toc_blocks = headings.iter().map(|h| h.4).collect();
+    // 同帧可能绘制多个窗格：清空后填入本次结果，仍与原来的赋值一样覆盖旧命中。
+    app.hits.markdown_toc_tops.clear();
+    app.hits
+        .markdown_toc_tops
+        .extend(headings.iter().map(|h| h.2));
+    app.hits.markdown_toc_blocks.clear();
+    app.hits
+        .markdown_toc_blocks
+        .extend(headings.iter().map(|h| h.4));
     app.preview.markdown.toc_current = current;
+}
+
+/// 标题列表的自然宽度达到上限后不再测量剩余标题；最终宽度与测量全部标题相同。
+fn toc_natural_width(widths: impl IntoIterator<Item = f32>, inner: f32) -> f32 {
+    let card = |width: f32| {
+        (width + inner + TOC_DASH + 10.0 + 8.0 + TOC_PAD).clamp(TOC_WIDTHS.0, TOC_WIDTHS.1)
+    };
+    let mut widest = 0.0_f32;
+    for width in widths {
+        widest = widest.max(width);
+        if card(widest) >= TOC_WIDTHS.1 {
+            return TOC_WIDTHS.1;
+        }
+    }
+    card(widest)
+}
+
+/// 与 [`heading_title`] 的非空判断相同，不为指示条和目录存在性检查生成标题文字。
+fn heading_has_text(text: &str) -> bool {
+    text.chars()
+        .any(|c| c != winc_preview::markdown::IMAGE_MARK && !c.is_control() && !c.is_whitespace())
 }
 
 /// 标题列表里显示的标题文字：硬换行换成空格，去掉图片占位符和控制字符，首尾不留空白。

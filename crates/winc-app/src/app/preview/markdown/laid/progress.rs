@@ -86,6 +86,7 @@ impl Laid {
         let key = self.key;
         let near = (self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
+        let mut memo_refs_changed = false;
         if !loaded.is_empty() {
             // 大块的图片可能尚未进入可见草稿，因此同时检查正在进行的排版。
             let candidates: BTreeSet<_> = self
@@ -105,7 +106,8 @@ impl Laid {
                         .get(&i)
                         .is_some_and(|(_, work)| work.uses_any(loaded));
                 if affected {
-                    if self.work.remove(&i).is_some() {
+                    if let Some((_, work)) = self.work.remove(&i) {
+                        memo_refs_changed |= !work.memo_keys().is_empty();
                         discarded = true;
                         if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
                             diagnostics.record_work_resets(1);
@@ -146,7 +148,11 @@ impl Laid {
         let mut completed = Vec::new();
         let mut drafted = false;
         let mut text_changed = false;
+        let mut height_from = None;
+        let mut chars_from = None;
         let wanted = with_cx(app, frame, key, |cx, env| {
+            // 在 prepare 之后取基线。纯图片更新可能不增删任何排版缓存或其引用。
+            let memo_len = cx.memo.len();
             while !self.progress.todo.is_empty() {
                 let selected = self
                     .progress
@@ -180,10 +186,25 @@ impl Laid {
                     Some(lay_block(cx, block, key.width, env, raw))
                 };
                 let Some(done) = done else { break };
-                text_changed |= self.blocks[i].1.text != done.text;
+                let old = &self.blocks[i].1;
+                text_changed |= old.text != done.text;
+                memo_refs_changed |= old.memo != done.memo;
+                if old.height.to_bits() != done.height.to_bits() {
+                    height_from = Some(height_from.map_or(i, |first: usize| first.min(i)));
+                    if let Ok(toc) = parsed.toc_blocks.binary_search(&i) {
+                        self.toc[toc].1 = done.height;
+                    }
+                }
+                if old.chars != done.chars {
+                    chars_from = Some(chars_from.map_or(i, |first: usize| first.min(i)));
+                }
                 self.progress.track_images(i, &done);
                 self.blocks[i].1 = Arc::new(done);
-                self.work.remove(&i);
+                if let Some((_, work)) = self.work.remove(&i) {
+                    // advance 完成时已把键移入 done；旧块与 work 的重复引用计数也可能减少。
+                    memo_refs_changed |=
+                        !work.memo_keys().is_empty() || !self.blocks[i].1.memo.is_empty();
+                }
                 self.stale[i] = false;
                 if self.unresolved.get(i).copied().unwrap_or(false) {
                     self.unresolved[i] = false;
@@ -195,13 +216,13 @@ impl Laid {
                     break;
                 }
             }
-            // 几何只在整块提交时变化。只续排表格测宽或目录叶段时保留原有全文索引。
-            if let Some(&first) = completed.iter().min() {
-                self.update_positions(first);
+            // 尺寸和字符数分别失效；同尺寸图片更新或恢复绘制项不重算未变的全文索引。
+            self.update_positions(height_from, chars_from);
+            if !completed.is_empty() {
+                // 即使尺寸、字符数相同，换行、字形与原文映射仍可能变化。
                 self.caret.set(None);
-                for (toc, &i) in self.toc.iter_mut().zip(&parsed.toc_blocks) {
-                    toc.1 = self.blocks[i].1.height;
-                }
+            }
+            if height_from.is_some() {
                 // 上方块变矮后，原来屏外的已释放块可能进入视口。把它们加入下一帧，
                 // 否则排版条件相同会直接复用布局，留下不会再补齐的空白。
                 if let Some(near) = &self.near {
@@ -220,6 +241,7 @@ impl Laid {
                     let top = self.tops[i];
                     let draft = work.preview(old.height, rows.0 - top, rows.1 - top);
                     drafted |= !old.items.is_empty() || !draft.items.is_empty();
+                    memo_refs_changed |= old.memo != draft.memo;
                     self.progress.track_images(i, &draft);
                     self.blocks[i].1 = Arc::new(draft);
                 }
@@ -255,12 +277,15 @@ impl Laid {
                         && !self.stale.get(i).copied().unwrap_or(false)
                         && !block.is_shed()
                 }) {
+                    memo_refs_changed |= !block.memo.is_empty();
                     self.blocks[i].1 = Arc::new(block.shed());
                     discarded = true;
                 }
             }
-            // 无引用移除、仅给正在进行的块新增键时，不需要再建立全文键集合并收缩三张表。
-            if discarded || !completed.is_empty() {
+            // 保留原有清理规则；缓存与引用均未变化时，清理结果也不会变，避免全文扫描。
+            if (discarded || !completed.is_empty())
+                && (memo_refs_changed || cx.memo.len() != memo_len)
+            {
                 let used = self
                     .blocks
                     .iter()
@@ -292,24 +317,32 @@ impl Laid {
         !completed.is_empty() || drafted
     }
 
-    fn update_positions(&mut self, first: usize) {
-        let (mut y, mut chars) = if first == 0 {
-            (0.0, 0)
-        } else {
-            let previous = first - 1;
-            (
-                self.tops[previous] + self.blocks[previous].1.height,
-                self.starts[previous] + self.blocks[previous].1.chars,
-            )
-        };
-        for i in first..self.blocks.len() {
-            self.starts[i] = chars;
-            y += self.progress.gaps[i];
-            self.tops[i] = y;
-            y += self.blocks[i].1.height;
-            chars += self.blocks[i].1.chars;
+    fn update_positions(&mut self, height_from: Option<usize>, chars_from: Option<usize>) {
+        if let Some(first) = height_from {
+            let mut y = if first == 0 {
+                0.0
+            } else {
+                self.tops[first - 1] + self.blocks[first - 1].1.height
+            };
+            // 维持全量排版的浮点加法顺序，不能统一给旧坐标加高度差。
+            for i in first..self.blocks.len() {
+                y += self.progress.gaps[i];
+                self.tops[i] = y;
+                y += self.blocks[i].1.height;
+            }
+            self.height = y;
         }
-        self.height = y;
-        self.chars = chars;
+        if let Some(first) = chars_from {
+            let mut chars = if first == 0 {
+                0
+            } else {
+                self.starts[first - 1] + self.blocks[first - 1].1.chars
+            };
+            for i in first..self.blocks.len() {
+                self.starts[i] = chars;
+                chars += self.blocks[i].1.chars;
+            }
+            self.chars = chars;
+        }
     }
 }

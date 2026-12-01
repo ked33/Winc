@@ -71,3 +71,58 @@ pub(crate) fn mirrored_caret_bar(app: &App) -> Option<Rect> {
         app.preview.markdown.area.y - scroll,
     ))
 }
+
+#[test]
+fn heading_labels_keep_unicode_spacing_and_image_marker_semantics() {
+    for (text, expected) in [
+        ("", ""),
+        ("普通标题 Title", "普通标题 Title"),
+        ("  Title  ", "Title"),
+        ("甲\t\n\r乙", "甲 乙"),
+        ("甲\u{0000}\u{0007}\u{007f}乙", "甲 乙"),
+        ("\u{00a0}甲\u{2003}\u{3000}乙\u{202f}", "甲 乙"),
+        ("甲\u{fffc}乙", "甲乙"),
+        ("甲 \u{fffc} 乙", "甲 乙"),
+        ("\u{fffc}\t\u{0000}\u{00a0}", ""),
+        ("\u{200b}", "\u{200b}"),
+        ("👩‍💻 编程", "👩‍💻 编程"),
+    ] {
+        assert_eq!(heading_title(text), expected, "{text:?}");
+        assert_eq!(heading_has_text(text), !expected.is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn outline_needs_two_titles_with_displayable_text() {
+    let mut parsed = winc_preview::markdown::parse("# First\n\n# Second\n");
+    assert!(has_outline(&parsed));
+    let winc_preview::markdown::Block::Heading(_, inline) = &mut parsed.blocks[1] else {
+        panic!("测试文档应有两个标题");
+    };
+    inline.text = "\u{fffc}\u{0000}\u{3000}".into();
+    assert!(!has_outline(&parsed));
+    let winc_preview::markdown::Block::Heading(_, inline) = &mut parsed.blocks[1] else {
+        unreachable!();
+    };
+    inline.text = "\u{fffc}标题\n".into();
+    assert!(has_outline(&parsed));
+}
+
+#[test]
+fn outline_width_keeps_its_bounds_and_stops_measuring_when_saturated() {
+    let inner = TOC_PAD + 8.0;
+    assert_eq!(toc_natural_width([], inner), 180.0);
+    assert_eq!(toc_natural_width([80.0, 90.0], inner), 180.0);
+    assert_eq!(toc_natural_width([150.0, 170.0, 100.0], inner), 214.0);
+    assert_eq!(toc_natural_width([275.75], inner), 319.75);
+    assert_eq!(toc_natural_width([276.0], inner), 320.0);
+    assert_eq!(toc_natural_width([500.0], inner), 320.0);
+
+    let mut measured = 0;
+    let widths = (0..1724).map(|i| {
+        measured += 1;
+        if i == 2 { 276.0 } else { 100.0 }
+    });
+    assert_eq!(toc_natural_width(widths, inner), 320.0);
+    assert_eq!(measured, 3, "达到宽度上限后不应测量屏外的其余标题");
+}
