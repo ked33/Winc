@@ -359,12 +359,11 @@ impl App {
 
         let empty = doc.selection.is_empty();
         match self.bars.search.replace_current(doc) {
-            Ok(true) if empty => {
-                let pos = doc.selection.to() + 1;
+            Ok(true) => {
+                let pos = doc.selection.to() + usize::from(empty);
                 self.bars.search.update(doc);
                 self.jump_to_match(pos, false);
             }
-            Ok(true) => self.search_changed(),
             Ok(false) => self.find_next(false),
             Err(reason) => self.flash(reason),
         }

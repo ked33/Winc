@@ -143,7 +143,8 @@ fn automatic_word_formats_keep_the_caret_for_toggle_undo_and_redo() {
             let (mut app, dir) = live_doc("md-format-word-caret", original);
             put_caret(&mut app, "测试Wo", true);
             let before = app.editor.active().unwrap().selection;
-            let formatted = original.replace("测试Word文本", &format!("{mark}测试Word文本{mark}"));
+            assert_eq!(app.search_seed().as_deref(), Some("Word"));
+            let formatted = original.replace("Word", &format!("{mark}Word{mark}"));
             let after = winc_core::Selection::point(before.head + mark.chars().count());
             execute(&mut app, action, menu);
             assert_eq!(doc_text(&app), formatted);

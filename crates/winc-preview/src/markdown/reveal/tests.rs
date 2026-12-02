@@ -43,25 +43,32 @@ fn touching_elements_keeps_their_markers_hidden() {
 }
 
 #[test]
-fn cjk_emphasis_markers_show_when_touched() {
+fn cjk_emphasis_markers_stay_hidden_when_touched() {
     assert_eq!(shown("前|字**“引号”**后"), "前字“引号”后");
-    assert_eq!(shown("前字**“引|号”**后"), "前字‹**›“引号”‹**›后");
+    assert_eq!(shown("前字**“引|号”**后"), "前字“引号”后");
 }
 
 #[test]
-fn cjk_emphasis_repairs_pairs_before_revealing_markers() {
-    assert_eq!(
-        shown("|他说**“好”**，我说**“不”**。"),
-        "他说“好”，我说“不”。"
-    );
-    assert_eq!(
-        shown("他说**“好|”**，我说**“不”**。"),
-        "他说‹**›“好”‹**›，我说“不”。"
-    );
-    assert_eq!(
-        shown("他说**“好”**，我说**“不|”**。"),
-        "他说“好”，我说‹**›“不”‹**›。"
-    );
+fn cjk_emphasis_keeps_both_repaired_pairs_styled_and_mapped() {
+    let source = "他说**“好”**，我说**“不”**。";
+    for caret in [0, source.find('好').unwrap(), source.find('不').unwrap()] {
+        let Block::Paragraph(inline) = reveal(source, Some(caret), None) else {
+            panic!("应保留段落");
+        };
+        assert_eq!(inline.text, "他说“好”，我说“不”。");
+        let strong: Vec<_> = inline
+            .runs()
+            .filter(|(_, style)| style.has(Style::STRONG))
+            .map(|(range, _)| &inline.text[range])
+            .collect();
+        assert_eq!(strong, ["“好”", "“不”"]);
+        for c in ['好', '不'] {
+            assert_eq!(
+                inline.char_source_of(inline.text.find(c).unwrap()),
+                source.find(c)
+            );
+        }
+    }
 }
 
 #[test]

@@ -8,11 +8,17 @@ fn center(rect: Rect) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
+/// 单独编辑未命名文档时没有可跟随的父目录，保留可用于预填查询的词。
+fn without_folder(dark: bool) -> App {
+    let mut app = blank_app(dark);
+    app.new_file();
+    app.run(winc_editor::Command::Insert("needle".into()));
+    app
+}
+
 #[test]
 fn search_tab_without_folder_keeps_editor_focus() {
-    let dir = sample_folder("search-tab-no-folder");
-    let mut app = blank_app(false);
-    app.open_path(&dir.join("a.txt"));
+    let mut app = without_folder(false);
     app.set_sidebar(true);
     paint(&mut app);
 
@@ -29,14 +35,11 @@ fn search_tab_without_folder_keeps_editor_focus() {
     assert_eq!(app.focus, Focus::Editor);
     assert!(app.status.message.is_none());
     assert!(app.panels.global.query.text().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn search_shortcuts_without_folder_keep_query_and_focus() {
-    let dir = sample_folder("search-shortcut-no-folder");
-    let mut app = blank_app(false);
-    app.open_path(&dir.join("a.txt"));
+    let mut app = without_folder(false);
     app.panels.global.query.set_text("previous query");
 
     for replace in [false, true] {
@@ -61,7 +64,6 @@ fn search_shortcuts_without_folder_keep_query_and_focus() {
     app.toggle_sidebar();
     app.toggle_sidebar();
     assert_eq!(app.focus, Focus::Editor);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -141,23 +143,18 @@ fn search_panel_restores_inputs_on_pick_and_empty_state_on_close() {
 #[test]
 #[ignore = "手动生成截图"]
 fn search_sidebar_no_folder_screenshots() {
-    let dir = sample_folder("search-sidebar-no-folder-screenshots");
     for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let mut app = blank_app(dark);
-        app.open_path(&dir.join("a.txt"));
+        let mut app = without_folder(dark);
         app.open_global_search(false);
         shoot(&mut app, &format!("search-sidebar-no-folder-{theme}"));
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn find_in_files_dialog_without_folder_asks_to_open_one() {
     use winit::keyboard::{Key, NamedKey};
 
-    let dir = sample_folder("find-in-files-dialog-no-folder");
-    let mut app = blank_app(false);
-    app.open_path(&dir.join("a.txt"));
+    let mut app = without_folder(false);
     app.config.find_in_files = Some(winc_config::SearchStyle::Dialog);
     // Esc 选「取消」，回车选「打开目录」：两者都关掉提示框，不打开搜索对话框。
     for key in [NamedKey::Escape, NamedKey::Enter] {
@@ -171,5 +168,4 @@ fn find_in_files_dialog_without_folder_asks_to_open_one() {
         assert!(!app.search_dialog.open);
         assert_eq!(app.focus, Focus::Editor);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

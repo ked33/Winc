@@ -75,6 +75,7 @@ fn search_finds_settings_on_every_page() {
         listed(&app).0,
         [
             Setting::CursorStyle,
+            Setting::SmoothCaretEnabled,
             Setting::CursorBlinking,
             Setting::SmoothCaret,
             Setting::DragAndDrop,

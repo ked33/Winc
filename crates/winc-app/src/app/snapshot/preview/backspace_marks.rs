@@ -142,7 +142,20 @@ fn word_backspace_uses_the_platform_command_and_removes_nested_empty_marks() {
             // Ctrl+Backspace / Option+Backspace 均由按键映射为此命令。
             app.run(winc_editor::Command::Backspace { word: true });
             settle(&mut app);
-            assert_eq!(doc_text(&app), "\r\n");
+            // 汉字和拉丁字母分别成词；只在最后一个词被删掉时清空嵌套标记。
+            if text == "中English" {
+                assert_eq!(doc_text(&app), "***==中==***\r\n");
+                let middle = app.editor.active().unwrap().selection;
+                app.run(winc_editor::Command::Backspace { word: true });
+                settle(&mut app);
+                assert_eq!(doc_text(&app), "\r\n");
+                app.run(winc_editor::Command::Undo);
+                settle(&mut app);
+                assert_eq!(doc_text(&app), "***==中==***\r\n");
+                assert_eq!(app.editor.active().unwrap().selection, middle);
+            } else {
+                assert_eq!(doc_text(&app), "\r\n");
+            }
             app.run(winc_editor::Command::Undo);
             settle(&mut app);
             assert_eq!(doc_text(&app), source);

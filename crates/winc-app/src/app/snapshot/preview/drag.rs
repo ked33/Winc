@@ -1192,11 +1192,18 @@ fn siblings_make_way_at_once_without_animations() {
 
 #[test]
 fn wide_tables_keep_out_of_the_handle_gutter() {
+    // 最小列宽的总和也应超过正文，否则自适应列宽会把测试表格完整排进一栏。
+    const COLS: usize = 24;
     let line = |cell: &str| {
-        let cells: Vec<String> = (1..=13).map(|n| format!("{cell}{n}")).collect();
+        let cells: Vec<String> = (1..=COLS).map(|n| format!("{cell}{n}")).collect();
         format!("| {} |\n", cells.join(" | "))
     };
-    let table = format!("{}|{}\n{}", line("第几列"), "---|".repeat(13), line("数值"));
+    let table = format!(
+        "{}|{}\n{}",
+        line("第几列"),
+        "---|".repeat(COLS),
+        line("数值")
+    );
     let (mut app, dir) = drag_doc("md-drag-table-gutter", &format!("段落\n\n{table}"));
     app.config.markdown_line_numbers = Some(false);
     settle(&mut app);
@@ -1209,6 +1216,9 @@ fn wide_tables_keep_out_of_the_handle_gutter() {
         .unwrap();
     assert!(rect.w > laid.key.width, "表格应比正文宽：{rect:?}");
     assert!(rect.x >= 0.0, "表格不应伸进把手所在的留白：{rect:?}");
+    let strip = &laid.blocks[1].block.scrolls[0];
+    assert!(strip.max() > 0.0);
+    assert!(strip.rect.x >= 0.0 && strip.rect.right() <= laid.key.width + 0.5);
     let left = laid.left;
     let (x, y) = block_center(&app, 1);
     app.on_mouse_move(x, y);
@@ -1217,5 +1227,7 @@ fn wide_tables_keep_out_of_the_handle_gutter() {
         .handle_rect(&app, Element::Block(1))
         .unwrap();
     assert!(handle.right() <= left + rect.x, "{handle:?} {rect:?}");
+    let (hx, hy) = element_handle(&app, Element::Block(1));
+    assert_eq!(app.markdown_handle_at(hx, hy), Some(Element::Block(1)));
     let _ = std::fs::remove_dir_all(&dir);
 }

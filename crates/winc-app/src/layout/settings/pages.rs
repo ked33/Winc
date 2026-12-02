@@ -267,7 +267,6 @@ impl SettingsPage {
                         S::TextWidth,
                         S::SplitPreviewPosition,
                         S::MarkdownLineNumbers,
-                        S::MarkdownDrag,
                         S::MarkdownMinimap,
                         S::MarkdownToc,
                         S::RemoteImages,
@@ -278,6 +277,7 @@ impl SettingsPage {
                 group(
                     t!("settings-group-writing"),
                     vec![
+                        S::MarkdownDrag,
                         S::MarkdownShortcuts,
                         S::MarkdownFocus,
                         S::MarkdownTypewriter,

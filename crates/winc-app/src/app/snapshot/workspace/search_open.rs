@@ -29,6 +29,7 @@ fn open_files_only_searches_open_and_untitled_documents() {
     let untitled = app.editor.active().unwrap();
     let (untitled_id, untitled_name) = (untitled.id, untitled.name().into_owned());
     app.open_path(&main);
+    assert_eq!(app.editor.root(), main.parent());
 
     app.set_sidebar_view(SidebarView::Search);
     app.panels.global.details_open = true;
@@ -41,7 +42,7 @@ fn open_files_only_searches_open_and_untitled_documents() {
         names.sort();
         names
     };
-    assert_eq!(names(&app), ["Cargo.toml", "src/config.rs", "src/main.rs"]);
+    assert_eq!(names(&app), ["config.rs", "main.rs"]);
 
     let toggle = app.panel_parts().open_toggle;
     assert!(toggle.w > 0.0);
@@ -53,7 +54,7 @@ fn open_files_only_searches_open_and_untitled_documents() {
     app.on_mouse_up(MouseButton::Left);
     assert!(app.panels.global.open_only);
     finish_search(&mut app);
-    let mut expected = vec!["src/main.rs".to_owned(), untitled_name.clone()];
+    let mut expected = vec!["main.rs".to_owned(), untitled_name.clone()];
     expected.sort();
     assert_eq!(names(&app), expected);
 
@@ -91,13 +92,13 @@ fn open_files_only_searches_open_and_untitled_documents() {
         .text_range(0, usize::MAX)
         .unwrap();
     assert_eq!(text, "draft\nlet settings = 1;\n");
-    assert_eq!(names(&app), ["src/main.rs"]);
+    assert_eq!(names(&app), ["main.rs"]);
 
     let toggle = app.panel_parts().open_toggle;
     super::click(&mut app, (toggle.x + 4.0, toggle.y + 4.0));
     assert!(!app.panels.global.open_only);
     finish_search(&mut app);
-    assert_eq!(names(&app), ["Cargo.toml", "src/config.rs", "src/main.rs"]);
+    assert_eq!(names(&app), ["config.rs", "main.rs"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
