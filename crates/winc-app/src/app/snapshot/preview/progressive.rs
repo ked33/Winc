@@ -769,7 +769,7 @@ fn image_height_changes_shed_and_restore_blocks_at_the_viewport() {
         .iter()
         .enumerate()
         .skip(1)
-        .filter_map(|(i, (_, block))| (!block.is_shed()).then_some(i))
+        .filter_map(|(i, entry)| (!entry.block.is_shed()).then_some(i))
         .collect();
     assert!(!kept.is_empty());
     let cached = app.preview.markdown.memo.len();

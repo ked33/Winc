@@ -12,6 +12,7 @@ use crate::app::Hover;
 use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
 use crate::app::preview::markdown::drag;
+use crate::app::preview::markdown::drag::HEADING_FOLD_ROOM;
 use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
@@ -1082,9 +1083,6 @@ const TALL_MIN: f32 = 320.0;
 
 /// 正文为固定标题列表保留的原有间距；标题等级标记不扩大正文推让距离。
 const FOLD_ROOM: f32 = 12.0;
-
-/// 折叠箭头与标题等级标记使用的已有留白上限；窄窗口中按剩余空间收紧。
-const HEADING_FOLD_ROOM: f32 = 28.0;
 
 /// 标题等级标记的最大字号（逻辑像素）。
 const HEADING_LEVEL_SIZE: f32 = 10.0;

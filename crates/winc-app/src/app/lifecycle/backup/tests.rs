@@ -30,7 +30,7 @@ fn discarding_a_tab_waits_for_its_pending_backup() {
     use crate::app::lifecycle::closing::SaveChoice;
 
     let root = std::env::temp_dir().join(backup::untitled_name());
-    let mut app = App::new(Editor::default(), None, Bench::off(), Config::default());
+    let mut app = App::for_test(Editor::default(), Config::default());
     app.config.quit_on_last_tab_close = Some(false);
     app.backup.root = Some(root.clone());
     let index = app.editor.new_untitled();

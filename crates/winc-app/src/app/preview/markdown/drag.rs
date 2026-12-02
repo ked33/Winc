@@ -23,20 +23,12 @@ use super::{MarkdownPreview, Moves};
 pub(crate) const HANDLE: f32 = 12.0;
 /// 把手的高度（逻辑像素），与标题折叠箭头的点击范围同高。
 pub(crate) const HANDLE_HEIGHT: f32 = 20.0;
-/// 原文行号的右边离正文左边的距离（逻辑像素）：与编辑区行号栏和文字之间的间距相近。
-pub(crate) const NUMBER_GAP: f32 = 12.0;
-/// 标题折叠箭头的大小（逻辑像素）；绘制箭头和计算把手的位置使用同一值。
-pub(crate) const FOLD: f32 = 8.0;
-/// 把手与折叠箭头之间的间距（逻辑像素），等于 [`FOLD_GAP`]：把手、箭头、正文三者等距。
-const HANDLE_FOLD_GAP: f32 = FOLD_GAP;
+/// 正文左侧放置折叠箭头和标题等级的列宽（逻辑像素）。
+pub(crate) const HEADING_FOLD_ROOM: f32 = 28.0;
 /// 把手相对预留槽位再向左移的距离（逻辑像素，取自调参）：折叠箭头的位置不变，把手与箭头
 /// 之间的空隙加大，指针在两者之间移动时不易按错。
 pub(crate) const HANDLE_LEFT_OFFSET: f32 = 8.0;
-/// 没有行号时折叠箭头与正文之间的间距（逻辑像素，取自调参）：箭头靠近所在的标题，又不与
-/// 标题的首字相接。
-const FOLD_GAP: f32 = 8.0;
-/// 有行号时把手右缘与行号栏左缘之间的间距（逻辑像素，取自调参）：大于 [`NUMBER_GAP`]，
-/// 把手与行号分成两组。
+/// 有行号时把手右缘与行号栏左缘之间的间距（逻辑像素）。
 const HANDLE_NUMBERS_GAP: f32 = 16.0;
 /// 拖动时指针进入预览上下边缘以内该距离开始自动滚动（逻辑像素，取自调参）：略高于默认
 /// 字号下正文的一行（24），指针贴近边缘即开始滚动。
@@ -786,8 +778,7 @@ pub(crate) fn gutter(numbers: f32) -> f32 {
         // 行号栏宽度 + 16 + 把手宽 12 - 左偏 8。
         numbers + HANDLE_NUMBERS_GAP + HANDLE - HANDLE_LEFT_OFFSET
     } else {
-        // 没有行号栏时箭头与正文之间留 8 像素。
-        HANDLE + HANDLE_FOLD_GAP + FOLD + FOLD_GAP
+        HANDLE + HEADING_FOLD_ROOM
     }
 }
 
@@ -795,17 +786,6 @@ pub(crate) fn gutter(numbers: f32) -> f32 {
 /// 把手再向左让出 [`HANDLE_LEFT_OFFSET`]，与折叠箭头拉开距离。
 pub(crate) fn handle_left(left: f32, numbers: f32) -> f32 {
     left - gutter(numbers) - HANDLE_LEFT_OFFSET
-}
-
-/// 返回折叠箭头的中心横坐标（窗口坐标），与绘制时的位置一致。
-///
-/// 有行号栏时箭头紧贴行号栏左侧；没有行号栏时放在正文左边缘与预留左边界之间。
-pub(crate) fn fold_center(left: f32, has_numbers: bool, pad: f32) -> f32 {
-    if has_numbers {
-        left - NUMBER_GAP - FOLD / 2.0
-    } else {
-        left - pad / 2.0
-    }
 }
 
 impl App {

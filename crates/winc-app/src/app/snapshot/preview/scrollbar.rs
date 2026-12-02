@@ -121,13 +121,13 @@ fn a_wide_table_keeps_its_horizontal_scrollbar_separate_from_the_preview_track()
     let (mut app, dir) = live_doc("md-scrollbar-table", &(table + &long_document()));
     enable_minimap(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let (i, block) = laid
+    let (i, entry) = laid
         .blocks
         .iter()
         .enumerate()
-        .find(|(_, (_, block))| !block.scrolls.is_empty())
+        .find(|(_, entry)| !entry.block.scrolls.is_empty())
         .unwrap();
-    let strip = block.1.scrolls[0].rect;
+    let strip = entry.block.scrolls[0].rect;
     let point = (
         laid.left + strip.x + 10.0,
         app.preview.markdown.area.y + laid.pad + laid.tops[i] + strip.y + 5.0,

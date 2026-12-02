@@ -433,13 +433,13 @@ fn assert_minimap_matches_full(app: &mut App) {
         let mut full = Minimap::default();
         // 沿用完整构建和排序路径作对照，不复用增量接口或其槽位索引。
         full.begin(laid.key, laid.blocks.len());
-        for (i, (hash, block)) in laid.blocks.iter().enumerate() {
+        for (i, entry) in laid.blocks.iter().enumerate() {
             if laid.resolved(i) {
                 full.add(
                     i,
-                    *hash,
+                    entry.hash,
                     laid.tops[i],
-                    block,
+                    &entry.block,
                     Kind::of(&parsed.blocks[i]),
                     frame,
                 );
@@ -748,11 +748,11 @@ fn cold_fit_minimap_includes_a_visible_draft_until_its_first_update() {
         let mut resolved = Minimap::default();
         with_drafts.begin(laid.key, laid.blocks.len());
         resolved.begin(laid.key, laid.blocks.len());
-        for (i, (hash, block)) in laid.blocks.iter().enumerate() {
+        for (i, entry) in laid.blocks.iter().enumerate() {
             let kind = Kind::of(&parsed.blocks[i]);
-            with_drafts.add(i, *hash, laid.tops[i], block, kind, frame);
+            with_drafts.add(i, entry.hash, laid.tops[i], &entry.block, kind, frame);
             if laid.resolved(i) {
-                resolved.add(i, *hash, laid.tops[i], block, kind, frame);
+                resolved.add(i, entry.hash, laid.tops[i], &entry.block, kind, frame);
             }
         }
         with_drafts.finish();

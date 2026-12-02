@@ -122,10 +122,9 @@ fn hovering_a_block_shows_a_handle_to_its_left() {
     let (hx, hy) = (handle.x + handle.w / 2.0, handle.y + handle.h / 2.0);
     assert_eq!(app.markdown_handle_at(hx, hy), Some(Element::Block(0)));
     // 把手和折叠箭头之间至少留出一整块间距，左移后不能又贴回去。
-    let fold = crate::app::preview::markdown::drag::fold_center(
+    let fold = crate::view::preview::markdown::tests::fold_arrow_center(
         laid.left,
-        app.hits.markdown_numbers > 0.0,
-        laid.pad,
+        app.preview.markdown.area,
     );
     assert!(
         fold - handle.right() >= 12.0,
@@ -778,7 +777,10 @@ fn handles_still_work_without_line_numbers() {
             - crate::app::preview::markdown::drag::gutter(0.0)
             - crate::app::preview::markdown::drag::HANDLE_LEFT_OFFSET
     );
-    let fold = crate::app::preview::markdown::drag::fold_center(laid.left, false, laid.pad);
+    let fold = crate::view::preview::markdown::tests::fold_arrow_center(
+        laid.left,
+        app.preview.markdown.area,
+    );
     assert!(
         fold - handle.right() >= 12.0,
         "无行号时把手 {handle:?} 与折叠箭头 {fold} 太近"

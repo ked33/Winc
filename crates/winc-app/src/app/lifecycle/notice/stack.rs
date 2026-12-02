@@ -312,14 +312,6 @@ impl Notices {
 /// 测试中检查和清除提示的方法。
 #[cfg(test)]
 impl Notices {
-    /// 弹出动画关闭时立即完成正在播放的入场和退场。
-    pub(in crate::app) fn finish_animations(&mut self) {
-        self.cards.retain(Notice::live);
-        for card in &mut self.cards {
-            card.entering = None;
-        }
-    }
-
     /// 立即移除全部提示。
     pub(crate) fn clear(&mut self) {
         self.cards.clear();

@@ -31,7 +31,7 @@ pub(super) fn draw_heading_folds(
     let (mx, my) = app.mouse();
     let p = &app.palette;
     let column = heading_fold_column(laid.left, area);
-    let arrow_size = ARROW * (column.w / HEADING_FOLD_ROOM);
+    let (arrow_x, arrow_size) = fold_arrow(column);
     let view = scroll - laid.pad;
     for i in laid.blocks_in(view, view + area.h) {
         let Some(section) = laid.sections.get(i).and_then(Option::as_ref) else {
@@ -63,8 +63,7 @@ pub(super) fn draw_heading_folds(
         } else {
             std::f32::consts::FRAC_PI_2
         };
-        let x = column.x + 1.0 + arrow_size / 2.0;
-        icons::chevron_turned(frame, (x, cy), arrow_size, turned, color, column);
+        icons::chevron_turned(frame, (arrow_x, cy), arrow_size, turned, color, column);
         let label = Rect::new(
             column.x + arrow_size + 3.0,
             cy - 10.0,
@@ -101,6 +100,12 @@ pub(super) fn draw_heading_folds(
 pub(super) fn heading_fold_column(left: f32, area: Rect) -> Rect {
     let width = (left - area.x).clamp(0.0, HEADING_FOLD_ROOM);
     Rect::new(left - width, area.y, width, area.h)
+}
+
+/// 留白变窄时按列宽缩小箭头，返回其中心横坐标和大小。
+pub(super) fn fold_arrow(column: Rect) -> (f32, f32) {
+    let size = ARROW * (column.w / HEADING_FOLD_ROOM);
+    (column.x + 1.0 + size / 2.0, size)
 }
 
 /// 返回第 `i` 块的上沿到下一块上沿的距离（逻辑像素）。

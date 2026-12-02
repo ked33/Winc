@@ -3,7 +3,7 @@
 use super::*;
 
 fn app() -> App {
-    App::new(Editor::default(), None, Bench::off(), Config::default())
+    App::for_test(Editor::default(), Config::default())
 }
 
 #[test]

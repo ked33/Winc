@@ -41,10 +41,8 @@ fn looks_mix_the_two_colors() {
 /// 所有共用区域均常驻显示；滚动和文档切换不产生隐藏计时，也不持续绘制。
 #[test]
 fn overflowing_scrollbars_stay_visible_without_scheduling_idle_work() {
-    let mut app = App::new(
+    let mut app = App::for_test(
         winc_editor::Editor::default(),
-        None,
-        crate::bench::Bench::from_env(),
         winc_config::Config::default(),
     );
     let idle_wake = app.tick();
@@ -65,10 +63,8 @@ fn overflowing_scrollbars_stay_visible_without_scheduling_idle_work() {
 /// 悬停和拖动只改变颜色；离开之后恢复普通颜色，滑块继续显示。
 #[test]
 fn hover_and_drag_change_color_without_hiding_the_scrollbar() {
-    let mut app = App::new(
+    let mut app = App::for_test(
         winc_editor::Editor::default(),
-        None,
-        crate::bench::Bench::from_env(),
         winc_config::Config::default(),
     );
     let rect = Some(Rect::new(0.0, 0.0, 200.0, 300.0));

@@ -78,12 +78,7 @@ fn downloaded_svg_badges_draw_their_text() {
 fn app_for_parse_delivery(text: &str) -> App {
     let mut editor = winc_editor::Editor::default();
     editor.insert_document(winc_editor::Document::from_text(DocumentId(1), text));
-    let mut app = App::new(
-        editor,
-        None,
-        crate::bench::Bench::off(),
-        winc_config::Config::default(),
-    );
+    let mut app = App::for_test(editor, winc_config::Config::default());
     let doc = app.editor.active().unwrap();
     let (id, revision) = (doc.id, doc.revision);
     let md = &mut app.preview.markdown;
