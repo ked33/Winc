@@ -113,6 +113,7 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；
 /// 需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    app.sync_markdown_image_brightness();
     let mut trace = app
         .preview
         .markdown
@@ -687,6 +688,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         path,
                         at: spot,
+                        source_end,
                         ..
                     } => {
                         let r = at(rect);
@@ -725,6 +727,30 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area)
                             }
                             None => wanted.push((path.clone(), size)),
+                        }
+                        // 图片不占预览文字字符，按原文范围绘制选中态，覆盖层保留图片细节。
+                        if let Some((a, b)) = live_selection
+                            && let Some((_, start)) = spot
+                            && let Some(end) = source_end
+                            && let Some(range) = laid.ranges.get(i)
+                            && start < end
+                            && a < range.start + *end as usize
+                            && range.start + (*start as usize) < b
+                            && visible.w > 0.0
+                            && visible.h > 0.0
+                        {
+                            frame.rect_clipped(
+                                r,
+                                0.0,
+                                selection_color.alpha(selection_color.a * 0.35),
+                                visible,
+                            );
+                            frame.stroke(
+                                &Stroke::rounded_rect(r, 0.0),
+                                2.0,
+                                selection_color.alpha(selection_color.a * 0.85),
+                                visible,
+                            );
                         }
                         images.push(path.clone());
                         // 文件与已下载的图片可在独立标签中打开。

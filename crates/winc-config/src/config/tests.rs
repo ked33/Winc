@@ -100,6 +100,37 @@ fn smooth_caret_switch_preserves_legacy_preferences_and_round_trips() {
     assert!(!problems.is_empty());
 }
 
+/// 图片亮度缺省为 70%；边界、小数取整、持久化和恢复默认均保持百分比语义。
+#[test]
+fn markdown_image_brightness_validates_round_trips_and_unsets() {
+    let default = Config::default();
+    assert_eq!(default.markdown_image_brightness(), 70);
+    assert!(!default.is_set("markdown.imageBrightness"));
+    assert!(!default.to_json().contains("imageBrightness"));
+    for (value, expected) in [("0", 0), ("70", 70), ("100", 100), ("72.6", 73)] {
+        let source = format!(r#"{{"markdown":{{"imageBrightness":{value}}}}}"#);
+        let (mut config, problems) = Config::parse(&source);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.markdown_image_brightness, Some(expected));
+        assert_eq!(config.markdown_image_brightness(), expected);
+        assert!(config.is_set("markdown.imageBrightness"));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset("markdown.imageBrightness");
+        assert_eq!(config.markdown_image_brightness, None);
+        assert_eq!(config.markdown_image_brightness(), 70);
+        assert!(!config.to_json().contains("imageBrightness"));
+    }
+    for value in ["-1", "101", "100.1", "true", r#""70""#] {
+        let source = format!(r#"{{"markdown":{{"imageBrightness":{value}}}}}"#);
+        let (config, problems) = Config::parse(&source);
+        assert_eq!(config.markdown_image_brightness, None, "{value}");
+        assert_eq!(config.markdown_image_brightness(), 70, "{value}");
+        assert!(!problems.is_empty(), "{value}");
+    }
+}
+
 /// 预览缓存缺省保留，显式值校验为布尔值，持久化和恢复默认不丢失语义。
 #[test]
 fn markdown_preview_cache_round_trips_and_unsets() {
@@ -625,6 +656,7 @@ fn round_trips_through_json() {
         ]),
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
+        markdown_image_brightness: Some(65),
         markdown_keep_preview_cache: Some(false),
         markdown_diagnostics: Some(true),
         markdown_text_width: Some(TextWidth::Wide),

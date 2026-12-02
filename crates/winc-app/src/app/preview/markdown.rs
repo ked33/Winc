@@ -81,15 +81,17 @@ enum Done {
         Result<Arc<Picture>, String>,
         Option<Box<diagnostics::images::Sample>>,
     ),
-    /// 图片、按显示大小（物理像素）绘制的像素。
+    /// 图片、像素配置版本、按显示大小（物理像素）绘制的像素。
     Drawn(
         PathBuf,
+        u64,
         Arc<Pixels>,
         Option<Box<diagnostics::images::Sample>>,
     ),
-    /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
+    /// 图片、像素配置版本、未能绘制的大小（物理像素）：重新读取图片失败。
     Undrawn(
         PathBuf,
+        u64,
         (u32, u32),
         Option<Box<diagnostics::images::Sample>>,
     ),
@@ -221,6 +223,10 @@ pub(crate) struct MarkdownPreview {
     pub(crate) minimap: minimap::Minimap,
     /// 用到的图片，键为解析后的本地路径。
     pub images: HashMap<PathBuf, ImageSlot>,
+    /// 已应用到图片像素缓存的亮度百分比；不参与排版缓存键。
+    image_brightness: u8,
+    /// 亮度改变时递增，丢弃仍在后台生成的旧亮度像素。
+    pixels_version: u64,
     /// 各图片在文件中写的地址，键同 `images`：解码后的图片释放之后据此重新读取。
     pub(crate) urls: HashMap<PathBuf, String>,
     /// docx 包中的图片：键与 `images` 相同（按文档所在目录解析后的路径），值是图片文件的
@@ -465,6 +471,8 @@ impl Default for MarkdownPreview {
             memo: Default::default(),
             minimap: Default::default(),
             images: HashMap::new(),
+            image_brightness: winc_config::Config::MARKDOWN_IMAGE_BRIGHTNESS,
+            pixels_version: 0,
             urls: HashMap::new(),
             embedded: HashMap::new(),
             failed: None,
@@ -1084,10 +1092,14 @@ impl App {
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
                 }
-                Done::Drawn(path, drawn, sample) => {
-                    let applied = matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
+                Done::Drawn(path, version, drawn, sample) => {
+                    let applied = version == md.pixels_version
+                        && matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
                         diagnostics.finish(sample, true, applied);
+                    }
+                    if !applied {
+                        continue;
                     }
                     if let Some(ImageSlot::Ready {
                         pixels, drawing, ..
@@ -1100,10 +1112,14 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, size, sample) => {
-                    let applied = matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
+                Done::Undrawn(path, version, size, sample) => {
+                    let applied = version == md.pixels_version
+                        && matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
                         diagnostics.finish(sample, false, applied);
+                    }
+                    if !applied {
+                        continue;
                     }
                     if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path) {
                         drawing.retain(|&d| d != size);

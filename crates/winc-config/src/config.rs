@@ -171,6 +171,8 @@ pub struct Config {
     pub language: Option<LocaleChoice>,
     /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
     pub markdown_remote_images: Option<bool>,
+    /// Markdown 预览图片相对原图的亮度（百分比），默认为 70，100 表示原始亮度。
+    pub markdown_image_brightness: Option<u8>,
     /// 切换标签时保留 Markdown 解析、排版和缩略图缓存，关闭标签时释放，默认为是。
     pub markdown_keep_preview_cache: Option<bool>,
     /// Markdown 预览性能诊断日志，仅显式开启时记录耗时，默认为否。
@@ -828,6 +830,13 @@ pub enum ThemeChoice {
 }
 
 impl Config {
+    /// Markdown 预览图片的亮度百分比；没有配置时为 70，100 表示原始亮度。
+    pub fn markdown_image_brightness(&self) -> u8 {
+        self.markdown_image_brightness
+            .unwrap_or(Self::MARKDOWN_IMAGE_BRIGHTNESS)
+            .min(100)
+    }
+
     /// 独立光标动画开关；旧配置没有该键时沿用原有样式，保留升级前的开关状态。
     pub fn caret_animations_enabled(&self) -> bool {
         self.smooth_caret_enabled
@@ -869,6 +878,10 @@ impl Config {
     pub const BACKGROUND_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
     /// 背景图片不透明度的默认值（百分比）。
     pub const BACKGROUND_OPACITY: f32 = 15.0;
+    /// Markdown 预览图片亮度的合法范围（百分比）；超出范围的值忽略并报告，小数取整。
+    pub const MARKDOWN_IMAGE_BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
+    /// Markdown 预览图片的默认亮度（百分比）。
+    pub const MARKDOWN_IMAGE_BRIGHTNESS: u8 = 70;
     /// 制表符长度的合法范围（空格数）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。

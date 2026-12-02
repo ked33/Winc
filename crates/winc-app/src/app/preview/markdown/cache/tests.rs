@@ -32,7 +32,7 @@ fn reset_releases_queued_decoded_and_rendered_pixels() {
     );
     assert!(
         worker
-            .send(Done::Drawn("queued.png".into(), drawn, None))
+            .send(Done::Drawn("queued.png".into(), 0, drawn, None))
             .is_ok()
     );
     assert!(picture_weak.upgrade().is_some());
@@ -58,7 +58,7 @@ fn reset_isolates_new_preview_from_previous_workers() {
 
     assert!(
         old_worker
-            .send(Done::Undrawn(path.clone(), (10, 20), None))
+            .send(Done::Undrawn(path.clone(), 0, (10, 20), None))
             .is_err()
     );
     assert!(matches!(
@@ -67,12 +67,12 @@ fn reset_isolates_new_preview_from_previous_workers() {
     ));
     assert!(
         md.sender
-            .send(Done::Undrawn(path.clone(), (30, 40), None))
+            .send(Done::Undrawn(path.clone(), 0, (30, 40), None))
             .is_ok()
     );
     assert!(matches!(
         md.receiver.try_recv(),
-        Ok(Done::Undrawn(received, (30, 40), None)) if received == path
+        Ok(Done::Undrawn(received, 0, (30, 40), None)) if received == path
     ));
 }
 

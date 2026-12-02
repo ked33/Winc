@@ -94,6 +94,330 @@ fn placing_the_caret_on_an_image_keeps_its_layout_and_maps_to_its_source() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 图片的屏幕矩形与完整原文范围；不把图片当作排版文字里的字符。
+fn image_bounds(app: &App) -> Vec<(cpui_render::Rect, std::ops::Range<usize>)> {
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref().unwrap();
+    let origin = md.area.y - md.scroll() + laid.pad;
+    laid.blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(block, entry)| {
+            entry.block.image_items.iter().filter_map(move |&index| {
+                let winc_typeset::Item::Image {
+                    rect,
+                    at: Some((_, start)),
+                    source_end: Some(end),
+                    ..
+                } = &entry.block.items[index as usize]
+                else {
+                    return None;
+                };
+                let base = laid.ranges[block].start;
+                Some((
+                    cpui_render::Rect::new(
+                        laid.left + rect.x,
+                        origin + laid.tops[block] + rect.y,
+                        rect.w,
+                        rect.h,
+                    ),
+                    base + *start as usize..base + *end as usize,
+                ))
+            })
+        })
+        .collect()
+}
+
+fn image_document(name: &str, source: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
+    let path = dir.join("LIVE.md");
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    (app, dir)
+}
+
+fn image_key(app: &mut App, key: winit::keyboard::NamedKey) {
+    assert!(app.markdown_key(&winit::keyboard::Key::Named(key), false));
+    settle(app);
+}
+
+#[test]
+fn image_side_whitespace_maps_to_both_edges_across_the_whole_height() {
+    use crate::app::preview::markdown::laid::source_at;
+
+    let source = "前\n\n![标志](logo.svg)\n\n后\n";
+    let (mut app, dir) = image_document("md-image-side-hits", source);
+    let (rect, range) = image_bounds(&app).remove(0);
+    assert!(rect.h > app.fonts.line_height * 2.0);
+    for fraction in [0.2, 0.8] {
+        let y = rect.y + rect.h * fraction;
+        for x in [rect.x - 6.0, rect.x + rect.w * 0.25, rect.x + rect.w / 2.0] {
+            assert_eq!(source_at(&app, x, y), Some(range.start), "{x}, {y}");
+        }
+        for x in [rect.x + rect.w * 0.75, rect.right() + 6.0] {
+            assert_eq!(source_at(&app, x, y), Some(range.end), "{x}, {y}");
+        }
+        // 经过真实鼠标入口：两侧空白不打开图片，也不误触位于垂直中间的缩放把手。
+        for (x, expected) in [(rect.x - 6.0, range.start), (rect.right() + 6.0, range.end)] {
+            click(&mut app, (x, y));
+            settle(&mut app);
+            assert_eq!(app.live_caret_source(), Some(expected));
+            assert!(app.editor.active().unwrap().selection.is_empty());
+        }
+    }
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn arrow_keys_cross_images_atomically_and_leave_tall_image_rows() {
+    use winit::keyboard::{ModifiersState, NamedKey};
+
+    let before = "上方这行足够长，可以分别从图片左侧和右侧上下移动";
+    let source = format!("{before}\n\n![标志](logo.svg)\n\n下方文字\n");
+    let (mut app, dir) = image_document("md-image-arrow-edges", &source);
+    let (_, range) = image_bounds(&app).remove(0);
+    put_caret(&mut app, "![", false);
+    image_key(&mut app, NamedKey::ArrowRight);
+    assert_eq!(app.live_caret_source(), Some(range.end));
+    image_key(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(app.live_caret_source(), Some(range.start));
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    image_key(&mut app, NamedKey::ArrowRight);
+    app.pointer.modifiers = ModifiersState::empty();
+    let doc = app.editor.active().unwrap();
+    let rope = doc.text().rope().unwrap();
+    assert_eq!(
+        (
+            rope.char_to_byte(doc.selection.from()),
+            rope.char_to_byte(doc.selection.to())
+        ),
+        (range.start, range.end)
+    );
+
+    let below = source.find("下方文字").unwrap();
+    for (after, expected) in [(false, range.start), (true, range.end)] {
+        put_caret(&mut app, before, after);
+        image_key(&mut app, NamedKey::ArrowDown);
+        assert_eq!(app.live_caret_source(), Some(expected));
+        image_key(&mut app, NamedKey::ArrowDown);
+        let at = app.live_caret_source().unwrap();
+        assert!((below..=below + "下方文字".len()).contains(&at), "{at}");
+    }
+    put_caret(&mut app, "下方文字", false);
+    image_key(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.live_caret_source(), Some(range.start));
+    image_key(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.live_caret_source(), Some(0));
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dragging_across_an_image_selects_its_source_and_visibly_marks_the_picture() {
+    let source = "前\n\n![标志](logo.svg)\n\n后\n";
+    let (mut app, dir) = image_document("md-image-drag-selection", source);
+    let (rect, range) = image_bounds(&app).remove(0);
+    let pixel = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let scale = image.width as f32 / app.layout.window.w;
+        let x = ((rect.x + rect.w / 2.0) * scale) as usize;
+        let y = ((rect.y + rect.h / 4.0) * scale) as usize;
+        image.pixels[y * image.width as usize + x]
+    };
+    let before = pixel(&app);
+    let y = rect.y + rect.h / 2.0;
+    app.on_mouse_move(rect.x + rect.w / 4.0, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(rect.x + rect.w * 0.75, y);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    let rope = doc.text().rope().unwrap();
+    assert_eq!(
+        (
+            rope.char_to_byte(doc.selection.from()),
+            rope.char_to_byte(doc.selection.to())
+        ),
+        (range.start, range.end)
+    );
+    assert_ne!(pixel(&app), before, "图片源选区必须显示可见的选中效果");
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_hits_keep_inline_text_and_adjacent_image_boundaries_distinct() {
+    use crate::app::preview::markdown::laid::source_at;
+
+    let source = "前文 ![甲](logo.svg) 后文\n\n![乙](logo.svg)![丙](logo.svg)\n";
+    let (app, dir) = image_document("md-image-inline-hits", source);
+    let images = image_bounds(&app);
+    assert_eq!(images.len(), 3);
+    for (rect, range) in &images {
+        let y = rect.y + rect.h / 2.0;
+        assert_eq!(source_at(&app, rect.x + rect.w / 4.0, y), Some(range.start));
+        assert_eq!(source_at(&app, rect.x + rect.w * 0.75, y), Some(range.end));
+    }
+    assert_eq!(images[1].1.end, images[2].1.start);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    for needle in ["前文", "后文"] {
+        let at = source.find(needle).unwrap();
+        let (x, y, h) = laid.caret_point(at).unwrap();
+        let screen_y = app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.0;
+        assert_eq!(source_at(&app, laid.left + x, screen_y), Some(at));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn adjacent_images_on_wrapped_rows_keep_the_clicked_edge_and_move_down() {
+    use winit::keyboard::NamedKey;
+
+    // 两图原文紧邻而显示时折行：共享字节位置须区分前图末尾和后图开头。
+    let source = "前
+
+![甲|600x100](logo.svg)![乙|600x100](logo.svg)
+
+后
+";
+    let (mut app, dir) = image_document("md-image-wrapped-affinity", source);
+    let images = image_bounds(&app);
+    assert_eq!(images.len(), 2);
+    let (first, first_range) = &images[0];
+    let (second, second_range) = &images[1];
+    assert_eq!(first_range.end, second_range.start);
+    assert!(second.y >= first.bottom(), "图片必须换到下一显示行");
+    assert!(first.right() + 6.0 < app.preview.markdown.area.right());
+    let screen_caret = |app: &App| {
+        let md = &app.preview.markdown;
+        let laid = md.layout.as_ref().unwrap();
+        let (x, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
+        (laid.left + x, md.area.y - md.scroll() + y)
+    };
+
+    click(&mut app, (first.right() + 6.0, first.y + first.h * 0.8));
+    settle(&mut app);
+    assert_eq!(app.live_caret_source(), Some(first_range.end));
+    let (x, y) = screen_caret(&app);
+    assert!((x - first.right()).abs() < 0.5, "{x}, {first:?}");
+    assert!((first.y..first.bottom()).contains(&y), "{y}, {first:?}");
+
+    image_key(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.live_caret_source(), Some(second_range.end));
+    let (x, y) = screen_caret(&app);
+    assert!((x - second.right()).abs() < 0.5, "{x}, {second:?}");
+    assert!((second.y..second.bottom()).contains(&y), "{y}, {second:?}");
+    image_key(&mut app, NamedKey::ArrowDown);
+    let below = source.find('后').unwrap();
+    assert!((below..=below + '后'.len_utf8()).contains(&app.live_caret_source().unwrap()));
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_and_following_text_on_wrapped_rows_keep_each_caret_edge() {
+    use crate::app::preview::markdown::laid::line_box;
+    use winit::keyboard::NamedKey;
+
+    // 图片缩至整行宽度，紧邻的正文必然折行；二者仍共用同一个原文字节边界。
+    let source = "前
+
+![甲|2000x250](logo.svg)后文紧邻图片
+
+末尾
+";
+    let (mut app, dir) = image_document("md-image-text-wrapped-affinity", source);
+    let (rect, range) = image_bounds(&app).remove(0);
+    let text_start = source.find("后文紧邻图片").unwrap();
+    let text_end = text_start + "后文紧邻图片".len();
+    assert_eq!(range.end, text_start);
+    assert!(rect.right() + 6.0 < app.preview.markdown.area.right());
+    // 从实际文字项取点击坐标，不依赖待测的图片/文字光标边界映射。
+    let (text_x, text_y, text_h) = {
+        let md = &app.preview.markdown;
+        let laid = md.layout.as_ref().unwrap();
+        let (top, _, x, baseline, size, _, _, _) = laid
+            .spans(0..laid.blocks.len())
+            .find(|(.., span, block, _)| {
+                span.source
+                    .is_some_and(|at| laid.ranges[*block].start + at as usize == text_start)
+            })
+            .expect("图片之后必须有可定位的正文");
+        let (y, h) = line_box(top + baseline, size);
+        (laid.left + x, md.area.y - md.scroll() + laid.pad + y, h)
+    };
+    assert!(text_y >= rect.bottom(), "正文必须换到下一显示行");
+    let screen_caret = |app: &App| {
+        let md = &app.preview.markdown;
+        let laid = md.layout.as_ref().unwrap();
+        let (x, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
+        (laid.left + x, md.area.y - md.scroll() + y)
+    };
+    let at_image_end = |app: &App| {
+        assert_eq!(app.live_caret_source(), Some(range.end));
+        let (x, y) = screen_caret(app);
+        assert!((x - rect.right()).abs() < 0.5, "{x}, {rect:?}");
+        assert!((rect.y..rect.bottom()).contains(&y), "{y}, {rect:?}");
+    };
+
+    click(&mut app, (rect.right() + 6.0, rect.y + rect.h * 0.8));
+    settle(&mut app);
+    at_image_end(&app);
+    image_key(&mut app, NamedKey::ArrowDown);
+    assert!((text_start..=text_end).contains(&app.live_caret_source().unwrap()));
+    assert!((screen_caret(&app).1 - text_y).abs() < 0.5);
+    image_key(&mut app, NamedKey::ArrowUp);
+    at_image_end(&app);
+
+    // 同一 source 的另一侧：直接点正文行首应留在正文，再从左侧上下往返。
+    click(&mut app, (text_x + 1.0, text_y + text_h / 2.0));
+    settle(&mut app);
+    assert_eq!(app.live_caret_source(), Some(text_start));
+    let (x, y) = screen_caret(&app);
+    assert!((x - text_x).abs() < 0.5, "{x}, {text_x}");
+    assert!((y - text_y).abs() < 0.5, "{y}, {text_y}");
+    image_key(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.live_caret_source(), Some(range.start));
+    let (x, y) = screen_caret(&app);
+    assert!((x - rect.x).abs() < 0.5, "{x}, {rect:?}");
+    assert!((rect.y..rect.bottom()).contains(&y), "{y}, {rect:?}");
+    image_key(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.live_caret_source(), Some(text_start));
+    let (x, y) = screen_caret(&app);
+    assert!((x - text_x).abs() < 0.5, "{x}, {text_x}");
+    assert!((y - text_y).abs() < 0.5, "{y}, {text_y}");
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_in_a_table_does_not_steal_the_neighboring_cells_whitespace() {
+    use crate::app::preview::markdown::laid::source_at;
+
+    let source = "| 图片 | 文字 |\n|---|---|\n| ![标志](logo.svg) | 右侧文字 |\n";
+    let (app, dir) = image_document("md-image-table-hits", source);
+    let (rect, range) = image_bounds(&app).remove(0);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let text_start = source.find("右侧文字").unwrap();
+    let (text_x, _, _) = laid.caret_point(text_start).unwrap();
+    let y = rect.y + rect.h / 2.0;
+    let found = source_at(&app, laid.left + text_x + 1.0, y).unwrap();
+    assert!((text_start..=text_start + "右侧文字".len()).contains(&found));
+    assert_eq!(source_at(&app, rect.x + rect.w / 4.0, y), Some(range.start));
+    assert_eq!(source_at(&app, rect.x + rect.w * 0.75, y), Some(range.end));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn switching_views_keeps_the_image_line_and_selection_through_loading() {
     use crate::app::preview::markdown::ImageSlot;

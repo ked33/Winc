@@ -4,6 +4,26 @@ use super::diagnostics::images::{Kind, Sample, Stage, Ticket};
 use super::*;
 
 impl App {
+    /// 亮度只影响缓存像素；保留图片尺寸与排版，不改变文档位置。
+    pub(crate) fn sync_markdown_image_brightness(&mut self) {
+        let brightness = self.config.markdown_image_brightness();
+        let md = &mut self.preview.markdown;
+        if md.image_brightness == brightness {
+            return;
+        }
+        md.image_brightness = brightness;
+        md.pixels_version = md.pixels_version.wrapping_add(1);
+        for slot in md.images.values_mut() {
+            if let ImageSlot::Ready {
+                pixels, drawing, ..
+            } = slot
+            {
+                pixels.clear();
+                drawing.clear();
+            }
+        }
+    }
+
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
         if self.preview.markdown.images.contains_key(path) {
@@ -120,6 +140,8 @@ impl App {
             path.to_path_buf(),
         );
         let remote = reread.as_ref().is_some_and(|(remote, _)| *remote);
+        let brightness = self.preview.markdown.image_brightness;
+        let version = self.preview.markdown.pixels_version;
         let draw = move || {
             let mut sample = ticket.and_then(Ticket::start);
             let picture = match (picture, reread) {
@@ -130,18 +152,20 @@ impl App {
             let done = match picture {
                 Ok(picture) => {
                     let started = sample.as_deref().and_then(Sample::clock);
-                    let pixels = Arc::new(picture.render(size.0, size.1));
+                    let mut pixels = picture.render(size.0, size.1);
+                    adjust_brightness(&mut pixels, brightness);
+                    let pixels = Arc::new(pixels);
                     if let Some(sample) = &mut sample {
                         sample.finish_stage(Stage::Render, started);
                         sample.finish_worker();
                     }
-                    Done::Drawn(path, pixels, sample)
+                    Done::Drawn(path, version, pixels, sample)
                 }
                 Err(_) => {
                     if let Some(sample) = &mut sample {
                         sample.finish_worker();
                     }
-                    Done::Undrawn(path, size, sample)
+                    Done::Undrawn(path, version, size, sample)
                 }
             };
             if sender.send(done).is_ok()
@@ -188,3 +212,21 @@ impl App {
         }
     }
 }
+
+/// 后台原地调整显示像素的 RGB，保留透明度；每个尺寸只处理一次，不增加像素副本。
+fn adjust_brightness(pixels: &mut Pixels, percent: u8) {
+    let percent = percent.min(100);
+    if percent == 100 {
+        return;
+    }
+    let levels: [u8; 256] =
+        std::array::from_fn(|value| ((value as u16 * u16::from(percent) + 50) / 100) as u8);
+    for pixel in pixels.rgba.chunks_exact_mut(4) {
+        pixel[0] = levels[pixel[0] as usize];
+        pixel[1] = levels[pixel[1] as usize];
+        pixel[2] = levels[pixel[2] as usize];
+    }
+}
+
+#[cfg(test)]
+mod tests;

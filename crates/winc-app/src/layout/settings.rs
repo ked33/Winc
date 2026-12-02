@@ -172,6 +172,8 @@ pub enum Setting {
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
     RemoteImages,
+    /// Markdown 预览图片的亮度（`markdown.imageBrightness`），默认 70%。
+    MarkdownImageBrightness,
     /// 切换标签时保留 Markdown 预览缓存（`markdown.keepPreviewCache`），默认开启。
     MarkdownKeepPreviewCache,
     /// Markdown 预览性能诊断日志（`markdown.diagnostics`），默认关闭。
@@ -454,6 +456,7 @@ impl Setting {
             S::HideNonTextFiles => "tree.hideNonTextFiles",
             S::PreviewOnClick => "tree.previewOnClick",
             S::RemoteImages => "markdown.remoteImages",
+            S::MarkdownImageBrightness => "markdown.imageBrightness",
             S::MarkdownKeepPreviewCache => "markdown.keepPreviewCache",
             S::MarkdownDiagnostics => "markdown.diagnostics",
             S::TextWidth => "markdown.textWidth",
@@ -595,6 +598,7 @@ impl Setting {
             Setting::HideNonTextFiles => t!("settings-hide-non-text-files"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::RemoteImages => t!("settings-remote-images"),
+            Setting::MarkdownImageBrightness => t!("settings-markdown-image-brightness"),
             Setting::MarkdownKeepPreviewCache => t!("settings-markdown-keep-preview-cache"),
             Setting::MarkdownDiagnostics => t!("settings-markdown-diagnostics"),
             Setting::TextWidth => t!("settings-text-width"),
@@ -766,6 +770,7 @@ impl Setting {
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::MarkdownImageBrightness => Some(t!("settings-markdown-image-brightness-desc")),
             Setting::MarkdownKeepPreviewCache => {
                 Some(t!("settings-markdown-keep-preview-cache-desc"))
             }
@@ -863,6 +868,7 @@ impl Setting {
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
             | Setting::MarkdownFontWeight
+            | Setting::MarkdownImageBrightness
             | Setting::TabWidth
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,

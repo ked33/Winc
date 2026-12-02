@@ -8,6 +8,9 @@ use super::*;
 /// 设置页中背景图片不透明度每次调整的量（百分比）。
 const OPACITY_STEP: f32 = 5.0;
 
+/// 设置页中 Markdown 图片亮度每次调整的量（百分比）。
+const IMAGE_BRIGHTNESS_STEP: u8 = 5;
+
 /// 设置页中字重每次调整的量。
 const FONT_WEIGHT_STEP: u16 = 100;
 
@@ -68,6 +71,10 @@ impl App {
                 f32::from(markdown_font_weight(&self.config)),
                 Config::FONT_WEIGHT_RANGE,
             ),
+            Setting::MarkdownImageBrightness => (
+                f32::from(self.config.markdown_image_brightness()),
+                Config::MARKDOWN_IMAGE_BRIGHTNESS_RANGE,
+            ),
             Setting::MarkdownSize => (
                 crate::app::preview::markdown::laid::body_size(self),
                 Config::EDITOR_SIZE_RANGE,
@@ -87,11 +94,12 @@ impl App {
             _ => return (String::new(), true, true),
         };
 
-        (
-            format!("{value:.0}"),
-            value <= *range.start(),
-            value >= *range.end(),
-        )
+        let text = if setting == Setting::MarkdownImageBrightness {
+            format!("{value:.0}%")
+        } else {
+            format!("{value:.0}")
+        };
+        (text, value <= *range.start(), value >= *range.end())
     }
 
     /// 对字号、Tab 宽度这类数值设置加一（`up` 为 `true`）或减一，并写回配置。
@@ -145,6 +153,15 @@ impl App {
                 let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
                 self.config.markdown_font_weight = Some(next);
                 self.apply_fonts().ok();
+            }
+            Setting::MarkdownImageBrightness => {
+                let current = self.config.markdown_image_brightness();
+                let next = if up {
+                    current.saturating_add(IMAGE_BRIGHTNESS_STEP).min(100)
+                } else {
+                    current.saturating_sub(IMAGE_BRIGHTNESS_STEP)
+                };
+                self.config.markdown_image_brightness = Some(next);
             }
             Setting::MarkdownSize => {
                 use crate::app::preview::markdown::laid::body_size;

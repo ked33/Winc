@@ -459,6 +459,20 @@ const MARKDOWN: &[Field] = &[
         },
     },
     bool_field!("remoteImages", markdown_remote_images),
+    Field {
+        key: "imageBrightness",
+        read: |config, value, name, problems| {
+            let label = t!("config-label-image-brightness");
+            let range = Config::MARKDOWN_IMAGE_BRIGHTNESS_RANGE;
+            config.markdown_image_brightness =
+                read_number(value, name, range, label, problems).map(|value| value.round() as u8);
+        },
+        write: |config| {
+            config
+                .markdown_image_brightness
+                .map(|value| number(f32::from(value)))
+        },
+    },
     bool_field!("keepPreviewCache", markdown_keep_preview_cache),
     bool_field!("diagnostics", markdown_diagnostics),
     string_field!("font", markdown_font),

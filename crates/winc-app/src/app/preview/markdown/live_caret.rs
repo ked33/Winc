@@ -530,34 +530,51 @@ impl App {
         let mut nearest = None;
         let mut first = None;
         let mut previous = None;
-        for (.., span, _, text) in laid.spans(block..block + 1) {
-            let k = span
-                .char_at_source(text, byte.saturating_sub(base))
-                .unwrap_or(0);
-            let start = span.source_of(text, k).map(|source| base + source);
-            let end = start
-                .zip(text.chars().nth(k))
-                .map(|(start, ch)| start + ch.len_utf8());
-            let next = (k < span.advances.len())
-                .then(|| span.source_of(text, k + 1))
-                .flatten()
-                .map(|source| base + source);
-            for boundary in [start, end, next].into_iter().flatten() {
-                if !leaf.range.contains(&boundary) && boundary != leaf.range.end {
-                    continue;
-                }
-                first = Some(first.map_or(boundary, |old: usize| old.min(boundary)));
-                if boundary == byte {
-                    return Some(pos);
-                }
-                if boundary < byte {
-                    previous = Some(previous.map_or(boundary, |old: usize| old.max(boundary)));
-                }
-                if forward && boundary > byte {
-                    nearest = Some(nearest.map_or(boundary, |old: usize| old.min(boundary)));
-                } else if !forward && boundary < byte {
-                    nearest = Some(nearest.map_or(boundary, |old: usize| old.max(boundary)));
-                }
+        let text_boundaries = laid
+            .spans(block..block + 1)
+            .flat_map(|(.., span, _, text)| {
+                let k = span
+                    .char_at_source(text, byte.saturating_sub(base))
+                    .unwrap_or(0);
+                let start = span.source_of(text, k).map(|source| base + source);
+                let end = start
+                    .zip(text.chars().nth(k))
+                    .map(|(start, ch)| start + ch.len_utf8());
+                let next = (k < span.advances.len())
+                    .then(|| span.source_of(text, k + 1))
+                    .flatten()
+                    .map(|source| base + source);
+                [start, end, next].into_iter().flatten()
+            });
+        // 图片不在文字 Span 中；只把原文的两端加入可见边界，方向键整张跨过图片写法。
+        let items = &laid.blocks[block].block;
+        let image_boundaries = items
+            .image_items
+            .iter()
+            .filter_map(|&i| match &items.items[i as usize] {
+                winc_typeset::Item::Image {
+                    at: Some((_, start)),
+                    source_end: Some(end),
+                    ..
+                } => Some([base + *start as usize, base + *end as usize]),
+                _ => None,
+            })
+            .flatten();
+        for boundary in text_boundaries.chain(image_boundaries) {
+            if !leaf.range.contains(&boundary) && boundary != leaf.range.end {
+                continue;
+            }
+            first = Some(first.map_or(boundary, |old: usize| old.min(boundary)));
+            if boundary == byte {
+                return Some(pos);
+            }
+            if boundary < byte {
+                previous = Some(previous.map_or(boundary, |old: usize| old.max(boundary)));
+            }
+            if forward && boundary > byte {
+                nearest = Some(nearest.map_or(boundary, |old: usize| old.min(boundary)));
+            } else if !forward && boundary < byte {
+                nearest = Some(nearest.map_or(boundary, |old: usize| old.max(boundary)));
             }
         }
         let target = nearest.or_else(|| {
@@ -756,6 +773,7 @@ impl App {
         };
         let step = by.unwrap_or(h);
         let sign = if down { 1.0 } else { -1.0 };
+        let image_row = by.is_none().then(|| laid.image_row(source)).flatten();
         let height = laid.height();
         let screen = |laid: &crate::app::preview::markdown::laid::Laid, v: f32| {
             (
@@ -765,7 +783,14 @@ impl App {
         };
         // 块间留白高于一行时，下一行的目标位置落在留白中，取到的最近一行仍是原来的行；
         // 因此每次再前进半行，直到到达其他行或超出内容范围。
-        let mut target = y + h / 2.0 + sign * step;
+        // 图片两端属于同一显示行；从整张图片外开始查找，避免按半行遍历高图。
+        let mut target = image_row.map_or(y + h / 2.0 + sign * step, |(top, bottom)| {
+            if down {
+                bottom + h / 2.0
+            } else {
+                top - h / 2.0
+            }
+        });
         let mut moved = None;
         let mut upstream = false;
         while (0.0..=height).contains(&target) {
@@ -773,6 +798,9 @@ impl App {
             let found = crate::app::preview::markdown::laid::source_at_natural(self, sx, sy);
             moved = found.filter(|&s| {
                 upstream = self.live_row_affinity(s, sy);
+                if image_row.is_some() && laid.image_row(s) == image_row {
+                    return false;
+                }
                 let point = self
                     .preview
                     .markdown
