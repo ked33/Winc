@@ -267,10 +267,10 @@ fn worktrees_are_created_removed_and_pruned() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 截图：附属工作树的徽章，浅色与深色各一张。
+/// 截图：主工作树与附属工作树的侧栏，浅色与深色各一张。
 #[test]
 #[ignore = "截图，手动运行"]
-fn snapshot_worktree_badge() {
+fn snapshot_worktree_sidebar() {
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
         let Some((mut app, root)) = git_app_in(&format!("worktree-shot-{theme}"), false, dark)
@@ -283,13 +283,13 @@ fn snapshot_worktree_badge() {
         shoot(&mut app, &format!("worktree-main-{theme}"));
         app.open_worktree(1, false);
         app.git_refresh();
-        shoot(&mut app, &format!("worktree-badge-{theme}"));
+        shoot(&mut app, &format!("worktree-linked-{theme}"));
         let _ = std::fs::remove_dir_all(&linked);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
 
-/// 同一个仓库的工作树之间切换时，后台读完之前徽章的依据就是对的；换到别的仓库时不留。
+/// 同一个仓库的工作树之间切换时，后台读完之前保留共用的信息；换到别的仓库时不留。
 #[test]
 fn switching_worktrees_keeps_what_they_share_until_the_refresh() {
     let Some((mut app, root)) = git_app("git-worktree-keep", false) else {

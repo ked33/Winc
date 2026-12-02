@@ -32,7 +32,7 @@ pub enum ColorGroup {
     Mermaid,
     /// 文件和语言图标色。
     Icons,
-    /// 项目徽章的底色与文字。
+    /// 徽标的底色与文字。
     Badges,
     /// 终端的标准和高亮 ANSI 颜色。
     Terminal,

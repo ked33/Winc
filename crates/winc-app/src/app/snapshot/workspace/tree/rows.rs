@@ -217,9 +217,9 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
 
 #[test]
 fn narrow_sidebar_folds_tools_before_the_name() {
-    let dir = sample_folder("a-rather-long-project-name");
+    let dir = sample_folder("a-rather-long-project-name-for-truncation");
     let mut app = app_with(&dir.join("a.txt"), false);
-    app.panels.sidebar.width = 400.0;
+    app.panels.sidebar.width = 500.0;
     paint(&mut app);
     assert_eq!(app.hits.tree_tools.len(), 5);
     let full = app.hits.project.w;
@@ -250,7 +250,7 @@ fn narrow_sidebar_folds_tools_before_the_name() {
 
 #[test]
 fn narrow_sidebar_folds_tools_into_more() {
-    let dir = sample_folder("more");
+    let dir = sample_folder("more-tools-menu");
     let mut app = app_with(&dir.join("a.txt"), false);
 
     // 侧栏足够宽时，五个工具按钮都显示，没有「⋯」。

@@ -146,9 +146,10 @@ pub(super) fn draw_context_pick(
 const PATH_SEPARATOR: f32 = 8.0;
 /// 没有下拉箭头的上下文按钮里文字右边到按钮右边的留白（逻辑像素）。
 const CONTEXT_PICK_PAD: f32 = 6.0;
-/// 仓库按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）：图标与项目徽章的中心对齐，文字
-/// 紧跟图标，相隔 6。
-const LOCATION_PICK_LEAD: (f32, f32) = (BADGE_CENTER, BADGE_CENTER + 12.0);
+/// 仓库按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）：文字紧跟图标，相隔 6。
+const LOCATION_PICK_LEAD: (f32, f32) = (16.0, 28.0);
+/// 单仓库分支按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）。
+const BRANCH_PICK_LEAD: (f32, f32) = (16.0, 34.0);
 /// 上下文一行放不下时仓库名至少保留的宽度（逻辑像素）：约三个字符。
 const LOCATION_MIN_TEXT: f32 = 24.0;
 /// 上下文一行放不下时仓库按钮最多占的份额（0 到 1），其余留给分支。
@@ -180,7 +181,7 @@ pub(super) fn draw_branch_row(
     let names = vec![(head.as_str(), p.text)];
     let size = app.fonts.ui_small;
     let name = app.git_current_repository_name();
-    let (mut row, mut lead) = (row, (BADGE_CENTER, BADGE_ROOM));
+    let (mut row, mut lead) = (row, BRANCH_PICK_LEAD);
     if app.git.repositories.len() >= 2 {
         draw_context_pick(
             app,

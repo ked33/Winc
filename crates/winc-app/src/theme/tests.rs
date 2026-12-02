@@ -1,4 +1,4 @@
-//! `theme` 的测试：文件类型图标的识别顺序、各套配色的对比度底线、对比度保护与项目徽章。
+//! `theme` 的测试：文件类型图标的识别顺序、各套配色的对比度底线、对比度保护与徽标配色。
 
 use super::*;
 
@@ -335,20 +335,7 @@ fn unreadable_colors_get_just_enough_contrast() {
 }
 
 #[test]
-fn project_badges_take_the_initials_and_the_given_color() {
-    let badge = LIGHT.project_badge("grok2api", 3);
-    assert_eq!(badge.initials, "GR");
-    assert_eq!((badge.background, badge.text), LIGHT.badges[3]);
-    assert_eq!(LIGHT.project_badge("DEEIX-Chat", 0).initials, "DE");
-    // 全角字符占两个显示列，只取一个；半角字符之后放不下全角字符时只取半角字符。
-    assert_eq!(LIGHT.project_badge("中文项目", 0).initials, "中");
-    assert_eq!(LIGHT.project_badge("한글", 0).initials, "한");
-    assert_eq!(LIGHT.project_badge("a中文", 0).initials, "A");
-    assert_eq!(LIGHT.project_badge("中a", 0).initials, "中");
-    assert_eq!(LIGHT.project_badge("straße", 0).initials, "ST");
-    assert_eq!(LIGHT.project_badge("ßeta", 0).initials, "SS");
-    assert_eq!(LIGHT.project_badge("--", 0).initials, "W");
-
+fn badge_colors_are_distinct_in_every_theme() {
     // 十种颜色互不相同，深色、浅色两套配色都是如此。
     let themes = Themes::built_in();
     for theme in themes.list(false).iter().chain(themes.list(true)) {

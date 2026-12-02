@@ -305,7 +305,7 @@ fn snapshot_start_page() {
         let mut app = blank_app(dark);
         shoot(&mut app, &format!("start-empty-{tag}"));
 
-        // 没有打开目录时手动展开侧栏：不绘制项目徽章，避免看起来像已打开了一个名为 `winc` 的项目。
+        // 没有打开目录时手动展开侧栏：标题应显示未打开目录。
         app.toggle_sidebar();
         app.panels.sidebar.motion = None;
         shoot(&mut app, &format!("start-sidebar-{tag}"));
