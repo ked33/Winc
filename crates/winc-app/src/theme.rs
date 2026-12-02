@@ -596,7 +596,7 @@ pub const INITIALS_FONT: f32 = 10.0;
 /// 普通文本与 Markdown 源代码的默认字号；预览正文未单独设置时使用相同字号。
 pub const CODE_FONT: f32 = 15.0;
 /// 终端的独立默认字号。
-pub const TERMINAL_FONT: f32 = 12.0;
+pub const TERMINAL_FONT_SIZE: f32 = 12.0;
 
 /// 行高与字号的比值：13 号字配 20 的行高。
 ///
@@ -653,17 +653,17 @@ impl ViewFonts {
 
     /// 按 `config` 中的字号算出整套度量，未设置的用默认字号。
     ///
-    /// 终端字号与编辑区字号互不影响：终端未设置时使用 [`TERMINAL_FONT`]。
+    /// 终端字号与编辑区字号互不影响：终端未设置时使用 [`TERMINAL_FONT_SIZE`]。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(TERMINAL_FONT))
+        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(TERMINAL_FONT_SIZE))
     }
 }
 
 impl Default for ViewFonts {
     fn default() -> Self {
-        ViewFonts::new(CODE_FONT, UI_FONT, TERMINAL_FONT)
+        ViewFonts::new(CODE_FONT, UI_FONT, TERMINAL_FONT_SIZE)
     }
 }
 

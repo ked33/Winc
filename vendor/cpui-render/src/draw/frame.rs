@@ -76,8 +76,9 @@ pub struct Frame<'a> {
     pub(crate) opacity: f32,
     /// `0xAARRGGBB`.
     pub(crate) background: u32,
-    /// Base rectangles already filled with the background; see [`Frame::base`].
+    /// Pixels the painter must cover before reading them.
     pub(crate) base_prefill_skipped_pixels: usize,
+    /// Base rectangles declared for this frame; see [`Frame::base`].
     pub(crate) based: &'a [(IRect, u32)],
     /// `Some` queues glyphs for parallel blending.
     pub(crate) pending: Option<&'a mut Pending>,

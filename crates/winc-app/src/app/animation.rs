@@ -441,7 +441,6 @@ impl App {
             self.git.log.branch_names.finish();
             self.git.log.pills.finish_animations();
             self.git.commit.shift = None;
-            self.git.commit.actions_slide = None;
             self.git.context_row.motion = None;
             self.git.commit.motion = None;
             self.git.log.branches_motion = None;

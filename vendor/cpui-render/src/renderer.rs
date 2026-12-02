@@ -37,8 +37,9 @@ pub struct Renderer {
     pub(crate) background: u32,
     /// See [`Self::cover_next_frame`].
     pub(crate) cover: Option<Rect>,
-    /// Physical pixels; see [`Self::base_next_frame`].
+    /// Logical area to omit from the next opaque base fill.
     base_cover: Option<Rect>,
+    /// Physical pixels; see [`Self::base_next_frame`].
     pub(crate) base: Vec<(IRect, u32)>,
     pending: Pending,
     /// 0 chooses automatically.
@@ -753,8 +754,8 @@ impl Renderer {
     /// [`Self::damage_next_frame`], `paint` runs once per damaged rectangle, clipped to it. A
     /// change of background, scale or size redraws the whole frame.
     ///
-    /// Returns `true` once drawn. Returns `false` without calling `paint` when no presentation
-    /// buffer is free; retry at the next refresh, declaring damage, cover and base again.
+    /// Returns `true` when the frame is retained or submitted successfully. If acquiring or
+    /// submitting the buffer fails, retry on the next refresh, declaring damage, cover and base again.
     pub fn draw(&mut self, user: impl FnMut(&mut Frame<'_>)) -> bool {
         self.draw_inner::<false>(user).0
     }

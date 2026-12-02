@@ -674,10 +674,12 @@ fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
         } else {
             assert!(label.ends_with('…'));
         }
-        let metrics = renderer.metrics(Font::ui(size));
+        let font = Font::ui(size);
+        let fonts = renderer.font_system();
+        let metrics = fonts.metrics(font);
         assert!(baseline - metrics.ascent >= code_copy_button(rect).bottom());
         assert!(baseline + metrics.descent <= rect.bottom());
-        assert!(x >= rect.x && x + renderer.measure(Font::ui(size), label) <= rect.right());
+        assert!(x >= rect.x && x + fonts.measure(font, label) <= rect.right());
         for item in items {
             if let Item::Text {
                 span: Some(_),
@@ -821,7 +823,7 @@ fn bullet_left_edges_align_with_numbered_markers_at_each_depth() {
     let mut renderer = Renderer::offscreen(200.0, 100.0, 1.0, Color::hex(0xffffff)).unwrap();
     renderer.draw(|frame| {
         let bearing = frame.glyph_left_bearing(Font::ui(16.0), '1');
-        for (bullet, number) in bullets.into_iter().zip(numbers) {
+        for (&bullet, &number) in bullets.iter().zip(&numbers) {
             assert!((bullet - (number + bearing)).abs() < 0.001);
         }
     });

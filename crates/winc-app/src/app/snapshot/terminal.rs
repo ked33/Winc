@@ -173,7 +173,7 @@ fn the_terminal_has_its_own_font_size_and_zoom() {
     show_terminal(&mut app, "");
     let code = app.fonts.code;
     // 终端沿用自己的默认字号，不随编辑区默认字号改变。
-    assert_eq!((app.fonts.terminal, code), (TERMINAL_FONT, CODE_FONT));
+    assert_eq!((app.fonts.terminal, code), (TERMINAL_FONT_SIZE, CODE_FONT));
     assert!(app.metrics.terminal_cell < app.metrics.cell);
     let cols = app.terminal_size().cols;
 
@@ -198,13 +198,13 @@ fn the_terminal_has_its_own_font_size_and_zoom() {
     );
     app.step_font_size(None);
     assert_eq!(app.config.terminal_size, None);
-    assert_eq!(app.fonts.terminal, TERMINAL_FONT);
+    assert_eq!(app.fonts.terminal, TERMINAL_FONT_SIZE);
 
     // 焦点在编辑区时只改编辑区字号，终端字号不变。
     app.focus = Focus::Editor;
     app.step_font_size(Some(true));
     assert_eq!(app.config.editor_size, Some(code + 1.0));
-    assert_eq!(app.fonts.terminal, TERMINAL_FONT);
+    assert_eq!(app.fonts.terminal, TERMINAL_FONT_SIZE);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

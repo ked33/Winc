@@ -625,7 +625,7 @@ mod tests {
         bleed: (f32, f32),
         dark: bool,
         image_path: &dyn Fn(&str) -> Option<PathBuf>,
-        check: impl FnOnce(&mut Cx<'_, '_>),
+        mut check: impl FnMut(&mut Cx<'_, '_>),
     ) {
         let mut renderer =
             cpui_render::Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
