@@ -104,8 +104,8 @@ pub struct DirEntry {
     pub kind: EntryKind,
     /// 是否为符号链接；类别按它指向的对象给出。
     pub symlink: bool,
-    /// 列目录时由扩展名识别出的非文本文件。目录始终为假。
-    non_text: bool,
+    /// 列目录时未能按文件名识别为支持的文本文件。目录始终为假。
+    unsupported_text: bool,
 }
 
 /// 决定哪些目录项占一行。目录缓存保留全部项，使切换设置和接收后台读取结果都无需重读。
@@ -284,7 +284,7 @@ impl Workspace {
         }
     }
 
-    /// 设置是否在文件树中隐藏已知扩展名的非文本文件；返回显示方式是否改变。
+    /// 设置是否在文件树中仅显示支持的文本文件，保留目录；返回显示方式是否改变。
     pub fn set_hide_non_text_files(&mut self, hide: bool) -> bool {
         if self.display.hide_non_text_files == hide {
             return false;
@@ -823,7 +823,8 @@ impl TreeDisplay {
         (self.compact
             && first.kind == EntryKind::Dir
             && !first.symlink
-            && (rest.is_empty() || self.hide_non_text_files && rest.iter().all(|e| e.non_text)))
+            && (rest.is_empty()
+                || self.hide_non_text_files && rest.iter().all(|e| e.unsupported_text)))
         .then_some(first)
     }
 }
@@ -844,7 +845,7 @@ fn flatten(
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
 
     for index in 0..children.len() {
-        if display.hide_non_text_files && children[index].non_text {
+        if display.hide_non_text_files && children[index].unsupported_text {
             continue;
         }
         let (mut siblings, mut at) = (Rc::clone(&children), index);
@@ -1177,7 +1178,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
                 EntryKind::File
             };
             Some(DirEntry {
-                non_text: !is_dir && filter::non_text_file(&name),
+                unsupported_text: !is_dir && !filter::supported_text_file(&name),
                 path,
                 name,
                 kind,

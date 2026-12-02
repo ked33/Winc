@@ -471,13 +471,13 @@ fn the_compact_setting_also_applies_to_the_folder_opened_at_startup() {
 }
 
 #[test]
-fn non_text_file_filter_follows_the_window_settings_and_folder() {
+fn supported_text_file_filter_follows_the_window_settings_and_folder() {
     let root = sample_folder("tree-file-filter");
-    let archive = root.join("backup.ZIP");
-    let folder = root.join("assets.EXE");
+    let archive = root.join("map.XMIND");
+    let folder = root.join("assets.emmx");
     std::fs::write(&archive, []).unwrap();
     std::fs::create_dir(&folder).unwrap();
-    let nested = folder.join("backup.RAR");
+    let nested = folder.join("map.emmx");
     std::fs::write(&nested, []).unwrap();
 
     let mut editor = Editor::default();

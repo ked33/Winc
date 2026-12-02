@@ -228,7 +228,8 @@ pub struct Config {
     pub preview_on_click: Option<bool>,
     /// 切换、打开文件时是否在文件树中展开并选中该文件；未设置时为是。
     pub tree_auto_reveal: Option<bool>,
-    /// 文件树是否按扩展名隐藏已知的非文本文件，默认为否。
+    /// 文件树是否仅显示 Winc 按扩展名或文件名识别的文本文件，保留所有目录，默认为否。
+    /// 沿用配置键 `tree.hideNonTextFiles`，兼容已有设置。
     pub tree_hide_non_text_files: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,

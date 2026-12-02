@@ -6,11 +6,19 @@ use std::fs;
 use super::*;
 
 #[test]
-fn non_text_filter_keeps_folders_and_uses_the_current_setting_for_background_results() {
+fn text_filter_keeps_folders_and_uses_the_current_setting_for_background_results() {
     let root = crate::test_util::scratch("ws-non-text");
     fs::create_dir_all(root.join("kit.ZIP/only.EXE")).unwrap();
     fs::create_dir(root.join("empty.RAR")).unwrap();
-    for file in ["tool.EXE", "kit.ZIP/pkg.RaR", "kit.ZIP/only.EXE/README"] {
+    for file in [
+        "tool.EXE",
+        "map.emmx",
+        "map.XMIND",
+        "custom.unknown",
+        "notes.TXT",
+        "kit.ZIP/pkg.RaR",
+        "kit.ZIP/only.EXE/README",
+    ] {
         fs::write(root.join(file), "").unwrap();
     }
     let mut ws = Workspace::open_later(&root).unwrap();
@@ -18,7 +26,10 @@ fn non_text_filter_keeps_folders_and_uses_the_current_setting_for_background_res
     let scan = ws.take_missing().unwrap().run();
     ws.set_hide_non_text_files(true);
     assert!(ws.apply_scan(scan));
-    assert!(ws.row_of(&root.join("tool.EXE")).is_none());
+    for file in ["tool.EXE", "map.emmx", "map.XMIND", "custom.unknown"] {
+        assert!(ws.row_of(&root.join(file)).is_none(), "{file}");
+    }
+    assert!(ws.row_of(&root.join("notes.TXT")).is_some());
     assert!(ws.row_of(&root.join("empty.RAR")).is_some());
 
     let kit = root.join("kit.ZIP");
@@ -35,7 +46,9 @@ fn non_text_filter_keeps_folders_and_uses_the_current_setting_for_background_res
     // 若有重新读取，后台会有新的待办项，或读到磁盘上刚刚新增的文件。
     fs::write(root.join("new.txt"), "").unwrap();
     ws.set_hide_non_text_files(false);
-    assert!(ws.row_of(&root.join("tool.EXE")).is_some());
+    for file in ["tool.EXE", "map.emmx", "map.XMIND", "custom.unknown"] {
+        assert!(ws.row_of(&root.join(file)).is_some(), "{file}");
+    }
     assert!(ws.row_of(&kit.join("pkg.RaR")).is_some());
     assert!(ws.row_of(&root.join("new.txt")).is_none());
     assert!(ws.take_missing().is_none());
@@ -44,7 +57,7 @@ fn non_text_filter_keeps_folders_and_uses_the_current_setting_for_background_res
     ws.set_hide_non_text_files(true);
     assert_eq!(ws.target_dir(), kit);
     assert_eq!(ws.segment(), Some(kit.as_path()));
-    let renamed = root.join("renamed.ZiP");
+    let renamed = root.join("renamed.XMIND");
     fs::rename(root.join("new.txt"), &renamed).unwrap();
     assert!(ws.refresh_paths(std::slice::from_ref(&renamed)));
     assert!(ws.row_of(&renamed).is_none());
