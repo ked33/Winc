@@ -61,6 +61,48 @@ fn closing_all_tabs_quits_only_after_all_dirty_tabs_are_resolved() {
 }
 
 #[test]
+fn a_cleared_untitled_draft_closes_without_a_save_prompt() {
+    let mut app = blank_app(false);
+    app.config.hot_exit = Some(false);
+    app.new_file();
+    app.run(Command::Insert("x".into()));
+    app.run(Command::Backspace { word: false });
+    let draft = app.editor.active().unwrap();
+    assert!(draft.is_dirty());
+    assert_eq!(draft.text().end_pos(), 0);
+    assert!(!app.asks_before_quit());
+    app.close_tab(0);
+    assert!(app.editor.documents.is_empty());
+    assert!(app.closing.quit_requested && app.closing.prompt.is_none());
+}
+
+#[test]
+fn batch_close_still_asks_for_whitespace_and_emptied_disk_files() {
+    let dir = sample_folder("close-empty-drafts");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let file = app.editor.active().unwrap().id;
+    app.run(Command::SelectAll);
+    app.run(Command::Backspace { word: false });
+    assert_eq!(app.editor.active().unwrap().text().end_pos(), 0);
+    app.new_file();
+    let whitespace = app.editor.active().unwrap().id;
+    app.run(Command::Insert(" \n".into()));
+    app.new_file();
+    let empty = app.editor.active().unwrap().id;
+    app.run(Command::Insert("x".into()));
+    app.run(Command::Backspace { word: false });
+
+    app.close_tabs(vec![file, whitespace, empty]);
+    let dirty = &app.closing.prompt.as_ref().unwrap().dirty;
+    assert_eq!(dirty.len(), 2);
+    assert!(dirty.contains(&file) && dirty.contains(&whitespace));
+    assert!(app.editor.document(empty).is_none());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert_eq!(app.editor.documents.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn internal_tab_cleanup_and_empty_requests_do_not_quit() {
     let dir = search_folder("last-tab-internal");
     let mut app = app_with(&dir.join("a.txt"), false);

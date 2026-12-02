@@ -102,12 +102,20 @@ pub(crate) enum Recent<'a> {
 }
 
 impl App {
+    /// 当前面板所列的目录和文件。最近文件面板的下标由合并后的文件列表单独计数。
+    pub(crate) fn recent_picker_paths(&self) -> (&[PathBuf], &[PathBuf]) {
+        match &self.overlays.picker.recent_file_rows {
+            Some(files) => (&[], files),
+            None => (&self.state.recent, &self.state.recent_files),
+        }
+    }
+
     /// 面板中第 `index` 项（`Picker::hits` 的元素）：最近目录之后继续是最近文件。
     pub(crate) fn recent_entry(&self, index: usize) -> Option<Recent<'_>> {
-        let folders = &self.state.recent;
+        let (folders, files) = self.recent_picker_paths();
         match index.checked_sub(folders.len()) {
             None => folders.get(index).map(|f| Recent::Folder(f)),
-            Some(i) => self.state.recent_files.get(i).map(|f| Recent::File(f)),
+            Some(i) => files.get(i).map(|f| Recent::File(f)),
         }
     }
 
@@ -125,7 +133,17 @@ impl App {
     /// 第一条是上一次打开的目录，按 `⌃R` 再按回车即可切回；列表已经打开时，再按一次选中下一条。
     /// 没有打开目录时同样可用。
     pub(in crate::app) fn open_recent_folders(&mut self) {
-        if self.overlays.picker.open && self.overlays.picker.folders {
+        self.open_recent_picker(false);
+    }
+
+    /// 打开可按文件名、路径筛选的最近文件列表，没有打开目录时也可用。
+    pub(in crate::app) fn open_recent_files_picker(&mut self) {
+        self.open_recent_picker(true);
+    }
+
+    fn open_recent_picker(&mut self, files_only: bool) {
+        let picker = &self.overlays.picker;
+        if picker.open && picker.folders && picker.recent_file_rows.is_some() == files_only {
             self.picker_move(true);
             return;
         }
@@ -137,6 +155,8 @@ impl App {
         self.overlays.picker.languages = false;
         self.overlays.picker.notices = false;
         self.overlays.picker.folders = true;
+        self.overlays.picker.vim_list = None;
+        self.overlays.picker.recent_file_rows = files_only.then(Vec::new);
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text("");
@@ -150,9 +170,19 @@ impl App {
     /// 按查询筛选最近的目录和文件，按 [`folder_rank`] 排列，同一等级内目录在前、保持最近列表的
     /// 顺序；没有查询时按最近列表的顺序全部列出。
     pub(in crate::app) fn folder_picker_refresh(&mut self) {
+        if let Some(files) = &mut self.overlays.picker.recent_file_rows {
+            // 本窗口最近访问的文件优先，其余文件沿用持久化的最近顺序，两个来源的同一路径只列一次。
+            files.clear();
+            for path in self.history.files.iter().chain(&self.state.recent_files) {
+                if !files.contains(path) {
+                    files.push(path.clone());
+                }
+            }
+        }
         let needle = needle(self.overlays.picker.input.text());
         let current = self.editor.root();
-        let count = self.state.recent.len() + self.state.recent_files.len();
+        let (folders, files) = self.recent_picker_paths();
+        let count = folders.len() + files.len();
         let mut ranked: Vec<(u8, usize)> = (0..count)
             .filter(
                 |&i| !matches!(self.recent_entry(i), Some(Recent::Folder(f)) if Some(f) == current),
@@ -163,12 +193,15 @@ impl App {
                 }
                 // 按显示的名字（目录的组名）查找，目录也可以按它本身的名字查找。
                 let (title, parent) = self.recent_entry_label(i)?;
-                let own = match self.recent_entry(i)? {
-                    Recent::Folder(folder) => folder_label(folder).0,
-                    Recent::File(_) => title.clone(),
-                };
                 folder_rank(&needle, &title, &parent)
-                    .or_else(|| folder_rank(&needle, &own, &parent))
+                    .or_else(|| match self.recent_entry(i)? {
+                        Recent::Folder(folder) => {
+                            folder_rank(&needle, &folder_label(folder).0, &parent)
+                        }
+                        Recent::File(file) => {
+                            rate(&needle, &winc_editor::display_path(file, None)).map(|_| 4)
+                        }
+                    })
                     .map(|rank| (rank, i))
             })
             .collect();
@@ -199,9 +232,13 @@ impl App {
             return;
         };
         let new_window = self.pointer.modifiers.alt_key();
+        let file = match self.recent_entry(index) {
+            Some(Recent::File(file)) => Some(file.to_path_buf()),
+            Some(Recent::Folder(_)) => None,
+            None => return,
+        };
         self.close_picker();
-        if let Some(Recent::File(file)) = self.recent_entry(index) {
-            let file = file.to_path_buf();
+        if let Some(file) = file {
             return self.open_recent_file(&file, new_window);
         }
         if new_window {
@@ -213,7 +250,8 @@ impl App {
 
     /// 打开最近的文件 `file`：`new_window` 时在新窗口打开；已不存在时从最近列表中移除并提示。
     fn open_recent_file(&mut self, file: &Path, new_window: bool) {
-        if !self.may_exist(file) {
+        if !self.may_be_file(file) {
+            self.history.files.retain(|path| path != file);
             let gone = file.to_path_buf();
             self.update_state(move |state| state.forget_file(&gone));
             let path = winc_editor::display_path(file, None);
@@ -242,6 +280,11 @@ impl App {
             return;
         };
         let selected = self.overlays.picker.selected;
+        if let (false, file) = &entry
+            && self.overlays.picker.recent_file_rows.is_some()
+        {
+            self.history.files.retain(|path| path != file);
+        }
         self.update_state(move |state| match entry {
             (true, folder) => state.forget(&folder),
             (false, file) => state.forget_file(&file),

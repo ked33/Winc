@@ -36,8 +36,8 @@ impl SaveChoice {
     /// 提示框按钮的顺序，下标即按钮序号。
     ///
     /// `NSAlert` 的按钮按序号从右向左排列，因此从右向左依次为：保存（`↩`，默认按钮）、
-    /// 取消（`Esc`）、不保存（`⌘D`）。
-    const BUTTONS: [SaveChoice; 3] = [SaveChoice::Save, SaveChoice::Cancel, SaveChoice::Discard];
+    /// 不保存（`⌘D`）、取消（`Esc`）。
+    const BUTTONS: [SaveChoice; 3] = [SaveChoice::Save, SaveChoice::Discard, SaveChoice::Cancel];
 
     /// 返回按钮序号 `index` 对应的选择；序号超出范围时视为取消。
     fn from_index(index: usize) -> SaveChoice {
@@ -55,6 +55,11 @@ pub struct SavePrompt {
     pub request: CloseRequest,
     /// 有未保存修改、需要询问的文档，按保存顺序排列。
     pub dirty: Vec<DocumentId>,
+}
+
+/// 关闭时需要询问的修改。未命名草稿删空后可以直接关闭；磁盘文件删空仍需保存。
+pub(super) fn needs_save_prompt(doc: &winc_editor::Document) -> bool {
+    doc.is_dirty() && (doc.path.is_some() || doc.title.is_some() || doc.text().end_pos() != 0)
 }
 
 impl App {
@@ -228,7 +233,7 @@ impl App {
             .editor
             .documents
             .iter()
-            .filter(|d| d.is_dirty() && !backed_up.contains(&d.id))
+            .filter(|d| needs_save_prompt(d) && !backed_up.contains(&d.id))
             .filter(|d| match &request {
                 // 其他窗格里还开着的文档只是去掉这里的标签，不用询问。
                 CloseRequest::Tabs(ids) => {
@@ -310,14 +315,17 @@ impl App {
         if self.window.handle.is_none() {
             return;
         }
-        let buttons = vec![
-            AlertButton::new(save),
-            AlertButton::cancel(t!("common-cancel")),
-            AlertButton {
-                key: Some(AlertKey::Command('d')),
-                ..AlertButton::new(t!("workspace-close-dont-save"))
-            },
-        ];
+        let buttons = SaveChoice::BUTTONS
+            .into_iter()
+            .map(|choice| match choice {
+                SaveChoice::Save => AlertButton::new(save),
+                SaveChoice::Discard => AlertButton {
+                    key: Some(AlertKey::Command('d')),
+                    ..AlertButton::new(t!("workspace-close-dont-save"))
+                },
+                SaveChoice::Cancel => AlertButton::cancel(t!("common-cancel")),
+            })
+            .collect();
         let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
             Some(UserEvent::SaveChoice(SaveChoice::from_index(index)))
         });

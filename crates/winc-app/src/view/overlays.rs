@@ -382,7 +382,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
 
     let placeholder = if app.overlays.picker.folders {
-        t!("workspace-picker-folders-placeholder")
+        if app.overlays.picker.recent_file_rows.is_some() {
+            t!("workspace-picker-recent-files-placeholder")
+        } else {
+            t!("workspace-picker-folders-placeholder")
+        }
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
     } else if app.overlays.picker.notices {
@@ -978,10 +982,16 @@ fn draw_folder_rows(
 ) -> Vec<(Rect, PickerPart)> {
     let p = &*app.palette;
     let list = parts.list;
+    let (folders, files) = app.recent_picker_paths();
     if app.overlays.picker.hits.is_empty() {
         let root = app.editor.root();
-        let other = app.state.recent.iter().any(|f| Some(f.as_path()) != root);
-        let message = if other || !app.state.recent_files.is_empty() {
+        let message = if app.overlays.picker.recent_file_rows.is_some() {
+            if files.is_empty() {
+                t!("workspace-picker-no-recent-files")
+            } else {
+                t!("workspace-picker-no-matching-recent-files")
+            }
+        } else if folders.iter().any(|f| Some(f.as_path()) != root) || !files.is_empty() {
             t!("workspace-picker-no-matching-folders")
         } else {
             t!("workspace-picker-no-recent-folders")
@@ -994,14 +1004,14 @@ fn draw_folder_rows(
 
     let mut hits = Vec::new();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let parents = crate::app::parents(&app.state.recent);
-    let file_parents = crate::app::parents(&app.state.recent_files);
+    let parents = crate::app::parents(folders);
+    let file_parents = crate::app::parents(files);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
         let entry = app.recent_entry(index);
         let parent = match entry {
             Some(Recent::Folder(_)) => parents.get(index),
-            _ => file_parents.get(index - app.state.recent.len()),
+            _ => file_parents.get(index - folders.len()),
         };
         let (Some(entry), Some(parent)) = (entry, parent) else {
             continue;

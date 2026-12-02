@@ -97,6 +97,42 @@ fn ctrl_tab_switches_tabs_in_both_presets() {
 }
 
 #[test]
+fn language_and_recent_files_have_single_step_defaults_in_both_presets() {
+    for os in ALL_OS {
+        let (mods, chord) = match os {
+            Os::Mac => (Mods::CTRL | Mods::META, "cmd+k m"),
+            _ => (Mods::SHIFT | Mods::ALT, "ctrl+k m"),
+        };
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            for (key, action) in [
+                ('l', Action::ChangeLanguageMode),
+                ('o', Action::OpenRecentFiles),
+            ] {
+                let stroke = Stroke {
+                    key: KeyCode::Char(key),
+                    mods,
+                };
+                assert_eq!(
+                    lookup(&table, stroke, None, Context::Editor),
+                    Lookup::Run(vec![action])
+                );
+                let shown = table.iter().find(|b| b.action == action).unwrap();
+                assert_eq!(shown.label(os), stroke.label(os));
+            }
+            if preset == Preset::VsCode {
+                let (first, second) = parse_spec(chord).unwrap();
+                assert_eq!(lookup(&table, first, None, Context::Editor), Lookup::Chord);
+                assert_eq!(
+                    lookup(&table, second.unwrap(), Some(first), Context::Editor),
+                    Lookup::Run(vec![Action::ChangeLanguageMode])
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn terminal_clipboard_keys_follow_each_system() {
     use Action::{TerminalCopy, TerminalPaste};
     let (ctrl, shift) = (Mods::CTRL, Mods::SHIFT);

@@ -283,6 +283,7 @@ workspace-picker-symbols-too-large = 文件过大，无法列出符号
 workspace-picker-no-symbols = 此文件中未找到符号
 workspace-picker-no-matching-symbols = 无匹配的符号
 workspace-picker-folders-placeholder = 按名称或路径查找…
+workspace-picker-recent-files-placeholder = 按名称或路径查找最近的文件…
 workspace-picker-languages-placeholder = 选择语言…
 workspace-picker-notices-placeholder = 筛选提示…
 workspace-picker-folders-new-window = { $platform ->
@@ -291,6 +292,8 @@ workspace-picker-folders-new-window = { $platform ->
 } 在新窗口中打开
 workspace-picker-no-recent-folders = 暂无最近打开的目录或文件
 workspace-picker-no-matching-folders = 无匹配的目录或文件
+workspace-picker-no-recent-files = 暂无最近打开的文件
+workspace-picker-no-matching-recent-files = 无匹配的最近文件
 workspace-conflict-modified = 「{ $name }」已被其他程序修改
 
 ## 悬停提示

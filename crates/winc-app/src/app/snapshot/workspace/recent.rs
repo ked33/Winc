@@ -258,3 +258,44 @@ fn recent_files_follow_the_folders_in_the_panel() {
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
 }
+
+#[test]
+fn recent_files_picker_merges_file_history_and_opens_the_filtered_file() {
+    let dir = sample_folder("recent-files-only");
+    let visited = canonical(&dir.join("short.rs"));
+    let shared = canonical(&dir.join("a.txt"));
+    let saved = canonical(&dir.join("Cargo.toml"));
+    let mut app = blank_app(false);
+    app.history.files = vec![visited.clone(), shared.clone()];
+    app.state.recent_files = vec![shared.clone(), saved.clone()];
+    app.state.recent.push(dir.clone());
+
+    app.run_action(Action::OpenRecentFiles);
+    assert_eq!(
+        app.recent_picker_paths().1,
+        &[visited.clone(), shared, saved.clone()]
+    );
+    assert_eq!(app.overlays.picker.hits, [0, 1, 2]);
+    paint(&mut app);
+    app.run_action(Action::OpenRecentFiles);
+    assert_eq!(app.overlays.picker.selected, 1);
+    app.forget_picker_folder(1);
+    assert_eq!(app.recent_picker_paths().1, &[visited, saved.clone()]);
+
+    app.open_recent_folders();
+    assert!(app.overlays.picker.recent_file_rows.is_none());
+    assert_eq!(app.overlays.picker.hits, [0, 1]);
+    app.run_action(Action::OpenRecentFiles);
+    let query = winc_editor::display_path(&saved, None);
+    app.overlays.picker.input.set_text(&query);
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.hits, [1]);
+    app.picker_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(saved.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

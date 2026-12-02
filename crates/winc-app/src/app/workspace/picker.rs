@@ -163,6 +163,7 @@ impl App {
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
+        self.overlays.picker.recent_file_rows = None;
         self.overlays.picker.languages = false;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
@@ -766,8 +767,10 @@ pub struct Picker {
     pub(crate) branch_rows: Option<Vec<crate::app::git::branch::picker::BranchRow>>,
     /// 面板列出位置（位置选择器）时的各行。
     pub(crate) location_rows: Option<Vec<crate::app::git::location_picker::Place>>,
-    /// 面板是否列出最近打开的目录（`⌃R`）；为真时 `Picker::hits` 是最近列表中的下标。
+    /// 面板是否列出最近项目或最近文件；为真时 `Picker::hits` 是最近列表中的下标。
     pub(crate) folders: bool,
+    /// 最近文件面板合并的本窗口和全局记录；普通最近项目面板直接使用全局目录、文件列表。
+    pub(crate) recent_file_rows: Option<Vec<PathBuf>>,
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
@@ -817,6 +820,7 @@ impl Default for Picker {
             branch_rows: None,
             location_rows: None,
             folders: false,
+            recent_file_rows: None,
             languages: false,
             notices: false,
             remote: None,

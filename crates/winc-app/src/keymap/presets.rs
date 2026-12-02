@@ -120,6 +120,13 @@ use When::*;
 
 /// 两套方案共用的键：终端面板、查找条和搜索面板的开关、「快捷键」页。
 pub(super) const COMMON: &[PresetRow] = &[
+    row(
+        ChangeLanguageMode,
+        Global,
+        &["ctrl+cmd+l"],
+        &["shift+alt+l"],
+    ),
+    row(OpenRecentFiles, Global, &["ctrl+cmd+o"], &["shift+alt+o"]),
     row(FocusTerminal1, Terminal, &["ctrl+1"], &["ctrl+shift+1"]),
     row(FocusTerminal2, Terminal, &["ctrl+2"], &["ctrl+shift+2"]),
     row(FocusTerminal3, Terminal, &["ctrl+3"], &["ctrl+shift+3"]),

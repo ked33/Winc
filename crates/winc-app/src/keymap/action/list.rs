@@ -58,6 +58,7 @@ pub const ACTIONS: &[Action] = {
         RemoteConnect,
         RemoteDisconnect,
         OpenRecent,
+        OpenRecentFiles,
         Save,
         SaveAs,
         CloseTab,

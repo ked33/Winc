@@ -140,6 +140,7 @@ impl App {
             RemoteConnect => self.open_remote_picker(),
             RemoteDisconnect => self.remote_disconnect(),
             OpenRecent => self.open_recent_folders(),
+            OpenRecentFiles => self.open_recent_files_picker(),
             Save => self.save_active(),
             SaveAs => {
                 if let Some(id) = self

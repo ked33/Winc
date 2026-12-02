@@ -44,6 +44,7 @@ pub enum Action {
     RemoteConnect,
     RemoteDisconnect,
     OpenRecent,
+    OpenRecentFiles,
     Save,
     SaveAs,
     CloseTab,
@@ -535,6 +536,7 @@ impl Action {
             RemoteConnect => t!("cmd-remote-connect"),
             RemoteDisconnect => t!("cmd-remote-disconnect"),
             OpenRecent => t!("cmd-open-recent"),
+            OpenRecentFiles => t!("cmd-open-recent-files"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
             CloseTab => t!("cmd-close-tab"),
@@ -892,7 +894,9 @@ impl Action {
             | SwitchTab | SwitchTabBack | CloseFolder | CloseWindow | CopyPath
             | CopyRelativePath | CopyFileName | RevealInFinder | CopyActivePath | CopyKeyPath
             | RevealActiveFile | RevealActiveInTree | OpenInTerminal | Quit => Group::File,
-            NewWindow | OpenRecent | CopyReference | CopyAbsoluteReference => Group::File,
+            NewWindow | OpenRecent | OpenRecentFiles | CopyReference | CopyAbsoluteReference => {
+                Group::File
+            }
             Undo
             | Redo
             | Cut

@@ -3,9 +3,9 @@
 use super::*;
 
 #[test]
-fn buttons_map_to_choices_in_macos_order() {
+fn save_discard_and_cancel_match_their_button_indices() {
     assert_eq!(SaveChoice::from_index(0), SaveChoice::Save);
-    assert_eq!(SaveChoice::from_index(1), SaveChoice::Cancel);
-    assert_eq!(SaveChoice::from_index(2), SaveChoice::Discard);
+    assert_eq!(SaveChoice::from_index(1), SaveChoice::Discard);
+    assert_eq!(SaveChoice::from_index(2), SaveChoice::Cancel);
     assert_eq!(SaveChoice::from_index(9), SaveChoice::Cancel);
 }

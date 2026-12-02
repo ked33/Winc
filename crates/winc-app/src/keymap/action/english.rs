@@ -33,6 +33,7 @@ impl Action {
             RemoteConnect => "Remote: Connect to SSH Host…",
             RemoteDisconnect => "Remote: Disconnect",
             OpenRecent => "Open Recent",
+            OpenRecentFiles => "Open Recent Files",
             Save => "Save",
             SaveAs => "Save As",
             CloseTab => "Close Editor",

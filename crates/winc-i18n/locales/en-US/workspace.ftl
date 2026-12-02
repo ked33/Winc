@@ -352,6 +352,7 @@ workspace-picker-symbols-too-large = File too large to list symbols
 workspace-picker-no-symbols = No symbols found in this file
 workspace-picker-no-matching-symbols = No matching symbols
 workspace-picker-folders-placeholder = Search by name or path…
+workspace-picker-recent-files-placeholder = Search recent files by name or path…
 workspace-picker-languages-placeholder = Select a language…
 workspace-picker-notices-placeholder = Filter notices…
 workspace-picker-folders-new-window = { $platform ->
@@ -360,6 +361,8 @@ workspace-picker-folders-new-window = { $platform ->
 } Open in New Window
 workspace-picker-no-recent-folders = No recently opened folders or files
 workspace-picker-no-matching-folders = No matching folders or files
+workspace-picker-no-recent-files = No recently opened files
+workspace-picker-no-matching-recent-files = No matching recent files
 workspace-conflict-modified = “{ $name }” was changed by another app
 
 ## Tooltips

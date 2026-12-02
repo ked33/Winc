@@ -997,9 +997,12 @@ impl App {
     ///
     /// 应用层在窗口同意退出时记下，退出前再比较：其间又修改过的文档需要重新询问。
     pub(crate) fn unsaved_on_quit(&self) -> Vec<(DocumentId, u64)> {
-        let lost = |d: &&winc_editor::Document| d.is_dirty() && !self.kept_on_quit(d);
-        let documents = self.editor.documents.iter().filter(lost);
-        documents.map(|d| (d.id, d.revision)).collect()
+        self.editor
+            .documents
+            .iter()
+            .filter(|d| super::closing::needs_save_prompt(d) && !self.kept_on_quit(d))
+            .map(|d| (d.id, d.revision))
+            .collect()
     }
 }
 
