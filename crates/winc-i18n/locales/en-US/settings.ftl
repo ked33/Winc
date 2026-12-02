@@ -34,6 +34,7 @@ settings-group-launch = Launch
 settings-group-new-files = New Files
 settings-group-sidebar = Sidebar
 settings-group-preview = Preview
+settings-group-images = Images
 settings-group-writing = Writing
 settings-group-latex = LaTeX
 settings-group-shell = Shell

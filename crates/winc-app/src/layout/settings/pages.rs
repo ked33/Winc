@@ -275,11 +275,13 @@ impl SettingsPage {
                         S::MarkdownLineNumbers,
                         S::MarkdownMinimap,
                         S::MarkdownToc,
-                        S::RemoteImages,
-                        S::MarkdownImageBrightness,
                         S::MarkdownKeepPreviewCache,
                         S::MarkdownDiagnostics,
                     ],
+                ),
+                group(
+                    t!("settings-group-images"),
+                    vec![S::RemoteImages, S::MarkdownImageBrightness],
                 ),
                 group(
                     t!("settings-group-writing"),

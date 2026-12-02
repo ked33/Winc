@@ -34,6 +34,7 @@ settings-group-launch = 启动
 settings-group-new-files = 新建文件
 settings-group-sidebar = 侧栏
 settings-group-preview = 预览
+settings-group-images = 图片
 settings-group-writing = 写作
 settings-group-latex = LaTeX
 settings-group-shell = Shell
