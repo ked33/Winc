@@ -4,8 +4,8 @@
 use super::*;
 use crate::GenericFamily;
 
-const INTER: &[u8] = include_bytes!("../../../../../assets/fonts/Inter-Regular.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../../../assets/fonts/Inter-SemiBold.ttf");
+const INTER: &[u8] = include_bytes!("../../../tests/fonts/Inter-Regular.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../tests/fonts/Inter-SemiBold.ttf");
 
 #[cfg(target_os = "macos")]
 #[test]

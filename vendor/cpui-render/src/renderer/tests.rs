@@ -616,8 +616,8 @@ fn ink_grows_with_each_weight() {
 /// Fonts given as bytes take another weight from the others given so, and widen for the rest.
 #[test]
 fn built_in_fonts_reach_other_weights() {
-    const INTER: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Regular.ttf");
-    const SEMIBOLD: &[u8] = include_bytes!("../../../../assets/fonts/Inter-SemiBold.ttf");
+    const INTER: &[u8] = include_bytes!("../../tests/fonts/Inter-Regular.ttf");
+    const SEMIBOLD: &[u8] = include_bytes!("../../tests/fonts/Inter-SemiBold.ttf");
     let set = fonts(&[FontSpec::Bytes(INTER), FontSpec::Bytes(SEMIBOLD)], &[]);
     let renderer = Renderer::offscreen_with(40.0, 40.0, 1.0, Color::hex(0), &set).unwrap();
     let width = |weight: FontWeight| {
