@@ -441,6 +441,7 @@ const TREE: &[Field] = &[
     bool_field!("compactFolders", compact_folders),
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
+    bool_field!("hideNonTextFiles", tree_hide_non_text_files),
 ];
 
 /// `markdown` 一节。

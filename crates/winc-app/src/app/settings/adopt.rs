@@ -56,6 +56,8 @@ impl App {
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar;
         let compact = old.compact_folders != new.compact_folders;
+        let tree_filter = old.tree_hide_non_text_files.unwrap_or(false)
+            != new.tree_hide_non_text_files.unwrap_or(false);
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
         let staging_view = old.git_staging_area != new.git_staging_area;
@@ -107,6 +109,9 @@ impl App {
         }
         if compact {
             self.apply_compact_folders();
+        }
+        if tree_filter {
+            self.apply_tree_file_filter();
         }
         if diff_collapse {
             self.apply_diff_collapse();

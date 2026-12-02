@@ -17,8 +17,8 @@ pub struct DirFetch {
     /// 先读的目录；读到的子目录中已展开的（`expanded`）继续读，它们随后也要显示。
     dirs: Vec<PathBuf>,
     expanded: HashSet<PathBuf>,
-    /// 是否继续读唯一的子目录：展开时它们合并显示为一行。
-    chain: bool,
+    /// 决定是否继续读要合并显示的唯一可见子目录。
+    display: TreeDisplay,
     /// 递归展开时最多找的目录数和目录项数；`None` 为不递归。
     limits: Option<(usize, usize)>,
 }
@@ -81,7 +81,7 @@ impl DirFetch {
                 let Ok(children) = children else {
                     continue;
                 };
-                let sole = sole_folder(&children).filter(|_| self.chain);
+                let sole = self.display.sole_folder(&children);
                 queue.extend(sole.map(|only| only.path.clone()));
                 let open = |child: &&DirEntry| {
                     child.kind == EntryKind::Dir && self.expanded.contains(&child.path)
@@ -141,7 +141,7 @@ impl Workspace {
             root: self.root.clone(),
             dirs: vec![entry.path.clone()],
             expanded: self.expanded.clone(),
-            chain: self.compact,
+            display: self.display,
             limits,
         })
     }
@@ -164,7 +164,10 @@ impl Workspace {
             root: self.root.clone(),
             dirs,
             expanded: self.expanded.clone(),
-            chain: false,
+            display: TreeDisplay {
+                compact: false,
+                ..self.display
+            },
             limits: None,
         })
     }

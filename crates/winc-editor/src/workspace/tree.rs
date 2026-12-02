@@ -104,6 +104,15 @@ pub struct DirEntry {
     pub kind: EntryKind,
     /// 是否为符号链接；类别按它指向的对象给出。
     pub symlink: bool,
+    /// 列目录时由扩展名识别出的非文本文件。目录始终为假。
+    non_text: bool,
+}
+
+/// 决定哪些目录项占一行。目录缓存保留全部项，使切换设置和接收后台读取结果都无需重读。
+#[derive(Clone, Copy, Debug)]
+struct TreeDisplay {
+    compact: bool,
+    hide_non_text_files: bool,
 }
 
 /// 一个打开的工作区：目录树、展开状态和目录缓存。
@@ -138,8 +147,8 @@ pub struct Workspace {
     anchor: Option<PathBuf>,
     /// 选中行合并显示的目录中选中的那一级；选中最下一级或选中行没有合并时为 `None`。
     segment: Option<PathBuf>,
-    /// 是否把连续的单子目录合并显示为一行。
-    compact: bool,
+    /// 文件树的显示设置。
+    display: TreeDisplay,
     /// 已展开的目录（绝对路径）。
     expanded: HashSet<PathBuf>,
     /// 读过的目录内容，已排序。
@@ -245,7 +254,10 @@ impl Workspace {
             marked: HashSet::new(),
             anchor: None,
             segment: None,
-            compact: true,
+            display: TreeDisplay {
+                compact: true,
+                hide_non_text_files: false,
+            },
             expanded: HashSet::from([root]),
             children: HashMap::new(),
             missing: Missing {
@@ -266,10 +278,20 @@ impl Workspace {
 
     /// 设置是否把连续的单子目录合并显示为一行。
     pub fn set_compact(&mut self, compact: bool) {
-        if self.compact != compact {
-            self.compact = compact;
+        if self.display.compact != compact {
+            self.display.compact = compact;
             self.rebuild();
         }
+    }
+
+    /// 设置是否在文件树中隐藏已知扩展名的非文本文件；返回显示方式是否改变。
+    pub fn set_hide_non_text_files(&mut self, hide: bool) -> bool {
+        if self.display.hide_non_text_files == hide {
+            return false;
+        }
+        self.display.hide_non_text_files = hide;
+        self.rebuild();
+        true
     }
 
     /// 显示路径 `path` 的行的下标（合并显示时也算）；不在可见行里（没展开到那里、不在工作区里）
@@ -349,12 +371,12 @@ impl Workspace {
 
     /// 展开目录 `path`；合并显示时，连同它下面连续的单子目录一起展开，一次就能看到最下一级的内容。
     fn expand_chain(&mut self, mut path: PathBuf) {
-        while self.compact {
+        while self.display.compact {
             let children = cached_children(&mut self.children, &mut self.missing, &path);
             if !self.children.contains_key(&path) {
                 self.missing.chains.insert(path.clone());
             }
-            let Some(only) = sole_folder(&children) else {
+            let Some(only) = self.display.sole_folder(&children) else {
                 break;
             };
             let next = only.path.clone();
@@ -729,28 +751,33 @@ impl Workspace {
             Some(folders) => (folders, false),
             None => {
                 let children = cached_children(&mut self.children, &mut self.missing, &self.root);
-                (children, self.compact)
+                (children, self.display.compact)
             }
         };
         flatten(
             &mut self.children,
             &mut self.missing,
             &self.expanded,
-            (self.compact, top.1),
+            (self.display, top.1),
             top.0,
             None,
             &mut rows,
         );
         self.rows = rows;
         self.selected = selected.as_ref().and_then(|path| {
-            self.rows.iter().rposition(|e| {
-                path.starts_with(&e.path) || e.chain().iter().any(|member| member == path)
-            })
+            self.rows
+                .iter()
+                .rposition(|e| path.starts_with(e.chain().first().unwrap_or(&e.path)))
         });
-        // 选中的目录仍合并在这一行时继续选中它；已有自己的一行或已不存在时选中这一行。
+        // 选中项可能刚被隐藏，且它的上级现在与别的目录合并。保留链上最接近原路径的那一级。
         self.segment = self.selected_entry().and_then(|entry| {
             let path = selected.as_ref()?;
-            (*path != entry.path && entry.chain().contains(path)).then(|| path.clone())
+            entry
+                .chain()
+                .iter()
+                .rfind(|member| path.starts_with(member))
+                .filter(|member| *member != &entry.path)
+                .cloned()
         });
         // 折叠或删除后看不见的项不再算选中。
         if !self.marked.is_empty() {
@@ -789,27 +816,27 @@ fn cached_children(
     children
 }
 
-/// 返回可以和所在目录合并显示的子目录：目录的内容 `children` 只有一项，且是目录。
-///
-/// 指向目录的符号链接不合并，避免链接成环时无限展开。
-fn sole_folder(children: &[DirEntry]) -> Option<&DirEntry> {
-    match children {
-        [only] if only.kind == EntryKind::Dir && !only.symlink => Some(only),
-        _ => None,
+impl TreeDisplay {
+    /// 返回唯一可见且可合并的子目录。目录排序在文件之前，指向目录的符号链接不合并以避免环。
+    fn sole_folder(self, children: &[DirEntry]) -> Option<&DirEntry> {
+        let (first, rest) = children.split_first()?;
+        (self.compact
+            && first.kind == EntryKind::Dir
+            && !first.symlink
+            && (rest.is_empty() || self.hide_non_text_files && rest.iter().all(|e| e.non_text)))
+        .then_some(first)
     }
 }
 
 /// 把同一目录中的各项 `children` 和其中已展开的部分按显示顺序追加到 `rows`；未缓存的目录先读取
 /// 并写入 `cache`。
 ///
-/// `compact` 的第一项为真时，已展开的目录中唯一的一项也是目录时与它合并为一行；第二项是这一层
-/// 是否合并（各个文件夹自己的行不与其内容合并）。收起的目录不读取内容，因此不会访问磁盘去
-/// 判断能否合并。
+/// `merge` 表示这一层是否合并目录。各个工作区文件夹自己的行始终单列，收起的目录不读取内容。
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,
     expanded: &HashSet<PathBuf>,
-    (compact, merge): (bool, bool),
+    (display, merge): (TreeDisplay, bool),
     children: Rc<[DirEntry]>,
     parent: Option<usize>,
     rows: &mut Vec<Entry>,
@@ -817,12 +844,15 @@ fn flatten(
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
 
     for index in 0..children.len() {
+        if display.hide_non_text_files && children[index].non_text {
+            continue;
+        }
         let (mut siblings, mut at) = (Rc::clone(&children), index);
         let mut chain = vec![];
         while merge && siblings[at].kind == EntryKind::Dir && expanded.contains(&siblings[at].path)
         {
             let inner = cached_children(cache, missing, &siblings[at].path);
-            if sole_folder(&inner).is_none() {
+            if display.sole_folder(&inner).is_none() {
                 break;
             }
             chain.push(siblings[at].path.clone());
@@ -848,8 +878,8 @@ fn flatten(
 
         if open {
             let inner = cached_children(cache, missing, &tail);
-            let compact = (compact, compact);
-            flatten(cache, missing, expanded, compact, inner, Some(row), rows);
+            let options = (display, display.compact);
+            flatten(cache, missing, expanded, options, inner, Some(row), rows);
             rows[row].end = rows.len();
         }
     }
@@ -1147,6 +1177,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
                 EntryKind::File
             };
             Some(DirEntry {
+                non_text: !is_dir && filter::non_text_file(&name),
                 path,
                 name,
                 kind,
@@ -1163,6 +1194,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
     Ok(children)
 }
 
+mod filter;
 mod folders;
 pub use folders::FolderLinks;
 use folders::folder_path;

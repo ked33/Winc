@@ -166,6 +166,8 @@ pub enum Setting {
     CompactFolders,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
+    /// 按扩展名在文件树中隐藏已知的非文本文件。
+    HideNonTextFiles,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
     PreviewOnClick,
     /// Markdown 预览联网加载网址的图片。
@@ -449,6 +451,7 @@ impl Setting {
             S::BackgroundOpacity => "ui.backgroundOpacity",
             S::CompactFolders => "tree.compactFolders",
             S::AutoReveal => "tree.autoReveal",
+            S::HideNonTextFiles => "tree.hideNonTextFiles",
             S::PreviewOnClick => "tree.previewOnClick",
             S::RemoteImages => "markdown.remoteImages",
             S::MarkdownKeepPreviewCache => "markdown.keepPreviewCache",
@@ -589,6 +592,7 @@ impl Setting {
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::AutoReveal => t!("settings-auto-reveal"),
+            Setting::HideNonTextFiles => t!("settings-hide-non-text-files"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::MarkdownKeepPreviewCache => t!("settings-markdown-keep-preview-cache"),
@@ -737,6 +741,7 @@ impl Setting {
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
+            Setting::HideNonTextFiles => Some(t!("settings-hide-non-text-files-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::MinimapMode => Some(t!("settings-minimap-mode-desc")),
@@ -882,6 +887,7 @@ impl Setting {
             | Setting::DragAndDrop
             | Setting::CompactFolders
             | Setting::AutoReveal
+            | Setting::HideNonTextFiles
             | Setting::PreviewOnClick
             | Setting::StickyScroll
             | Setting::VimMode

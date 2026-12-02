@@ -228,6 +228,8 @@ pub struct Config {
     pub preview_on_click: Option<bool>,
     /// 切换、打开文件时是否在文件树中展开并选中该文件；未设置时为是。
     pub tree_auto_reveal: Option<bool>,
+    /// 文件树是否按扩展名隐藏已知的非文本文件，默认为否。
+    pub tree_hide_non_text_files: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。

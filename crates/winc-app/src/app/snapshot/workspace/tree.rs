@@ -470,6 +470,56 @@ fn the_compact_setting_also_applies_to_the_folder_opened_at_startup() {
     assert_eq!(ws.rows()[1].label(), "main");
 }
 
+#[test]
+fn non_text_file_filter_follows_the_window_settings_and_folder() {
+    let root = sample_folder("tree-file-filter");
+    let archive = root.join("backup.ZIP");
+    let folder = root.join("assets.EXE");
+    std::fs::write(&archive, []).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let nested = folder.join("backup.RAR");
+    std::fs::write(&nested, []).unwrap();
+
+    let mut editor = Editor::default();
+    editor.open_folder(&root).unwrap();
+    let config = Config {
+        tree_hide_non_text_files: Some(true),
+        ..Config::default()
+    };
+    let mut app = App::for_test(editor, config);
+    let visible = |app: &App, path: &Path| {
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .row_of(path)
+            .is_some()
+    };
+    assert!(!visible(&app, &archive));
+    assert!(visible(&app, &folder));
+
+    app.settings_toggle(Setting::HideNonTextFiles);
+    assert!(visible(&app, &archive));
+    let text = root.join("short.rs");
+    app.start_rename(&text);
+    let mut config = app.config.clone();
+    config.tree_hide_non_text_files = Some(true);
+    app.adopt_config(config);
+    assert!(!visible(&app, &archive));
+    let input = app.panels.name_input.as_ref().unwrap();
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().rows()[input.index].path,
+        text
+    );
+    app.close_name_input();
+
+    app.open_folder_now(&folder);
+    assert_eq!(app.editor.root(), Some(folder.as_path()));
+    assert!(!visible(&app, &nested));
+    app.settings_toggle(Setting::HideNonTextFiles);
+    assert!(visible(&app, &nested));
+}
+
 /// 在文件树里按下方向键等命名键。
 fn press_tree_key(app: &mut App, key: winit::keyboard::NamedKey) {
     app.on_key_tree(&winit::keyboard::Key::Named(key));

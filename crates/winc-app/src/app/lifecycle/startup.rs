@@ -22,6 +22,7 @@ impl App {
             config.git_log_placement.unwrap_or_default() == winc_config::LogPlacement::Panel;
         if let Some(ws) = &mut editor.workspace {
             ws.set_compact(compact);
+            ws.set_hide_non_text_files(config.tree_hide_non_text_files == Some(true));
         }
         // 启动时恢复的标签同样计入最近打开的文件，当前标签排在最前。
         let recent_files = {

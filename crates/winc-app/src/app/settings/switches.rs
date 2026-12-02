@@ -43,6 +43,7 @@ impl App {
             Setting::SmoothCaretEnabled => self.config.caret_animations_enabled(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::AutoReveal => self.auto_reveal(),
+            Setting::HideNonTextFiles => self.config.tree_hide_non_text_files == Some(true),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownKeepPreviewCache => {
@@ -156,6 +157,7 @@ impl App {
             }
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
+            Setting::HideNonTextFiles => self.config.tree_hide_non_text_files = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownKeepPreviewCache => {
@@ -298,6 +300,9 @@ impl App {
         }
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();
+        }
+        if setting == Setting::HideNonTextFiles {
+            self.apply_tree_file_filter();
         }
         if setting == Setting::RemoteImages {
             self.preview.markdown_cache.clear_layouts();

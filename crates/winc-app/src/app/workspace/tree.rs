@@ -30,6 +30,17 @@ pub struct NameInput {
     pub contents: Option<Vec<u8>>,
 }
 
+impl NameInput {
+    /// 新建项在父目录行后插入；根目录中的新项在树顶插入。
+    fn new_slot(ws: &Workspace, dir: &Path) -> Option<(usize, usize)> {
+        if dir == ws.root {
+            return Some((0, 0));
+        }
+        let row = ws.row_of(dir)?;
+        Some((row + 1, ws.rows()[row].depth + 1))
+    }
+}
+
 /// 返回文件树的最大滚动位置（逻辑像素）。
 ///
 /// 末尾多留一行：滚到底时最后一行下方还有一行高度的空白。内容不足一屏时为负数。
@@ -335,6 +346,34 @@ impl App {
             ws.set_compact(compact);
         }
         self.git.commit.set_compact(compact);
+        self.request_redraw();
+    }
+
+    /// 按当前设置更新文件树，丢弃记录着旧行号的动画和命中区域。
+    pub(in crate::app) fn apply_tree_file_filter(&mut self) {
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
+        if !ws.set_hide_non_text_files(self.config.tree_hide_non_text_files == Some(true)) {
+            return;
+        }
+        self.panels.tree.motion = None;
+        self.panels.tree.overflow = None;
+        self.hits.tree_segments.clear();
+        // 其他窗口也能切换过滤。按路径重定位正在编辑的行，保留输入的名字。
+        if let Some(input) = &mut self.panels.name_input {
+            let slot = match &input.rename {
+                Some((path, _)) => ws.row_of(path).map(|i| (i, ws.rows()[i].depth)),
+                None => NameInput::new_slot(ws, &input.dir),
+            };
+            if let Some((index, depth)) = slot {
+                (input.index, input.depth) = (index, depth);
+            } else {
+                self.close_name_input();
+            }
+        }
+        self.cancel_tree_drag();
+        self.clamp_tree_scroll();
         self.request_redraw();
     }
 
@@ -825,16 +864,12 @@ impl App {
         };
 
         let dir = ws.target_dir();
-        let at = (dir != ws.root).then(|| ws.row_of(&dir)).flatten();
-        let (index, depth) = match at {
-            Some(at) => (at + 1, ws.rows()[at].depth + 1),
-            None if dir == ws.root => (0, 0),
-            // 目标目录来自选中的那一行（它自己或它的上一级），一定在文件树中。
-            None => return,
+        let Some((index, depth)) = NameInput::new_slot(ws, &dir) else {
+            return;
         };
 
         // 目标目录还处于收起状态时先展开：走带动画的路径，使输入行随子行一起露出。
-        if let Some(at) = at.filter(|&at| !ws.rows()[at].expanded) {
+        if let Some(at) = index.checked_sub(1).filter(|&at| !ws.rows()[at].expanded) {
             self.set_dir_expanded(at, Some(true));
         }
 

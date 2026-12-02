@@ -209,6 +209,7 @@ impl App {
         };
         self.reset_folder_browser();
         self.apply_compact_folders();
+        self.apply_tree_file_filter();
         self.watch_folder();
         self.switch_run_configs(None);
         self.update_window_title();

@@ -242,6 +242,7 @@ impl Workspace {
                 },
                 kind: EntryKind::Dir,
                 symlink: false,
+                non_text: false,
             }
         });
         Some(rows.collect())
