@@ -7,7 +7,7 @@ mod transitions;
 
 /// 改变离屏窗口尺寸，重新排版并限制滚动位置。
 fn resize_table_view(app: &mut App, size: (f32, f32)) {
-    app.frame.renderer = Some(offscreen(&app, (size.0, size.1), SCALE));
+    app.frame.renderer = Some(offscreen(app, (size.0, size.1), SCALE));
     app.relayout();
     app.clamp_scroll();
 }

@@ -22,7 +22,7 @@ fn enable(app: &mut App) {
 }
 
 fn resize(app: &mut App, width: f32) {
-    app.frame.renderer = Some(offscreen(&app, (width, SIZE.1), SCALE));
+    app.frame.renderer = Some(offscreen(app, (width, SIZE.1), SCALE));
     app.relayout();
     app.clamp_scroll();
     settle(app);

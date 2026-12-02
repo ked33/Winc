@@ -57,7 +57,7 @@ fn sample(name: &str, text: &str, preview: bool) -> (App, PathBuf) {
 }
 
 fn scale(app: &mut App, system: f32, zoom: u16) {
-    app.frame.renderer = Some(offscreen(&app, (SIZE.0, 520.0), system));
+    app.frame.renderer = Some(offscreen(app, (SIZE.0, 520.0), system));
     app.config.ui_zoom = (zoom != 100).then_some(zoom);
     app.apply_zoom();
     app.measure_fonts();
