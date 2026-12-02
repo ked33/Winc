@@ -221,7 +221,7 @@ fn adjust_brightness(pixels: &mut Pixels, percent: u8) {
     }
     let levels: [u8; 256] =
         std::array::from_fn(|value| ((value as u16 * u16::from(percent) + 50) / 100) as u8);
-    for pixel in pixels.rgba.chunks_exact_mut(4) {
+    for pixel in pixels.rgba.as_chunks_mut::<4>().0 {
         pixel[0] = levels[pixel[0] as usize];
         pixel[1] = levels[pixel[1] as usize];
         pixel[2] = levels[pixel[2] as usize];
