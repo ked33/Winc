@@ -64,9 +64,14 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         SettingControl::Font | SettingControl::Command if !editing => SETTINGS_GLYPH_PAD,
         _ => 0.0,
     };
+    let field_row_h = if setting.font_description().is_some() {
+        SETTINGS_ROW
+    } else {
+        row.h
+    };
     Rect::new(
         row.right() - SETTINGS_INSET + pad - w,
-        row.y + (row.h - h) / 2.0,
+        row.y + (field_row_h - h) / 2.0,
         w,
         h,
     )

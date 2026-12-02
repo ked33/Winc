@@ -237,22 +237,43 @@ fn changed_settings_can_be_reset() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 一组里的各项要么都写说明，要么都不写：各行等高。
+/// 字体范围单独放在控件下方；组内其余的普通设置行使用一致的说明布局。
 #[test]
-fn rows_of_a_group_are_all_described_or_none() {
+fn ordinary_rows_of_a_group_are_all_described_or_none() {
     for page in SettingsPage::ALL {
         for section in page.sections(&Default::default()) {
-            let rows = (section.items.iter()).filter(|s| s.control() != SettingControl::Action);
-            let described = rows.filter(|s| s.description().is_some()).count();
-            let all = (section.items.iter())
-                .filter(|s| s.control() != SettingControl::Action)
-                .count();
-            assert!(
-                described == 0 || described == all,
-                "{page:?} {:?}",
-                section.title
-            );
+            let mut rows = section.items.iter().filter(|s| {
+                s.control() != SettingControl::Action && s.font_description().is_none()
+            });
+            if let Some(first) = rows.next() {
+                let described = first.description().is_some();
+                assert!(
+                    rows.all(|s| s.description().is_some() == described),
+                    "{page:?} {:?}",
+                    section.title
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn font_fields_show_their_scope_below_the_control_in_mixed_groups() {
+    use crate::theme::{SETTINGS_DESC_LINE, SETTINGS_ROW};
+    let mut app = blank_app(false);
+    app.open_settings();
+    for (font, size) in [
+        (Setting::UiFont, Setting::UiSize),
+        (Setting::EditorFont, Setting::EditorSize),
+        (Setting::MarkdownFont, Setting::MarkdownSize),
+    ] {
+        app.settings_show_page(font.page());
+        let layout = app.settings_layout();
+        let row = layout.row(font).unwrap();
+        assert!(font.description().is_some());
+        assert!(row.row.h >= SETTINGS_ROW + SETTINGS_DESC_LINE);
+        assert!(row.control.bottom() <= row.row.y + SETTINGS_ROW);
+        assert_eq!(layout.row(size).unwrap().row.h, SETTINGS_ROW);
     }
 }
 

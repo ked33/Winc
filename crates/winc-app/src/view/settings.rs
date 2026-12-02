@@ -360,7 +360,28 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
         _ => None,
     };
-    let tall = row.row.h >= SETTINGS_ROW_TALL;
+    let label_row = if let Some(text) = row.setting.font_description() {
+        let room = (row.row.w - SETTINGS_INSET * 2.0).max(0.0);
+        let size = app.fonts.ui_small;
+        let lines = crate::layout::wrap_text(text, room, |s| frame.measure(Font::ui(size), s));
+        let mut line = Rect::new(x, row.row.y + SETTINGS_ROW, room, SETTINGS_DESC_LINE);
+        for text in lines {
+            ui_text_small(
+                frame,
+                app,
+                x,
+                line,
+                text,
+                p.text_muted,
+                line.intersect(clip),
+            );
+            line.y += SETTINGS_DESC_LINE;
+        }
+        Rect::new(row.row.x, row.row.y, row.row.w, SETTINGS_ROW)
+    } else {
+        row.row
+    };
+    let tall = label_row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
         SettingControl::ThemeList | SettingControl::Product => {}
@@ -440,14 +461,14 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             }
         }
         _ => {
-            let end = ui_text(frame, app, x, row.row, row.setting.label(), p.text, clip);
-            draw_reset(app, frame, row.setting, (end, row.row), clip);
+            let end = ui_text(frame, app, x, label_row, row.setting.label(), p.text, clip);
+            draw_reset(app, frame, row.setting, (end, label_row), clip);
             if let Some(error) = error {
                 let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
                 let w = frame.measure(Font::ui(app.fonts.ui_small), &error);
                 let at = row.control.x - 12.0 - w;
-                ui_text_small(frame, app, at, row.row, &error, p.error, clip);
+                ui_text_small(frame, app, at, label_row, &error, p.error, clip);
             }
         }
     }

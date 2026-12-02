@@ -669,11 +669,24 @@ impl Setting {
         }
     }
 
+    /// 字体输入框下方常驻的作用范围说明。
+    pub(crate) fn font_description(self) -> Option<&'static str> {
+        match self {
+            Setting::UiFont => Some(t!("settings-ui-font-desc")),
+            Setting::EditorFont => Some(t!("settings-editor-font-desc")),
+            Setting::MarkdownFont => Some(t!("settings-markdown-font-desc")),
+            _ => None,
+        }
+    }
+
     /// 返回名称下方的说明文字；没有说明时返回 `None`。
     ///
     /// 格式化命令的说明随状态变化，不在此处给出。终端模块的说明含开关终端的快捷键，按当前系统和
     /// 键位表给出。
     pub fn description(self) -> Option<Cow<'static, str>> {
+        if let Some(text) = self.font_description() {
+            return Some(Cow::Borrowed(text));
+        }
         if self == Setting::TerminalModule {
             let text = match crate::keymap::shortcut(crate::keymap::Action::ToggleTerminal) {
                 Some(key) => Cow::Owned(t!("settings-terminal-module-desc-key", key = key)),
@@ -1331,7 +1344,7 @@ impl SettingsLayout {
                 .into_iter()
                 .partition(|s| s.control() != SettingControl::Action);
 
-            // 一组里各项都有说明时才写说明：各行等高。
+            // 普通说明按组显示；字体作用范围在输入框下方独立占行。
             let described = in_group.iter().all(|s| s.description().is_some());
             let top = y;
             for (n, setting) in in_group.into_iter().enumerate() {
@@ -1485,6 +1498,11 @@ fn row_height(
     themes: &Themes,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> f32 {
+    if let Some(text) = setting.font_description() {
+        let room = (row.w - SETTINGS_INSET * 2.0).max(0.0);
+        let lines = super::wrap_text(text, room, measure);
+        return SETTINGS_ROW + lines.len() as f32 * SETTINGS_DESC_LINE;
+    }
     match setting.control() {
         SettingControl::ThemeList => {
             let count = themes.list(setting == Setting::DarkTheme).len();
