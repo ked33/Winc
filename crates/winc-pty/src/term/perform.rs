@@ -229,11 +229,12 @@ impl Perform for Emulator {
             ([b' '], 'q') => {
                 let style = args.get(0, 0);
                 self.shape = match style {
-                    3 | 4 => CursorShape::Underline,
-                    5 | 6 => CursorShape::Bar,
-                    _ => CursorShape::Block,
+                    0 => None,
+                    3 | 4 => Some(CursorShape::Underline),
+                    5 | 6 => Some(CursorShape::Bar),
+                    _ => Some(CursorShape::Block),
                 };
-                self.blink = matches!(style, 0 | 1 | 3 | 5);
+                self.blink = (style != 0).then_some(matches!(style, 1 | 3 | 5));
             }
             // 终端名称与版本报告（XTVERSION）。
             ([b'>'], 'q') => {
@@ -460,12 +461,17 @@ impl Perform for Emulator {
                     b"m" => Some(format!("{}m", self.sgr_string())),
                     b"r" => Some(format!("{};{}r", self.top + 1, self.bottom)),
                     b" q" => {
-                        let base = match self.shape {
+                        // 默认光标由主程序的设置决定，辅助进程不知道，程序未指定时按 DEC 的
+                        // 默认值（闪烁方块）报告；DECRQM 的模式 12 同理。
+                        let base = match self.shape.unwrap_or(CursorShape::Block) {
                             CursorShape::Block => 1,
                             CursorShape::Underline => 3,
                             CursorShape::Bar => 5,
                         };
-                        Some(format!("{} q", base + u8::from(!self.blink)))
+                        Some(format!(
+                            "{} q",
+                            base + u8::from(!self.blink.unwrap_or(true))
+                        ))
                     }
                     _ => None,
                 };
@@ -522,7 +528,7 @@ impl Emulator {
                 }
                 self.autowrap = on;
             }
-            12 => self.blink = on,
+            12 => self.blink = Some(on),
             25 => self.cursor_visible = on,
             // 备用屏：模式 47 切换时不清空，1047 切换时清空，1049 另外保存和恢复光标。
             47 => self.set_alternate(on, false, false),
@@ -557,7 +563,7 @@ impl Emulator {
             5 => on_off(modes.has(Modes::REVERSE)),
             6 => on_off(self.origin),
             7 => on_off(self.autowrap),
-            12 => on_off(self.blink),
+            12 => on_off(self.blink.unwrap_or(true)),
             25 => on_off(self.cursor_visible),
             47 | 1047 | 1049 => on_off(self.alt),
             66 => on_off(modes.has(Modes::APP_KEYPAD)),

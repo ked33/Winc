@@ -87,19 +87,22 @@ fn the_first_conflicting_key_is_explained_once() {
     // 归属写在配置里：用户自己定的，不提示。
     app.config.vim_handle_keys = vec![("ctrl+v".to_owned(), true)];
     app.vim_notice_key(ctrl_v);
-    assert_eq!(app.notice.action, None);
+    assert_eq!(app.notices.action().cloned(), None);
 
     app.config.vim_handle_keys.clear();
     app.vim_notice_key(ctrl_v);
-    assert_eq!(app.notice.action, Some(NoticeAction::VimKey('v')));
+    assert_eq!(
+        app.notices.action().cloned(),
+        Some(NoticeAction::VimKey('v'))
+    );
     assert!(app.state.vim_keys_noticed);
-    app.run_notice_action();
+    app.run_top_notice_action();
     assert!(app.settings.open);
     assert_eq!(app.settings.selected, Setting::VimKey('v'));
 
     app.close_settings();
     app.vim_notice_key(ctrl_v);
-    assert_eq!(app.notice.action, None);
+    assert_eq!(app.notices.action().cloned(), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

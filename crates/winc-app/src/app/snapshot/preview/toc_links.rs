@@ -117,7 +117,7 @@ fn contents_heights(app: &App) -> Vec<f32> {
         .unwrap()
         .toc_blocks
         .iter()
-        .map(|&i| laid.blocks[i].1.height)
+        .map(|&i| laid.blocks[i].block.height)
         .collect()
 }
 

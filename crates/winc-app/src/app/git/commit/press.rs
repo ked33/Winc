@@ -219,27 +219,30 @@ impl App {
                     return;
                 };
                 self.focus = Focus::CommitList;
+                let (x, y) = self.pointer.mouse;
+                let row = self.commit_file_row_at(y, i);
                 // ⌘ 单击加选或取消，⇧ 单击选到这一行：只改选区，不换预览。
                 if self.command_held() {
-                    self.toggle_commit_selected(path);
+                    self.toggle_commit_selected(path, row);
                     self.request_redraw();
                     return;
                 }
                 if self.pointer.modifiers.shift_key() {
-                    self.select_commit_range(path);
+                    if let Some(row) = row {
+                        self.select_commit_rows(row);
+                    } else {
+                        self.select_commit_range(&path);
+                    }
                     self.request_redraw();
                     return;
                 }
                 // 双击打开文件本身，单击选中并预览差异。同一个文件在两组各有一行时，记下点的是
                 // 哪一行：预览按它所在的组比较，之后用键盘也从这一行移动。
-                let (x, y) = self.pointer.mouse;
-                if let Some(row) = self.commit_row_at(y) {
-                    self.git.commit.cursor = Some(row);
-                }
                 if self.click_count(x, y) >= 2 && self.may_be_file(&path) {
                     self.open_path(&path);
                     self.focus = Focus::Editor;
                 } else {
+                    self.set_commit_cursor(&path, row);
                     self.select_commit_file(path);
                 }
             }

@@ -102,8 +102,7 @@ fn fit_rebuilds_for_edits_folds_resize_and_theme_and_can_switch_to_fixed_scale()
     assert_eq!(stats(&app, pane), Some((builds + 1, true)));
     builds += 1;
 
-    app.frame.renderer =
-        Some(Renderer::offscreen(SIZE.0, 620.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.frame.renderer = Some(offscreen(&app, (SIZE.0, 620.0), SCALE));
     finish(&mut app, &[pane]);
     assert_eq!(stats(&app, pane), Some((builds + 1, true)));
     builds += 1;
@@ -171,8 +170,7 @@ fn a_minimum_height_fit_slider_clicks_and_drags_without_jumping() {
 fn two_visible_panes_finish_and_retain_independent_fit_overviews() {
     let (mut app, dir) = minimap_app("minimap-fit-panes", &"left\n".repeat(1600));
     // 两个窗格都应超过缩略图 480px 的显示门槛，不依赖默认侧栏和卡片间距的边界。
-    app.frame.renderer =
-        Some(Renderer::offscreen(1800.0, SIZE.1, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.frame.renderer = Some(offscreen(&app, (1800.0, SIZE.1), SCALE));
     app.relayout();
     let left = app.editor.panes.focused;
     app.run_action(crate::keymap::Action::SplitRight);

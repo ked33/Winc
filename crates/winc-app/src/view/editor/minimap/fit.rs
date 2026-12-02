@@ -272,16 +272,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let p = &app.palette;
     frame.rect_clipped(
         slider,
-        if active { p.selected_inactive } else { p.hover },
         SLIDER_RADIUS,
+        if active { p.selected_inactive } else { p.hover },
         area,
     );
     let caret = doc.row_at(doc.selection.head);
     let y = area.y + (caret as f64 / rows as f64 * f64::from(height)) as f32;
     frame.rect_clipped(
         Rect::new(area.x, y, area.w, STROKE),
-        p.accent.alpha(p.accent.a * 0.5),
         0.0,
+        p.accent.alpha(p.accent.a * 0.5),
         area,
     );
     frame.pixels_scaled(

@@ -19,6 +19,8 @@ pub struct Hits {
     pub(crate) long_lines: Vec<(Rect, usize)>,
     /// 提交视图中的可点击区域，绘制时更新。
     pub(crate) commit: Vec<(Rect, CommitTarget)>,
+    /// 侧栏搜索空状态中「打开目录」按钮的位置。
+    pub(crate) search_open_folder: Option<Rect>,
     /// 冲突卡片及其按钮的位置，绘制时记录；当前文档没有冲突时为 `None`。
     pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
@@ -61,21 +63,22 @@ pub struct Hits {
     pub(crate) changes: Vec<(Rect, ChangeTarget)>,
     /// 卡片的位置，绘制时更新；点击卡片外部时关闭卡片。
     pub(crate) changes_card: Option<Rect>,
-    /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
-    pub(crate) notice_card: Option<Rect>,
-    /// 提示条上按钮的位置，绘制时记录。
-    pub(crate) notice_button: Option<Rect>,
+    /// 各条提示及其按钮的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键不穿透到
+    /// 下方的文字。
+    pub(crate) notices: Vec<crate::app::NoticeHit>,
+    /// 状态栏中被截短的消息的位置，悬停时提示全文；消息完整显示时为 `None`。
+    pub(crate) status_message: Option<Rect>,
     /// 跳转条或 Vim 命令行的位置，绘制时记录。跳转条按前台的布局只绘制一次，其他窗格不能按
     /// 自身的编辑区推算它的位置。
     pub(crate) prompt_bar: Option<Rect>,
     /// 上一帧绘制的链接（区域和地址），点击时据此查找。
-    pub(crate) markdown_links: Vec<(winc_render::Rect, String)>,
+    pub(crate) markdown_links: Vec<(cpui_render::Rect, String)>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
-    /// 上一帧绘制的、可在独立标签打开的图片及其文件。
-    pub(crate) markdown_pictures: Vec<(winc_render::Rect, std::path::PathBuf)>,
+    /// 上一帧绘制的本地图片及其文件。
+    pub(crate) markdown_pictures: Vec<(cpui_render::Rect, std::path::PathBuf)>,
     /// 上一帧绘制的代码块（屏幕坐标）：鼠标移入、移出时重绘，以显示或隐藏复制按钮。
-    pub(crate) markdown_codes: Vec<winc_render::Rect>,
+    pub(crate) markdown_codes: Vec<cpui_render::Rect>,
     /// 编辑区顶部钉住的各行，绘制时记录，点击和悬停时使用。
     pub(crate) sticky: Vec<StickyRow>,
     /// 上一帧绘制了复制按钮的代码块的内容；按钮在 `links` 中只记录 `COPY`，点击时才取这里的
@@ -96,12 +99,14 @@ pub struct Hits {
     /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
     pub(crate) suggest: Vec<(Rect, usize)>,
     /// 上一帧绘制的标题指示条和标题列表的可点击位置，见 `view::markdown` 的 `draw_toc`。
-    pub(crate) markdown_toc: Vec<(winc_render::Rect, crate::app::preview::markdown::TocTarget)>,
+    pub(crate) markdown_toc: Vec<(cpui_render::Rect, crate::app::preview::markdown::TocTarget)>,
     /// 上一帧标题指示条列出的各标题在内容里的高度（逻辑像素），与 [`TocTarget::Heading`] 的
     /// 序号对应；点击标题时滚动到该处。
     pub(crate) markdown_toc_tops: Vec<f32>,
     /// 标题指示条列出的各标题所在的顶层块，与 `markdown_toc_tops` 对应。
     pub(crate) markdown_toc_blocks: Vec<usize>,
+    /// 上一帧 Markdown 预览左侧行号栏（含与正文的间距）的宽度，拖动把手据此定位。
+    pub(crate) markdown_numbers: f32,
     /// PDF 预览缩略图栏中各页的位置，以及点击后正文滚动到的位置（逻辑像素）。
     pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
     /// PDF 预览右下角工具栏上各按钮的位置。
@@ -134,6 +139,7 @@ impl Hits {
             folded,
             long_lines,
             commit,
+            search_open_folder,
             conflict_card,
             project,
             diff,
@@ -154,8 +160,8 @@ impl Hits {
             combined,
             changes,
             changes_card,
-            notice_card,
-            notice_button,
+            notices,
+            status_message,
             prompt_bar,
             markdown_links,
             markdown_images,
@@ -168,6 +174,7 @@ impl Hits {
             markdown_toc,
             markdown_toc_tops,
             markdown_toc_blocks,
+            markdown_numbers,
             suggest_card,
             suggest,
             pdf_thumbs,
@@ -179,6 +186,7 @@ impl Hits {
             tab_switch,
             http_runs,
         } = self;
+        *markdown_numbers = 0.0;
         start.clear();
         *suggest_card = None;
         suggest.clear();
@@ -186,6 +194,7 @@ impl Hits {
         folded.clear();
         long_lines.clear();
         commit.clear();
+        *search_open_folder = None;
         *conflict_card = None;
         *project = Rect::default();
         diff.clear();
@@ -206,8 +215,8 @@ impl Hits {
         combined.clear();
         changes.clear();
         *changes_card = None;
-        *notice_card = None;
-        *notice_button = None;
+        notices.clear();
+        *status_message = None;
         *prompt_bar = None;
         markdown_links.clear();
         markdown_images.clear();

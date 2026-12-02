@@ -109,7 +109,7 @@ impl App {
         let Some((first, cut)) = self.terminal.tab().map(TermTab::viewport) else {
             return (0, top);
         };
-        let scale = (self.frame.renderer.as_ref()).map_or(1.0, winc_render::Renderer::scale_factor);
+        let scale = (self.frame.renderer.as_ref()).map_or(1.0, cpui_render::Renderer::scale);
         let y = top - cut * self.fonts.terminal_line_height;
         (first, (y * scale).round() / scale)
     }
@@ -417,7 +417,7 @@ impl App {
             .frame
             .renderer
             .as_ref()
-            .map_or(1.0, winc_render::Renderer::scale_factor);
+            .map_or(1.0, cpui_render::Renderer::scale);
         Size {
             cols: cols.min(f32::from(u16::MAX)) as u16,
             rows: rows.min(f32::from(u16::MAX)) as u16,
@@ -1235,6 +1235,13 @@ pub(super) fn launch(
     integration: Integration,
 ) -> Launch {
     if let Some(at) = winc_backend::locate(&bytes_path(&cwd)) {
+        use winc_backend::remote::{Host, Shell};
+        // 登录 shell 是 cmd 或 PowerShell 的 Windows 主机：`shell` 是检测到的整条启动命令。
+        if let Some(Host::Windows(login @ (Shell::Cmd | Shell::PowerShell))) =
+            winc_backend::remote::host(&at.target)
+        {
+            return windows_launch(&at, login, shell);
+        }
         let ready = crate::app::remote::shell_ready(&at.target);
         // 只接受那台主机上的绝对路径（由调用方按检测到的 shell 确认）；本机的命令不适用。
         let shell = shell
@@ -1303,7 +1310,82 @@ fn remote_launch(
         (_, Some(shell)) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
         (_, None) => "exec $SHELL -l".to_owned(),
     };
-    let dir = String::from_utf8_lossy(&at.path).replace('\'', r"'\''");
+    // Windows 主机上用 Git Bash 等登录时，目录写成 `C:/…`：那里的 `cd` 接受这种写法。
+    let windows = winc_backend::remote::host(&at.target)
+        .is_some_and(winc_backend::remote::Host::is_windows)
+        .then(|| winc_backend::host_path::windows_text(&at.path))
+        .flatten();
+    let dir = windows.unwrap_or_else(|| String::from_utf8_lossy(&at.path).into_owned());
+    let dir = dir.replace('\'', r"'\''");
+    let mut args = terminal_ssh_args(at);
+    args.push(format!("cd '{dir}' && {start}"));
+    Launch {
+        program: Some(b"ssh".to_vec()),
+        args: args.into_iter().map(String::into_bytes).collect(),
+        login: false,
+        cwd: Vec::new(),
+    }
+}
+
+/// 返回在登录 shell 为 `login` 的 Windows 主机上的目录 `at` 新建终端时的启动方式。
+///
+/// `command` 是检测到的 shell 的启动命令（见 `shells::remote_windows_shells`），没有时启动登录
+/// shell 本身。远端的命令由登录 shell 解释：cmd 用 `cd /d` 进入目录、`&&` 连接，PowerShell 用
+/// `Set-Location` 和调用运算符 `&`；含空格的程序路径在两者中加不同的引号。
+fn windows_launch(
+    at: &winc_backend::Location,
+    login: winc_backend::remote::Shell,
+    command: Option<&str>,
+) -> Launch {
+    use winc_backend::remote::Shell;
+
+    let words = match command {
+        Some(command) => super::shells::command_words(command),
+        None if login == Shell::Cmd => vec!["cmd.exe".to_owned()],
+        None => vec!["powershell.exe".to_owned(), "-NoLogo".to_owned()],
+    };
+    let dir = winc_backend::host_path::windows_text(&at.path).map(|dir| dir.replace('/', "\\"));
+    let line = if login == Shell::Cmd {
+        let quote = |word: &str| match word.contains([' ', '&', '^', '(', ')']) {
+            true => format!("\"{word}\""),
+            false => word.to_owned(),
+        };
+        let run = words
+            .iter()
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        match dir {
+            Some(dir) => format!("cd /d \"{dir}\" && {run}"),
+            None => run,
+        }
+    } else {
+        let quote = |word: &str| format!("'{}'", word.replace('\'', "''"));
+        let run = words
+            .iter()
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ");
+        match dir {
+            Some(dir) => format!("Set-Location -LiteralPath {}; & {run}", quote(&dir)),
+            None => format!("& {run}"),
+        }
+    };
+    let mut args = terminal_ssh_args(at);
+    args.push(line);
+    Launch {
+        program: Some(b"ssh".to_vec()),
+        args: args.into_iter().map(String::into_bytes).collect(),
+        login: false,
+        cwd: Vec::new(),
+    }
+}
+
+/// 返回为远端主机上的终端运行 `ssh` 的参数，最后是主机名和 `--`，其后接远端的命令。
+///
+/// 编辑器的连接可以复用时经它开会话；为该主机指定了密钥文件时用同一个；`RemoteCommand=none` 使
+/// 配置中的登录命令不与这里的命令冲突。
+fn terminal_ssh_args(at: &winc_backend::Location) -> Vec<String> {
     let mut args: Vec<String> = ["-t", "-o", "RemoteCommand=none"].map(str::to_owned).into();
     // 编辑器的连接可以复用时经它开会话，不再握手和认证；用不上时 `ssh` 自行单独登录。
     if let Some(options) = winc_backend::remote::shared(&at.target) {
@@ -1316,17 +1398,8 @@ fn remote_launch(
     if let Some(port) = at.target.port() {
         args.extend(["-p".to_owned(), port.to_string()]);
     }
-    args.extend([
-        at.target.host().into_owned(),
-        "--".to_owned(),
-        format!("cd '{dir}' && {start}"),
-    ]);
-    Launch {
-        program: Some(b"ssh".to_vec()),
-        args: args.into_iter().map(String::into_bytes).collect(),
-        login: false,
-        cwd: Vec::new(),
-    }
+    args.extend([at.target.host().into_owned(), "--".to_owned()]);
+    args
 }
 
 /// 返回给终端的环境变量；`prompt`、`python` 为假时分别加上 `WINC_PROMPT=0`、`WINC_PYTHON=0`，

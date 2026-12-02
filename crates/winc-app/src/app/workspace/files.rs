@@ -9,6 +9,7 @@ use winc_config::AutoSave;
 use winc_i18n::t;
 
 use super::*;
+use crate::app::AlertButton;
 use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 use crate::system;
 
@@ -33,6 +34,8 @@ pub enum Pick {
     Open,
     /// 只能选择目录。
     OpenFolder,
+    /// 只能选择目录，从参数指定的目录开始。
+    FolderOf(PathBuf),
     /// 选择目录，初始位置是参数指定的 WSL 发行版的根目录。
     WslFolder(#[cfg_attr(not(windows), allow(dead_code))] String),
     /// 把文档另存为，参数为要保存的文档。
@@ -1103,6 +1106,40 @@ impl App {
         }
     }
 
+    /// 返回活动本地文件的父目录，作为选择目录面板的初始位置。
+    pub(in crate::app) fn search_folder_start(&self) -> Option<&Path> {
+        let path = self.editor.active()?.path.as_deref()?;
+        if winc_backend::is_remote(path) {
+            return None;
+        }
+        path.parent()
+    }
+
+    /// 弹出选择目录的面板，打开在文件中查找的范围；当前是本地文件时从其所在的目录开始。
+    pub(in crate::app) fn pick_search_folder(&mut self) {
+        let kind = self.search_folder_pick();
+        self.pick(kind);
+    }
+
+    /// 弹出提示框，说明在文件中查找需要先打开目录；选「打开目录」时弹出选择目录的面板。
+    pub(in crate::app) fn ask_search_folder(&mut self) {
+        let kind = self.search_folder_pick();
+        let buttons = vec![
+            AlertButton::new(t!("editor-welcome-open-folder")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        let message = t!("workspace-search-no-folder");
+        self.show_alert(message, "", buttons, None, move |index, _| {
+            (index == 0).then(|| UserEvent::Pick(kind.clone()))
+        });
+    }
+
+    /// 选择搜索目录的面板种类。
+    fn search_folder_pick(&self) -> Pick {
+        self.search_folder_start()
+            .map_or(Pick::OpenFolder, |dir| Pick::FolderOf(dir.to_path_buf()))
+    }
+
     /// 弹出系统的打开或另存为面板，选择完成后经事件循环回到 `on_picked`。
     ///
     /// macOS 上是系统的面板；Windows 上是系统的文件对话框；其他 Unix 平台通过 XDG 桌面门户由
@@ -1122,6 +1159,7 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
+            Pick::FolderOf(dir) => (String::new(), Some(dir.clone())),
             Pick::KeyFile => (String::new(), crate::app::remote::key_dir()),
             Pick::SaveProject => self.project_save_place(),
             Pick::ExportSettings => (EXPORTED_SETTINGS.to_owned(), None),
@@ -1160,12 +1198,13 @@ impl App {
                     types: SETTINGS_EXTENSIONS,
                 },
                 Pick::OpenFolder
+                | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
                 | Pick::AddFolder
                 | Pick::Download(_) => Panel::Open {
                     files: false,
-                    dir: None,
+                    dir: dir.as_deref(),
                     types: &[],
                 },
                 Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => Panel::Save {
@@ -1224,10 +1263,14 @@ impl App {
                     };
                     (choose, t!("workspace-remote-dialog-key-choose"))
                 }
-                Pick::OpenFolder | Pick::WslFolder(_) | Pick::WorktreeFolder | Pick::AddFolder => {
+                Pick::OpenFolder
+                | Pick::FolderOf(_)
+                | Pick::WslFolder(_)
+                | Pick::WorktreeFolder
+                | Pick::AddFolder => {
                     let choose = Choose::Open {
                         directory: true,
-                        dir: None,
+                        dir: dir.as_deref(),
                         types: None,
                     };
                     (choose, t!("cmd-open-folder"))
@@ -1280,7 +1323,9 @@ impl App {
                 Pick::Open | Pick::BackgroundImage => t!("cmd-open-file"),
                 Pick::OpenProject => t!("cmd-open-project"),
                 Pick::KeyFile => t!("workspace-remote-dialog-key-choose"),
-                Pick::OpenFolder | Pick::WorktreeFolder => t!("cmd-open-folder"),
+                Pick::OpenFolder | Pick::FolderOf(_) | Pick::WorktreeFolder => {
+                    t!("cmd-open-folder")
+                }
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
@@ -1322,6 +1367,7 @@ impl App {
                     | Pick::OpenProject
                     | Pick::ImportSettings => dialog.pick_file(),
                     Pick::OpenFolder
+                    | Pick::FolderOf(_)
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
                     | Pick::AddFolder
@@ -1363,6 +1409,7 @@ impl App {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             Pick::Open
             | Pick::OpenFolder
+            | Pick::FolderOf(_)
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
@@ -1379,7 +1426,7 @@ impl App {
 
         match kind {
             Pick::Open => self.open_from_outside(&path),
-            Pick::OpenFolder | Pick::WslFolder(_) => self.open_path(&path),
+            Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),
             Pick::BackgroundImage => self.set_background_image(Some(path)),

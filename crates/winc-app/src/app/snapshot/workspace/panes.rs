@@ -655,3 +655,33 @@ fn panes_crossfade_when_split_and_merged() {
     assert_eq!(app.layout.editor, whole);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 其他窗格中的文档不属于查找结果：不标注匹配，绘制时也不计入匹配窗口应覆盖的范围。
+#[test]
+fn other_panes_neither_mark_nor_report_find_matches() {
+    let dir = sample_folder("panes-find");
+    std::fs::write(dir.join("long.txt"), "foo bar\n".repeat(3000)).unwrap();
+    std::fs::write(dir.join("short.txt"), "foo\nfoo\n").unwrap();
+    let mut app = app_with(&dir.join("long.txt"), false);
+    paint(&mut app);
+    app.run(winc_editor::Command::DocEnd { extend: false });
+    app.ensure_caret_visible();
+    app.run_action(Action::SplitRight);
+    app.open_path(&dir.join("short.txt"));
+    // Vim 的查找高亮在查找条关闭后仍标注匹配，每个窗格均会绘制。
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    app.focus = crate::app::Focus::Editor;
+    for key in winc_vim::notation::parse("/") {
+        app.vim_press(key);
+    }
+    app.edit_field(|field| field.insert("foo"));
+    app.submit_prompt();
+    assert!(app.vim_highlights());
+    app.advance_search();
+    app.bars.search.take_queried_range();
+    paint(&mut app);
+    let (_, to) = app.bars.search.take_queried_range().unwrap();
+    assert!(to <= "foo\nfoo\n".len(), "{to}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

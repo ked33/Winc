@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use winc_config::WindowFrame;
-use winit::dpi::{LogicalPosition, PhysicalPosition, Position};
+use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::App;
@@ -100,6 +100,47 @@ fn covers((width, height): (f64, f64), work: Option<(f64, f64)>) -> bool {
     work.is_some_and(|(w, h)| width >= w && height >= h)
 }
 
+/// 内容区大小 `size`（物理像素）是否小于缩放比例为 `scale` 时窗口的最小尺寸；1 物理像素以内的
+/// 差值来自换算时的舍入，不计。
+fn below_minimum(size: PhysicalSize<u32>, scale: f64) -> bool {
+    f64::from(size.width) + 1.0 < MIN_WIDTH * scale
+        || f64::from(size.height) + 1.0 < MIN_HEIGHT * scale
+}
+
+/// 返回缩放比例为 `scale` 时窗口正常显示的内容区大小（物理像素）：`frame` 记录的大小，没有记录
+/// 时为默认大小，均不小于最小尺寸。
+#[cfg(any(windows, test))]
+fn normal_size(frame: Option<&WindowFrame>, scale: f64) -> PhysicalSize<u32> {
+    let (width, height) = frame.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |f| (f.width, f.height));
+    winit::dpi::LogicalSize::new(width.max(MIN_WIDTH), height.max(MIN_HEIGHT)).to_physical(scale)
+}
+
+/// 返回缩放比例变为 `scale` 时内容区应使用的大小（物理像素）；沿用 winit 换算的大小时为 `None`。
+///
+/// winit 按换算之前的内容区大小 `current`（物理像素）等比换算。窗口最小化，或 `current` 小于
+/// 缩放比例为 100%（Windows 的最小缩放比例）时的最小尺寸时，`current` 不是窗口正常显示的大小，
+/// 改用 [`normal_size`]。
+#[cfg(any(windows, test))]
+pub(super) fn rescaled_size(
+    current: PhysicalSize<u32>,
+    minimized: bool,
+    scale: f64,
+    frame: Option<&WindowFrame>,
+) -> Option<PhysicalSize<u32>> {
+    (minimized || below_minimum(current, 1.0)).then(|| normal_size(frame, scale))
+}
+
+/// 返回窗口从最小化还原后内容区应使用的大小（物理像素）：`current` 小于缩放比例为 `scale` 时的
+/// 最小尺寸时为 [`normal_size`]，否则为 `None`。
+#[cfg(any(windows, test))]
+pub(super) fn restored_size(
+    current: PhysicalSize<u32>,
+    scale: f64,
+    frame: Option<&WindowFrame>,
+) -> Option<PhysicalSize<u32>> {
+    below_minimum(current, scale).then(|| normal_size(frame, scale))
+}
+
 /// 新窗口相对打开它的窗口往右下错开的距离（逻辑像素）：与 macOS 标题栏的高度接近，层叠的
 /// 各窗口露出标题栏。
 const CASCADE: f64 = 28.0;
@@ -173,7 +214,8 @@ impl App {
 
     /// 记录窗口当前的大小和位置；窗口最大化、全屏或最小化时不记录，还原后恢复到记录的大小。
     ///
-    /// 盖满所在显示器可用区域的大小（见 [`covers`]）不记录，保留此前记录的大小。
+    /// 盖满所在显示器可用区域的大小（见 [`covers`]）和小于最小尺寸的大小不记录，保留此前记录的
+    /// 大小。
     pub(super) fn note_window_frame(&mut self) {
         let Some(window) = &self.window.handle else {
             return;
@@ -191,10 +233,10 @@ impl App {
             return;
         }
         let scale = window.scale_factor();
-        let size = inner.to_logical::<f64>(scale);
-        if size.width <= 0.0 || size.height <= 0.0 {
+        if below_minimum(inner, scale) {
             return;
         }
+        let size = inner.to_logical::<f64>(scale);
         let at = window.outer_position().ok();
         self.window.frame = Some(WindowFrame {
             position: at.map(|at| (f64::from(at.x), f64::from(at.y))),
@@ -203,6 +245,40 @@ impl App {
             scale,
             maximized: false,
         });
+    }
+
+    /// 缩放比例变为 `scale` 时（`WindowEvent::ScaleFactorChanged`）通过 `writer` 指定内容区的大小。
+    ///
+    /// 最小化的窗口在还原时才处理缩放比例的变化，winit 此时按最小化窗口的内容区（无边框窗口为
+    /// 160×28）换算新的大小；该大小不是窗口正常显示的大小，改用记录的大小（见 [`rescaled_size`]）。
+    #[cfg(windows)]
+    pub(super) fn rescale_window(&self, scale: f64, mut writer: winit::event::InnerSizeWriter) {
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        let minimized = window.is_minimized() == Some(true);
+        let frame = self.window.frame.as_ref();
+        if let Some(size) = rescaled_size(window.inner_size(), minimized, scale, frame) {
+            let _ = writer.request_inner_size(size);
+        }
+    }
+
+    /// 窗口从最小化还原后内容区小于最小尺寸时，恢复到记录的大小（见 [`restored_size`]）。
+    ///
+    /// winit 不将 `WM_WINDOWPOSCHANGING` 交给系统的默认处理，最小尺寸只限制拖动边框，不限制程序
+    /// 设定的大小。
+    #[cfg(windows)]
+    pub(super) fn ensure_restored_size(&self) {
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        if window.is_maximized() || window.fullscreen().is_some() {
+            return;
+        }
+        let frame = self.window.frame.as_ref();
+        if let Some(size) = restored_size(window.inner_size(), window.scale_factor(), frame) {
+            let _ = window.request_inner_size(size);
+        }
     }
 
     /// 返回窗口此刻要记下的大小和位置，含是否最大化；不记录窗口位置或窗口隐藏时为 `None`。

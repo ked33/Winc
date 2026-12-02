@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use winc_render::{Faux, FontKind, Rect};
+use cpui_render::{Font, Rect};
 use winc_typeset::{Item, LaidBlock};
 
 use super::{Key, Kind, Mark};
@@ -88,7 +88,7 @@ pub(super) fn summarize(
     kind: Kind,
     key: Key,
     limit: usize,
-    mut advance: impl FnMut(FontKind, Faux, f32, char) -> f32,
+    mut advance: impl FnMut(Font, char) -> f32,
 ) -> Arc<[Mark]> {
     if limit == 0 {
         return Arc::from([]);
@@ -103,8 +103,6 @@ pub(super) fn summarize(
                 baseline,
                 text,
                 font,
-                faux,
-                size,
                 color,
                 span,
             } => {
@@ -115,7 +113,12 @@ pub(super) fn summarize(
                 let mut start = None;
                 let mut emit = |left: f32, right: f32| {
                     marks.push(Mark {
-                        rect: Rect::new(left, baseline - size * 0.8, right - left, size * 0.75),
+                        rect: Rect::new(
+                            left,
+                            baseline - font.size * 0.8,
+                            right - left,
+                            font.size * 0.75,
+                        ),
                         color: *color,
                         kind,
                         outline: false,
@@ -129,7 +132,7 @@ pub(super) fn summarize(
                         .as_ref()
                         .and_then(|span| span.advances.get(index))
                         .copied()
-                        .unwrap_or_else(|| advance(*font, *faux, *size, c));
+                        .unwrap_or_else(|| advance(*font, c));
                     if c.is_whitespace() {
                         if let Some(left) = start.take() {
                             emit(left, cursor);
@@ -184,7 +187,7 @@ pub(super) fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winc_render::Color;
+    use cpui_render::Color;
     use winc_typeset::Span;
 
     fn key() -> Key {
@@ -205,9 +208,7 @@ mod tests {
             x: 12.0,
             baseline: y,
             text: "  a b中".into(),
-            font: FontKind::Mono,
-            faux: Faux::default(),
-            size: 16.0,
+            font: Font::mono(16.0),
             color: Color::hex(0x123456),
             span: Some(Span {
                 start: 0,
@@ -221,7 +222,7 @@ mod tests {
     #[test]
     fn true_advances_preserve_indentation_whitespace_and_color() {
         let block = LaidBlock::new(40.0, vec![text(20.0)], vec![], "".into(), 0, Box::default());
-        let marks = summarize(&block, Kind::Code, key(), 64, |_, _, _, _| {
+        let marks = summarize(&block, Kind::Code, key(), 64, |_, _| {
             panic!("已有字宽不应重测")
         });
         assert_eq!(marks.len(), 2);
@@ -258,7 +259,7 @@ mod tests {
             text(20.0),
         ];
         let block = LaidBlock::new(500.0, items, vec![], "".into(), 0, Box::default());
-        let marks = summarize(&block, Kind::Table, key(), 64, |_, _, _, _| 8.0);
+        let marks = summarize(&block, Kind::Table, key(), 64, |_, _| 8.0);
         assert_eq!(marks.len(), 2);
         assert!(marks.iter().all(|m| m.rect.h < 16.0 && !m.outline));
     }
@@ -267,7 +268,7 @@ mod tests {
     fn large_blocks_are_bounded_and_keep_the_end_of_their_content() {
         let items = (0..50000).map(|i| text(i as f32 * 24.0)).collect();
         let block = LaidBlock::new(1200000.0, items, vec![], "".into(), 0, Box::default());
-        let marks = summarize(&block, Kind::Code, key(), 32, |_, _, _, _| 8.0);
+        let marks = summarize(&block, Kind::Code, key(), 32, |_, _| 8.0);
         assert!(marks.len() <= 32);
         assert!(marks.first().unwrap().rect.y < 24.0);
         assert!(marks.last().unwrap().rect.y > 1199000.0);

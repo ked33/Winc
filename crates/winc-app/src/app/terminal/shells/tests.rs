@@ -200,3 +200,35 @@ fn msys2_shells_start_as_login_shells_in_ucrt64() {
     // 没装：不列。
     assert!(msys2_shells(vars, |_: &str| false).is_empty());
 }
+
+#[test]
+fn shells_on_a_windows_host_follow_the_local_rules() {
+    let env = |key: &str| match key {
+        "PATH" => Some(
+            r"C:\Windows\System32;C:\Program Files\Git\cmd;C:\Program Files\PowerShell\7\"
+                .to_owned(),
+        ),
+        "ProgramFiles" => Some(r"C:\Program Files".to_owned()),
+        "SystemDrive" => Some("C:".to_owned()),
+        _ => None,
+    };
+    let candidates = remote_windows_candidates(env);
+    assert!(candidates.contains(&r"C:\Windows\System32\cmd.exe".to_owned()));
+    assert!(candidates.contains(&r"C:\Program Files\Git\bin\bash.exe".to_owned()));
+    assert!(candidates.contains(&r"C:\msys64\usr\bin\env.exe".to_owned()));
+
+    let existing = [
+        r"C:\Windows\System32\cmd.exe",
+        r"C:\Windows\System32\powershell.exe",
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+        r"C:\Program Files\Git\cmd\git.exe",
+        r"C:\Program Files\Git\bin\bash.exe",
+    ];
+    let shells = remote_windows_shells(env, |path| existing.contains(&path));
+    let names: Vec<&str> = shells.iter().map(|shell| shell.name.as_str()).collect();
+    assert_eq!(names, ["pwsh", "powershell", "cmd", "Git Bash"]);
+    assert_eq!(
+        shells[3].command,
+        r#""C:\Program Files\Git\bin\bash.exe" --login -i"#
+    );
+}

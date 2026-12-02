@@ -483,9 +483,10 @@ fn shoot_themes() {
             "    pub fn clear(&mut self) {\n        self.users.clear();\n    }\n",
             "",
         );
+    let themes = Themes::built_in();
     for dark in [false, true] {
-        for theme in crate::theme::themes(dark) {
-            let name = theme.id;
+        for theme in themes.list(dark) {
+            let name = theme.id.as_ref();
             let dir = search_folder(&format!("theme-{name}"));
             std::fs::write(dir.join("src/main.rs"), BEFORE).unwrap();
             if !make_repo(&dir) {
@@ -521,7 +522,7 @@ fn shoot_themes() {
             // 在右侧双击选中一个词，光标位于右侧。
             paint(&mut app);
             let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-            let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+            let parts = app.diff_parts(view);
             let lh = app.fonts.line_height;
             let at = (
                 parts.panes[RIGHT].text.x

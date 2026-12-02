@@ -1,4 +1,4 @@
-//! Markdown 预览（分栏的右半边，或只看预览时的整个编辑区）：后台解析、滚动、链接和图片。
+//! Markdown 预览的后台解析、滚动、链接和图片。
 //!
 //! 同一时刻只在后台解析一个版本，输入快于解析时跳过中间的版本；可编辑的预览在解析足够快时
 //! 改为绘制之前直接解析（见 `INLINE_PARSE`）。排版在绘制时进行（需要测量字宽），
@@ -35,6 +35,7 @@ use crate::system;
 mod book;
 pub(crate) mod cache;
 pub(crate) mod diagnostics;
+pub(crate) mod drag;
 mod folds;
 mod images;
 pub(crate) mod laid;
@@ -169,7 +170,7 @@ pub(crate) struct TableBar {
     /// 表格：（顶层块序号，块中表格的序号）。
     pub key: (usize, usize),
     /// 滚动条的轨道（窗口坐标）：表格的显示区域，滑块位于其底部。
-    pub track: winc_render::Rect,
+    pub track: cpui_render::Rect,
     /// 表格的总宽度（逻辑像素）。
     pub content: f32,
 }
@@ -185,8 +186,8 @@ enum ModeAlignment {
 }
 
 pub(crate) struct MarkdownPreview {
-    /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
-    pub area: winc_render::Rect,
+    /// 上一帧的预览绘制区域。不显示时为空矩形。
+    pub area: cpui_render::Rect,
     /// 预览的文档；当前标签改变时重新开始。
     pub doc: Option<DocumentId>,
     /// 最近一次解析的结果。
@@ -295,7 +296,7 @@ pub(crate) struct MarkdownPreview {
     /// 鼠标所在代码块在 `codes` 中的序号。
     pub code_hover: Option<usize>,
     /// 鼠标所在图片的范围（窗口坐标）。
-    pub(crate) image_hover: Option<winc_render::Rect>,
+    pub(crate) image_hover: Option<cpui_render::Rect>,
     /// 上一帧排版的总高度（逻辑像素），滚动时据此限制范围。
     pub height: f32,
     /// 选中的文字：起点和终点（整份文字里的字符偏移，见 `laid::Laid::text`）。
@@ -316,7 +317,7 @@ pub(crate) struct MarkdownPreview {
     pub find_doc: Option<winc_editor::Document>,
     /// `find_doc` 的装入次数：每次装入使用新的文档标识，原有的查找结果随之作废。
     find_serial: u64,
-    /// 分栏时上一次两侧对齐的状态：文档、左侧文字的滚动行、预览的总高度。
+    /// 分栏时上一次两侧对齐的状态：文档、源代码的滚动行、预览的总高度。
     ///
     /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
     /// 在右侧滚动时直接对齐左侧，并记录该状态。
@@ -328,7 +329,7 @@ pub(crate) struct MarkdownPreview {
     live_drag: Option<((usize, usize), bool, Option<usize>)>,
     /// 可编辑的预览中 ↑↓ 移动的目标横坐标（相对内容左边）和移动后光标的位置（字符偏移）：
     /// 光标仍在该位置时继续按该横坐标移动，经过短行后仍能回到原来的列。
-    goal: Option<(f32, usize)>,
+    pub(in crate::app) goal: Option<(f32, usize)>,
     /// 可编辑的预览中按 End 移到折行处时光标的位置（字符偏移）和文档版本号。
     ///
     /// 折行处的原文位置同时是上一行的末尾和下一行的开头；光标仍在该位置、文字未修改时画在
@@ -349,7 +350,8 @@ pub(crate) struct MarkdownPreview {
     align: Option<(DocumentId, ModeAlignment)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
-    /// 测试中固定的 [`BlockMotion`] 已用时间，用于截取动画中间帧。
+    /// 测试中固定的 [`BlockMotion`] 和拖动动画的已用时间，用于截取动画中间帧；拖动中的让位
+    /// 偏移每次更新按该时长推进。
     #[cfg(test)]
     pub frozen: Option<std::time::Duration>,
     sender: mpsc::Sender<Done>,
@@ -371,6 +373,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
+    /// 拖动：悬停的块或列表项、进行中的拖动和放下后的过渡。
+    pub(crate) drag: drag::DragState,
 }
 
 /// 淡入的项：所在顶层块的序号及块内各项的序号，按块的序号排序。
@@ -380,6 +384,8 @@ pub(crate) type Fading = Vec<(usize, Box<[usize]>)>;
 pub(crate) struct Moves {
     /// 各块起始时的偏移，同 [`BlockMotion::from`]。
     pub from: Vec<f32>,
+    /// 新排版第 i 块对应的旧排版块序号；拖动结束时的视觉偏移按同一对应关系叠加到新块上。
+    pub matched: Vec<Option<usize>>,
     /// 淡入的项。
     pub fading: Fading,
     /// 刚显示原文的块：（块序号，渲染结果的第一项，渲染结果的起始偏移），按块序号排序。
@@ -490,7 +496,7 @@ impl Default for MarkdownPreview {
             diagram: None,
             code_hover: None,
             image_hover: None,
-            area: winc_render::Rect::default(),
+            area: cpui_render::Rect::default(),
             height: 0.0,
             selection: None,
             pending_select_all: false,
@@ -518,6 +524,7 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_image: None,
             resizing: None,
+            drag: drag::DragState::default(),
             folds: HashMap::new(),
             refold: false,
             clicked: None,
@@ -665,6 +672,7 @@ impl MarkdownPreview {
         // 首帧之前发出的查找属于即将初始化的文档时保留；离开该文档则丢弃。
         self.pending_find = self.pending_find.filter(|(id, ..)| Some(*id) == doc);
         self.motion = None;
+        self.drag = drag::DragState::default();
         self.forget_images();
         self.embedded.clear();
         self.failed = None;
@@ -739,8 +747,8 @@ fn in_fence<'a>(lines: impl Iterator<Item = ropey::RopeSlice<'a>>) -> bool {
     open.is_some()
 }
 
-/// 返回当前标签显示 Markdown 预览的区域（分栏的右半边或整个编辑区）；不显示时返回 `None`。
-pub(crate) fn shown_area(app: &App) -> Option<winc_render::Rect> {
+/// 返回当前标签的 Markdown 预览区域。不显示时返回 `None`。
+pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
     let doc = app.editor.active()?;
     // docx、EPUB 和内容已取回的阅读标签没有源代码可切换，总是以整个编辑区显示阅读视图。
     let reading = matches!(doc.reading, Some(winc_editor::Reading::Ready(_)));
@@ -786,7 +794,7 @@ impl App {
     /// 各会话共享整窗口的帧耗时；这些数值不能跨窗格相加。
     pub(in crate::app) fn end_markdown_diagnostic_frame(
         &mut self,
-        timings: Option<winc_render::DrawTimings>,
+        timings: Option<cpui_render::DrawTimings>,
     ) {
         if let Some(diagnostics) = &mut self.frame.window_diagnostics {
             diagnostics.end_frame(timings);
@@ -852,6 +860,7 @@ impl App {
                     .pane_glides
                     .retain(|glide| glide.target != ScrollTarget::Markdown);
                 self.switch_markdown_document(None);
+                self.keep_markdown_drag_current();
             }
             return;
         };
@@ -861,6 +870,7 @@ impl App {
                 .pane_glides
                 .retain(|glide| glide.target != ScrollTarget::Markdown);
             self.switch_markdown_document(Some(id));
+            self.keep_markdown_drag_current();
         }
         if self.preview.markdown.checked == Some(revision) {
             return;
@@ -1152,7 +1162,7 @@ impl App {
         });
     }
 
-    /// 键盘焦点在预览上时（只看预览，或分栏时点击了右侧）按键滚动预览，返回是否处理了该键。
+    /// 键盘焦点在预览上时（只看预览，或分栏时点击了预览）按键滚动预览，返回是否处理了该键。
     ///
     /// ↑↓ 滚动一小段，`PageUp` / `PageDown`、空格（加 ⇧ 向上）滚动一屏，Home / End、
     /// ⌘↑ / ⌘↓ 滚动到开头、末尾；Esc 清除选区。分栏时在预览上输入、回车、删除：焦点回到
@@ -1251,9 +1261,10 @@ impl App {
     /// 各块从偏移 `from` 处滑动到新位置，`fading` 中的项淡入。
     ///
     /// 没有需要移动或淡入的内容、或动态效果关闭时不开始动画，直接绘制新的排版。
-    pub(crate) fn start_markdown_motion(&mut self, moves: Moves) {
+    pub(crate) fn start_markdown_motion(&mut self, moves: Moves, duration: std::time::Duration) {
         let Moves {
             from,
+            matched: _,
             fading,
             inner,
             leaving,
@@ -1272,15 +1283,12 @@ impl App {
         };
         #[cfg(test)]
         if let Some(at) = self.preview.markdown.frozen {
-            let clock = crate::app::Clock::frozen(at, crate::app::animation::MARKDOWN_MOTION);
+            let clock = crate::app::Clock::frozen(at, duration);
             self.preview.markdown.motion = Some(motion(clock));
             return;
         }
         self.preview.markdown.motion = self
-            .motion_clock(
-                crate::app::animation::Kind::Preview,
-                crate::app::animation::MARKDOWN_MOTION,
-            )
+            .motion_clock(crate::app::animation::Kind::Preview, duration)
             .map(motion);
     }
 
@@ -1320,7 +1328,7 @@ impl App {
             _ => Some((at, at)),
         };
         self.pointer.drag = crate::app::Drag::MarkdownText;
-        // 分栏时左侧的光标移到点中的字上：随后输入的文字（输入时焦点回到左侧）插入在此处。只看
+        // 分栏时源代码的光标移到点中的字上。随后输入的文字插入此处，焦点回到源代码。只看
         // 预览时光标不可见，不移动。
         if count == 1
             && !shift

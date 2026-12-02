@@ -251,8 +251,8 @@ impl Emulator {
         self.scheme_reports = false;
         self.soft_reset();
         self.modes = Modes(Modes::ALT_SCROLL);
-        self.shape = CursorShape::Block;
-        self.blink = true;
+        self.shape = None;
+        self.blink = None;
         self.sync = false;
         self.reset_tabs();
         self.damage.all();

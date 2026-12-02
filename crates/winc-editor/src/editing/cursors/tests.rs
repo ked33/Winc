@@ -157,13 +157,13 @@ fn movement_applies_to_every_cursor_and_merges_collisions() {
     let mut d = doc("one two\nthree four\nab", &[0, 8, 19]);
     let right = |word, extend| Command::MoveRight { word, extend };
     run(&mut d, right(true, false));
-    assert_eq!(heads(&d), [4, 14, 21]);
+    assert_eq!(heads(&d), [3, 13, 21]);
     run(&mut d, Command::LineEnd { extend: true });
     assert_eq!(
         d.selections().0,
         vec![
-            Selection::new(4, 7),
-            Selection::new(14, 18),
+            Selection::new(3, 7),
+            Selection::new(13, 18),
             Selection::point(21)
         ]
     );

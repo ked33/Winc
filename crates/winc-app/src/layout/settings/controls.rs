@@ -123,6 +123,26 @@ pub(super) fn theme_tile_size(width: f32) -> (f32, f32) {
     (w, (w * 0.625).round() + THEME_NAME_H)
 }
 
+/// 宽 `width` 的格子排下 `count` 张主题缩略图时整组的高度（逻辑像素），含上下的留白。
+pub(super) fn theme_grid_height(count: usize, width: f32) -> f32 {
+    let rows = count.div_ceil(THEME_COLUMNS) as f32;
+    let tile = theme_tile_size(width);
+    rows * tile.1 + (rows - 1.0) * THEME_GRID_GAP + THEME_GRID_PAD * 2.0
+}
+
+/// 返回主题一行中 `(x, y)` 处的缩略图。
+pub(super) fn theme_part(
+    row: &SettingRow,
+    themes: &Themes,
+    x: f32,
+    y: f32,
+) -> Option<SettingsPart> {
+    let dark = row.setting == Setting::DarkTheme;
+    (0..themes.list(dark).len())
+        .find(|&i| theme_tile(row.control, i).contains(x, y))
+        .map(|i| SettingsPart::NamedTheme(dark, i))
+}
+
 /// 返回主题格子 `control` 里第 `index` 张缩略图（从 0 起，连同下方一行名称）占的区域。
 pub fn theme_tile(control: Rect, index: usize) -> Rect {
     let (w, h) = theme_tile_size(control.w);
@@ -157,159 +177,30 @@ pub fn theme_segment(control: Rect, index: usize) -> Rect {
     )
 }
 
-impl Setting {
-    /// 返回设置项右侧的控件种类。
-    pub fn control(self) -> SettingControl {
-        match self {
-            Setting::ThemeColor(_) => SettingControl::Color,
-            Setting::ColorTheme | Setting::ColorGroup => SettingControl::Choice,
-            Setting::ResetThemeColors => SettingControl::Button,
-            Setting::EditorFont
-            | Setting::UiFont
-            | Setting::TerminalFont
-            | Setting::MarkdownFont => SettingControl::Font,
-            Setting::EditorSize
-            | Setting::EditorFontWeight
-            | Setting::UiSize
-            | Setting::FontWeight
-            | Setting::BackgroundOpacity
-            | Setting::TerminalSize
-            | Setting::TerminalFontWeight
-            | Setting::MarkdownSize
-            | Setting::TabWidth
-            | Setting::GitScanDepth
-            | Setting::AiTimeout => SettingControl::Stepper,
-            Setting::Theme => SettingControl::Themes,
-            Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
-            Setting::SystemTitleBar
-            | Setting::HotExit
-            | Setting::ConfirmClose
-            | Setting::QuitOnLastWindowClose
-            | Setting::RestoreFolder
-            | Setting::NewFileOnStartup
-            | Setting::DetectLanguageOnPaste
-            | Setting::DragAndDrop
-            | Setting::CompactFolders
-            | Setting::AutoReveal
-            | Setting::PreviewOnClick
-            | Setting::StickyScroll
-            | Setting::SmoothCaretEnabled
-            | Setting::VimMode
-            | Setting::VimRelativeNumber
-            | Setting::VimYankHighlight
-            | Setting::WordWrap
-            | Setting::AlignColumns
-            | Setting::WholeLines
-            | Setting::Minimap
-            | Setting::RenderLineEndings
-            | Setting::EditorLigatures
-            | Setting::Outline
-            | Setting::LineNumbers
-            | Setting::DiffInline
-            | Setting::DiffCollapse
-            | Setting::StatusBar
-            | Setting::FullTabNames
-            | Setting::RestoreWindow
-            | Setting::Animations
-            | Setting::LayoutAnimations
-            | Setting::PopupAnimations
-            | Setting::PreviewAnimations
-            | Setting::QuitOnLastTabClose
-            | Setting::SmoothScrolling
-            | Setting::RemoteImages
-            | Setting::MarkdownKeepPreviewCache
-            | Setting::MarkdownDiagnostics
-            | Setting::MarkdownLineNumbers
-            | Setting::MarkdownMinimap
-            | Setting::MarkdownToc
-            | Setting::MarkdownShortcuts
-            | Setting::MarkdownFocus
-            | Setting::MarkdownTypewriter
-            | Setting::CheckUpdates
-            | Setting::FormatOnSave
-            | Setting::FixOnSave
-            | Setting::GitModule
-            | Setting::GitConfirmPush
-            | Setting::GitRememberCredentials
-            | Setting::SystemProxy
-            | Setting::GitInlineBlame
-            | Setting::GitCommitHistory
-            | Setting::GitAutoFetch
-            | Setting::GitTree
-            | Setting::GitStagingArea
-            | Setting::GitCombinedDiff
-            | Setting::GitGenerateCommitMessage
-            | Setting::ExplorerMenu
-            | Setting::FileAssociations
-            | Setting::TerminalModule
-            | Setting::RemoteModule
-            | Setting::TerminalCopyOnSelect
-            | Setting::TerminalConfirmClose
-            | Setting::TerminalPrompt
-            | Setting::TerminalShellIntegration
-            | Setting::TerminalApplicationPriority => SettingControl::Switch,
-            Setting::FormatCommand(_)
-            | Setting::FixCommand(_)
-            | Setting::TerminalShell
-            | Setting::GitPath
-            | Setting::LatexPath
-            | Setting::EditorRulers
-            | Setting::AiBaseUrl
-            | Setting::AiModel
-            | Setting::AiApiKey => SettingControl::Command,
-            Setting::SkipOnSave
-            | Setting::Language
-            | Setting::BackgroundImage
-            | Setting::BackgroundFit
-            | Setting::TextWidth
-            | Setting::DefaultLanguage
-            | Setting::Zoom
-            | Setting::RenderWhitespace
-            | Setting::VimClipboard
-            | Setting::VimKey(_)
-            | Setting::TerminalPosition
-            | Setting::TerminalTabPosition
-            | Setting::TerminalOptionAsMeta
-            | Setting::DropFolder
-            | Setting::FindInFiles
-            | Setting::AutoSave
-            | Setting::CursorStyle
-            | Setting::SmoothCaret
-            | Setting::MinimapMode
-            | Setting::TerminalRightClick
-            | Setting::GitOpenWorktree
-            | Setting::GitLogPlacement
-            | Setting::GitPullMode
-            | Setting::AiProtocol
-            | Setting::Keymap => SettingControl::Choice,
-            Setting::AddLanguage | Setting::AddFixLanguage => SettingControl::Action,
-            Setting::KeySearch => SettingControl::Search,
-            Setting::Version => SettingControl::Product,
-            Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Repository
-            | Setting::Community
-            | Setting::License => SettingControl::Link,
-            Setting::Updates | Setting::KeyMatches => SettingControl::Button,
-            Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
-        }
-    }
+/// 返回一行中说明文字可用的宽度（逻辑像素）：从名称的左缘到控件左侧，留出 16 的间隔。
+pub fn description_room(row: Rect, control: Rect) -> f32 {
+    (control.x - row.x - SETTINGS_INSET - 16.0).max(0.0)
 }
 
-impl Setting {
-    /// 是否为填写的文本（程序路径、接口地址、模型名、密钥）：没有可选的菜单，始终绘制为输入框。
-    pub fn is_text_field(self) -> bool {
-        matches!(
-            self,
-            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers
-        ) || self.is_ai_text()
+/// 把 `setting` 的说明 `text` 按宽度 `room` 折成多行，最多 [`SETTINGS_DESC_LINES`] 行。
+/// 放不下时最后一行是剩下的全部文字，由绘制时在末尾截短。
+///
+/// 「软件更新」一行下方是单行的更新状态，不折行。
+pub fn description_lines<'a>(
+    setting: Setting,
+    text: &'a str,
+    room: f32,
+    measure: &mut dyn FnMut(&str) -> f32,
+) -> Vec<&'a str> {
+    if setting == Setting::Updates {
+        return vec![text];
     }
-
-    /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
-    pub fn is_ai_text(self) -> bool {
-        matches!(
-            self,
-            Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
-        )
+    let mut lines = crate::layout::wrap_text(text, room, measure);
+    if lines.len() > SETTINGS_DESC_LINES {
+        // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。
+        let start = lines[SETTINGS_DESC_LINES - 1].as_ptr() as usize - text.as_ptr() as usize;
+        lines.truncate(SETTINGS_DESC_LINES - 1);
+        lines.push(&text[start..]);
     }
+    lines
 }

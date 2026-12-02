@@ -29,6 +29,8 @@ const LOCK_INK: f32 = 12.0;
 const HISTORY_INK: f32 = 13.0;
 /// 见 [`GEAR_INK`]。
 const BOX_INK: f32 = 16.0;
+/// 提示种类图标的墨迹宽度（逻辑像素），与图标的绘制大小 11×11 相同。
+const MARK_INK: f32 = 11.0;
 
 /// 路径中一段的底色在文字两侧各超出的宽度（逻辑像素）。
 ///
@@ -102,7 +104,7 @@ fn draw_group(
     let widest = ('0'..='9')
         .map(|digit| {
             (
-                frame.measure(FontKind::Ui, size, digit.encode_utf8(&mut [0; 4])),
+                frame.measure(Font::ui(size), digit.encode_utf8(&mut [0; 4])),
                 digit,
             )
         })
@@ -126,15 +128,15 @@ fn draw_group(
             };
             StatusEntry {
                 key,
-                content: frame.measure(FontKind::Ui, size, &text) + extra,
-                width: frame.measure(FontKind::Ui, size, &stable) + extra,
+                content: frame.measure(Font::ui(size), &text) + extra,
+                width: frame.measure(Font::ui(size), &stable) + extra,
                 text,
                 item,
             }
         })
         .collect();
 
-    let p = &app.palette;
+    let p = &*app.palette;
     for row in motion.sync(group, entries, animate).into_iter().rev() {
         let w = row.width;
         *right -= w;
@@ -152,7 +154,7 @@ fn draw_group(
                 row.item.is_some() && app.pointer.hover == Hover::Status(StatusItem::Update);
             let (fill, ink) = button.colors(p, hovered);
             let alpha = row.alpha.max(row.previous.as_ref().map_or(0.0, |f| f.2)) * opacity;
-            frame.rect_clipped(pill, fill.alpha(fill.a * alpha), RADIUS_ROW, bar);
+            frame.rect_clipped(pill, RADIUS_ROW, fill.alpha(fill.a * alpha), bar);
             let clip = bar.intersect(pill);
             let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
             button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
@@ -219,7 +221,7 @@ fn draw_content(
     if alpha <= 0.0 {
         return;
     }
-    let p = &app.palette;
+    let p = &*app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
     let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
     let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
@@ -234,7 +236,7 @@ fn draw_content(
     };
     if picker {
         let cy = icon_center_y(app, bar, app.fonts.ui_small);
-        let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), text);
         if key == StatusKey::Branch {
             icons::branch_small(frame, (x + 4.0, cy), fade(p.text_muted), clip);
         } else {
@@ -344,9 +346,9 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
 /// `StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
-    let p = &palette;
+    let p = &*palette;
     let bar = app.layout.status;
-    frame.rect(bar, p.frame_bg);
+    frame.surface(bar, p.frame_bg);
     // Vim 模式的命令行与查找占用整行。
     if app.vim_prompt_open() {
         draw_command_line(app, frame);
@@ -401,7 +403,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
             let dot = if failed { p.error } else { p.accent };
             let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
-            frame.rect_clipped(at, dot.alpha(opacity), 2.5, bar);
+            frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
         }
         if app.terminal_enabled() {
             status_hits.push((pill, item));
@@ -440,6 +442,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             status_hits.push((pill, item));
         }
     }
+
+    draw_missed_notices(app, frame, bar, &mut right, &mut status_hits);
 
     // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
     if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
@@ -620,9 +624,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
         for (_, text, locked) in flags.into_iter().filter(|(on, ..)| *on) {
             let icon_w = if locked { 13.0 } else { 0.0 };
-            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text) + icon_w + 16.0;
+            let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
             let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, p.selected_inactive, chip.h / 2.0);
+            frame.rounded(chip, chip.h / 2.0, p.selected_inactive);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
@@ -699,18 +703,14 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let size = app.fonts.ui_small;
     let half = left.w / 2.0;
     let vim = app.vim_status();
-    let progress = app.format_in_progress().map(|task| match task {
-        winc_editor::format::Task::Format => t!("workspace-status-formatting"),
-        winc_editor::format::Task::Fix => t!("workspace-status-fixing"),
-    });
-    let message = app.status.message.clone();
-    let message = message.as_deref().or(progress);
+    let message = app.status_text().map(std::borrow::Cow::into_owned);
+    let message = message.as_deref();
     let mut reserved = 0.0;
     if let Some(vim) = &vim {
-        reserved += frame.measure(FontKind::Ui, size, vim) + 16.0;
+        reserved += frame.measure(Font::ui(size), vim) + 16.0;
     }
     if let Some(message) = message {
-        reserved += frame.measure(FontKind::Ui, size, message).min(half);
+        reserved += frame.measure(Font::ui(size), message).min(half);
     }
 
     if doc.is_some() {
@@ -741,7 +741,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
             // 有路径的段可点击：悬停时铺按钮底色，其目录菜单打开时显示为按下状态。
             if let Some(i) = i.filter(|_| crumb.is_some_and(|crumb| crumb.path.is_some())) {
-                let w = frame.measure(FontKind::Ui, app.fonts.ui_small, name);
+                let w = frame.measure(Font::ui(app.fonts.ui_small), name);
                 let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, w + 2.0 * CRUMB_PAD, bar.h - 8.0);
                 let hovered = app.pointer.hover == Hover::Crumb(i);
                 draw_button(
@@ -788,13 +788,17 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         x = ui_text_small(frame, app, x, bar, &vim, p.text, left) + 16.0;
     }
 
-    // 消息放不下时从中间截短；可用宽度不超过 `MIN_TEXT` 时不显示。
+    // 消息放不下时从中间截短，悬停时提示全文；可用宽度不超过 `MIN_TEXT` 时不显示。
     let room = left.right() - x;
+    app.hits.status_message = None;
     if let Some(message) = message
         && room > MIN_TEXT
     {
-        let message = ellipsize(frame, message, app.fonts.ui_small, room);
-        ui_text_small(frame, app, x, bar, &message, p.status_message, left);
+        let shown = ellipsize(frame, message, app.fonts.ui_small, room);
+        let end = ui_text_small(frame, app, x, bar, &shown, p.status_message, left);
+        if shown != message {
+            app.hits.status_message = Some(Rect::new(x, bar.y, end - x, bar.h));
+        }
     }
 
     app.status.motion = motion;
@@ -807,7 +811,7 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     let Some(mut field) = app.bars.goto_input.take() else {
         return;
     };
-    let p = &app.palette;
+    let p = &*app.palette;
     let bar = app.layout.status;
     let title = match app.bars.prompt_kind {
         crate::app::PromptKind::VimSearch { forward: true } => "/",
@@ -853,6 +857,34 @@ fn icon_slot(bar: Rect, right: &mut f32, ink: f32, share: f32) -> (Rect, (f32, f
     (pill, (cx, bar.y + bar.h / 2.0))
 }
 
+/// 绘制错过提示的提醒：有未经查看即收起的警告或出错时排在终端、Git 面板和远程按钮的左边，
+/// 图标为其中最严重的种类；出现、消失的方式与终端开关相同。`right` 是左边剩下的右沿，画完后左移。
+fn draw_missed_notices(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let missed = app.notices.missed();
+    let share = app.motion.module_fx.notices.share(missed.is_some());
+    if share <= 0.0 {
+        return;
+    }
+    let opacity = app.motion.module_fx.notices.opacity(missed.is_some());
+    let item = StatusItem::Notices;
+    let (pill, center) = icon_slot(bar, right, MARK_INK, share);
+    let hovered = missed.is_some() && app.pointer.hover == Hover::Status(item);
+    frame.with_opacity(opacity, |frame| {
+        draw_button(frame, &app.palette, pill, bar, hovered, false);
+        let kind = missed.unwrap_or(crate::app::NoticeKind::Warning);
+        super::overlays::draw_kind_icon(app, frame, kind, center, bar);
+    });
+    if missed.is_some() {
+        hits.push((pill, item));
+    }
+}
+
 /// 绘制状态栏上 Git 面板的开关：日志在 Git 面板中时位于终端开关左边，面板显示着时图标亮，否则
 /// 灰；出现、消失的方式与终端开关相同。`right` 是左边剩下的右沿，画完后左移；位置记入 `hits`。
 fn draw_git_panel_toggle(
@@ -862,7 +894,7 @@ fn draw_git_panel_toggle(
     right: &mut f32,
     hits: &mut Vec<(Rect, StatusItem)>,
 ) {
-    let p = &app.palette;
+    let p = &*app.palette;
     let enabled = app.git_panel_button();
     let share = app.motion.module_fx.git_panel.share(enabled);
     if share <= 0.0 {

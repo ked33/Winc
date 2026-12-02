@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use winc_render::Color;
+use cpui_render::Color;
 
 use super::*;
 

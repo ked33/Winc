@@ -9,10 +9,10 @@ pub fn code_copy_button(code: Rect) -> Rect {
 }
 
 /// 源码编辑器和预览代码块共用的等宽字形：注释用斜体。
-pub fn token_font(kind: TokenKind) -> FontKind {
+pub fn token_font(kind: TokenKind, size: f32) -> Font {
     match kind {
-        TokenKind::Comment => FontKind::MonoItalic,
-        _ => FontKind::Mono,
+        TokenKind::Comment => Font::mono(size).italic(),
+        _ => Font::mono(size),
     }
 }
 
@@ -32,9 +32,8 @@ impl Cx<'_, '_> {
             x: right - number.len() as f32 * cell,
             baseline,
             text: number.into(),
-            font: FontKind::Mono,
-            faux: Faux::default(),
-            size,
+            font: Font::mono(size),
+
             color: self.colors.code_number,
             span: None,
         });
@@ -54,7 +53,7 @@ impl Cx<'_, '_> {
         let pad = self.base;
         let size = self.base * 0.95;
         let line_h = (size * 1.45).round();
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.frame.metrics(Font::mono(size));
         // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
         let count = text.split('\n').count();
         let gutter = match self.line_numbers {
@@ -133,7 +132,7 @@ impl Cx<'_, '_> {
         let size = self.base * 0.75;
         let inset = self.base * 0.65;
         let room = body.w - 2.0 * inset;
-        let ellipsis = self.frame.measure(FontKind::Ui, size, "…");
+        let ellipsis = self.frame.measure(Font::ui(size), "…");
         let mut width = 0.0;
         let mut end = 0;
         let mut prefix = (0, 0.0);
@@ -145,7 +144,7 @@ impl Cx<'_, '_> {
                     winc_emoji::Unit::Char(c) => c.len_utf8(),
                     winc_emoji::Unit::Sequence(s) => s.len(),
                 };
-            width += self.frame.measure(FontKind::Ui, size, &label[end..next]);
+            width += self.frame.measure(Font::ui(size), &label[end..next]);
             if width > room {
                 if ellipsis > room {
                     return Rect {
@@ -162,15 +161,14 @@ impl Cx<'_, '_> {
                 prefix = (end, width);
             }
         }
-        let m = self.frame.metrics(FontKind::Ui, size);
+        let m = self.frame.metrics(Font::ui(size));
         let top = body.bottom().max(code_copy_button(body).bottom()) + inset * 0.5;
         out.push(Item::Text {
             x: body.right() - inset - width,
             baseline: top + m.ascent,
             text: shown.unwrap_or_else(|| label.into()),
-            font: FontKind::Ui,
-            faux: Faux::default(),
-            size,
+            font: Font::ui(size),
+
             color: self.colors.code_label,
             span: None,
         });
@@ -229,7 +227,7 @@ impl Cx<'_, '_> {
         // 过长的行不着色，行末的状态沿用行首的，与编辑区对长行的处理相同：词法分析的耗时不随
         // 一行的长度无限增长。
         if let Some(language) = language.filter(|_| chars.len() <= winc_syntax::MAX_LINE_CHARS) {
-            *state = winc_syntax::highlight_line(language, &chars, *state, &mut tokens);
+            *state = winc_syntax::highlight_text(language, line, *state, &mut tokens);
         }
         // 先按原文着色，再把制表符排成空格；Shell 的 <<- 结束行会区分两者。
         for c in &mut chars {
@@ -251,9 +249,8 @@ impl Cx<'_, '_> {
                     x: run.3,
                     baseline: baseline(top),
                     text: std::mem::take(&mut run.0).into(),
-                    font: token_font(kind),
-                    faux: Faux::default(),
-                    size,
+                    font: token_font(kind, size),
+
                     color: (self.token)(kind),
                     span: Some(Span {
                         start: run.2,
@@ -269,9 +266,7 @@ impl Cx<'_, '_> {
         let mut run = (String::new(), Vec::new(), 0, 0.0, None, None);
         let mut byte = 0;
         // emoji 序列的宽度记在第一个字符上，其余字符为 0，不会在序列中间折行。
-        let widths = self
-            .frame
-            .advances_faux(FontKind::Mono, Faux::default(), size, &chars);
+        let widths = self.frame.advances(Font::mono(size), &chars);
         let mut token = 0;
         for (i, &c) in chars.iter().enumerate() {
             while tokens.get(token).is_some_and(|t| t.end <= i) {
@@ -310,9 +305,8 @@ impl Cx<'_, '_> {
                 x: 0.0,
                 baseline: baseline(0.0),
                 text: "".into(),
-                font: FontKind::Mono,
-                faux: Faux::default(),
-                size,
+                font: Font::mono(size),
+
                 color: (self.token)(TokenKind::Text),
                 span: Some(Span {
                     start: self.chars,

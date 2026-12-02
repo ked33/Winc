@@ -139,9 +139,8 @@ fn recent_folders_can_be_removed_and_opened_in_a_new_window() {
     assert!(app.editor.root().is_none());
     assert_eq!(app.state.recent, [canonical(&charlie)]);
     assert!(
-        app.notice
-            .text
-            .as_deref()
+        app.notices
+            .text()
             .is_some_and(|n| n.contains("已从最近列表中移除"))
     );
 
@@ -255,7 +254,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     app.overlays.picker.selected = 2;
     app.picker_accept();
     assert!(app.state.recent_files.is_empty());
-    assert_eq!(app.notice.kind, crate::app::NoticeKind::Warning);
+    assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
 }

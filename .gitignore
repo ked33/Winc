@@ -4,4 +4,6 @@ samples/
 release/out/
 docs/
 .idea/
-.winc/
+.devin/
+.claude/
+.codex/

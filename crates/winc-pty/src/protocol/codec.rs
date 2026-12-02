@@ -240,8 +240,8 @@ impl Message for FromHelper {
                 let cursor = frame.cursor;
                 w.u16(cursor.row);
                 w.u16(cursor.col);
-                w.u8(cursor.shape as u8);
-                w.bool(cursor.blink);
+                w.u8(cursor.shape.map_or(3, |shape| shape as u8));
+                w.u8(cursor.blink.map_or(2, u8::from));
                 w.bool(cursor.visible);
                 w.u32(frame.modes.0);
                 w.u8(frame.keyboard);
@@ -333,12 +333,18 @@ impl Message for FromHelper {
                     row: r.u16()?,
                     col: r.u16()?,
                     shape: match r.u8()? {
-                        0 => CursorShape::Block,
-                        1 => CursorShape::Underline,
-                        2 => CursorShape::Bar,
+                        0 => Some(CursorShape::Block),
+                        1 => Some(CursorShape::Underline),
+                        2 => Some(CursorShape::Bar),
+                        3 => None,
                         _ => return Err(DecodeError("光标形状无效")),
                     },
-                    blink: r.bool()?,
+                    blink: match r.u8()? {
+                        0 => Some(false),
+                        1 => Some(true),
+                        2 => None,
+                        _ => return Err(DecodeError("光标闪烁状态无效")),
+                    },
                     visible: r.bool()?,
                 };
                 FromHelper::Frame {

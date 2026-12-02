@@ -46,7 +46,7 @@ fn same_frame(app: &mut App, skip: bool) {
         assert_eq!(frame.base_prefill_skipped_pixels(), 0);
         view::draw(app, frame);
     }));
-    let expected = renderer.image().unwrap().pixels.clone();
+    let expected = renderer.snapshot().unwrap().pixels.clone();
 
     poison(&mut renderer);
     app.declare_base(&mut renderer);
@@ -54,7 +54,7 @@ fn same_frame(app: &mut App, skip: bool) {
         assert_eq!(frame.base_prefill_skipped_pixels() > 0, skip);
         view::draw(app, frame);
     }));
-    let actual = &renderer.image().unwrap().pixels;
+    let actual = &renderer.snapshot().unwrap().pixels;
     assert_eq!(actual.len(), expected.len());
     let mismatch = actual
         .iter()

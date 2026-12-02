@@ -50,7 +50,7 @@ impl Reread {
         } = self;
         let outcome = match append.and_then(|a| a.read(&path)) {
             Some(appended) => Outcome::Appended(appended),
-            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding)),
+            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding, None)),
         };
         DiskRead {
             path,
@@ -119,7 +119,7 @@ impl DiskTake {
     /// 读取文件，可以逐行比较时算出改动（耗时与文件大小成正比，在后台线程上调用）。
     pub fn read(self) -> DiskTaken {
         let binary = self.encoding == Encoding::Binary;
-        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding);
+        let loaded = load_chosen(&self.path, self.chosen, binary, self.encoding, None);
         let changes = match (&loaded, &self.current) {
             (Ok(fresh), Some(current))
                 if !matches!(fresh.encoding, Encoding::Lossy | Encoding::Binary) =>
@@ -284,6 +284,7 @@ impl Document {
     /// 另存为：换成新路径（语言按新文件名重新识别）并保存。
     ///
     /// 保存失败时文档仍对应原来的路径（语言、`.editorconfig` 也恢复），不会指向一个没有写成的文件。
+    /// 保存成功后不再保留打开时选用的写法（[`Document::opened_path`]）。
     ///
     /// # Errors
     ///
@@ -292,14 +293,22 @@ impl Document {
         let before = (
             self.path.clone(),
             self.highlighter.clone(),
+            self.language_chosen,
             self.editorconfig.clone(),
         );
         self.set_path(path);
         let result = self.save();
         if result.is_err() {
-            (self.path, self.highlighter, self.editorconfig) = before;
+            (
+                self.path,
+                self.highlighter,
+                self.language_chosen,
+                self.editorconfig,
+            ) = before;
             self.revision += 1;
             self.columns = None;
+        } else {
+            self.opened_path = None;
         }
         result
     }
@@ -769,9 +778,16 @@ impl Document {
         !self.pending && self.hex.is_none() && self.unsupported.is_none()
     }
 
-    /// 尚未读取的文档读取时用的编码：用户选的（见 `Document::chosen`），没有选时为 `None`。
-    pub(crate) fn reads_with(&self) -> Option<Encoding> {
+    /// 用户通过「通过编码重新打开」选的编码（见 `Document::chosen`），没有选时为 `None`：
+    /// 尚未读取的文档读取时，以及之后从磁盘重新读取时，按该编码解码。
+    pub fn chosen_encoding(&self) -> Option<Encoding> {
         self.chosen
+    }
+
+    /// 恢复现场时记下用户选过的编码 `encoding`，自身不读取：尚未读取的文档读取时按该编码解码，
+    /// 已有内容的文档（取自备份）之后从磁盘重新读取时按该编码解码。
+    pub fn restore_chosen_encoding(&mut self, encoding: Encoding) {
+        self.chosen = Some(encoding);
     }
 
     /// 读好以后按 `encoding` 解码时记下它，之后从磁盘重新读取仍按它解码。
@@ -825,7 +841,8 @@ impl Document {
     }
 
     /// 与 [`Document::read_any`] 相同；`as_text` 为 `true` 时图片和二进制文件也按文本读入
-    /// （「以文本方式打开」），读过的字节计入 `progress`。
+    /// （「以文本方式打开」），`encoding` 是用户选的编码时按 [`load_chosen`] 读，读过的字节计入
+    /// `progress`。
     pub(crate) fn read(
         path: &Path,
         as_text: bool,
@@ -849,10 +866,9 @@ impl Document {
             } else if !as_text && winc_preview::pdf::supported() && winc_preview::pdf::is_pdf(path)
             {
                 OpenedContent::Pdf(mtime())
-            } else if let Some(encoding) = encoding.filter(|e| *e != Encoding::Utf8) {
-                OpenedContent::Text(load_as(path, encoding))
             } else {
-                OpenedContent::Text(load_auto(path, as_text, Encoding::Utf8, progress))
+                let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);
+                OpenedContent::Text(loaded)
             }
         };
         // 远端的文件：内容和 `.editorconfig` 各要一次往返，互不依赖，同时进行。
@@ -987,18 +1003,20 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
     })
 }
 
-/// 按用户选的编码 `chosen` 重新读文件：选的是 UTF-8 时仍然读（大文件也能读），不再判断是否
-/// 二进制；选的是其他编码时按它解码；没有选时同 [`load_with`]。
+/// 按用户选的编码 `chosen` 读文件：选的是 UTF-8 时仍然读（大文件也能读），不再判断是否二进制，
+/// 也不改按 Unicode 转义显示；选的是其他编码时按该编码解码；没有选时同 [`load_auto`]。已读的字节
+/// 计入 `progress`。
 fn load_chosen(
     path: &Path,
     chosen: Option<Encoding>,
     allow_binary: bool,
     encoding: Encoding,
+    progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
     match chosen {
-        Some(Encoding::Utf8) => load_with(path, true, Encoding::Utf8, None),
+        Some(Encoding::Utf8) => load_with(path, true, Encoding::Utf8, progress),
         Some(chosen) => load_as(path, chosen),
-        None => load_auto(path, allow_binary, encoding, None),
+        None => load_auto(path, allow_binary, encoding, progress),
     }
 }
 

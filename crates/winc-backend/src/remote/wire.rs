@@ -147,8 +147,7 @@ pub(crate) const SELF: &[u8] = b"winc:self";
 
 /// 载荷超过 [`MAX_FRAME`] 时返回 [`io::ErrorKind::InvalidInput`]，不写出任何字节；其余与写入相同。
 /// 是否载荷 `payload` 能装进一帧（连同类型和请求号不超过 [`MAX_FRAME`]）；服务进程应答前
-/// 检查，它只在 Unix 上运行。
-#[cfg(unix)]
+/// 检查。
 pub(crate) fn fits_frame(payload: &[u8]) -> bool {
     HEADER + payload.len() <= MAX_FRAME
 }
@@ -294,7 +293,6 @@ impl<'a> Reader<'a> {
 }
 
 /// 把文件信息写入 `out`。
-#[cfg(any(unix, test))]
 pub(crate) fn write_metadata(out: Writer, metadata: &Metadata) -> Writer {
     let stamp = metadata.modified.unwrap_or(Stamp { secs: 0, nanos: 0 });
     let unix = metadata.unix.unwrap_or(Unix {
@@ -349,7 +347,6 @@ pub(crate) fn read_metadata(input: &mut Reader<'_>) -> io::Result<Metadata> {
 }
 
 /// 把种类写成一个字节。
-#[cfg(any(unix, test))]
 pub(crate) fn kind_byte(kind: Kind) -> u8 {
     match kind {
         Kind::File => 0,
@@ -388,7 +385,6 @@ const ERROR_KINDS: [io::ErrorKind; 13] = [
 ];
 
 /// 把错误编码为 [`kind::ERROR`] 的载荷：种类和说明。
-#[cfg(any(unix, test))]
 pub(crate) fn encode_error(error: &io::Error) -> Vec<u8> {
     let code = ERROR_KINDS
         .iter()

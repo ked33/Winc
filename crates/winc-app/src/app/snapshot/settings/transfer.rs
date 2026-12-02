@@ -70,8 +70,8 @@ fn imported_settings_replace_the_current_ones() {
     );
     let backup = dir.join("config.json.bak");
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), old);
-    assert_eq!(app.notice.kind, NoticeKind::Info);
-    let notice = app.notice.text.clone().unwrap();
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Info));
+    let notice = app.notices.text().map(str::to_owned).unwrap();
     assert!(notice.contains(&backup.display().to_string()), "{notice}");
 
     app.settings_toggle(Setting::WordWrap);
@@ -91,11 +91,8 @@ fn unrecognized_items_are_ignored_and_reported() {
     std::fs::write(&from, r#"{"editor": {"size": 18, "unknown": 1}}"#).unwrap();
     app.on_picked(Pick::ImportSettings, Some(from));
     assert_eq!(app.config.editor_size, Some(18.0));
-    assert_eq!(app.notice.kind, NoticeKind::Warning);
-    assert_eq!(
-        app.notice.text.as_deref(),
-        Some("已导入设置，1 项无法识别，已忽略")
-    );
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Warning));
+    assert_eq!(app.notices.text(), Some("已导入设置，1 项无法识别，已忽略"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -114,11 +111,8 @@ fn a_file_that_is_not_a_settings_file_changes_nothing() {
         std::fs::read_to_string(dir.join("config.json")).unwrap(),
         old
     );
-    assert_eq!(app.notice.kind, NoticeKind::Error);
-    assert_eq!(
-        app.notice.text.as_deref(),
-        Some("「notes.json」不是有效的设置文件")
-    );
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
+    assert_eq!(app.notices.text(), Some("「notes.json」不是有效的设置文件"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

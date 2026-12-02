@@ -54,8 +54,8 @@ fn assert_table(app: &App, rows: usize) {
     let tables: Vec<_> = laid
         .blocks
         .iter()
-        .flat_map(|(_, block)| {
-            block.items.iter().filter_map(|item| match item {
+        .flat_map(|entry| {
+            entry.block.items.iter().filter_map(|item| match item {
                 Item::Table { rows, .. } => Some(rows.len()),
                 _ => None,
             })
@@ -65,7 +65,7 @@ fn assert_table(app: &App, rows: usize) {
     assert!(
         laid.blocks
             .iter()
-            .all(|(_, block)| !block.text.contains("---"))
+            .all(|entry| !entry.block.text.contains("---"))
     );
     if let Some(motion) = &app.preview.markdown.motion {
         assert!(

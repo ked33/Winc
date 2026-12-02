@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use cpui_render::Frame;
 use winc_preview::markdown::Markdown;
-use winc_render::Frame;
 use winc_typeset::LaidBlock;
 
 use super::block::{lay_block, live_raw, with_cx};
-use super::{Laid, Near, SHED_BLOCKS};
+use super::{BlockEntry, Laid, Near, SHED_BLOCKS};
 use crate::app::App;
 use crate::app::preview::markdown::LiveLeaf;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
@@ -28,7 +28,7 @@ pub(crate) struct Progress {
 
 impl Progress {
     pub(super) fn new(
-        blocks: &[(u64, Arc<LaidBlock>)],
+        blocks: &[BlockEntry],
         stale: &[bool],
         unresolved: &[bool],
         repeats: Vec<u32>,
@@ -44,7 +44,7 @@ impl Progress {
             images: blocks
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (_, block))| block.has_images().then_some(i))
+                .filter_map(|(i, entry)| entry.block.has_images().then_some(i))
                 .collect(),
             repeats,
             gaps,
@@ -77,14 +77,20 @@ impl Laid {
             near.blocks.push(*i..i + 1);
         }
         let mut trimmed = false;
-        for (i, (_, block)) in self.blocks.iter_mut().enumerate() {
+        for (i, entry) in self.blocks.iter_mut().enumerate() {
+            let block = &mut entry.block;
             if !block.is_shed() && !near.holds(i, self.tops[i], block.height) {
                 *block = Arc::new(block.shed());
                 trimmed = true;
             }
         }
         if trimmed {
-            memo.keep_only(self.blocks.iter().map(|(_, block)| &*block.memo));
+            memo.keep_only(
+                self.blocks
+                    .iter()
+                    .map(|entry| &*entry.block.memo)
+                    .chain(self.work.values().map(|(_, staged)| staged.memo_keys())),
+            );
         }
     }
 
@@ -146,7 +152,7 @@ impl Laid {
                 if let Some(trace) = &mut trace {
                     trace.add_count(Counter::ImageChecked, 1);
                 }
-                let affected = self.blocks[i].1.uses_any(loaded)
+                let affected = self.blocks[i].block.uses_any(loaded)
                     || self
                         .work
                         .get(&i)
@@ -174,7 +180,7 @@ impl Laid {
         // 只检查新保留范围内的块，滚到已释放的内容时加入待办；不扫描全文找候选。
         if let Some(near) = &near {
             for i in self.near_blocks(near) {
-                if !self.progress.hidden[i] && self.blocks[i].1.is_shed() {
+                if !self.progress.hidden[i] && self.blocks[i].block.is_shed() {
                     self.stale.resize(self.blocks.len(), false);
                     self.stale[i] = true;
                     self.progress.queue(i);
@@ -236,7 +242,7 @@ impl Laid {
                     && !self.work.contains_key(&i)
                     && let Some(work) = winc_typeset::StagedBlock::new(block)
                 {
-                    self.work.insert(i, (self.blocks[i].0, work));
+                    self.work.insert(i, (self.blocks[i].hash, work));
                 }
                 let done = if let Some((_, work)) = self.work.get_mut(&i) {
                     cx.raw = None;
@@ -246,7 +252,7 @@ impl Laid {
                     Some(lay_block(cx, block, key.width, env, raw))
                 };
                 let Some(done) = done else { break };
-                let old = &self.blocks[i].1;
+                let old = &self.blocks[i].block;
                 text_changed |= old.text != done.text;
                 memo_refs_changed |= old.memo != done.memo;
                 if old.height.to_bits() != done.height.to_bits() {
@@ -259,11 +265,11 @@ impl Laid {
                     chars_from = Some(chars_from.map_or(i, |first: usize| first.min(i)));
                 }
                 self.progress.track_images(i, &done);
-                self.blocks[i].1 = Arc::new(done);
+                self.blocks[i].block = Arc::new(done);
                 if let Some((_, work)) = self.work.remove(&i) {
                     // advance 完成时已把键移入 done；旧块与 work 的重复引用计数也可能减少。
                     memo_refs_changed |=
-                        !work.memo_keys().is_empty() || !self.blocks[i].1.memo.is_empty();
+                        !work.memo_keys().is_empty() || !self.blocks[i].block.memo.is_empty();
                 }
                 self.stale[i] = false;
                 if self.unresolved.get(i).copied().unwrap_or(false) {
@@ -302,7 +308,7 @@ impl Laid {
                 // 否则排版条件相同会直接复用布局，留下不会再补齐的空白。
                 if let Some(near) = &self.near {
                     for i in self.near_blocks(near) {
-                        if !self.progress.hidden[i] && self.blocks[i].1.is_shed() {
+                        if !self.progress.hidden[i] && self.blocks[i].block.is_shed() {
                             self.stale.resize(self.blocks.len(), false);
                             self.stale[i] = true;
                             self.progress.queue(i);
@@ -315,13 +321,13 @@ impl Laid {
             }
             for (&i, (_, work)) in &self.work {
                 if self.unresolved.get(i).copied().unwrap_or(false) {
-                    let old = &self.blocks[i].1;
+                    let old = &self.blocks[i].block;
                     let top = self.tops[i];
                     let draft = work.preview(old.height, rows.0 - top, rows.1 - top);
                     drafted |= !old.items.is_empty() || !draft.items.is_empty();
                     memo_refs_changed |= old.memo != draft.memo;
                     self.progress.track_images(i, &draft);
-                    self.blocks[i].1 = Arc::new(draft);
+                    self.blocks[i].block = Arc::new(draft);
                     if let Some(trace) = &mut trace {
                         trace.add_count(Counter::DraftBlocks, 1);
                     }
@@ -348,7 +354,7 @@ impl Laid {
                 .flatten()
                 .chain(completed.iter().copied())
             {
-                let block = &self.blocks[i].1;
+                let block = &self.blocks[i].block;
                 if self.near.as_ref().is_some_and(|near| {
                     !near.holds(i, self.tops[i], block.height)
                         && !self.progress.hidden[i]
@@ -357,7 +363,7 @@ impl Laid {
                         && !block.is_shed()
                 }) {
                     memo_refs_changed |= !block.memo.is_empty();
-                    self.blocks[i].1 = Arc::new(block.shed());
+                    self.blocks[i].block = Arc::new(block.shed());
                     discarded = true;
                     if let Some(trace) = &mut trace {
                         trace.add_count(Counter::ShedBlocks, 1);
@@ -374,7 +380,7 @@ impl Laid {
                 let used = self
                     .blocks
                     .iter()
-                    .map(|(_, block)| &*block.memo)
+                    .map(|entry| &*entry.block.memo)
                     .chain(self.work.values().map(|(_, work)| work.memo_keys()));
                 if self.near.is_some() {
                     cx.memo.keep_only(used);
@@ -423,13 +429,13 @@ impl Laid {
             let mut y = if first == 0 {
                 0.0
             } else {
-                self.tops[first - 1] + self.blocks[first - 1].1.height
+                self.tops[first - 1] + self.blocks[first - 1].block.height
             };
             // 维持全量排版的浮点加法顺序，不能统一给旧坐标加高度差。
             for i in first..self.blocks.len() {
                 y += self.progress.gaps[i];
                 self.tops[i] = y;
-                y += self.blocks[i].1.height;
+                y += self.blocks[i].block.height;
             }
             self.height = y;
         }
@@ -437,11 +443,11 @@ impl Laid {
             let mut chars = if first == 0 {
                 0
             } else {
-                self.starts[first - 1] + self.blocks[first - 1].1.chars
+                self.starts[first - 1] + self.blocks[first - 1].block.chars
             };
             for i in first..self.blocks.len() {
                 self.starts[i] = chars;
-                chars += self.blocks[i].1.chars;
+                chars += self.blocks[i].block.chars;
             }
             self.chars = chars;
         }

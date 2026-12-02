@@ -1,6 +1,6 @@
 [package]
 name = "winc-syntax"
-description = "语法高亮。当前是逐行词法高亮，接口按行给出 token，以后换成 tree-sitter 时调用方不变。"
+description = "语法高亮：语言定义在构建前编译成 DFA 规则数据，运行时逐行查表给出 token。"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -11,6 +11,9 @@ homepage.workspace = true
 [dependencies]
 winc-core.workspace = true
 ropey.workspace = true
+regex-automata.workspace = true
+miniz_oxide.workspace = true
+memchr.workspace = true
 
 [lints]
 workspace = true

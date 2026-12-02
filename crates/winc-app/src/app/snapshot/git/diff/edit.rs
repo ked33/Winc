@@ -88,7 +88,7 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
     // 第 `side` 侧第 `line` 行（从 0 起）第 `col` 列的窗口坐标；`gutter` 为真时取该行行号处的坐标。
     let at = |app: &App, side: usize, line: usize, col: usize, gutter: bool| {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let row = view.rows[side]
             .iter()
             .position(|r| matches!(r, SideRow::Line { line: l, .. } if *l == line))
@@ -269,7 +269,7 @@ fn find_in_a_commit_diff_follows_the_editor_rules() {
     paint(&mut app);
     let doc = app.editor.active().unwrap();
     let view = doc.diff.as_deref().unwrap();
-    let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+    let parts = app.diff_parts(view);
     let width = parts.panes[LEFT].text.w - 2.0 * crate::app::diff::DIFF_TEXT_PAD;
     let (x, x_end) = (401.0 * app.metrics.cell, 449.0 * app.metrics.cell);
     assert!(
@@ -296,10 +296,10 @@ fn find_in_a_commit_diff_follows_the_editor_rules() {
     paint(&mut app);
     let row = |app: &App| {
         let renderer = app.frame.renderer.as_ref().unwrap();
-        let (scale, image) = (renderer.scale_factor(), renderer.image().unwrap());
+        let (scale, image) = (renderer.scale(), renderer.snapshot().unwrap());
         let doc = app.editor.active().unwrap();
         let view = doc.diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         // 单栏的第 0 行是未改动的 `a -> b`。
         let y = ((parts.body.y + app.fonts.line_height * 0.5) * scale) as usize;
         let w = image.width as usize;
@@ -352,11 +352,7 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     assert!(app.editor.diff_unified);
     let parts = |app: &App| {
         let doc = app.editor.active().unwrap();
-        crate::app::diff_parts(
-            app.layout.editor,
-            doc.diff.as_deref().unwrap(),
-            app.metrics.cell,
-        )
+        app.diff_parts(doc.diff.as_deref().unwrap())
     };
     let inline = parts(&app);
     assert_eq!(inline.panes[LEFT].text, inline.panes[RIGHT].text);

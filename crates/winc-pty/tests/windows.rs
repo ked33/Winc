@@ -223,7 +223,7 @@ fn until_helper_exits(c: &mut Client) -> std::process::ExitStatus {
     }
 }
 
-/// 伪终端的进程不在了而 shell 还在运行：报告断开，不当作退出；关闭标签时结束剩下的进程。
+/// 伪终端的进程不在了而 shell 还在运行：报告断开，不当作退出；关闭标签时结束 shell。
 #[test]
 fn losing_the_pseudo_console_is_reported_while_the_shell_runs() {
     if skip_under_wine() {
@@ -244,7 +244,7 @@ fn losing_the_pseudo_console_is_reported_while_the_shell_runs() {
     });
     assert_eq!(ended, FromHelper::Disconnected { tab: 1 });
 
-    // 伪终端的进程已经不在，关闭它不能阻塞：作业结束，辅助进程随后退出。
+    // 伪终端的进程已经不在，关闭它不能阻塞：shell 被结束，辅助进程随后退出。
     c.send(ToHelper::Close { tab: 1 });
     assert!(until_helper_exits(&mut c).success());
 }
@@ -266,4 +266,109 @@ fn closing_a_tab_ends_everything_in_it() {
     c.until_text("ready");
     c.send(ToHelper::Close { tab: 1 });
     assert!(until_helper_exits(&mut c).success());
+}
+
+/// 区分各测试启动的 `ping` 的次数（`-n`）的偏移：同时运行的测试进程各用一段。
+fn salt() -> u32 {
+    std::process::id() % 1000
+}
+
+/// 运行 PowerShell 脚本 `script`，返回标准输出。
+fn powershell(script: &str) -> String {
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .expect("启动 PowerShell");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// 命令行带 `-n count` 的 `ping` 的进程号，从小到大排列。
+fn pings(count: u32) -> Vec<u32> {
+    let filter = format!("Name = 'PING.EXE' AND CommandLine LIKE '%-n {count} %'");
+    let script = format!(
+        "Get-CimInstance Win32_Process -Filter \"{filter}\" | ForEach-Object {{ $_.ProcessId }}"
+    );
+    let mut ids: Vec<u32> = (powershell(&script).lines())
+        .filter_map(|line| line.trim().parse().ok())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// 等到 `done` 对 [`pings`] 的结果成立，返回最后一次的结果；过了 [`WAIT`] 仍不成立时也返回。
+fn wait_for_pings(count: u32, done: impl Fn(&[u32]) -> bool) -> Vec<u32> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let ids = pings(count);
+        if done(&ids) || Instant::now() >= deadline {
+            return ids;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// 结束进程 `ids`，已经退出的忽略。
+fn stop_processes(ids: &[u32]) {
+    if !ids.is_empty() {
+        let list = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        powershell(&format!(
+            "Stop-Process -Id {list} -Force -ErrorAction SilentlyContinue"
+        ));
+    }
+}
+
+/// 关闭标签：`start` 新开窗口的程序已经脱离控制台，继续运行；`start /b` 启动、仍连着控制台的
+/// 程序一同结束。
+#[test]
+fn closing_a_tab_keeps_programs_that_left_the_console() {
+    if skip_under_wine() {
+        return;
+    }
+    let (detached, attached) = (2000 + salt(), 3000 + salt());
+    let mut c = Client::start();
+    // `ping` 要用到完整的环境才能初始化网络。
+    spawn_with_full_env(&mut c, &cmd(), &["/q", "/k"]);
+    let line = format!(
+        "start \"\" /min ping -n {detached} 127.0.0.1& start /b ping -n {attached} 127.0.0.1 >NUL\r"
+    );
+    c.send(ToHelper::Input {
+        tab: 1,
+        bytes: line.into_bytes(),
+        rest: 0,
+    });
+    let started = wait_for_pings(detached, |ids| !ids.is_empty());
+    let attached_started = wait_for_pings(attached, |ids| !ids.is_empty());
+
+    c.send(ToHelper::Close { tab: 1 });
+    let exited = until_helper_exits(&mut c);
+    let (left, still) = (pings(detached), pings(attached));
+    stop_processes(&[left.as_slice(), still.as_slice()].concat());
+    assert!(exited.success());
+    assert!(!started.is_empty() && !attached_started.is_empty());
+    assert_eq!(left, started);
+    assert!(still.is_empty());
+}
+
+/// 停止程序：连同 `start` 新开窗口、已经脱离控制台的程序一起结束。
+#[test]
+fn stop_also_ends_programs_that_left_the_console() {
+    if skip_under_wine() {
+        return;
+    }
+    let detached = 4000 + salt();
+    let mut c = Client::start();
+    spawn_with_full_env(&mut c, &cmd(), &["/q", "/k"]);
+    c.send(ToHelper::Input {
+        tab: 1,
+        bytes: format!("start \"\" /min ping -n {detached} 127.0.0.1\r").into_bytes(),
+        rest: 0,
+    });
+    let started = wait_for_pings(detached, |ids| !ids.is_empty());
+
+    c.send(ToHelper::Stop { tab: 1 });
+    c.until_exit();
+    let left = wait_for_pings(detached, <[u32]>::is_empty);
+    stop_processes(&left);
+    assert!(!started.is_empty());
+    assert!(left.is_empty());
 }

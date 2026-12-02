@@ -399,6 +399,14 @@ impl App {
             })
     }
 
+    /// `(x, y)` 位于当前终端正在显示的范围内。
+    ///
+    /// 不在前台的编辑器终端仍按所在窗格排版以保持网格大小，其滚动条、分隔线和各终端的范围与该
+    /// 窗格前台的文件重叠；按这些范围做命中测试前先经此判断。
+    pub(in crate::app) fn terminal_shown_at(&self, x: f32, y: f32) -> bool {
+        self.terminal_group_at(x, y) == Some(self.terminal.group_at)
+    }
+
     /// 面板级按钮只放在面板右上角的停靠栏里，不放在编辑器终端中。
     pub(crate) fn terminal_panel_actions_here(&self) -> bool {
         let t = &self.terminal;

@@ -190,6 +190,24 @@ fn background_panes_keep_their_top_bar_controls_out_of_the_caption() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 鼠标停在后台窗格上时，悬停判断与绘制会临时把该窗格换到前台；换回后其标签栏控件仍按客户区处理。
+#[test]
+fn hovering_a_background_pane_keeps_its_tabs_out_of_the_caption() {
+    let (mut app, dir) = split_with_background_preview("caption-hover");
+    let left = app.panes.rects[0];
+    assert_ne!(left.id, app.editor.panes.focused);
+    let before: Vec<_> = app.background_tab_controls().collect();
+    let tab = before[0];
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(tab.x + tab.w / 2.0, tab.y + tab.h / 2.0);
+    assert_eq!(app.panes.hover, Some(left.id));
+    assert_eq!(app.background_tab_controls().collect::<Vec<_>>(), before);
+    paint(&mut app);
+    assert_eq!(app.background_tab_controls().collect::<Vec<_>>(), before);
+    verify_caption_controls(&app);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn caption_controls_cover_top_bar_targets() {
     let verify = verify_caption_controls;

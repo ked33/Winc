@@ -674,12 +674,12 @@ fn large_files_edit_save_and_undo() {
     let mut search = crate::Search::default();
     search.query = "STATUS".into();
     // 查找按 8 ms 的时间片分段进行，机器繁忙（例如并行运行测试）时一次调用可能无法完成搜索；
-    // 反复调用直到搜索完成或结果达到上限，使断言不依赖机器当时的负载。
+    // 反复调用直到搜索完成，使断言不依赖机器当时的负载。
     search.update(&doc);
     while !search.is_complete() {
         search.update(&doc);
     }
-    assert!(search.is_truncated());
+    assert!(search.exceeds_match_limit());
     let (start, end) = search.matches()[1];
     assert_eq!(doc.text().pos_to_line_col(start), (1, 3));
     assert_eq!(doc.text_range(start, end).unwrap(), "status");
@@ -1268,10 +1268,7 @@ fn far_lines_get_an_approximate_highlight_state_before_the_exact_one() {
     let line = 20_005;
     assert_eq!(doc.highlight_state(line, 10), None);
     let approx = doc.approx_highlight_state(line);
-    assert!(
-        matches!(approx, LineState::BlockComment { .. }),
-        "{approx:?}"
-    );
+    assert!(approx.is_quoted(), "{approx:?}");
     // 精确的状态推算完成后与近似状态一致。
     assert_eq!(doc.highlight_state(line, usize::MAX), Some(approx));
 }

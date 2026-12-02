@@ -4,7 +4,7 @@ Name:           winc
 Version:        %{winc_version}
 Release:        1
 Summary:        A lighter, faster desktop code editor
-License:        Apache-2.0
+License:        GPL-3.0-or-later
 URL:            https://winc.si
 ExclusiveArch:  x86_64 aarch64
 
@@ -39,7 +39,8 @@ A native Rust editor with its own rendering engine, Git integration and terminal
 %install
 src=%{winc_files}
 install -Dm755 "$src/winc" "$src/winc-pty" -t %{buildroot}%{_bindir}
-install -Dm755 "$src"/winc-server-Linux-* -t %{buildroot}%{_prefix}/lib/winc
+install -Dm755 "$src"/winc-server-Linux-* "$src"/winc-server-Darwin-* \
+  "$src"/winc-server-Windows-* -t %{buildroot}%{_prefix}/lib/winc
 install -Dm644 "$src/winc.desktop" "$src/winc-url-handler.desktop" \
   -t %{buildroot}%{_datadir}/applications
 install -Dm644 "$src/winc.png" %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/winc.png

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use winc_render::Rect;
+use cpui_render::Rect;
 use winc_typeset::LaidBlock;
 
 use super::{Key, Kind, Mark};
@@ -94,7 +94,7 @@ pub(super) fn summarize(block: &LaidBlock, kind: Kind, key: Key, limit: usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winc_render::Color;
+    use cpui_render::Color;
 
     fn key() -> Key {
         Key {

@@ -408,7 +408,7 @@ git-diff-side-index-missing = 暂存区 · 文件不存在
 ## 信任仓库的配置
 
 git-trust-confirm = 要信任仓库「{ $name }」吗？
-git-trust-confirm-detail = 此仓库配置了以下程序，将在提交、推送等 Git 操作时自动运行。请仅信任来源可靠的仓库。不信任时仍显示更改状态，但提交、切换分支等需运行这些程序的操作不可用。
+git-trust-confirm-detail = 此仓库配置了以下程序，将在提交、推送等 Git 操作时自动运行。请仅信任来源可靠的仓库。不信任时仍显示更改状态，但提交、切换分支等需运行这些程序的操作不可用。如需不再询问，可在「设置 › Git」中开启「信任所有仓库」。
 git-trust-more = ……共 { $count } 项
 git-trust-deny = 不信任
 git-trust-allow = 信任
@@ -648,6 +648,8 @@ git-change-popup-added = 新增 { $count } 行
 git-change-popup-deleted = 删除 { $count } 行
 git-change-popup-modified = 修改 { $count } 行
 git-change-popup-not-in-head = 新文件，上次提交中不存在
+git-change-popup-saved = 已保存的版本
+git-change-popup-not-saved = 已保存的版本中不存在
 git-change-popup-more-lines = 另有 { $count } 行未显示
 
 ## 提交视图的文件列表

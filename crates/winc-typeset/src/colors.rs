@@ -1,7 +1,7 @@
 //! Markdown 排版颜色。未覆盖的槽沿用段落上下文或当前主题的默认值。
 
+use cpui_render::Color;
 use winc_preview::markdown::Alert;
-use winc_render::Color;
 
 use crate::DiagramOverrides;
 

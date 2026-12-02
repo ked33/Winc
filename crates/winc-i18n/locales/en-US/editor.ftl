@@ -242,6 +242,14 @@ editor-vim-help-supported = supported
 editor-vim-help-unsupported = unsupported
 editor-vim-help-ex = Command-line commands (the bracketed part is optional)
 editor-vim-help-options = Options for :set (abbreviation in parentheses)
+editor-vim-help-lists = Lists and read-only views (file tree, search results, outline, commit list, Git log, read-only previews)
+editor-vim-help-list-move = Move up and down
+editor-vim-help-list-ends = Move to the first or last row
+editor-vim-help-list-page = Page down or up
+editor-vim-help-list-fold = Collapse or expand (lists only)
+editor-vim-help-list-open = Open (lists only)
+editor-vim-help-list-focus = Move focus between the sidebar, editor and terminal
+editor-vim-help-tree = File tree
 editor-vim-key-notice = { $key } was handled by Vim, so { $action } didn’t run
 
 ## Copy and paste.
@@ -266,6 +274,8 @@ editor-paste-image-markdown-only = Images can only be pasted into Markdown files
 editor-paste-image-save-failed = Couldn’t save the image: { $error }
 editor-paste-clipboard-empty = The clipboard is empty
 editor-paste-clipboard-unavailable = Couldn’t write to the system clipboard
+editor-copied-image = Copied image
+editor-copy-image-failed = Couldn’t copy the image: { $error }
 editor-paste-copy-name = { $stem } copy{ $ext }
 editor-paste-copy-name-numbered = { $stem } copy { $number }{ $ext }
 

@@ -25,9 +25,13 @@ desktop-file-validate "$appdir/usr/share/applications/winc.desktop"
 deb="$workdir/deb"
 mkdir -p "$deb/DEBIAN" "$deb/usr/share/doc/winc" "$bundle/deb" "$bundle/appimage"
 cp -a "$appdir/usr" "$deb/"
-# The remote server is uploaded to Linux hosts, never run from here: it lives beside the libraries,
-# not on the PATH. Both architectures ship in every package.
-servers=("$root/target/remote-server/winc-server-Linux-x86_64" "$root/target/remote-server/winc-server-Linux-aarch64")
+# The remote servers are uploaded to hosts, never run from here: they live beside the libraries,
+# not on the PATH. Every host system ships in every package.
+servers=("$root/target/remote-server/winc-server-Linux-x86_64" "$root/target/remote-server/winc-server-Linux-aarch64"
+  "$root/target/remote-server/winc-server-Darwin-arm64"
+  "$root/target/remote-server/winc-server-Darwin-x86_64"
+  "$root/target/remote-server/winc-server-Windows-x86_64"
+  "$root/target/remote-server/winc-server-Windows-aarch64")
 install -Dm755 "${servers[@]}" -t "$deb/usr/lib/winc"
 # File manager context menus and the winc:// link handler belong to the installed package only: the
 # AppImage installs nothing.

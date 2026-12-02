@@ -75,9 +75,9 @@ impl App {
     }
 
     /// 当前标签中 `(x, y)` 所在的分隔线：第几条（第 `n` 个与第 `n + 1` 个终端之间）。可拖动的范围
-    /// 是分隔线两侧各放宽 [`GRIP`]；被浮层遮住时为 `None`。
+    /// 是分隔线两侧各放宽 [`GRIP`]；被浮层遮住或该处未显示当前终端时为 `None`。
     pub(in crate::app) fn terminal_split_at(&self, x: f32, y: f32) -> Option<usize> {
-        if self.overlay_covers(x, y) {
+        if !self.terminal_shown_at(x, y) {
             return None;
         }
         let column = self.terminal_right();
@@ -157,9 +157,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 当前标签中 `(x, y)` 所在的、不在前台的终端的位置；被浮层遮住时为 `None`。
+    /// 当前标签中 `(x, y)` 所在的、不在前台的终端的位置；被浮层遮住或该处未显示当前终端时为
+    /// `None`。
     pub(in crate::app) fn terminal_pane_at(&self, x: f32, y: f32) -> Option<usize> {
-        if self.overlay_covers(x, y) {
+        if !self.terminal_shown_at(x, y) {
             return None;
         }
         let tab = self.terminal.tab().filter(|t| t.pane_count() > 1)?;

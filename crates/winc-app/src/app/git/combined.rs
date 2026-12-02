@@ -17,10 +17,10 @@ use crate::app::diff::{DIFF_HEADER, DiffTarget};
 use crate::app::git::blame::{BlameKey, blame_label};
 use crate::app::git::commit::CommitGroup;
 use crate::app::{DIFF_TEXT_PAD, diff_parts};
+use cpui_render::Rect;
 use winc_core::Selection;
 use winc_editor::diff_view::{LEFT, RIGHT};
 use winc_editor::git::BlameCommit;
-use winc_render::Rect;
 use winit::event::MouseButton;
 
 mod blame;
@@ -1012,7 +1012,7 @@ impl App {
             let Body::Ready(view) = &mut section.body else {
                 continue;
             };
-            let parts = diff_parts(body, view, cell);
+            let parts = diff_parts(body, view, cell, self.diff.split_share);
             let text_w = parts.panes[LEFT].text.w.min(parts.panes[RIGHT].text.w);
             let cols = ((text_w - 2.0 * DIFF_TEXT_PAD) / cell).floor().max(1.0) as usize;
             changed |= view.set_wrap(wrap.then_some((cols, tab_width)));

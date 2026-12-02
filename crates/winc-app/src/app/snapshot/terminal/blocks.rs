@@ -493,10 +493,7 @@ fn a_long_command_finishing_in_the_background_is_noticed() {
     assert_eq!(app.terminal.tabs[0].unseen, None, "回来时看到的就是它");
     app.window.focused = true;
     app.terminal_window_focused();
-    assert_eq!(
-        app.notice.text.as_deref(),
-        Some("「cargo build」已完成（12.4 s）")
-    );
+    assert_eq!(app.notices.text(), Some("「cargo build」已完成（12.4 s）"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

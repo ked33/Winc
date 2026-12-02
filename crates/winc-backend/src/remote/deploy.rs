@@ -8,8 +8,12 @@
 //! shell 可能是 csh、fish，在 Windows 主机上是 cmd 或 PowerShell，它们对引号、`<`、`|`、`&` 的
 //! 解释各不相同。命令行开头的 `echo` 同时用来认出 Windows 主机（见 [`PROBE`]）。
 //!
-//! 服务进程保存在 `<上传目录>/<内容摘要>/winc-server`：不同版本、不同架构的程序摘要不同，
-//! 互不覆盖。每次连接只保留用上的这一个版本，其余的随即删除。
+//! 登录 shell 是 cmd 或 PowerShell 的 Windows 主机上没有 `sh`：认出之后改用另一条命令再登录
+//! 一次（见 [`Deploy::windows_ssh_command`]），由 PowerShell 运行同样步骤的脚本。在 Windows 主机
+//! 上用 Git Bash 等登录时运行原来的脚本，系统名归为 `Windows-<架构>`。
+//!
+//! 服务进程保存在 `<上传目录>/<内容摘要>/winc-server`（Windows 主机上加 `.exe`）：不同版本、不同
+//! 架构的程序摘要不同，互不覆盖。每次连接只保留用上的这一个版本，其余的随即删除。
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -17,18 +21,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Connection, Ssh, quote, ssh};
+use super::{Connection, Host, Shell, Ssh, quote, ssh};
 use crate::Target;
 
 /// 引导脚本，经标准输入交给远端的 `sh -s` 运行。参数依次是上传目录，以及每个服务进程的系统、
 /// 摘要和字节数。
 ///
 /// 脚本写成一行：`sh` 读完一整行才开始执行，此后才上传程序，上传的内容不会被 `sh` 当作脚本
-/// 读走。输出的每一行以 `winc:` 开头，与登录脚本的输出区分。上传的内容先写入临时文件，字节数
-/// 相符后才改名；已有程序的字节数与本机的不符时重新上传。启动前删除上传目录中其他版本：只删
-/// 名字是小写十六进制摘要、其中只有 `winc-server` 的子目录，先删文件再删空目录，不递归。
+/// 读走。输出的每一行以 `winc:` 开头，与登录脚本的输出区分；先报告主机的系统。上传的内容先写入
+/// 临时文件，字节数相符后才改名；已有程序的字节数与本机的不符时重新上传。启动前删除上传目录中
+/// 其他版本：只删名字是小写十六进制摘要、其中只有服务进程的子目录，先删文件再删空目录，不递归。
 const SCRIPT: &str = concat!(
-    "dir=$1; shift; sys=$(uname -s)-$(uname -m); digest=; ",
+    "dir=$1; shift; sys=$(uname -s)-$(uname -m); digest=; x=; ",
+    "case $sys in MINGW*|MSYS*|CYGWIN*) sys=Windows-$(uname -m); x=.exe ;; esac; ",
+    "echo \"winc:host $sys\"; ",
     "while [ $# -ge 3 ]; do ",
     "if [ \"$1\" = \"$sys\" ]; then digest=$2; size=$3; fi; shift 3; ",
     "done; ",
@@ -37,7 +43,7 @@ const SCRIPT: &str = concat!(
     "\"\") dir=$HOME/.winc-server ;; ",
     "\"~/\"*) dir=$HOME/${dir#\"~/\"} ;; ",
     "esac; ",
-    "bin=$dir/$digest/winc-server; ",
+    "bin=$dir/$digest/winc-server$x; ",
     "if [ ! -x \"$bin\" ] || [ $(wc -c < \"$bin\") -ne \"$size\" ]; then ",
     "echo \"winc:need $sys\"; umask 077; ",
     "mkdir -p \"$dir/$digest\" && tmp=$bin.$$ && head -c \"$size\" > \"$tmp\" && ",
@@ -47,8 +53,8 @@ const SCRIPT: &str = concat!(
     "for old in \"$dir\"/*; do name=${old##*/}; ",
     "rest=$(printf %s \"$name\" | tr -d 0-9a-f); ",
     "if [ -z \"$rest\" ] && [ \"$name\" != \"$digest\" ] && ",
-    "[ \"$(ls -A \"$old\")\" = winc-server ]; then ",
-    "rm -f \"$old/winc-server\" && rmdir \"$old\"; fi; ",
+    "[ \"$(ls -A \"$old\")\" = winc-server$x ]; then ",
+    "rm -f \"$old/winc-server$x\" && rmdir \"$old\"; fi; ",
     "done 2>/dev/null; ",
     "echo \"winc:ready\"; exec \"$bin\"",
 );
@@ -152,11 +158,117 @@ impl Deploy {
     }
 }
 
+impl Deploy {
+    /// 返回在登录 shell 为 cmd 或 PowerShell 的 Windows 主机上运行引导脚本的命令：经 `ssh` 连接
+    /// `target`，由 PowerShell 运行与引导脚本同样步骤的脚本，参数与 [`Deploy::ssh_command`] 相同。
+    ///
+    /// 脚本编码在 `-EncodedCommand` 中，命令行只有普通的词，cmd 和 PowerShell 都按原样传给
+    /// `powershell`；标准输入留给上传的程序和此后的请求。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Deploy::command`]。
+    pub fn windows_ssh_command(&self, target: &Target, options: Ssh) -> io::Result<Command> {
+        // 与引导脚本相同的检查。
+        self.command()?;
+        let script = self.windows_script();
+        let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let mut command = ssh(target, options);
+        command
+            .args(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive"])
+            .args(["-ExecutionPolicy", "Bypass", "-EncodedCommand"])
+            .arg(base64(&utf16));
+        Ok(command)
+    }
+
+    /// 返回填好上传目录和各个 Windows 服务进程的 [`WINDOWS_SCRIPT`]。
+    fn windows_script(&self) -> String {
+        let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
+        let dir = match self.dir.as_str() {
+            "" => "(Join-Path $HOME '.winc-server')".to_owned(),
+            dir => match dir.strip_prefix("~/") {
+                Some(rest) => format!("(Join-Path $HOME {})", quoted(rest)),
+                None => quoted(dir),
+            },
+        };
+        let programs: Vec<String> = (self.programs.iter())
+            .filter(|program| program.system.starts_with("Windows-"))
+            .map(|program| {
+                let (system, digest) = (quoted(&program.system), quoted(&program.digest));
+                format!("{system}=@({digest},{})", program.content.len())
+            })
+            .collect();
+        WINDOWS_SCRIPT
+            .replace("@DIR@", &dir)
+            .replace("@PROGRAMS@", &programs.join(";"))
+    }
+}
+
+/// Windows 主机上的引导脚本，由 PowerShell 运行，步骤与 [`SCRIPT`] 相同：报告系统，缺少服务
+/// 进程时从标准输入接收，删除其他版本，最后启动服务进程并等它退出。
+///
+/// `@DIR@` 是上传目录的表达式，`@PROGRAMS@` 是系统名到摘要和字节数的表。输出直接写到标准输出的
+/// 字节流：经 PowerShell 的输出会被转换编码、加上 CRLF。服务进程不经 PowerShell 的管道启动，
+/// 继承标准输入输出，请求和应答的字节原样传递。
+const WINDOWS_SCRIPT: &str = r#"$ErrorActionPreference='Stop'
+$out=[Console]::OpenStandardOutput()
+function Say($t){$b=[Text.Encoding]::UTF8.GetBytes("winc:$t`n");$out.Write($b,0,$b.Length);$out.Flush()}
+$a=switch($env:PROCESSOR_ARCHITECTURE){'AMD64'{'x86_64'}'ARM64'{'aarch64'}default{$env:PROCESSOR_ARCHITECTURE}}
+$sys="Windows-$a"
+Say "host $sys"
+$p=@{@PROGRAMS@}[$sys]
+if(-not $p){Say "unsupported $sys";exit 0}
+$d=@DIR@
+$bin=Join-Path (Join-Path $d $p[0]) 'winc-server.exe'
+if(-not(Test-Path -LiteralPath $bin) -or (Get-Item -LiteralPath $bin).Length -ne $p[1]){
+Say "need $sys"
+$tmp="$bin.$PID"
+try{
+New-Item -ItemType Directory -Force -Path (Split-Path $bin)|Out-Null
+$in=[Console]::OpenStandardInput();$f=[IO.File]::Create($tmp);$buf=New-Object byte[] 65536;$left=[long]$p[1]
+while($left -gt 0){$n=$in.Read($buf,0,[int][Math]::Min($buf.Length,$left));if($n -le 0){break};$f.Write($buf,0,$n);$left-=$n}
+$f.Close()
+if($left -ne 0){throw 'short'}
+Move-Item -Force -LiteralPath $tmp -Destination $bin
+}catch{if($f){$f.Dispose()};Remove-Item -Force -LiteralPath $tmp -ErrorAction SilentlyContinue;Say 'failed';exit 1}
+}
+Get-ChildItem -LiteralPath $d -Directory -ErrorAction SilentlyContinue|Where-Object{$_.Name -cmatch '^[0-9a-f]+$' -and $_.Name -ne $p[0]}|ForEach-Object{$i=@(Get-ChildItem -LiteralPath $_.FullName -Force);if($i.Count -eq 1 -and $i[0].Name -eq 'winc-server.exe'){Remove-Item -Force -LiteralPath $i[0].FullName -ErrorAction SilentlyContinue;Remove-Item -LiteralPath $_.FullName -ErrorAction SilentlyContinue}}
+Say 'ready'
+$s=New-Object Diagnostics.ProcessStartInfo $bin
+$s.UseShellExecute=$false
+$r=[Diagnostics.Process]::Start($s)
+$r.WaitForExit()
+exit $r.ExitCode
+"#;
+
+/// 返回 `bytes` 的 Base64 编码（标准字母表，补齐 `=`），PowerShell 的 `-EncodedCommand` 用。
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[(group >> (18 - 6 * i) & 0x3f) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
 /// 建立连接失败的原因。
 #[derive(Debug)]
 pub enum ConnectError {
     /// 远端主机的系统或架构没有对应的服务进程；内容是远端报告的系统名。
     Unsupported(String),
+    /// 远端是登录 shell 为 cmd 或 PowerShell 的 Windows 主机：改用
+    /// [`Deploy::windows_ssh_command`] 的命令，经 [`Connection::deploy_windows`] 再连接一次。
+    Windows(Shell),
     /// 子进程没有启动服务进程就结束了，例如登录失败或无法写入上传目录；内容是它的错误输出，
     /// 可能为空。
     Failed(String),
@@ -170,6 +282,7 @@ impl std::fmt::Display for ConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported(system) => write!(f, "unsupported remote system: {system}"),
+            Self::Windows(_) => f.write_str("the remote host runs Windows"),
             Self::Failed(message) if message.is_empty() => f.write_str("connection failed"),
             Self::Failed(message) => f.write_str(message),
             Self::Io(error) => error.fmt(f),
@@ -182,7 +295,7 @@ impl std::error::Error for ConnectError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
-            Self::Unsupported(_) | Self::Failed(_) | Self::Aborted => None,
+            Self::Unsupported(_) | Self::Windows(_) | Self::Failed(_) | Self::Aborted => None,
         }
     }
 }
@@ -273,10 +386,37 @@ impl Connection {
     ///
     /// 见 [`ConnectError`]。失败时子进程已经结束。
     pub fn deploy_reporting(
+        command: Command,
+        deploy: &Deploy,
+        abort: &Abort,
+        report: &dyn Fn(Stage),
+    ) -> Result<Self, ConnectError> {
+        Self::start(command, deploy, abort, report, None)
+    }
+
+    /// 同 [`Connection::deploy_reporting`]，`command` 是 [`Deploy::windows_ssh_command`] 给出的
+    /// 命令：远端已知是登录 shell 为 `shell` 的 Windows 主机，引导脚本在命令行中，不经标准输入。
+    ///
+    /// # Errors
+    ///
+    /// 见 [`ConnectError`]。失败时子进程已经结束。
+    pub fn deploy_windows(
+        command: Command,
+        deploy: &Deploy,
+        shell: Shell,
+        abort: &Abort,
+        report: &dyn Fn(Stage),
+    ) -> Result<Self, ConnectError> {
+        Self::start(command, deploy, abort, report, Some(shell))
+    }
+
+    /// 启动 `command` 并完成引导；`windows` 为 `Some` 时远端是登录 shell 为该种类的 Windows 主机。
+    fn start(
         mut command: Command,
         deploy: &Deploy,
         abort: &Abort,
         report: &dyn Fn(Stage),
+        windows: Option<Shell>,
     ) -> Result<Self, ConnectError> {
         // 自成一个进程组：中止时连同它启动的进程一起结束（见 `abandon`）。
         #[cfg(unix)]
@@ -302,16 +442,30 @@ impl Connection {
         let errors = Messages::collect(errors);
         let mut input = BufReader::new(input);
 
-        let step = bootstrap(&mut input, &mut output, deploy, report);
+        let step = match windows {
+            None => bootstrap(&mut input, &mut output, deploy, report),
+            Some(shell) => read_line(&mut input).and_then(|line| {
+                let step = follow(line, &mut input, &mut output, deploy, report)?;
+                // 脚本报告的是 Windows 的系统名；登录 shell 由调用方给出。
+                Ok(match step {
+                    Step::Ready(_) => Step::Ready(Host::Windows(shell)),
+                    other => other,
+                })
+            }),
+        };
         let Some(child) = abort.take() else {
             return Err(ConnectError::Aborted);
         };
         let mut child = child;
-        match step {
-            Ok(Step::Ready) => {}
+        let host = match step {
+            Ok(Step::Ready(host)) => host,
             Ok(Step::Unsupported(system)) => {
                 abandon(&mut child);
                 return Err(ConnectError::Unsupported(system));
+            }
+            Ok(Step::Windows(shell)) => {
+                abandon(&mut child);
+                return Err(ConnectError::Windows(shell));
             }
             // 读写失败也是因为子进程结束了：原因在它的错误输出中。
             Ok(Step::Ended) | Err(_) => {
@@ -319,9 +473,10 @@ impl Connection {
                 abandon(&mut child);
                 return Err(ConnectError::Failed(errors.wait()));
             }
-        }
+        };
         // 引导阶段已读入缓冲区的内容属于服务进程的应答，连同缓冲区一起交出。
-        let connection = Self::attach(input, output, Some(child));
+        let mut connection = Self::attach(input, output, Some(child));
+        connection.host = host;
         {
             let mut state = abort.0.lock().unwrap_or_else(PoisonError::into_inner);
             if state.aborted {
@@ -350,22 +505,21 @@ pub enum Stage {
     Starting,
 }
 
-/// 认出 Windows 主机时报告的系统名。
-const WINDOWS: &str = "Windows";
-
 /// 引导阶段的结果。
 enum Step {
-    /// 服务进程即将启动。
-    Ready,
+    /// 服务进程即将启动；内容是主机的系统和登录 shell。
+    Ready(Host),
     /// 远端的系统没有对应的服务进程。
     Unsupported(String),
+    /// 登录 shell 是 cmd 或 PowerShell 的 Windows 主机：要改用 [`Deploy::windows_ssh_command`]。
+    Windows(Shell),
     /// 脚本报告失败，或没有输出就结束了。
     Ended,
 }
 
 /// 把引导脚本交给远端的 `sh`，读取输出，在脚本要求时上传与远端系统对应的服务进程。
 ///
-/// 先认出 [`PROBE`] 的输出：是 Windows 主机时不再等待，那里没有运行脚本的 `sh`。
+/// 先认出 [`PROBE`] 的输出：是 cmd 或 PowerShell 时不再等待，那里没有运行脚本的 `sh`。
 fn bootstrap(
     input: &mut impl BufRead,
     output: &mut impl Write,
@@ -380,36 +534,54 @@ fn bootstrap(
     let mut line = read_line(input)?;
     if let Some(probe) = line.as_deref().and_then(|line| line.strip_prefix("os=")) {
         if probe.starts_with("Windows_NT") {
-            return Ok(Step::Unsupported(WINDOWS.to_owned()));
+            return Ok(Step::Windows(Shell::Cmd));
         }
         line = read_line(input)?;
     }
     if line.as_deref() == Some("ps") {
-        return Ok(Step::Unsupported(WINDOWS.to_owned()));
+        return Ok(Step::Windows(Shell::PowerShell));
     }
-    if let Some(system) = line.as_deref().and_then(|line| line.strip_prefix("need ")) {
-        // 脚本只会要求它在参数中找到的系统。
-        let Some(program) = deploy.programs.iter().find(|p| p.system == system) else {
+    follow(line, input, output, deploy, report)
+}
+
+/// 从脚本输出的 `line` 起读到结束：记下主机的系统，在脚本要求时上传服务进程，直到它报告即将
+/// 启动、系统不受支持或失败。
+fn follow(
+    mut line: Option<String>,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    deploy: &Deploy,
+    report: &dyn Fn(Stage),
+) -> io::Result<Step> {
+    let mut host = Host::Unix;
+    loop {
+        let Some(text) = line.as_deref() else {
             return Ok(Step::Ended);
         };
-        report(Stage::Uploading);
-        // 脚本中途失败时不再读取，写入随之失败；原因由接下来的一行或错误输出说明。
-        let _ = output
-            .write_all(&program.content)
-            .and_then(|()| output.flush());
+        if let Some(system) = text.strip_prefix("host ") {
+            if system.starts_with("Windows-") {
+                host = Host::Windows(Shell::Posix);
+            }
+        } else if let Some(system) = text.strip_prefix("need ") {
+            // 脚本只会要求它在参数中找到的系统。
+            let Some(program) = deploy.programs.iter().find(|p| p.system == system) else {
+                return Ok(Step::Ended);
+            };
+            report(Stage::Uploading);
+            // 脚本中途失败时不再读取，写入随之失败；原因由接下来的一行或错误输出说明。
+            let _ = output
+                .write_all(&program.content)
+                .and_then(|()| output.flush());
+        } else if text == "ready" {
+            report(Stage::Starting);
+            return Ok(Step::Ready(host));
+        } else if let Some(system) = text.strip_prefix("unsupported ") {
+            return Ok(Step::Unsupported(system.to_owned()));
+        } else {
+            return Ok(Step::Ended);
+        }
         line = read_line(input)?;
     }
-    Ok(match line.as_deref() {
-        Some("ready") => {
-            report(Stage::Starting);
-            Step::Ready
-        }
-        Some(line) => match line.strip_prefix("unsupported ") {
-            Some(system) => Step::Unsupported(system.to_owned()),
-            None => Step::Ended,
-        },
-        None => Step::Ended,
-    })
 }
 
 /// 读到脚本输出的下一行，返回去掉前缀后的内容；输出结束，或跳过的内容超过 [`PREAMBLE_MAX`]
@@ -548,14 +720,58 @@ mod tests {
         };
         // cmd：`%OS%` 被展开，整行（连同后面的 `sh …`）都是 `echo` 的输出。
         let (step, _) = run(b"winc:os=Windows_NT winc:ps; sh -s -- '' 'Linux-x86_64'\r\n");
-        assert!(matches!(step, Step::Unsupported(system) if system == WINDOWS));
+        assert!(matches!(step, Step::Windows(Shell::Cmd)));
         // PowerShell：两个参数各一行。
         let (step, _) = run(b"winc:os=%OS%\r\nwinc:ps\r\n");
-        assert!(matches!(step, Step::Unsupported(system) if system == WINDOWS));
+        assert!(matches!(step, Step::Windows(Shell::PowerShell)));
         // POSIX shell：原样输出一行，接着是脚本的输出；脚本先经标准输入送出。
-        let (step, sent) = run(b"winc:os=%OS% winc:ps\nwinc:ready\n");
-        assert!(matches!(step, Step::Ready));
+        let (step, sent) = run(b"winc:os=%OS% winc:ps\nwinc:host Linux-x86_64\nwinc:ready\n");
+        assert!(matches!(step, Step::Ready(Host::Unix)));
         assert_eq!(sent, [SCRIPT.as_bytes(), b"\n"].concat());
+        // Git Bash 等：脚本把系统名归为 Windows，登录 shell 是 POSIX shell。
+        let (step, _) = run(b"winc:os=%OS% winc:ps\nwinc:host Windows-x86_64\nwinc:ready\n");
+        assert!(matches!(step, Step::Ready(Host::Windows(Shell::Posix))));
+    }
+
+    #[test]
+    fn the_windows_script_carries_only_the_windows_programs() {
+        let mut deploy = deploy("~/it's here", "0af3");
+        deploy.programs.push(Program {
+            system: "Windows-x86_64".to_owned(),
+            digest: "b1".to_owned(),
+            content: vec![0; 9],
+        });
+        let script = deploy.windows_script();
+        assert!(
+            script.contains("$p=@{'Windows-x86_64'=@('b1',9)}[$sys]"),
+            "{script}"
+        );
+        assert!(
+            script.contains("$d=(Join-Path $HOME 'it''s here')"),
+            "{script}"
+        );
+        assert!(!script.contains("Linux"));
+
+        let target = Target::new("alice@winbox").unwrap();
+        let command = deploy.windows_ssh_command(&target, Ssh::default()).unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
+        let encoded = args.last().unwrap();
+        assert_eq!(args[args.len() - 2], "-EncodedCommand");
+        // 命令行中只有普通的词：Base64 的字母表在 cmd 和 PowerShell 中都没有特殊含义。
+        assert!(
+            encoded
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+        );
+    }
+
+    #[test]
+    fn base64_matches_the_standard_alphabet_and_padding() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
 
     #[test]
@@ -594,10 +810,10 @@ mod tests {
             let step = bootstrap(&mut &*script, &mut sent, &deploy, &|_| {}).unwrap();
             (step, sent.split_off(SCRIPT.len() + 1))
         };
-        assert!(matches!(run(b"winc:ready\n"), (Step::Ready, sent) if sent.is_empty()));
+        assert!(matches!(run(b"winc:ready\n"), (Step::Ready(_), sent) if sent.is_empty()));
         assert!(matches!(
             run(b"winc:need Linux-x86_64\nwinc:ready\n"),
-            (Step::Ready, sent) if sent == [0; 7]
+            (Step::Ready(_), sent) if sent == [0; 7]
         ));
         assert!(matches!(
             run(b"winc:need Linux-x86_64\nwinc:failed\n"),

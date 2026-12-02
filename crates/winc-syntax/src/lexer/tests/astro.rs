@@ -8,7 +8,7 @@ use super::*;
 fn astro_frontmatter_and_template() {
     let (tokens, next) = lex("a.astro", "---", LineState::Start);
     assert_eq!(tokens, vec![("---".into(), TokenKind::Decorator)]);
-    assert_eq!(next, LineState::Frontmatter { inner: 0 });
+    assert_eq!(next.embedded_language().map(|l| l.id), Some("typescript"));
 
     let (tokens, next) = lex("a.astro", "import Layout from './Layout.astro';", next);
     assert_eq!(tokens[0], ("import".into(), TokenKind::Keyword));
@@ -17,7 +17,6 @@ fn astro_frontmatter_and_template() {
             .iter()
             .any(|(text, kind)| text == "'./Layout.astro'" && *kind == TokenKind::String)
     );
-    assert!(matches!(next, LineState::Frontmatter { .. }));
 
     let (tokens, next) = lex("a.astro", "---", next);
     assert_eq!(tokens, vec![("---".into(), TokenKind::Decorator)]);
@@ -34,20 +33,18 @@ fn astro_frontmatter_and_template() {
     assert_eq!(next, LineState::Normal);
 
     let (_, next) = lex("a.astro", "<script>", next);
-    assert!(matches!(next, LineState::Embedded { script: true, .. }));
+    assert_eq!(next.embedded_language().map(|l| l.id), Some("typescript"));
 
     // frontmatter 中的块注释和模板字符串同样跨行。
-    let (_, mut next) = lex("a.astro", "---", LineState::Start);
-    let (tokens, state) = lex("a.astro", "/* note", next);
+    let (_, next) = lex("a.astro", "---", LineState::Start);
+    let (tokens, next) = lex("a.astro", "/* note", next);
     assert_eq!(tokens, vec![("/* note".into(), TokenKind::Comment)]);
-    next = state;
-    let (_, state) = lex("a.astro", "still note */", next);
-    next = state;
-    let (tokens, state) = lex("a.astro", "const s = `a", next);
+    let (_, next) = lex("a.astro", "still note */", next);
+    let (tokens, next) = lex("a.astro", "const s = `a", next);
     assert_eq!(tokens[0], ("const".into(), TokenKind::Keyword));
-    next = state;
     let (_, next) = lex("a.astro", "b`;", next);
-    assert!(matches!(next, LineState::Frontmatter { .. }));
+    let (tokens, _) = lex("a.astro", "let x = 1;", next);
+    assert_eq!(tokens[0], ("let".into(), TokenKind::Keyword));
 }
 
 /// 首行不是 `---` 时没有 frontmatter；只有第一行的 `---` 才算开始，普通行传入 `Normal`
@@ -64,7 +61,7 @@ fn astro_frontmatter_starts_only_at_the_first_line() {
 
     // 分隔线可以带行尾空白。
     let (_, next) = lex("a.astro", "---  ", LineState::Start);
-    assert_eq!(next, LineState::Frontmatter { inner: 0 });
+    assert_eq!(next.embedded_language().map(|l| l.id), Some("typescript"));
 }
 
 /// frontmatter 中多行模板字符串里的 `---` 是 TypeScript 的内容，不结束 frontmatter。
@@ -75,15 +72,8 @@ fn astro_fence_inside_a_template_literal_does_not_close_frontmatter() {
     let (tokens, next) = lex("a.astro", "---", next);
     assert_eq!(tokens, vec![("---".into(), TokenKind::String)]);
     let (_, next) = lex("a.astro", "`;", next);
-    assert_eq!(next, LineState::Frontmatter { inner: 0 });
+    assert_eq!(next.embedded_language().map(|l| l.id), Some("typescript"));
     let (tokens, next) = lex("a.astro", "---", next);
     assert_eq!(tokens, vec![("---".into(), TokenKind::Decorator)]);
     assert_eq!(next, LineState::Normal);
-}
-
-/// 内层状态放不进紧凑编码时只丢掉内层状态，仍留在 frontmatter 中。
-#[test]
-fn astro_frontmatter_survives_an_inner_state_that_does_not_fit() {
-    let state = LineState::Frontmatter { inner: 0x23 };
-    assert_eq!(expand(compact(state)), LineState::Frontmatter { inner: 0 });
 }

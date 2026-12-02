@@ -8,13 +8,19 @@ use std::path::{Path, PathBuf};
 
 /// 把在 `root` 所在主机上运行的程序输出的路径 `text` 转换为本程序使用的路径。
 ///
-/// 绝对路径按该主机上的路径处理；其余路径相对于 `root`。
+/// 绝对路径按该主机上的路径处理（Windows 主机上是 `C:\…` 等写法）；其余路径相对于 `root`。
 #[must_use]
 pub fn resolve(root: &Path, text: &str) -> PathBuf {
-    match winc_backend::locate(root).filter(|_| text.starts_with('/')) {
-        Some(remote) => winc_backend::virtual_path(&remote.target, text.as_bytes()),
-        None => crate::wsl::resolve(root, text),
+    if let Some(remote) = winc_backend::locate(root) {
+        let absolute = match on_windows(&remote) {
+            true => winc_backend::host_path::from_windows_text(text),
+            false => text.starts_with('/').then(|| text.as_bytes().to_vec()),
+        };
+        if let Some(wire) = absolute {
+            return winc_backend::virtual_path(&remote.target, &wire);
+        }
     }
+    crate::wsl::resolve(root, text)
 }
 
 /// 返回把 `path` 传给在 `root` 所在主机上运行的程序时使用的写法。
@@ -24,8 +30,16 @@ pub fn resolve(root: &Path, text: &str) -> PathBuf {
 pub fn arg(root: &Path, path: &Path) -> String {
     match (winc_backend::locate(root), winc_backend::locate(path)) {
         (Some(root), Some(remote)) if root.target == remote.target => {
-            String::from_utf8_lossy(&remote.path).into_owned()
+            let windows = on_windows(&remote)
+                .then(|| winc_backend::host_path::windows_text(&remote.path))
+                .flatten();
+            windows.unwrap_or_else(|| String::from_utf8_lossy(&remote.path).into_owned())
         }
         _ => crate::wsl::git_arg(root, path),
     }
+}
+
+/// 是否 `remote` 在 Windows 主机上：那里的程序使用 `C:/…` 这样的路径。
+fn on_windows(remote: &winc_backend::Location) -> bool {
+    winc_backend::remote::host(&remote.target).is_some_and(winc_backend::remote::Host::is_windows)
 }

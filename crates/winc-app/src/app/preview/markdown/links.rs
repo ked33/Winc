@@ -2,6 +2,7 @@
 //! 的控件（复制代码、开合折叠块、收起标题、勾选任务）。
 
 use super::*;
+use crate::app::NoticeKind;
 use winc_preview::markdown::syntax::{CONTENTS, WIKI};
 
 /// 正文链接无法打开的原因。
@@ -184,10 +185,10 @@ impl App {
             Some(_) => self.flash(t!("preview-markdown-link-file-not-found")),
             None => {
                 if let Err(e) = system::open_url(url) {
-                    self.flash(t!(
-                        "preview-markdown-link-open-failed",
-                        error = e.to_string()
-                    ));
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("preview-markdown-link-open-failed", error = e.to_string()),
+                    );
                 }
             }
         }

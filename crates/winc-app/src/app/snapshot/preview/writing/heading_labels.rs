@@ -4,7 +4,7 @@ use super::*;
 use winc_config::TextWidth;
 
 fn pixels_in(app: &App, rect: Rect) -> Vec<u32> {
-    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let x0 = (rect.x * SCALE).ceil() as usize;
     let x1 = (rect.right() * SCALE).floor() as usize;
     let y0 = (rect.y * SCALE).ceil() as usize;
@@ -36,9 +36,7 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
         app.config.markdown_toc = Some(toc);
         app.config.markdown_minimap = Some(minimap);
         app.state.markdown_toc_pinned = pinned;
-        app.frame.renderer = Some(
-            Renderer::offscreen(window, SIZE.1, SCALE, app.palette.frame_bg, None, None).unwrap(),
-        );
+        app.frame.renderer = Some(offscreen(&app, (window, SIZE.1), SCALE));
         settle(&mut app);
         assert_eq!(app.layout.markdown_minimap.w > 0.0, minimap);
         for level in 1..=6 {

@@ -9,18 +9,20 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use cpui_render::Rect;
 use winc_core::text::line_slice;
 use winc_editor::{
-    Document, LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file,
+    LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file,
+    untitled_id,
 };
 use winc_i18n::t;
-use winc_render::Rect;
 
 use super::*;
 use crate::app::animation::Presence;
 use crate::app::input::context_menu::MenuCommand;
 use crate::layout::{PanelButton, PanelParts, PanelTool, RowAction, SidebarView};
 
+mod open;
 mod tree;
 
 pub(crate) use tree::{ResultLayout, ResultTree};
@@ -140,6 +142,8 @@ pub struct GlobalSearch {
     pub regex: bool,
     /// 是否也搜索被忽略的文件。
     pub include_ignored: bool,
+    /// 是否只在打开的文件（包括未命名的文档）中搜索，见 `App::open_search_documents`。
+    pub open_only: bool,
     /// 查找、替换输入框的文字折成的行数。
     pub field_lines: (usize, usize),
     /// 输入框高度的过渡：开始时查找、替换输入框的高度和时钟；不在过渡时为 `None`。
@@ -434,9 +438,11 @@ impl App {
             && g.engine.error().is_none()
     }
 
-    /// 搜索面板是否正在显示：侧栏当前是搜索视图，且侧栏可见。
+    /// 搜索控件是否正在显示：已打开目录，且侧栏正在显示搜索视图。
     pub(crate) fn panel_shown(&self) -> bool {
-        self.panels.sidebar.view == SidebarView::Search && self.layout.sidebar.right() > 0.0
+        self.editor.workspace.is_some()
+            && self.panels.sidebar.view == SidebarView::Search
+            && self.layout.sidebar.right() > 0.0
     }
 
     /// 把侧栏切换到视图 `view`（文件树或搜索）。
@@ -460,9 +466,10 @@ impl App {
             self.clamp_tree_scroll();
             self.auto_reveal_active();
         }
-        // 其他位置的状态只在提交视图里看得见，看不见的时候没有读。
+        // 其他位置的状态和增删行数只在提交视图里看得见，看不见的时候没有读。
         if view == SidebarView::Commit {
             self.git_read_summaries();
+            self.git_count_lines();
         }
 
         self.request_redraw();
@@ -484,7 +491,7 @@ impl App {
     ///
     /// 焦点在编辑区、有合适的选区（没有选区时为光标所在的词）时，用它作为查找内容（见
     /// [`Self::files_search_seed`]）。`replace` 为 `true` 时同时展开替换行；此时如果已有查找内容，
-    /// 焦点放进替换输入框。没有打开目录时在状态栏提示。
+    /// 焦点放进替换输入框。没有打开目录时搜索面板显示打开目录的提示，焦点不动。
     pub(in crate::app) fn open_global_search(&mut self, replace: bool) {
         let seed = self.files_search_seed();
         self.show_global_search(replace, seed);
@@ -494,15 +501,13 @@ impl App {
     ///
     /// 点击侧栏的搜索按钮时不预填：只是切到这一页。
     pub(in crate::app) fn show_global_search(&mut self, replace: bool, seed: Option<String>) {
-        if self.editor.workspace.is_none() {
-            self.flash(t!("workspace-open-folder-first"));
-            return;
-        }
-
         self.set_sidebar_view(SidebarView::Search);
 
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
+        }
+        if self.editor.workspace.is_none() {
+            return;
         }
 
         if let Some(seed) = seed
@@ -565,7 +570,13 @@ impl App {
         };
 
         (self.panels.global.engine).set_extra_folders(self.extra_folders());
-        self.panels.global.engine.start(&root, &query, dirty, wake);
+        if self.panels.global.open_only {
+            let (files, untitled) = self.open_search_documents();
+            let engine = &mut self.panels.global.engine;
+            engine.start_in_open(&root, &query, files, untitled, wake);
+        } else {
+            self.panels.global.engine.start(&root, &query, dirty, wake);
+        }
         self.panels.global.scroll = 0.0;
         self.panels.global.selected = None;
         self.panels.global.rebuild_rows();
@@ -671,6 +682,8 @@ impl App {
         let g = &mut self.panels.global;
 
         match button {
+            PanelButton::OpenFolder => self.pick_search_folder(),
+            _ if self.editor.workspace.is_none() => return,
             PanelButton::Tool(PanelTool::Refresh) => self.run_global_search(),
             PanelButton::Tool(PanelTool::Clear) => {
                 g.engine.clear();
@@ -707,6 +720,10 @@ impl App {
             }
             PanelButton::Ignored => {
                 g.include_ignored = !g.include_ignored;
+                self.global_changed(true);
+            }
+            PanelButton::OpenOnly => {
+                g.open_only = !g.open_only;
                 self.global_changed(true);
             }
             PanelButton::Details => {
@@ -834,6 +851,8 @@ impl App {
                         .map_err(str::to_owned);
                     tally.add(&file.path, result, true);
                 }
+                // 已经关闭的未命名文档没有可以替换的内容。
+                None if untitled_id(&file.path).is_some() => {}
                 None => closed.push(file),
             }
         }
@@ -882,7 +901,7 @@ impl App {
         self.finish_replace_all(tally, expected);
     }
 
-    /// 在状态栏提示跨文件替换的结果 `tally`，之后重新搜索；`expected` 是替换前结果列表中的总处数。
+    /// 提示跨文件替换的结果 `tally`，之后重新搜索；`expected` 是替换前结果列表中的总处数。
     fn finish_replace_all(&mut self, tally: ReplaceTally, expected: usize) {
         let ReplaceTally {
             files,
@@ -901,15 +920,18 @@ impl App {
             message.push_str(&t!("workspace-replace-all-stale", stale = stale));
         }
 
-        if let Some(first) = failed.first() {
-            message.push_str(&t!(
-                "workspace-replace-all-failed",
-                count = failed.len(),
-                error = first.as_str()
-            ));
+        // 部分文件未能写入时在右上角提示，状态栏的消息容易错过。
+        match failed.first() {
+            Some(first) => {
+                message.push_str(&t!(
+                    "workspace-replace-all-failed",
+                    count = failed.len(),
+                    error = first.as_str()
+                ));
+                self.notify(NoticeKind::Warning, message);
+            }
+            None => self.flash(message),
         }
-
-        self.flash(message);
         self.run_global_search();
     }
 
@@ -933,37 +955,6 @@ impl App {
                 .map_err(str::to_owned),
             None => replace_in_file(path, query, replacement, matches).map(|n| (n, false)),
         }
-    }
-
-    /// 返回路径为 `path` 的已打开文档；尚未读取的不算，它的内容以磁盘为准。
-    fn document_at(&mut self, path: &Path) -> Option<&mut Document> {
-        self.editor
-            .documents
-            .iter_mut()
-            .find(|d| d.path.as_deref() == Some(path) && !d.is_pending())
-    }
-
-    /// 返回有未保存修改的文档的路径和当前内容（rope 共享持有，不复制），项目搜索据此按内存中的
-    /// 内容搜索这些文件。
-    ///
-    /// 未命名的文档不在其中。
-    pub(in crate::app) fn dirty_ropes(&self) -> Vec<(PathBuf, ropey::Rope)> {
-        self.editor
-            .documents
-            .iter()
-            .filter(|d| d.is_dirty())
-            .filter_map(|d| Some((d.path.clone()?, d.text().rope()?.clone())))
-            .collect()
-    }
-
-    /// 返回路径为 `path`、有未保存修改的文档的当前内容；没有这样的文档时返回 `None`。
-    pub(in crate::app) fn dirty_rope(&self, path: &Path) -> Option<ropey::Rope> {
-        self.editor
-            .documents
-            .iter()
-            .find(|d| d.path.as_deref() == Some(path))
-            .filter(|d| d.is_dirty())
-            .and_then(|d| d.text().rope().cloned())
     }
 
     /// 替换第 `index` 个结果行：目录行替换其中各个文件剩余的全部匹配，文件行替换该文件中剩余的
@@ -1006,6 +997,11 @@ impl App {
         m: Option<usize>,
     ) {
         if self.document_at(&path).is_none() {
+            // 已经关闭的未命名文档：没有可以替换的内容，移出结果。
+            if untitled_id(&path).is_some() {
+                self.panels.global.engine.remove_file(&path);
+                return;
+            }
             match m {
                 None => self.panels.global.engine.remove_file(&path),
                 Some(m) => self.panels.global.engine.remove_match(&path, m),
@@ -1033,7 +1029,7 @@ impl App {
         }
 
         // 只重新搜索这一个文件，避免结果列表被整个清空再重建。
-        let rope = self.dirty_rope(&path);
+        let rope = self.result_rope(&path);
         self.panels.global.engine.refresh_file(&path, rope.as_ref());
     }
 
@@ -1172,7 +1168,9 @@ impl App {
                 app.select(start + cols.start.min(len), end);
             }
         };
-        if keep {
+        if untitled_id(&path).is_some() {
+            self.open_untitled_result(&path, then);
+        } else if keep {
             self.open_path_then(&path, then);
         } else {
             self.preview_path_then(&path, then);
@@ -1402,7 +1400,8 @@ impl App {
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);
             }
-            MenuCommand::RevealInTree => {
+            MenuCommand::CopyFileName => self.copy_file_names(&[path]),
+            MenuCommand::RevealInTree if untitled_id(&path).is_none() => {
                 // 浏览结果时目录可能已跟随另一个文件；定位根目录外的结果前先切换浏览范围。
                 if self
                     .editor
@@ -1442,13 +1441,13 @@ impl App {
 
     /// 返回文件 `path` 第 `line` 行（从 0 起）的文字，不带行尾；见 [`Self::copy_result_line`]。
     fn line_text(&self, path: &Path, line: usize) -> Option<String> {
-        let docs = &self.editor.documents;
-        if let Some(doc) = docs
-            .iter()
-            .find(|d| d.path.as_deref() == Some(path) && !d.is_pending())
-        {
+        if let Some(doc) = self.result_document(path) {
             let rope = doc.text().rope()?;
             return (line < rope.len_lines()).then(|| line_slice(rope, line).to_string());
+        }
+        // 未命名文档的键不是路径，不读磁盘。
+        if untitled_id(path).is_some() {
+            return None;
         }
         let bytes = winc_backend::fs::read(path).ok()?;
         let (text, _) = winc_editor::encoding::decode_unknown(&bytes);

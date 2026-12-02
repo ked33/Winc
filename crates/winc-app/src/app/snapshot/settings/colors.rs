@@ -70,7 +70,7 @@ fn color_editing_locks_the_theme_until_commit_or_cancel() {
     let mut app = blank_app(false);
     app.open_settings();
     app.set_theme_choice(winc_config::ThemeChoice::Light);
-    let id = app.settings_color_theme().id;
+    let id = app.settings_color_theme().id.to_string();
     let key = ColorKey::EditorBg;
     app.settings_start_editing(Setting::ThemeColor(key));
     app.edit_field(|field| {
@@ -81,13 +81,10 @@ fn color_editing_locks_the_theme_until_commit_or_cancel() {
     app.set_theme(winit::window::Theme::Dark);
     assert_eq!(app.settings_color_theme().id, id);
     app.settings_commit_field();
-    assert_eq!(app.config.theme_colors[id][key.key()], 0x123456FF);
+    assert_eq!(app.config.theme_colors[id.as_str()][key.key()], 0x123456FF);
     assert!(app.settings.editing_color_theme.is_none());
     app.set_named_theme(true, 0);
-    assert_eq!(
-        app.settings_color_theme().id,
-        crate::theme::themes(true)[0].id
-    );
+    assert_eq!(app.settings_color_theme().id, app.themes.list(true)[0].id);
 }
 
 #[test]
@@ -237,7 +234,7 @@ fn clicking_a_color_reset_preserves_other_variables_and_other_themes() {
     let key = ColorKey::EditorBg;
     app.settings_set_color_theme(Some("winc-day"));
     type_color(&mut app, key, "#11223380");
-    let active_theme = app.settings_color_theme().id;
+    let active_theme = app.settings_color_theme().id.to_string();
     app.settings_set_color_theme(Some("sky"));
     type_color(&mut app, key, "#ABCDEF");
     type_color(&mut app, ColorKey::Text, "#556677");
@@ -248,7 +245,10 @@ fn clicking_a_color_reset_preserves_other_variables_and_other_themes() {
     paint(&mut app);
     click_color_reset(&mut app, key);
     assert_eq!(app.config.theme_colors, expected);
-    assert_eq!(app.config.theme_colors[active_theme][key.key()], 0x11223380);
+    assert_eq!(
+        app.config.theme_colors[active_theme.as_str()][key.key()],
+        0x11223380
+    );
     assert_eq!(app.store.config_rev, before_revision + 1);
     assert_eq!(
         app.settings_color_value(key),
@@ -268,7 +268,7 @@ fn clicking_reset_discards_drafts_and_uses_the_theme_locked_when_editing_started
         app.open_settings();
         app.settings.motion = None;
         app.set_theme_choice(winc_config::ThemeChoice::Light);
-        let original_theme = app.settings_color_theme().id;
+        let original_theme = app.settings_color_theme().id.to_string();
         let key = ColorKey::EditorBg;
         type_color(&mut app, key, "#12345680");
         type_color(&mut app, ColorKey::Text, "#556677");
@@ -284,9 +284,15 @@ fn clicking_reset_discards_drafts_and_uses_the_theme_locked_when_editing_started
         // 模拟外部外观变化：当前配色变暗，编辑目标仍锁定为开始输入时的浅色主题。
         app.set_theme(winit::window::Theme::Dark);
         assert!(app.palette.dark);
-        assert_eq!(app.settings.editing_color_theme, Some(original_theme));
+        assert_eq!(
+            app.settings.editing_color_theme.as_deref(),
+            Some(original_theme.as_str())
+        );
         let mut expected = app.config.theme_colors.clone();
-        expected.get_mut(original_theme).unwrap().remove(key.key());
+        expected
+            .get_mut(original_theme.as_str())
+            .unwrap()
+            .remove(key.key());
         let before_revision = app.store.config_rev;
         paint(&mut app);
         click_color_reset(&mut app, key);

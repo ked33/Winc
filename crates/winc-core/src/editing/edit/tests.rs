@@ -306,6 +306,26 @@ fn smart_backspace_in_indent() {
 }
 
 #[test]
+fn word_deletion_stops_at_cjk_latin_and_punctuation_boundaries() {
+    // 向后删除一个词删到词尾，保留其后的空白；向前删除一个词删到词首。
+    let text = "说明：使用VSCode编辑  文本";
+    let (out, _, _) = run(text, Selection::point(5), |t, s| delete_forward(t, s, true));
+    assert_eq!(out, "说明：使用编辑  文本");
+    let (out, _, _) = run(text, Selection::point(13), |t, s| {
+        delete_forward(t, s, true)
+    });
+    assert_eq!(out, "说明：使用VSCode编辑");
+    let (out, _, _) = run(text, Selection::point(13), |t, s| {
+        backspace(t, s, true, &OPTIONS)
+    });
+    assert_eq!(out, "说明：使用VSCode  文本");
+    let (out, _, _) = run(text, Selection::point(3), |t, s| {
+        backspace(t, s, true, &OPTIONS)
+    });
+    assert_eq!(out, "说明使用VSCode编辑  文本");
+}
+
+#[test]
 fn indent_and_outdent_block() {
     let (out, sel, _) = run("a\n\nb\nc", Selection::new(0, 5), |t, s| {
         Some(indent(t, s, &OPTIONS))

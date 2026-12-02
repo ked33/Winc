@@ -64,6 +64,290 @@ fn inline_styles_and_links_are_runs() {
 }
 
 #[test]
+fn cjk_punctuation_next_to_emphasis() {
+    let doc = parse("这是**“引号加粗”**");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("这是", 0), ("“引号加粗”", Style::STRONG)]
+    );
+}
+
+#[test]
+fn cjk_punctuation_next_to_closing_emphasis() {
+    let doc = parse("**“引号”**之后");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("“引号”", Style::STRONG), ("之后", 0)]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_pairs_across_a_comma() {
+    let doc = parse("他说**“好”**，我说**“不”**。");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("他说", 0),
+            ("“好”", Style::STRONG),
+            ("，我说", 0),
+            ("“不”", Style::STRONG),
+            ("。", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_adjacent_pairs() {
+    let doc = parse("他说**“好”**我说**“不”**。");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("他说", 0),
+            ("“好”", Style::STRONG),
+            ("我说", 0),
+            ("“不”", Style::STRONG),
+            ("。", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_three_pairs() {
+    let doc = parse("**“甲”**和**“乙”**都是**（丙）**的");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("“甲”", Style::STRONG),
+            ("和", 0),
+            ("“乙”", Style::STRONG),
+            ("都是", 0),
+            ("（丙）", Style::STRONG),
+            ("的", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_pairs_around_brackets() {
+    let doc = parse("选择**「确定」**或**「取消」**按钮");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("选择", 0),
+            ("「确定」", Style::STRONG),
+            ("或", 0),
+            ("「取消」", Style::STRONG),
+            ("按钮", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_pairs_across_a_hard_break() {
+    let doc = parse("是**“x”**后  \n下一行是**“y”**后");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("是", 0),
+            ("“x”", Style::STRONG),
+            ("后\n下一行是", 0),
+            ("“y”", Style::STRONG),
+            ("后", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_single_star_pairs() {
+    let doc = parse("他说*“好”*我说*“不”*。");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("他说", 0),
+            ("“好”", Style::EMPHASIS),
+            ("我说", 0),
+            ("“不”", Style::EMPHASIS),
+            ("。", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_repairs_strikethrough_pairs() {
+    let doc = parse("他说~~“好”~~我说~~“不”~~。");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("他说", 0),
+            ("“好”", Style::STRIKE),
+            ("我说", 0),
+            ("“不”", Style::STRIKE),
+            ("。", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_rejects_changes_to_underscore_pairs() {
+    let doc = parse("_前文_甲**“好”**后 尾_\n\n前**“引号”**后");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("前文_甲**“好”**后 尾", Style::EMPHASIS)]
+    );
+    assert_eq!(
+        spans(paragraph(&doc.blocks[1])),
+        [("前", 0), ("“引号”", Style::STRONG), ("后", 0)]
+    );
+}
+
+/// 被替换的字符另一侧紧挨着别的定界符串时，替换不能让那一串失去原有的方向。
+#[test]
+fn cjk_emphasis_keeps_the_pair_on_the_other_side_of_the_replaced_character() {
+    let doc = parse("（**粗**文）");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("（", 0), ("粗", Style::STRONG), ("文）", 0)]
+    );
+    let doc = parse("“**粗**”");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("“", 0), ("粗", Style::STRONG), ("”", 0)]
+    );
+}
+
+#[test]
+fn cjk_punctuation_with_mixed_inline_styles() {
+    let doc = parse("前**「括弧」**後 *italic* 字~~“删除”~~后");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [
+            ("前", 0),
+            ("「括弧」", Style::STRONG),
+            ("後 ", 0),
+            ("italic", Style::EMPHASIS),
+            (" 字", 0),
+            ("“删除”", Style::STRIKE),
+            ("后", 0),
+        ]
+    );
+}
+
+#[test]
+fn cjk_emphasis_keeps_original_text_and_byte_offsets() {
+    let text = "𠀀**«&amp;引号»**后";
+    let doc = parse(text);
+    let inline = paragraph(&doc.blocks[0]);
+    assert_eq!(
+        spans(inline),
+        [("𠀀", 0), ("«&引号»", Style::STRONG), ("后", 0)]
+    );
+    for (at, c) in inline.text.char_indices() {
+        let source = inline.char_source_of(at).unwrap() + doc.ranges[0].start;
+        assert_eq!(source, text.find(c).unwrap(), "{c}");
+        assert!(text[source..].starts_with(c), "{c}");
+    }
+}
+
+#[test]
+fn cjk_emphasis_preserves_literal_and_standard_cases() {
+    for (text, expected) in [
+        (r#"前\*\*“a”\*\*后"#, vec![("前**“a”**后", 0)]),
+        (r"\*\*“a”\*\*", vec![("**“a”**", 0)]),
+        ("`前**“a”**后`", vec![("前**“a”**后", Style::CODE)]),
+        ("`**“a”**`", vec![("**“a”**", Style::CODE)]),
+        ("前_“a”_后", vec![("前_“a”_后", 0)]),
+        (r#"foo**"bar"**baz"#, vec![(r#"foo**"bar"**baz"#, 0)]),
+        (
+            r#"a **"quoted"** b"#,
+            vec![("a ", 0), (r#""quoted""#, Style::STRONG), (" b", 0)],
+        ),
+        (
+            r#"前**"quoted"**后"#,
+            vec![("前", 0), (r#""quoted""#, Style::STRONG), ("后", 0)],
+        ),
+        ("这是**加粗**", vec![("这是", 0), ("加粗", Style::STRONG)]),
+        (
+            "前*“a”*后",
+            vec![("前", 0), ("“a”", Style::EMPHASIS), ("后", 0)],
+        ),
+        ("前~“a”~后", vec![("前~“a”~后", 0)]),
+        ("$前**“a”**后$", vec![("前**“a”**后", Style::MATH)]),
+        (r"\(前**“a”**后\)", vec![("前**“a”**后", Style::MATH)]),
+    ] {
+        assert_eq!(spans(paragraph(&parse(text).blocks[0])), expected, "{text}");
+    }
+}
+
+#[test]
+fn cjk_emphasis_leaves_link_targets_html_and_code_blocks_intact() {
+    let text = "[前**“标签”**后](https://example.com/前**“地址”**后) \
+                <a href=\"https://example.com/前**“属性”**后\">网页</a>\n\n\
+                ```text\n前**“代码”**后\n```";
+    let doc = parse(text);
+    let inline = paragraph(&doc.blocks[0]);
+    assert_eq!(
+        spans(inline),
+        [
+            ("前", 0),
+            ("“标签”", Style::STRONG),
+            ("后", 0),
+            (" ", 0),
+            ("网页", 0)
+        ]
+    );
+    assert_eq!(
+        inline.links,
+        [
+            "https://example.com/前**“地址”**后",
+            "https://example.com/前**“属性”**后"
+        ]
+    );
+    assert!(matches!(&doc.blocks[1], Block::Code { text, .. } if text == "前**“代码”**后"));
+}
+
+#[test]
+fn cjk_emphasis_repairs_an_existing_pair_when_the_new_flank_competes() {
+    let doc = parse("**one”**后 two**\n\n前**“引号”**后");
+    assert_eq!(
+        spans(paragraph(&doc.blocks[0])),
+        [("one”", Style::STRONG), ("后 two**", 0)]
+    );
+    assert_eq!(
+        spans(paragraph(&doc.blocks[1])),
+        [("前", 0), ("“引号”", Style::STRONG), ("后", 0)]
+    );
+}
+
+#[test]
+fn cjk_emphasis_events_contain_the_original_quotes() {
+    let input = emphasis::Input::new("前**“引号”**后");
+    let events = input.events().map(|(event, _)| event).collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            Event::Start(Tag::Paragraph),
+            Event::Text("前".into()),
+            Event::Start(Tag::Strong),
+            Event::Text("“引号”".into()),
+            Event::End(TagEnd::Strong),
+            Event::Text("后".into()),
+            Event::End(TagEnd::Paragraph),
+        ]
+    );
+}
+
+#[test]
+fn resizing_an_image_uses_the_original_cjk_alt_text() {
+    let text = "![前**“图”**后](example.png) 尾";
+    let (range, replacement) = resize::resize(text, Some(resize::Width::Px(20)), true).unwrap();
+    assert_eq!(&text[range], "![前**“图”**后](example.png)");
+    assert_eq!(
+        replacement,
+        r#"<img src="example.png" alt="前“图”后" width="20">"#
+    );
+}
+
+#[test]
 fn lists_tasks_quotes_and_alerts_nest() {
     let doc = parse("- [x] 完成\n- 待办\n  1. 子项\n\n> [!NOTE]\n> 注意\n");
     let Block::List(None, items) = &doc.blocks[0] else {

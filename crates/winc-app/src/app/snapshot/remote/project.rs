@@ -115,7 +115,7 @@ pub(super) fn remote_project_files_open_over_the_connection() {
     };
     let parsed = crate::cli::parse([url(&dir.join("a.txt"))]).unwrap();
     app.open_remote(crate::cli::remote_open(&parsed.targets).unwrap());
-    let notice = app.notice.text.take().unwrap();
+    let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("「a.txt」不是目录或项目文件"), "{notice}");
     assert!(remote::is_connected(&target));
     assert_eq!(app.editor.root(), Some(root.as_path()));

@@ -472,10 +472,10 @@ struct Emulator {
     modes: Modes,
     /// 光标是否显示（DECTCEM）。
     cursor_visible: bool,
-    /// 光标形状（DECSCUSR）。
-    shape: CursorShape,
-    /// 程序是否要求光标闪烁。
-    blink: bool,
+    /// 程序指定的光标形状（DECSCUSR）。
+    shape: Option<CursorShape>,
+    /// 程序指定的光标闪烁状态。
+    blink: Option<bool>,
     /// 制表位，每列一项，`true` 表示该列是制表位。
     tabs: Vec<bool>,
     /// G0、G1 是否切换到 DEC 制图字符集（框线字符）。
@@ -542,8 +542,8 @@ impl Emulator {
             insert: false,
             modes: Modes(Modes::ALT_SCROLL),
             cursor_visible: true,
-            shape: CursorShape::Block,
-            blink: true,
+            shape: None,
+            blink: None,
             tabs: Vec::new(),
             charsets: [false; 2],
             shift_out: false,

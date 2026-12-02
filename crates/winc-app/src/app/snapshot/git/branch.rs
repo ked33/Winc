@@ -103,12 +103,11 @@ fn branch_menu_creates_switches_pushes_and_deletes() {
     // 没有远程：推送说明原因。
     app.run_branch_command(MenuCommand::GitPush);
     assert!(
-        app.notice
-            .text
-            .as_deref()
+        app.notices
+            .text()
             .is_some_and(|n| n.contains("未配置远程仓库")),
         "{:?}",
-        app.notice.text
+        app.notices.text()
     );
 
     // 加一个远程：第一次推送设好上游，之后获取、拉取都能用，远程分支出现在列表里。
@@ -609,19 +608,14 @@ fn carrying_changes_works_when_git_refuses_the_switch() {
     git_in(&root, &["switch", "-q", "main"]);
     std::fs::write(&file, lines.replacen("1\n", "mine\n", 1)).unwrap();
     app.git_refresh();
-    app.notice.text = None;
+    app.notices.clear();
     app.switch_branch(other, false);
     app.git_refresh();
     let current = app.git.branches.iter().find(|b| b.current).unwrap();
     assert_eq!(current.name, "other");
     assert!(std::fs::read_to_string(&file).unwrap().contains("<<<<<<<"));
     assert_eq!(app.git.stashes.len(), 1);
-    assert!(
-        app.notice
-            .text
-            .as_deref()
-            .is_some_and(|n| n.contains("other"))
-    );
+    assert!(app.notices.text().is_some_and(|n| n.contains("other")));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -653,8 +647,8 @@ fn an_untracked_file_in_the_way_is_stashed_and_reported() {
     assert_eq!(app.git.stashes.len(), 1, "无法恢复的内容保留在储藏里");
     // 工作区没有冲突标记，提示不能说有。
     let conflict = winc_i18n::t!("git-switch-carry-conflict", branch = "other");
-    assert_ne!(app.notice.text.as_deref(), Some(conflict.as_str()));
-    assert!(app.notice.text.is_some());
+    assert_ne!(app.notices.text(), Some(conflict.as_str()));
+    assert!(!app.notices.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -684,9 +678,9 @@ fn a_failed_stash_reports_why_the_switch_failed() {
         .find(|b| b.name == "other")
         .unwrap()
         .clone();
-    app.notice.text = None;
+    app.notices.clear();
     app.carry_then_checkout(other);
-    let notice = app.notice.text.as_deref().unwrap();
+    let notice = app.notices.text().unwrap();
     assert!(!notice.to_lowercase().contains("stash"), "{notice}");
     assert!(app.git.stashes.is_empty());
     let _ = std::fs::remove_dir_all(&root);
@@ -710,7 +704,7 @@ fn a_refused_switch_with_nothing_to_stash_keeps_old_stashes() {
     app.carry_then_checkout(missing);
     app.git_refresh();
     assert_eq!(app.git.stashes.len(), 1);
-    assert!(app.notice.text.is_some());
+    assert!(!app.notices.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -835,12 +829,11 @@ fn pulling_keeps_uncommitted_changes_and_reports_a_conflicting_restore() {
     app.git_refresh();
     assert_eq!(app.git.status.as_ref().unwrap().behind, 0);
     assert!(
-        app.notice
-            .text
-            .as_deref()
+        app.notices
+            .text()
             .is_some_and(|n| n.contains("拉取完成") && n.contains("保留在储藏中")),
         "{:?}",
-        app.notice.text
+        app.notices.text()
     );
     assert!(std::fs::read_to_string(&file).unwrap().contains("mine"));
     assert_eq!(app.git.stashes.len(), 1);
@@ -1337,7 +1330,12 @@ fn a_refused_switch_offers_to_trust_the_repository() {
     app.poll_branch_ops();
     assert_eq!(head_name(&app).as_deref(), Some("main"));
     let action = Some(NoticeAction::TrustGitRepository(root.clone()));
-    assert_eq!(app.notice.action, action, "{:?}", app.notice.text);
+    assert_eq!(
+        app.notices.action().cloned(),
+        action,
+        "{:?}",
+        app.notices.text()
+    );
 
     let git = app.git.tool.get().unwrap();
     let fingerprint = git.known_untrusted(&root).unwrap().fingerprint;

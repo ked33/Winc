@@ -328,6 +328,40 @@ fn browsing_search_results_keeps_the_query_while_the_folder_follows() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 部分文件无法写入时，跨文件替换的结果以警告显示在右上角，说明未替换的文件数。
+#[test]
+fn replace_all_warns_in_the_corner_when_files_cannot_be_written() {
+    let dir = search_folder("global-replace-readonly");
+    let main = dir.join("src/main.rs");
+    let set_readonly = |readonly: bool| {
+        let mut permissions = std::fs::metadata(&main).unwrap().permissions();
+        permissions.set_readonly(readonly);
+        std::fs::set_permissions(&main, permissions).unwrap();
+    };
+    set_readonly(true);
+    let mut app = app_with(&dir, false);
+    app.set_sidebar_view(SidebarView::Search);
+    app.focus = Focus::GlobalQuery;
+    app.edit_field(|f| f.insert("config"));
+    app.run_global_search();
+    finish_search(&mut app);
+    app.panels.global.replace_open = true;
+    app.panels.global.replace.set_text("settings");
+    app.ask_replace_all();
+    finish_search(&mut app);
+
+    assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
+    assert!(
+        app.notices
+            .text()
+            .is_some_and(|text| text.contains("未替换")),
+        "{:?}",
+        app.notices.text()
+    );
+    set_readonly(false);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn sidebar_top_buttons_hover_in_both_views() {
     let dir = search_folder("top-hover");
@@ -749,7 +783,8 @@ fn shoot_search_no_results() {
 fn right_clicking_a_search_result_offers_its_menu() {
     crate::app::snapshot::use_vscode_keys();
     use MenuCommand::{
-        Copy, CopyPath, CopyRelativePath, DismissResult, OpenFiles, ReplaceResult, RevealInTree,
+        Copy, CopyFileName, CopyPath, CopyRelativePath, DismissResult, OpenFiles, ReplaceResult,
+        RevealInTree,
     };
 
     let dir = search_folder("result-menu");
@@ -786,6 +821,7 @@ fn right_clicking_a_search_result_offers_its_menu() {
             OpenFiles,
             CopyPath,
             CopyRelativePath,
+            CopyFileName,
             RevealInTree,
             DismissResult
         ]
@@ -809,6 +845,9 @@ fn right_clicking_a_search_result_offers_its_menu() {
         app.clipboard.copied.as_deref().map(Path::new),
         Some(main.as_path())
     );
+    // 命令面板的「复制文件名」同样作用于选中的结果。
+    app.run_action(Action::CopyFileName);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("main.rs"));
 
     // 匹配行：复制的是原来的整行（预览去掉了行首空白），不带行尾。
     let found = row_of(&app, ResultRow::Match(2, 0)).unwrap();
@@ -861,6 +900,7 @@ fn right_clicking_a_search_result_offers_its_menu() {
             OpenFiles,
             CopyPath,
             CopyRelativePath,
+            CopyFileName,
             RevealInTree,
             ReplaceResult(true),
             DismissResult
@@ -1209,14 +1249,12 @@ fn the_focus_ring_has_even_sides_at_any_scale() {
     app.press_panel_button(PanelButton::Expand);
     app.focus = Focus::GlobalReplace;
     for scale in [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.2] {
-        let bg = app.palette.frame_bg;
-        let renderer = winc_render::Renderer::offscreen(SIZE.0, SIZE.1, scale, bg, None, None);
-        app.frame.renderer = Some(renderer.unwrap());
+        app.frame.renderer = Some(offscreen(&app, SIZE, scale));
         // 每轮加宽侧栏 0.3 逻辑像素，使输入框的边落在非整数的物理像素上。
         app.panels.sidebar.width += 0.3;
         paint(&mut app);
         let field = app.panel_parts().replace;
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         let accent = app.palette.accent;
         let target = [accent.r, accent.g, accent.b].map(|c| (c * 255.0).round() as i32);
         let lit = |x: i32, y: i32| {

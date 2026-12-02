@@ -321,7 +321,7 @@ fn terminal_editor_alt_drag_moves_a_single_live_session_instead_of_duplicating_i
 }
 
 fn input_region_pixels(app: &App, rect: Rect) -> Vec<u32> {
-    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let left = (rect.x * SCALE).round() as usize;
     let top = (rect.y * SCALE).round() as usize;
     let width = (rect.w * SCALE).round() as usize;
@@ -477,4 +477,69 @@ fn the_new_editor_terminal_command_works_without_a_panel() {
         .any(|m| matches!(m, winc_pty::protocol::ToHelper::Resize { .. }));
     assert!(!resized, "{sent:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 按住窗格 `pane` 右侧滚动条的滑块拖到轨道底部，返回按下时开始拖动的滚动条。
+fn drag_file_scrollbar(app: &mut App, pane: Rect) -> Option<crate::layout::Scrollbar> {
+    let x = pane.right() - 4.0;
+    app.pointer.last_click = None;
+    app.on_mouse_move(x, pane.y + 10.0);
+    app.on_mouse_down(MouseButton::Left);
+    let bar = match app.pointer.drag {
+        crate::app::Drag::Scrollbar { bar, .. } => Some(bar),
+        _ => None,
+    };
+    app.on_mouse_move(x, pane.bottom() - 10.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(app);
+    bar
+}
+
+/// 编辑器终端的标签不在前台时，不占用文件的滚动条和正文：同一窗格中和拆分后的另一窗格中，
+/// 文件右侧的滑块均可拖动，终端拆分的分隔线和各终端的范围也不响应。
+#[test]
+fn terminal_editor_hidden_tab_leaves_the_file_scrollbar_draggable() {
+    use crate::layout::Scrollbar;
+
+    let (mut app, dir, _) = terminal_app("terminal-editor-scrollbar");
+    let size = app.terminal_size();
+    crate::app::terminal::insert_pane(&mut app.terminal.tabs, 0, TermTab::new(2, size));
+    app.terminal.tabs[0].history = (0, 200);
+    app.move_terminal_to_editor();
+    paint(&mut app);
+    assert!(app.terminal.tab().unwrap().max_scroll() > 0);
+    let divider = app.terminal_pane_dividers()[0];
+
+    let code: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.rs"), code).unwrap();
+    app.open_path(&dir.join("long.rs"));
+    paint(&mut app);
+    assert_eq!(app.terminal.editor_document(), app.terminal.editor_at(0));
+    let (x, y) = (divider.x + divider.w / 2.0, divider.y + divider.h / 2.0);
+    app.on_mouse_move(x, y);
+    assert!(app.over_editor_text());
+    let pane = app.layout.editor;
+    click(&mut app, (pane.x + 60.0, pane.y + 60.0));
+    assert_eq!(app.terminal.tab().unwrap().id, 2);
+    assert_eq!(drag_file_scrollbar(&mut app, pane), Some(Scrollbar::Editor));
+    assert!(app.editor.active().unwrap().scroll_line > 0.0);
+
+    // 拆分后焦点在新窗格，终端仍在原窗格的后台：按下原窗格的滚动条，拖动的是原窗格中的文件。
+    app.run_action(crate::keymap::Action::SplitRight);
+    paint(&mut app);
+    let [left, right] = app.panes.rects[..] else {
+        panic!("{:?}", app.panes.rects);
+    };
+    assert_eq!(app.editor.panes.focused, right.id);
+    app.editor.active_mut().unwrap().scroll_line = 0.0;
+    paint(&mut app);
+    assert_eq!(
+        drag_file_scrollbar(&mut app, left.editor),
+        Some(Scrollbar::Editor)
+    );
+    assert_eq!(app.editor.panes.focused, left.id);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.path.as_deref().unwrap().ends_with("long.rs"));
+    assert!(doc.scroll_line > 0.0);
+    std::fs::remove_dir_all(dir).unwrap();
 }

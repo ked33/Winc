@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::workspace::search_dialog::DialogPart;
+use crate::layout::PanelButton;
 
 impl App {
     /// 把顶栏当前的命中测试区域同步给窗口过程。
@@ -39,7 +40,7 @@ impl App {
             client: self
                 .caption_controls()
                 .into_iter()
-                .map(|r| winc_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
+                .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
         }
     }
@@ -95,7 +96,7 @@ impl App {
     /// 顶栏中其余部分由系统按标题栏处理。结果必须覆盖 `target_at` 在顶栏内返回的全部
     /// 控件目标（顶栏空白与窗口边缘除外），由测试 `caption_controls_cover_top_bar_targets`
     /// 检查。
-    pub(in crate::app) fn caption_controls(&self) -> Vec<winc_render::Rect> {
+    pub(in crate::app) fn caption_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut client = vec![
             l.sidebar_button,
@@ -119,11 +120,10 @@ impl App {
         client.extend(self.hits.merge.iter().map(|(r, _)| *r));
         client.extend(self.hits.crumbs.iter().map(|(r, _)| *r));
         client.extend(self.hits.status.iter().map(|(r, _)| *r));
+        client.extend(self.hits.notices.iter().map(|hit| hit.card));
         client.extend(
             [
                 self.hits.changes_card,
-                self.hits.notice_card,
-                self.hits.notice_button,
                 self.hits.merge_card,
                 self.hits.conflict_card.as_ref().map(|(r, _)| *r),
                 self.hits.tree_more,
@@ -139,7 +139,7 @@ impl App {
     }
 
     /// 前台窗格标签栏中的控件：标签、新建和列表按钮、预览切换与浏览器按钮。
-    pub(in crate::app) fn tab_bar_controls(&self) -> Vec<winc_render::Rect> {
+    pub(in crate::app) fn tab_bar_controls(&self) -> Vec<cpui_render::Rect> {
         let l = &self.layout;
         let mut controls = vec![self.tabs.new_tab];
         controls.extend(self.tabs.list);
@@ -151,6 +151,9 @@ impl App {
         );
         if self.editor.active().is_some_and(|d| d.can_preview()) {
             controls.push(l.preview);
+        }
+        if self.may_run_active_file() {
+            controls.push(l.run_file);
         }
         if self.browser_page().is_some() {
             controls.push(l.browser);
@@ -219,6 +222,7 @@ impl App {
         matches!(
             self.target_at(x, y),
             Target::Scrollbar(..)
+                | Target::MarkdownHandle(_)
                 | Target::Minimap
                 | Target::MarkdownMinimap
                 | Target::Splitter
@@ -232,7 +236,7 @@ impl App {
                 | Target::Log(crate::app::git::log::LogTarget::Divider)
                 | Target::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Target::Log(crate::app::git::log::LogTarget::AuthorEdge)
-                | Target::Diff(crate::app::DiffTarget::FilesEdge)
+                | Target::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
         )
     }
 
@@ -249,6 +253,7 @@ impl App {
         match self.pointer.drag {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
             Drag::MarkdownMinimap { .. } => return Hover::MarkdownMinimap,
+            Drag::DiffSplit { .. } => return Hover::None,
             _ if self.tree_dragging().is_some() || self.tab_dragging() => {
                 return Hover::None;
             }
@@ -258,7 +263,9 @@ impl App {
         match self.target_at(x, y) {
             Target::WindowControl(control) => Hover::WindowControl(control),
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
-            Target::NoticeButton => Hover::NoticeButton,
+            Target::Notice(id) => Hover::Notice(id),
+            Target::NoticeButton(id) => Hover::NoticeButton(id),
+            Target::NoticeClose(id) => Hover::NoticeClose(id),
             Target::Change(target) => Hover::Change(target),
             Target::Merge(target) => Hover::Merge(target),
             Target::Conflict(action) => Hover::ConflictButton(action),
@@ -290,12 +297,14 @@ impl App {
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
+            Target::RunFile => Hover::RunFile,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::MarkdownPicture(_) => Hover::MarkdownPicture,
             Target::Suggest(row) => Hover::Suggest(row),
             Target::MarkdownToc(target) => Hover::MarkdownToc(target),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
             Target::ImageHandle => Hover::ImageHandle,
+            Target::MarkdownHandle(_) => Hover::None,
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture | Target::Table => {
                 Hover::None
             }
@@ -307,6 +316,7 @@ impl App {
             Target::RulerChange(hunk) => Hover::RulerChange(hunk),
             Target::Crumb(index) => Hover::Crumb(index),
             Target::Status(item) => Hover::Status(item),
+            Target::StatusMessage => Hover::StatusMessage,
             Target::Tree(row) => row.map_or(Hover::None, Hover::TreeRow),
             Target::Placeholder(action) => Hover::Placeholder(action),
             Target::Diff(target) => Hover::Diff(target),
@@ -394,15 +404,13 @@ impl App {
         {
             return hit(&self.hits.changes, x, y).map_or(Target::Blocked, Target::Change);
         }
-        if self.hits.notice_button.is_some_and(|b| b.contains(x, y)) {
-            return Target::NoticeButton;
-        }
-        if self
-            .hits
-            .notice_card
-            .is_some_and(|card| card.contains(x, y))
-        {
-            return Target::Blocked;
+        if let Some(hit) = self.hits.notices.iter().find(|hit| hit.card.contains(x, y)) {
+            let at = |rect: Option<cpui_render::Rect>| rect.is_some_and(|rect| rect.contains(x, y));
+            return match (at(hit.button), at(hit.close)) {
+                (true, _) => Target::NoticeButton(hit.id),
+                (_, true) => Target::NoticeClose(hit.id),
+                _ => Target::Notice(hit.id),
+            };
         }
         // 合并冲突的按钮既位于卡片上，也位于冲突标记行上。
         if let Some(target) = hit(&self.hits.merge, x, y).filter(|_| !under_panel) {
@@ -498,7 +506,7 @@ impl App {
             use winc_editor::PreviewMode::*;
             let segments = crate::layout::preview_segments(l.preview);
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
-            let gap = |s: &winc_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
+            let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
             let at = (0..3)
                 .min_by(|&a, &b| gap(&segments[a]).total_cmp(&gap(&segments[b])))
                 .unwrap_or(0);
@@ -507,6 +515,9 @@ impl App {
         // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
         if l.browser.contains(x, y) && self.browser_page().is_some() {
             return Target::Browser;
+        }
+        if l.run_file.contains(x, y) && self.may_run_active_file() {
+            return Target::RunFile;
         }
         if l.terminal_return.contains(x, y) && self.editor.active().is_some_and(|doc| doc.terminal)
         {
@@ -556,6 +567,9 @@ impl App {
         }
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
+        }
+        if self.hits.status_message.is_some_and(|r| r.contains(x, y)) {
+            return Target::StatusMessage;
         }
         // 终端面板位于右侧时，其标签栏和分隔间距位于顶栏所在的行，需要先于「按下拖动窗口」判断。
         if l.terminal_divider.contains(x, y) {
@@ -642,7 +656,9 @@ impl App {
         if let Some(hunk) = self.change_mark_at(x, y) {
             return Target::ChangeMark(hunk);
         }
-        if let Some(line) = hit(&self.hits.http_runs, x, y) {
+        if self.line_numbers_shown()
+            && let Some(line) = hit(&self.hits.http_runs, x, y)
+        {
             return Target::HttpRun(line);
         }
         if self.editor.active.is_some()
@@ -654,6 +670,11 @@ impl App {
         }
         if self.log_active() && self.log_parts().details.contains(x, y) {
             return Target::LogText;
+        }
+        // 块的拖动把手位于正文左侧的留白中，先于标题指示条判断：窄窗口中两者的点击范围可能
+        // 重叠。展开的标题列表已在 `MarkdownPreview::element_at` 中排除。
+        if let Some(block) = self.markdown_handle_at(x, y) {
+            return Target::MarkdownHandle(block);
         }
         // 标题指示条和展开的标题列表覆盖在预览文字之上，先于文字判断。
         if let Some(target) = toc {
@@ -805,13 +826,14 @@ impl App {
 
         if let Some((track, scroll, content)) = self.terminal_scrollbar()
             && track.contains(x, y)
+            && self.terminal_shown_at(x, y)
             && x >= track.right() - SCROLLBAR_HIT
         {
             let thumb = scrollbar_thumb(track, scroll, content)?;
             return Some((Scrollbar::Terminal, grab(y, thumb.y, thumb.h)));
         }
 
-        // 预览（分栏时位于右侧，仅预览时占满编辑区）先于编辑区判断，仅预览时两者重叠。
+        // 预览先于编辑区判断，因为仅预览时两者重叠。
         let preview = self.preview.markdown.area;
         let preview_track = self.layout.markdown_scrollbar(preview);
         // 标题列表覆盖在预览之上，先于预览判断；图钉按钮所在的位置不属于滚动条。
@@ -970,7 +992,9 @@ impl App {
         matches!(
             self.target_at(x, y),
             Target::Blocked
-                | Target::NoticeButton
+                | Target::Notice(_)
+                | Target::NoticeButton(_)
+                | Target::NoticeClose(_)
                 | Target::Change(_)
                 | Target::Merge(_)
                 | Target::Conflict(_)
@@ -993,6 +1017,10 @@ impl App {
         // 提示框和菜单可叠加于设置与对话框之上，故先行判断，打开期间一律显示箭头。
         if self.modal_open() {
             self.set_cursor_icon(CursorIcon::Default);
+            return;
+        }
+        if matches!(self.pointer.drag, Drag::DiffSplit { .. }) {
+            self.set_cursor_icon(CursorIcon::ColResize);
             return;
         }
         // 拖动选中的文字时显示箭头，按住复制键时显示复制样式。
@@ -1175,7 +1203,7 @@ impl App {
                 | Hover::Log(crate::app::git::log::LogTarget::Divider)
                 | Hover::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Hover::Log(crate::app::git::log::LogTarget::AuthorEdge)
-                | Hover::Diff(crate::app::DiffTarget::FilesEdge)
+                | Hover::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
         ) {
             CursorIcon::ColResize
         } else if self.pointer.drag == Drag::MarkdownText {
@@ -1193,9 +1221,14 @@ impl App {
             )
             || self.terminal.link.is_some()
             || self.pointer.link.is_some()
+            || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))
         {
             // 提交图中的线可点击（沿线跳转）；终端中命令块的色带和吸顶的命令行同样可点击。
             CursorIcon::Pointer
+        } else if matches!(self.pointer.drag, Drag::MarkdownBlock) {
+            CursorIcon::Grabbing
+        } else if self.markdown_handle_at(x, y).is_some() {
+            CursorIcon::Grab
         } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
             CursorIcon::Grabbing
         } else if self.picture_pannable() && matches!(target, Target::Picture) {
@@ -1232,7 +1265,12 @@ pub(super) enum Target {
     ///
     /// 点击时不做任何操作，也不传给下方的部件。
     Blocked,
-    NoticeButton,
+    /// 提示条上没有按钮的部位，参数是提示的编号；点击时不做任何操作，悬停时推迟提示到期。
+    Notice(u64),
+    /// 提示条上的按钮，参数是提示的编号。
+    NoticeButton(u64),
+    /// 提示条上的关闭按钮，参数是提示的编号。
+    NoticeClose(u64),
     Change(crate::app::ChangeTarget),
     Merge(crate::app::git::merge::MergeTarget),
     Conflict(crate::app::editor::conflict::ConflictAction),
@@ -1267,6 +1305,8 @@ pub(super) enum Target {
     Preview(winc_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。
     Browser,
+    /// 标签栏右端「运行当前文件」。
+    RunFile,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// Markdown 预览中的图片，参数为本帧图片命中表中的下标。
@@ -1277,6 +1317,8 @@ pub(super) enum Target {
     /// Markdown 预览中可以选择文字的区域；参数为鼠标下的链接（可编辑的预览中单击链接放置
     /// 光标，不打开它）。
     MarkdownText(Option<usize>),
+    /// Markdown 预览中可拖动单元的把手。
+    MarkdownHandle(crate::app::preview::markdown::drag::Element),
     /// 可编辑的预览中图片的把手。
     ImageHandle,
     /// 标签，参数为标签下标与是否位于关闭按钮上。
@@ -1287,6 +1329,8 @@ pub(super) enum Target {
     Crumb(usize),
     /// 状态栏右侧的一项。
     Status(crate::app::StatusItem),
+    /// 状态栏中被截短的消息：悬停时提示全文，点击时不做任何操作。
+    StatusMessage,
     /// 顶栏空白处，按下后拖动窗口。
     TitleBar,
     /// 应用绘制的标题栏上的窗口按钮。
@@ -1317,7 +1361,7 @@ pub(super) enum Target {
     Editor,
     /// 图片或 SVG 的预览区域。
     Picture,
-    /// 分栏时右侧的表格：点击后键盘作用于表格。只看预览时表格位于编辑区，属于 [`Target::Editor`]。
+    /// 分栏时的表格：点击后键盘作用于表格。只看预览时表格位于编辑区，属于 [`Target::Editor`]。
     Table,
     /// 终端面板。
     Terminal,

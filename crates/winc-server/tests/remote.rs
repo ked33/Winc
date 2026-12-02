@@ -753,8 +753,10 @@ fn a_connection_that_cannot_start_the_server_reports_why() {
     );
 
     // 上传的内容不是可以运行的程序：启动失败，而不是停在等待应答上；原因取自错误输出。
+    // 样本指定不存在的解释器，内核以 `ENOENT` 拒绝执行，`sh` 不会把内容当作脚本运行，
+    // 结果与 `PATH` 中有哪些命令无关。
     let mut broken = deployment(dir.join("broken").to_str().unwrap(), "0af3");
-    broken.programs[0].content = b"not a program".to_vec();
+    broken.programs[0].content = b"#!/nonexistent/interpreter\n".to_vec();
     let error = Connection::deploy(bootstrap(&broken), &broken, &remote::Abort::default());
     let error = error.unwrap_err();
     assert!(

@@ -7,9 +7,6 @@
 
 use std::sync::Arc;
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
 #[cfg(test)]
@@ -27,9 +24,8 @@ impl FirstFrame {
     /// 在新窗口首次显示之前遮蔽它；DWM 不支持或调用失败时返回 `None`。
     ///
     /// 每个新窗口只调用一次；调用方随后正常显示窗口并绘制首帧。
-    pub fn arm(window: &Arc<Window>) -> Option<Self> {
-        let hwnd = hwnd(window)?;
-        set_cloaked(hwnd, true).then(|| Self {
+    pub fn show(window: &Arc<Window>, maximized: bool) -> Option<Self> {
+        super::cloak::show_cloaked(window, maximized).then(|| Self {
             window: Some(window.clone()),
             failures: 0,
         })
@@ -42,7 +38,7 @@ impl FirstFrame {
         let Some(window) = &self.window else {
             return true;
         };
-        if !hwnd(window).is_some_and(|hwnd| set_cloaked(hwnd, false)) {
+        if !super::cloak::set_cloaked(window, false) {
             self.failures = self.failures.saturating_add(1);
             return false;
         }
@@ -60,32 +56,8 @@ impl Drop for FirstFrame {
     fn drop(&mut self) {
         // 渲染初始化失败、窗口关闭等提前退出路径也应解除本应用设置的遮蔽。
         // 此时 self.window 仍持有 Arc，取消遮蔽发生在 HWND 可能销毁之前。
-        if let Some(window) = &self.window
-            && let Some(hwnd) = hwnd(window)
-        {
-            set_cloaked(hwnd, false);
+        if let Some(window) = &self.window {
+            super::cloak::set_cloaked(window, false);
         }
-    }
-}
-
-/// 读取存活的 winit 窗口的原生句柄。
-fn hwnd(window: &Window) -> Option<HWND> {
-    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
-        return None;
-    };
-    Some(handle.hwnd.get() as _)
-}
-
-/// 设置当前线程上存活窗口的应用遮蔽属性，保留其他来源的 DWM 遮蔽状态。
-fn set_cloaked(hwnd: HWND, cloaked: bool) -> bool {
-    let value = i32::from(cloaked);
-    // SAFETY: HWND 属于仍存活的窗口；属性要求 BOOL，value 恰为 4 字节且在调用期间有效。
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAK as u32,
-            (&raw const value).cast(),
-            size_of::<i32>() as u32,
-        ) >= 0
     }
 }

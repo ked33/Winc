@@ -29,6 +29,8 @@ pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
 mod discover;
 pub use discover::{find_repositories, find_root, nested_repositories, scan_repositories};
 mod history;
+mod line_counts;
+pub use line_counts::LineCounts;
 mod locate;
 pub use locate::runs_here;
 mod trust;
@@ -402,6 +404,14 @@ impl Entry {
             .filter(|_| self.staged != Some(Change::Renamed))
     }
 
+    /// 删除是否已经暂存，且工作区中没有该路径的其余变化。
+    ///
+    /// 此时路径已移出暂存区，交给 `git add` 时：工作区中也没有该文件则失败；只取消了跟踪
+    /// （`git rm --cached`）则把磁盘上的文件重新加入暂存区。
+    pub fn staged_deletion(&self) -> bool {
+        self.staged == Some(Change::Deleted) && self.unstaged.is_none()
+    }
+
     /// 在文件树里显示的状态：两项中优先级更高的一项。
     pub fn shown(&self) -> Change {
         match (self.staged, self.unstaged) {
@@ -444,6 +454,9 @@ pub struct Status {
     pub behind: u32,
     /// 有变化的文件，按 `git` 输出的顺序（路径排序）。
     pub entries: Vec<Entry>,
+    /// 各已跟踪文件的文本增删行数。读取状态时不统计，由调用方在此之后用 [`Git::line_counts`]
+    /// 另行填入；未统计时为空。
+    pub line_counts: LineCounts,
     /// 被忽略规则（各级 `.gitignore`、`.git/info/exclude`、全局忽略文件）忽略且未跟踪的文件和目录。
     ///
     /// 整个目录被忽略时只包含目录本身，不列出其中的文件（`--ignored=matching`）。

@@ -131,11 +131,11 @@ impl WindowDiagnostics {
         }
     }
 
-    pub(crate) fn end_frame(&mut self, timings: Option<winc_render::DrawTimings>) {
+    pub(crate) fn end_frame(&mut self, timings: Option<cpui_render::DrawTimings>) {
         self.end_frame_at(Instant::now(), timings);
     }
 
-    fn end_frame_at(&mut self, now: Instant, timings: Option<winc_render::DrawTimings>) {
+    fn end_frame_at(&mut self, now: Instant, timings: Option<cpui_render::DrawTimings>) {
         let (Some(frame), Some(interval)) = (self.frame.take(), &mut self.interval) else {
             return;
         };
@@ -319,8 +319,8 @@ mod tests {
         }
     }
 
-    fn drawn() -> winc_render::DrawTimings {
-        winc_render::DrawTimings {
+    fn drawn() -> cpui_render::DrawTimings {
+        cpui_render::DrawTimings {
             setup_wall: Duration::from_millis(2),
             paint_wall: Duration::from_millis(5),
             present_wall: Duration::from_millis(3),
@@ -390,14 +390,14 @@ mod tests {
             (0, None),
             (
                 20,
-                Some(winc_render::DrawTimings {
+                Some(cpui_render::DrawTimings {
                     setup_wall: Duration::from_millis(4),
-                    ..winc_render::DrawTimings::default()
+                    ..cpui_render::DrawTimings::default()
                 }),
             ),
             (
                 40,
-                Some(winc_render::DrawTimings {
+                Some(cpui_render::DrawTimings {
                     presented: false,
                     ..drawn()
                 }),

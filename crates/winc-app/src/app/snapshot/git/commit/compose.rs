@@ -348,7 +348,7 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
     app.poll_commit();
     assert_eq!(last_message(&root), "工具失败");
     assert_eq!(committed("src/new.rs"), "fn again() {}\n");
-    let said = app.notice.text.clone().unwrap_or_default();
+    let said = app.notices.text().map(str::to_owned).unwrap_or_default();
     assert!(said.contains("未能格式化"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }

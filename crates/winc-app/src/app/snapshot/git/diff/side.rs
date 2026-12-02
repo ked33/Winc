@@ -165,7 +165,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     // 在右侧点击放置光标：文件在后台打开，差异标签仍是当前标签。
     paint(&mut app);
     let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-    let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+    let parts = app.diff_parts(view);
     let pane = parts.panes[1];
     let at = (
         pane.text.x + 30.0,
@@ -307,7 +307,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
 
     let at = |app: &App, side: usize, line: usize, col: usize, gutter: bool| {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let pane = parts.panes[side];
         let y = parts.body.y + app.fonts.line_height * (line as f32 + 0.5);
         let x = if gutter {
@@ -406,8 +406,8 @@ fn word_highlights_keep_distinct_colors_in_the_editor_and_both_diff_panes() {
     };
     let pixel = |app: &App, x: f32, y: f32| {
         let renderer = app.frame.renderer.as_ref().unwrap();
-        let image = renderer.image().unwrap();
-        let scale = renderer.scale_factor();
+        let image = renderer.snapshot().unwrap();
+        let scale = renderer.scale();
         image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize]
     };
     let editor_colors = |app: &App| {
@@ -474,7 +474,7 @@ fn word_highlights_keep_distinct_colors_in_the_editor_and_both_diff_panes() {
     assert!(app.on_shortcut(toggle));
     let diff_colors = |app: &App| {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let parts = diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         parts.panes.map(|pane| {
             [1, 7, 12].map(|col| {
                 let x = pane.text.x + DIFF_TEXT_PAD + col as f32 * app.metrics.cell;
@@ -580,7 +580,8 @@ fn each_side_of_a_diff_has_a_horizontal_scrollbar_and_the_two_move_together() {
         let (_, thumb) = bars.thumb(side, bars.max).unwrap();
         track.right() - thumb.right()
     };
-    assert_eq!(end(LEFT, left), end(RIGHT, right));
+    // 两侧轨道宽度不同，滑块末端的位置各自经过浮点运算，只比较到小数点后两位。
+    assert!((end(LEFT, left) - end(RIGHT, right)).abs() < 0.01);
 
     // 右侧的滑块拖回左端：两侧一起回到行首。
     let y = right.bottom() - 4.0;
@@ -633,7 +634,7 @@ fn the_text_cursor_leaves_diff_scrollbars_and_folds() {
 
     let (text, fold) = {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let row = (view.rows[RIGHT].iter())
             .position(|row| matches!(row, SideRow::Fold { .. }))
             .expect("中间的一长段折叠成一行");

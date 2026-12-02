@@ -1,5 +1,5 @@
-//! 链接地址和写作命令的补全列表：光标下方的卡片，文件行为图标、文件名和所在目录，命令行为
-//! 名字和快捷键；下方放不下时显示在光标上方。
+//! 链接地址和写作命令的补全列表：光标下方的卡片，文件行为图标、文件名和所在目录（按目录补全时
+//! 只有名字），命令行为名字和快捷键；下方放不下时显示在光标上方。
 
 use super::popup_menu::{MARGIN, ROW_INSET, band_ink};
 use super::*;
@@ -38,6 +38,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 Some((dir, name)) => (name.to_owned(), dir.to_owned()),
                 None => (path.clone(), String::new()),
             },
+            Hit::Entry(name, ..) => (name.clone(), String::new()),
             Hit::Heading(level, text, _) => (text.clone(), format!("H{level}")),
             Hit::Command(command) => {
                 let key = command.action().and_then(crate::keymap::shortcut);
@@ -54,9 +55,9 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             let dir = if dir.is_empty() {
                 0.0
             } else {
-                DIR_GAP + frame.measure(FontKind::Ui, small, dir)
+                DIR_GAP + frame.measure(Font::ui(small), dir)
             };
-            frame.measure(FontKind::Ui, size, name) + dir
+            frame.measure(Font::ui(size), name) + dir
         })
         .fold(0.0, f32::max);
     let area = app.layout.editor;
@@ -76,7 +77,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         (caret.y - 4.0 - h).max(area.y + MARGIN)
     };
     let card = Rect::new(x.round(), y.round(), w.round(), h);
-    let p = &app.palette;
+    let p = &*app.palette;
     draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
     let clip = card.inset(0.0, POPUP_PAD);
     let suggest = &mut app.preview.markdown.suggest;
@@ -91,14 +92,14 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         // 不同类的命令之间画一道分隔线，位于两行之间，不占高度。
         if i > first && group_of(app, i) != group_of(app, i - 1) {
             let line = Rect::new(band.x + PAD, row.y - 0.5, band.w - PAD * 2.0, 1.0);
-            frame.rect_clipped(line, p.separator, 0.0, clip);
+            frame.rect_clipped(line, 0.0, p.separator, clip);
         }
         let (ink, dim) = if i == selected {
-            frame.rect_clipped(band, p.accent_fill, RADIUS_ROW, clip);
+            frame.rect_clipped(band, RADIUS_ROW, p.accent_fill, clip);
             band_ink(p)
         } else {
             if app.pointer.hover == Hover::Suggest(i) {
-                frame.rect_clipped(band, p.hover, RADIUS_ROW, clip);
+                frame.rect_clipped(band, RADIUS_ROW, p.hover, clip);
             }
             (p.text, p.text_dim)
         };
@@ -109,6 +110,12 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             Some(Hit::Command(command)) => {
                 let center = (column + ICON / 2.0, cy);
                 crate::icons::writing(frame, center, command.glyph(), dim, clip);
+            }
+            // 目录在选中的一行上与文字同色：目录的颜色与选中的底色相近。
+            Some(Hit::Entry(.., true)) => {
+                let color = if i == selected { ink } else { p.folder };
+                let at = (column + (ICON - crate::icons::FOLDER_WIDTH) / 2.0, cy - 6.0);
+                crate::icons::folder(frame, at, false, color, clip);
             }
             // 标题使用 Markdown 文件的图标。
             _ => {
@@ -129,7 +136,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             let dir = ellipsize(frame, dir, small, rest);
             // 命令的快捷键靠右对齐。
             let at = match commands {
-                true => right - frame.measure(FontKind::Ui, small, &dir),
+                true => right - frame.measure(Font::ui(small), &dir),
                 false => end + DIR_GAP,
             };
             ui_text_small(frame, app, at, row, &dir, dim, clip);

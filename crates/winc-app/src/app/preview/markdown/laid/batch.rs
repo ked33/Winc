@@ -7,10 +7,10 @@ use winc_preview::markdown::Markdown;
 use winc_typeset::{Cx, Env, LaidBlock, margins};
 
 use super::block::{LiveRaw, has_toggles, lay_block};
-use super::{Key, Later, Near, Work, estimate};
+use super::{BlockEntry, Key, Later, Near, Work, estimate};
 
 pub(super) struct Batch {
-    pub blocks: Vec<(u64, Arc<LaidBlock>)>,
+    pub blocks: Vec<BlockEntry>,
     pub tops: Vec<f32>,
     pub starts: Vec<usize>,
     pub chars: usize,
@@ -67,14 +67,20 @@ pub(super) fn build(
         };
         hashes.push(hash);
         if hidden[i] {
-            blocks.push((!hash, Arc::new(LaidBlock::default())));
+            blocks.push(BlockEntry {
+                hash: !hash,
+                content: parsed.hashes[i],
+                block: Arc::new(LaidBlock::default()),
+            });
             work.remove(&i);
             continue;
         }
-        let old = later.and_then(|l| l.old.get(i)).filter(|(h, _)| *h == hash);
+        let old = later
+            .and_then(|l| l.old.get(i))
+            .filter(|entry| entry.hash == hash);
         let reused = reuse.get(&hash);
         let laid = reused
-            .or_else(|| old.map(|(_, b)| b))
+            .or_else(|| old.map(|entry| &entry.block))
             .cloned()
             .unwrap_or_else(|| Arc::new(estimate::placeholder(block, key.width, key.base)));
         unresolved[i] = reused.is_none()
@@ -91,7 +97,11 @@ pub(super) fn build(
         stale[i] = reused.is_none() || (needs_items && laid.is_shed());
         y = top + laid.height;
         below = Some(after);
-        blocks.push((hash, laid));
+        blocks.push(BlockEntry {
+            hash,
+            content: parsed.hashes[i],
+            block: laid,
+        });
     }
     // 视口先行；每帧至少推进一个单元，防止极小预算永远无法完成。
     let order: Vec<_> = (0..len)
@@ -137,7 +147,7 @@ pub(super) fn build(
         };
         worked = true;
         if let Some(laid) = complete {
-            blocks[i] = (hash, Arc::new(laid));
+            blocks[i].block = Arc::new(laid);
             stale[i] = false;
             unresolved[i] = false;
             work.remove(&i);
@@ -148,7 +158,8 @@ pub(super) fn build(
     let mut starts = Vec::with_capacity(len);
     let mut gaps = Vec::with_capacity(len);
     let (mut y, mut below, mut chars) = (0.0, None, 0);
-    for (i, ((_, laid), block)) in blocks.iter_mut().zip(&parsed.blocks).enumerate() {
+    for (i, (entry, block)) in blocks.iter_mut().zip(&parsed.blocks).enumerate() {
+        let laid = &mut entry.block;
         starts.push(chars);
         if hidden[i] {
             tops.push(y);

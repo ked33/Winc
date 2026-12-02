@@ -133,6 +133,7 @@ impl App {
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.open = true;
@@ -163,6 +164,7 @@ impl App {
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
         self.hits.picker_parts.clear();
@@ -293,7 +295,7 @@ impl App {
         let y = text.y + (row - doc.scroll_line) as f32 * self.fonts.line_height;
         let (line, col) = doc.text().pos_to_line_col(pos);
         let cell = doc.col_to_cell(line, col, self.editor.active_tab_width());
-        let x = text.x + TEXT_PAD - doc.scroll_x + cell as f32 * self.metrics.cell;
+        let x = text.x + self.text_pad() - doc.scroll_x + cell as f32 * self.metrics.cell;
         Some((x, y))
     }
 
@@ -341,6 +343,12 @@ impl App {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.language_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.notices {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.notice_history_refresh();
             return;
         }
         if self.overlays.picker.remote.is_some() {
@@ -490,6 +498,7 @@ impl App {
             && !self.picker_lists_locations()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
             && self.overlays.picker.vim_list.is_none();
         if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
@@ -589,6 +598,10 @@ impl App {
             self.language_picker_accept();
             return;
         }
+        if self.overlays.picker.notices {
+            self.notice_history_accept();
+            return;
+        }
         if self.overlays.picker.remote.is_some() {
             self.remote_picker_accept();
             return;
@@ -616,6 +629,7 @@ impl App {
         match (path, goto) {
             (Some(path), goto) => {
                 self.close_picker();
+                self.editor.choose_spelling(&path);
                 self.open_path_then(&path, move |app| {
                     if let Some(goto) = goto {
                         app.goto_line(&goto);
@@ -757,6 +771,8 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 面板是否列出最近的提示；为真时 `Picker::hits` 是 `Notices::history` 中的下标。
+    pub(crate) notices: bool,
     /// 面板用于连接远端主机（选主机、浏览目录）时的内容；`Picker::hits` 是其各行的下标。
     pub(crate) remote: Option<crate::app::remote::picker::RemoteList>,
     /// 面板列出 Vim 模式的寄存器、标记或文档时的各行；`Picker::hits` 是其中的下标。
@@ -802,6 +818,7 @@ impl Default for Picker {
             location_rows: None,
             folders: false,
             languages: false,
+            notices: false,
             remote: None,
             vim_list: None,
             anchor: GitAnchor::Branch,

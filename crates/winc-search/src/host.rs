@@ -2,11 +2,11 @@
 //! 传回来。
 //!
 //! 服务进程以 [`SEARCH`]、[`FILES`] 或 [`DIRS`] 为参数再次运行自身（见 `search`、`files`、
-//! `dirs`，只在 Unix 主机上有）：条件从标准输入读入，结果逐条写到标准输出，本机随到随读。结果
+//! `dirs`）：条件从标准输入读入，结果逐条写到标准输出，本机随到随读。结果
 //! 按需发送，本机读得慢时远端随之放慢；本机放弃读取时远端的进程被结束，不会留下还在遍历的进程。
 //!
 //! 条件和结果是紧凑的二进制：整数是小端的 `u32`、`u64`，字节串前面是 `u32` 的长度；每条结果前面
-//! 是 `u32` 的长度。路径是远端主机上的绝对路径（原始字节）。
+//! 是 `u32` 的长度。路径是远端主机上的绝对路径，按协议中的写法（见 `winc_backend::host_path`）。
 
 use std::io::{self, Read, Write};
 use std::ops::Range;
@@ -26,7 +26,6 @@ pub const DIRS: &str = "dirs";
 pub type Command = fn(&[u8], &mut (dyn Write + Send)) -> io::Result<()>;
 
 /// 服务进程以自身运行的各条命令：参数和实现。
-#[cfg(unix)]
 pub const COMMANDS: [(&str, Command); 3] = [(SEARCH, search), (FILES, files), (DIRS, dirs)];
 /// 一条结果的长度上限（字节，256 MiB）：读到更长的长度说明数据已损坏，不再读下去。
 ///
@@ -263,7 +262,6 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
 /// # Errors
 ///
 /// 条件不合格式时返回 [`io::ErrorKind::InvalidData`]，其余同 [`serve`]。
-#[cfg(unix)]
 pub fn search(input: &[u8], output: &mut (dyn Write + Send)) -> io::Result<()> {
     serve(&Request::decode(input)?, output)
 }
@@ -316,16 +314,13 @@ impl Listing {
 /// # Errors
 ///
 /// 条件不合格式时返回 [`io::ErrorKind::InvalidData`]；写入失败时返回对应的 `io::Error`。
-#[cfg(unix)]
 pub fn files(input: &[u8], output: &mut (dyn Write + Send)) -> io::Result<()> {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     use std::sync::atomic::AtomicBool;
 
     let listing = Listing::decode(input)?;
-    let root = std::path::Path::new(OsStr::from_bytes(&listing.root));
+    let root = winc_backend::host_path::native(&listing.root)?;
     let found = crate::walk::probe(
-        root,
+        &root,
         &listing.paths,
         listing.layers,
         &AtomicBool::new(false),
@@ -378,12 +373,9 @@ pub fn read_probe(input: &mut impl Read) -> io::Result<Option<Probe>> {
 /// # Errors
 ///
 /// 查询或「包含」「排除」有误（本机发出之前已经检查过）、写入失败时返回对应的 `io::Error`。
-#[cfg(unix)]
 pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
     use std::collections::HashMap;
-    use std::ffi::OsStr;
     use std::ops::ControlFlow;
-    use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
 
@@ -391,8 +383,14 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
     use crate::matcher::Matcher;
     use crate::query::Filter;
 
-    let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
-    let paths = || request.paths.iter().map(|p| path(p)).collect();
+    let path = |bytes: &[u8]| winc_backend::host_path::native(bytes);
+    let paths = || {
+        request
+            .paths
+            .iter()
+            .map(|p| path(p))
+            .collect::<io::Result<_>>()
+    };
     if let Some(region) = &request.region {
         crate::text::set_region(region);
     }
@@ -401,16 +399,16 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
     let scope = match request.mode {
         Mode::Tree { ignored } => Scope::Tree {
-            dirs: paths(),
-            filter: Filter::new(&path(&request.root), &query.include, &query.exclude)
+            dirs: paths()?,
+            filter: Filter::new(&path(&request.root)?, &query.include, &query.exclude)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
             ignored,
         },
-        Mode::Dependencies => Scope::Dependencies(paths()),
-        Mode::Files => Scope::Files(paths()),
+        Mode::Dependencies => Scope::Dependencies(paths()?),
+        Mode::Files => Scope::Files(paths()?),
     };
     let skip: HashMap<PathBuf, usize> = (request.skip.iter().enumerate())
-        .map(|(index, p)| (path(p), index))
+        .filter_map(|(index, p)| Some((path(p).ok()?, index)))
         .collect();
 
     let output = Mutex::new(io::BufWriter::new(output));
@@ -441,7 +439,7 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
             let flow = budget.take(&mut matches);
             if !matches.is_empty() {
                 let record = Record::File {
-                    path: file.as_os_str().as_bytes().to_vec(),
+                    path: winc_backend::host_path::wire(file),
                     matches,
                     lossy,
                 };
@@ -506,16 +504,12 @@ impl Descent {
 /// # Errors
 ///
 /// 条件不合格式时返回 [`io::ErrorKind::InvalidData`]；写入失败时返回对应的 `io::Error`。
-#[cfg(unix)]
 pub fn dirs(input: &[u8], output: &mut (dyn Write + Send)) -> io::Result<()> {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-
     let descent = Descent::decode(input)?;
-    let path = std::path::Path::new(OsStr::from_bytes(&descent.path));
-    let (found, limited) = crate::walk::descend(path, descent.dirs, descent.entries);
+    let path = winc_backend::host_path::native(&descent.path)?;
+    let (found, limited) = crate::walk::descend(&path, descent.dirs, descent.entries);
     let found: Vec<Vec<u8>> = (found.iter())
-        .map(|dir| dir.as_os_str().as_bytes().to_vec())
+        .map(|dir| winc_backend::host_path::wire(dir))
         .collect();
     let mut out = Encoder::default();
     out.flag(limited).list(&found);

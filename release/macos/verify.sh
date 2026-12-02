@@ -104,9 +104,15 @@ verify_app() {
     echo "  $(basename "$binary"): $archs, macOS $minos+"
   done
 
-  # The remote server for each Linux architecture, uploaded to hosts on connection.
-  for binary in winc-server-Linux-x86_64 winc-server-Linux-aarch64; do
+  # The remote server for each host system, uploaded to hosts on connection.
+  for binary in winc-server-Linux-x86_64 winc-server-Linux-aarch64 winc-server-Darwin-arm64 \
+    winc-server-Darwin-x86_64 winc-server-Windows-x86_64 winc-server-Windows-aarch64; do
     [[ -f "$app/Contents/Resources/$binary" ]] || fail "$binary is missing from Resources"
+  done
+
+  # The license and the copyright notices, which include those of CPUI.
+  for notice in LICENSE NOTICE; do
+    [[ -f "$app/Contents/Resources/$notice" ]] || fail "$notice is missing from Resources"
   done
 
   codesign --verify --deep --strict --verbose=2 "$app"

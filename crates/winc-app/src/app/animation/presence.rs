@@ -94,6 +94,8 @@ pub struct ModuleFx {
     pub remote: Presence,
     /// 状态栏右端的 Git 面板开关：Git 模块开着、有仓库且日志在 Git 面板中时出现。
     pub git_panel: Presence,
+    /// 状态栏右端错过提示的提醒：有未经查看即收起的警告或出错时出现。
+    pub notices: Presence,
     /// 设置分类栏中的「Git」一项，随 Git 模块出现、消失。
     pub git: Presence,
     /// 状态栏的分支名。
@@ -106,6 +108,8 @@ pub struct ModuleFx {
     pub preview_mode: Option<winc_editor::PreviewMode>,
     /// 标签栏右端「在浏览器中打开」按钮的显示状态。
     pub browser: Presence,
+    /// 标签栏右端「运行当前文件」按钮的显示状态。
+    pub run_file: Presence,
 }
 
 impl ModuleFx {
@@ -131,34 +135,40 @@ impl ModuleFx {
             || self.terminal.moving()
             || self.remote.moving()
             || self.git_panel.moving()
+            || self.notices.moving()
             || self.git.moving()
             || self.branch.moving()
             || self.preview.moving()
             || self.browser.moving()
+            || self.run_file.moving()
     }
 }
 
 impl App {
-    /// 每帧绘制前调用：与上一帧比较「提交」一段、终端开关、分支名、预览切换和「在浏览器中打开」
-    /// 是否出现或消失。
+    /// 每帧绘制前调用：与上一帧比较「提交」一段、终端开关、分支名、预览切换、「在浏览器中打开」
+    /// 和「运行当前文件」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let commit = self.git.root.is_some();
         let terminal = self.terminal_enabled();
         let remote = self.remote_enabled();
         let git = self.git_enabled();
         let git_panel = self.git_panel_button();
+        let notices = self.notices.missed().is_some();
         let branch = self.git.status.as_ref().is_some_and(|s| s.head.is_some());
         let preview = self.editor.active().is_some_and(|d| d.can_preview());
         let browser = self.browser_page().is_some();
+        let run_file = self.may_run_active_file();
         let fx = &self.motion.module_fx;
         let changed = fx.commit_tab.shown != commit
             || fx.terminal.shown != terminal
             || fx.remote.shown != remote
             || fx.git_panel.shown != git_panel
+            || fx.notices.shown != notices
             || fx.git.shown != git
             || fx.branch.shown != branch
             || fx.preview.shown != preview
-            || fx.browser.shown != browser;
+            || fx.browser.shown != browser
+            || fx.run_file.shown != run_file;
         // 同一帧变了的几样（开关 Git 模块时「提交」一段和分支名）共用一个时钟。
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
@@ -171,6 +181,7 @@ impl App {
         fx.terminal.track(terminal, clock);
         fx.remote.track(remote, clock);
         fx.git_panel.track(git_panel, clock);
+        fx.notices.track(notices, clock);
         fx.git.track(git, clock);
         fx.branch.track(branch, clock);
         if !branch && !fx.branch.moving() {
@@ -178,6 +189,7 @@ impl App {
         }
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
+        fx.run_file.track(run_file, clock);
         if !preview && !fx.preview.moving() {
             fx.preview_mode = None;
         }

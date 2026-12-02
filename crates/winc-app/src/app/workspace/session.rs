@@ -492,12 +492,22 @@ impl App {
         let mut tabs = Vec::new();
         let mut active = None;
         let mut slots = Vec::new();
+        let mut languages = Vec::new();
+        let mut encodings = Vec::new();
         for (i, doc) in self.editor.documents.iter().enumerate() {
             let Some(tab) = self.session_tab(doc) else {
                 continue;
             };
             if self.editor.active == Some(i) {
                 active = Some(tabs.len());
+            }
+            // 未命名文档的语言记在备份中。
+            if let (winc_config::Tab::File(path), Some(language)) = (&tab, doc.chosen_language()) {
+                languages.push((path.clone(), language.id.to_owned()));
+            }
+            let encoding = doc.chosen_encoding().and_then(winc_editor::Encoding::key);
+            if let (winc_config::Tab::File(path), Some(key)) = (&tab, encoding) {
+                encodings.push((path.clone(), key.to_owned()));
             }
             slots.push((doc.id, tabs.len()));
             tabs.push(tab);
@@ -552,6 +562,8 @@ impl App {
                 name,
                 project,
                 readonly,
+                languages,
+                encodings,
                 readonly_all,
                 sidebar_hidden,
                 window,

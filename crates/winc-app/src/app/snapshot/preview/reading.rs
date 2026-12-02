@@ -123,13 +123,13 @@ fn the_first_launch_after_an_update_offers_the_release_notes() {
         app.note_version();
         assert_eq!(app.state.version.as_deref(), Some(current));
         // 更新提示在绘制之前、右上角没有别的提示时才显示。
-        assert!(app.notice.text.is_none());
+        assert!(app.notices.is_empty());
         app.show_update_notice();
         app
     };
     // 第一次运行：状态为空，不提示，开始页显示「首次设置」并记入状态。
     let first = launch(false, None);
-    assert!(first.notice.action.is_none() && first.state.setup_pending);
+    assert!(first.notices.action().cloned().is_none() && first.state.setup_pending);
     // 上次没有完成首次设置：继续显示。
     let mut again = blank_app(false);
     again.state.version = Some(current.to_owned());
@@ -138,36 +138,34 @@ fn the_first_launch_after_an_update_offers_the_release_notes() {
     assert!(again.state.setup_pending && again.setup_shown());
     // 版本没有变化。
     let same = launch(true, Some(current));
-    assert!(same.notice.text.is_none() && !same.state.setup_pending);
+    assert!(same.notices.is_empty() && !same.state.setup_pending);
     // 比当前版本新（换回了旧版本）。
-    assert!(launch(true, Some("9999.0.0")).notice.text.is_none());
+    assert!(launch(true, Some("9999.0.0")).notices.is_empty());
     // 从旧版本更新而来：提示更新日志，不显示「首次设置」。
     let app = launch(true, Some("0.0.1"));
     assert!(!app.state.setup_pending);
-    assert!(app.notice.text.as_deref().unwrap().contains(current));
+    assert!(app.notices.text().unwrap().contains(current));
     assert!(matches!(
-        &app.notice.action,
+        &app.notices.action().cloned(),
         Some(NoticeAction::ReleaseNotes(Some(previous))) if previous == "0.0.1"
     ));
     // 上次运行的版本不记录版本号。
     assert!(matches!(
-        launch(true, None).notice.action,
+        launch(true, None).notices.action().cloned(),
         Some(NoticeAction::ReleaseNotes(None))
     ));
 
-    // 启动时右上角已有别的提示（例如正在连接远端主机）：更新提示等它收起后再显示。
+    // 启动时右上角已有别的提示（例如正在连接远端主机）：更新提示与该提示同时显示，排在上方。
     let mut app = blank_app(false);
     app.state.recent = vec![PathBuf::from("/项目")];
     app.state.version = Some("0.0.1".into());
     app.note_version();
-    app.notify_pinned("正在连接", NoticeAction::CancelConnect);
+    let connect = crate::app::NoticeKey::Connect;
+    app.pin_notice(connect, "正在连接", NoticeAction::CancelConnect);
     app.show_update_notice();
-    assert_eq!(app.notice.text.as_deref(), Some("正在连接"));
-    app.dismiss_notice();
-    app.notice.leaving = None;
-    app.show_update_notice();
+    assert!(app.notices.shows(connect));
     assert!(matches!(
-        &app.notice.action,
+        &app.notices.action().cloned(),
         Some(NoticeAction::ReleaseNotes(Some(previous))) if previous == "0.0.1"
     ));
 }

@@ -22,8 +22,7 @@ fn enable(app: &mut App) {
 }
 
 fn resize(app: &mut App, width: f32) {
-    app.frame.renderer =
-        Some(Renderer::offscreen(width, SIZE.1, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.frame.renderer = Some(offscreen(&app, (width, SIZE.1), SCALE));
     app.relayout();
     app.clamp_scroll();
     settle(app);
@@ -235,7 +234,7 @@ fn long_preview_minimap_reuses_its_overview_while_nearby_blocks_are_rebuilt() {
             .unwrap()
             .blocks
             .iter()
-            .any(|(_, block)| block.is_shed())
+            .any(|entry| entry.block.is_shed())
     };
     assert!(shed(&app), "样本必须进入长文释放绘制项的路径");
     let minimap = &app.preview.markdown.minimap;
@@ -307,14 +306,14 @@ fn cold_long_minimap_keeps_shed_blocks_and_covers_the_document_tail() {
     let last = laid
         .blocks
         .iter()
-        .rposition(|(_, block)| block.is_shed())
+        .rposition(|entry| entry.block.is_shed())
         .unwrap();
-    let kept = std::sync::Arc::clone(&laid.blocks[last].1);
+    let kept = std::sync::Arc::clone(&laid.blocks[last].block);
     enable(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert_eq!(laid.key.width, width);
     assert!(
-        std::sync::Arc::ptr_eq(&kept, &laid.blocks[last].1),
+        std::sync::Arc::ptr_eq(&kept, &laid.blocks[last].block),
         "冷启概览不应强制恢复整篇排版项"
     );
     let map = &app.preview.markdown.minimap;
@@ -520,8 +519,8 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
         .collect();
     let (mut app, dir, image) = pending_image_preview("md-minimap-incremental-images", &text, None);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    assert_eq!(laid.blocks[indices[0]].0, laid.blocks[indices[1]].0);
-    assert_eq!(laid.blocks[indices[1]].0, laid.blocks[indices[2]].0);
+    assert_eq!(laid.blocks[indices[0]].hash, laid.blocks[indices[1]].hash);
+    assert_eq!(laid.blocks[indices[1]].hash, laid.blocks[indices[2]].hash);
     let height = laid.height.to_bits();
     let scroll = laid.tops[indices[1]] + laid.pad;
     app.scroll_markdown_to(scroll);
@@ -553,7 +552,7 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
     assert_eq!(laid.height.to_bits(), height);
     let image_width = |i: usize| {
         laid.blocks[i]
-            .1
+            .block
             .items
             .iter()
             .find_map(|item| match item {
@@ -624,7 +623,7 @@ fn fit_minimap_updates_repeated_same_height_images_and_preserves_identical_pixel
     assert!(
         indices
             .iter()
-            .all(|&i| laid.blocks[i].1.text.contains("small image"))
+            .all(|&i| laid.blocks[i].block.text.contains("small image"))
     );
     let failed_work = app.preview.markdown.minimap.fit_work();
     assert_eq!(failed_work.full_builds, before_failed.full_builds);
@@ -684,7 +683,7 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     draw_minimap_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(!laid.pending() && !laid.incomplete());
-    assert!(laid.blocks[0].1.height >= 96.0);
+    assert!(laid.blocks[0].block.height >= 96.0);
     assert!(!app.preview.markdown.minimap.fit_work().deferred);
     let settled = app.preview.markdown.minimap.fit_revision();
     assert_minimap_matches_full(&mut app);
@@ -703,7 +702,7 @@ fn progressive_fit_minimap_repositions_completed_blocks_when_images_change_heigh
     draw_minimap_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(!laid.pending());
-    assert!(laid.blocks[0].1.text.contains("small image"));
+    assert!(laid.blocks[0].block.text.contains("small image"));
     assert_eq!(laid.tops[1].to_bits(), before.to_bits());
     assert_eq!(
         app.preview.markdown.minimap.fit_work().full_builds,
@@ -732,7 +731,7 @@ fn cold_fit_minimap_includes_a_visible_draft_until_its_first_update() {
     assert!(!laid.resolved(0));
     assert!(
         laid.blocks[0]
-            .1
+            .block
             .items
             .iter()
             .any(|item| matches!(item, winc_typeset::Item::Text { text, .. } if !text.is_empty())),
@@ -859,17 +858,7 @@ fn fit_preview_rebuilds_after_edit_resize_and_heading_fold() {
     assert!(app.preview.markdown.minimap.fit_revision() > before_edit);
 
     let before_resize = app.preview.markdown.minimap.fit_revision();
-    app.frame.renderer = Some(
-        Renderer::offscreen(
-            SIZE.0,
-            SIZE.1 - 120.0,
-            SCALE,
-            app.palette.frame_bg,
-            None,
-            None,
-        )
-        .unwrap(),
-    );
+    app.frame.renderer = Some(offscreen(&app, (SIZE.0, SIZE.1 - 120.0), SCALE));
     app.relayout();
     app.clamp_scroll();
     settle(&mut app);

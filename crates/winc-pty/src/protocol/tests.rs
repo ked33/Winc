@@ -106,8 +106,8 @@ fn from_helper() -> Vec<FromHelper> {
                 cursor: Cursor {
                     row: 3,
                     col: 4,
-                    shape: CursorShape::Bar,
-                    blink: true,
+                    shape: Some(CursorShape::Bar),
+                    blink: Some(true),
                     visible: false,
                 },
                 modes: Modes(Modes::APP_CURSOR | Modes::MOUSE_SGR),
@@ -246,6 +246,26 @@ fn messages_to_the_helper_round_trip() {
 #[test]
 fn messages_from_the_helper_round_trip() {
     round_trip(&from_helper());
+}
+
+#[test]
+fn cursor_overrides_round_trip_independently() {
+    let FromHelper::Frame { tab, frame } = from_helper().remove(1) else {
+        panic!("缺少终端帧");
+    };
+    for shape in [
+        None,
+        Some(CursorShape::Block),
+        Some(CursorShape::Underline),
+        Some(CursorShape::Bar),
+    ] {
+        for blink in [None, Some(false), Some(true)] {
+            let mut frame = frame.clone();
+            frame.cursor.shape = shape;
+            frame.cursor.blink = blink;
+            round_trip(&[FromHelper::Frame { tab, frame }]);
+        }
+    }
 }
 
 #[test]

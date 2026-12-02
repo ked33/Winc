@@ -13,10 +13,7 @@ impl Screen<'_> {
     ///
     /// `number` 是复用的缓冲区。
     pub(super) fn draw_number(&self, frame: &mut Frame<'_>, row: &Row<'_>, number: &mut String) {
-        if self.app.config.line_numbers == Some(false) {
-            return;
-        }
-        let (p, gutter, line) = (&self.app.palette, self.gutter, row.line);
+        let (p, gutter, line) = (&*self.app.palette, self.gutter, row.line);
         number.clear();
         // 相对行号：当前行显示行号，其余各行显示与当前行的距离。
         let shown = match self.relative {
@@ -32,10 +29,8 @@ impl Screen<'_> {
                 p.gutter_text
             };
         frame.text(
-            FontKind::Mono,
-            self.app.fonts.code,
-            number_x,
-            row.gutter_baseline,
+            Font::mono(self.app.fonts.code),
+            (number_x, row.gutter_baseline),
             number,
             number_color,
             gutter,
@@ -47,9 +42,19 @@ impl Screen<'_> {
     ///
     /// 颜色取差异视图的柔和色；卡片打开着的那一处、鼠标指着的那一处绘制宽一些。
     pub(super) fn draw_change_marks(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
-        let (app, p, gutter, lh) = (self.app, &self.app.palette, self.gutter, self.lh);
+        let (app, p, gutter, lh) = (self.app, &*self.app.palette, self.gutter, self.lh);
         let (line, y, hunks) = (row.line, row.y, self.hunks);
-        let mark_x = mark_x(gutter);
+        let line_numbers = app.line_numbers_shown();
+        let mark_x = mark_x(gutter, line_numbers);
+        // 隐藏行号时允许高亮的删除三角伸入左侧文字留白，裁切边界止于文字起点。
+        let clip = if line_numbers {
+            gutter
+        } else {
+            Rect {
+                w: gutter.w + app.text_pad(),
+                ..gutter
+            }
+        };
         // 改动按位置排好，二分找到第一处可能落在这一行的，不用每行从头数。
         let skip = hunks.partition_point(|h| h.new.start + h.new.len().max(1) <= line);
         for (i, h) in hunks
@@ -62,7 +67,7 @@ impl Screen<'_> {
             let lit = app.pointer.hover == Hover::ChangeMark(i) || self.open == Some(i);
             if h.new.is_empty() {
                 if h.new.start == line {
-                    draw_deleted_mark(frame, (mark_x, y), shade.mark, lit, gutter);
+                    draw_deleted_mark(frame, (mark_x, y), shade.mark, lit, clip);
                 }
             } else if h.new.contains(&line) {
                 let height = lh * row.breaks.rows() as f32;
@@ -71,7 +76,7 @@ impl Screen<'_> {
                 let bottom = if line + 1 == h.new.end { 1.0 } else { 0.0 };
                 let w = if lit { MARK_W + 1.0 } else { MARK_W };
                 let bar = Rect::new(mark_x, y + top, w, height - top - bottom);
-                frame.rect_clipped(bar, shade.mark, 0.0, gutter);
+                frame.rect_clipped(bar, 0.0, shade.mark, clip);
             }
         }
         // 删掉的是文件末尾的几行：三角绘制在最后一行的底下。
@@ -82,7 +87,7 @@ impl Screen<'_> {
         {
             let lit = app.pointer.hover == Hover::ChangeMark(i) || self.open == Some(i);
             let mark = diff::hunk_shade(p, h).mark;
-            draw_deleted_mark(frame, (mark_x, y + lh), mark, lit, gutter);
+            draw_deleted_mark(frame, (mark_x, y + lh), mark, lit, clip);
         }
     }
 
@@ -119,7 +124,7 @@ impl Screen<'_> {
         } else if self.problems.binary_search(&row.line).is_ok() {
             let r = PROBLEM_DOT / 2.0;
             let dot = Rect::new(center.0 - r, center.1 - r, PROBLEM_DOT, PROBLEM_DOT);
-            frame.rect_clipped(dot, self.app.palette.error, r, gutter);
+            frame.rect_clipped(dot, r, self.app.palette.error, gutter);
         }
     }
 
@@ -136,7 +141,7 @@ impl Screen<'_> {
         if requests.binary_search(&row.line).is_err() || self.doc.bookmarks().contains(row.line) {
             return;
         }
-        let (app, p, gutter) = (self.app, &self.app.palette, self.gutter);
+        let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
         let button = Rect::new(
             gutter.x + self.blame_w,
             row.gutter_y,
@@ -144,7 +149,7 @@ impl Screen<'_> {
             self.lh,
         );
         if app.pointer.hover == Hover::HttpRun(row.line) {
-            frame.rect_clipped(button.inset(1.0, 1.0), p.hover, RADIUS_ROW, gutter);
+            frame.rect_clipped(button.inset(1.0, 1.0), RADIUS_ROW, p.hover, gutter);
         }
         let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
         let mark = (self.http_mark)
@@ -156,7 +161,7 @@ impl Screen<'_> {
             }
             Some(RunMark::Running) => {
                 let stop = Rect::new(center.0 - 3.5, center.1 - 3.5, 7.0, 7.0);
-                frame.rect_clipped(stop, p.git_added, 1.0, gutter);
+                frame.rect_clipped(stop, 1.0, p.git_added, gutter);
             }
             Some(RunMark::Done { ok, shown }) => {
                 frame.with_opacity(1.0 - shown, |frame| {
@@ -217,7 +222,7 @@ pub(in crate::view) fn draw_blame_cell(
     column: Rect,
     (bar_y, bar_h, label): (f32, f32, Option<(f32, Option<usize>)>),
 ) {
-    let (p, lh, x, w) = (&app.palette, app.fonts.line_height, column.x, column.w);
+    let (p, lh, x, w) = (&*app.palette, app.fonts.line_height, column.x, column.w);
     let Some(&index) = blame.lines.get(line) else {
         return;
     };
@@ -232,7 +237,7 @@ pub(in crate::view) fn draw_blame_cell(
     // 鼠标指着的那一次提交：它的每一行都铺一层底色。
     if hover == Some(index) {
         let band = Rect::new(x, bar_y, w, bar_h);
-        frame.rect_clipped(band, p.hover, 0.0, column);
+        frame.rect_clipped(band, 0.0, p.hover, column);
     }
     let bar_color = if commit.uncommitted {
         p.diff_modified.mark
@@ -241,8 +246,8 @@ pub(in crate::view) fn draw_blame_cell(
     };
     frame.rect_clipped(
         Rect::new(x + 6.0, bar_y, 3.0, bar_h),
-        bar_color,
         0.0,
+        bar_color,
         column,
     );
     let Some((label_y, above)) = label else {
@@ -266,7 +271,7 @@ pub(in crate::view) fn draw_blame_cell(
     } else {
         crate::app::git::blame::blame_time(commit, now)
     };
-    let when_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &when);
+    let when_w = frame.measure(Font::ui(app.fonts.ui_small), &when);
     let when_x = x + w - 10.0 - when_w;
     let who_clip = Rect::new(clip.x, clip.y, (when_x - 8.0 - clip.x).max(0.0), lh);
     ui_text_small(

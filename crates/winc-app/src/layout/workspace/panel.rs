@@ -32,6 +32,8 @@ impl PanelTool {
 /// 搜索面板中可以点击的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelButton {
+    /// 未打开目录时用于打开目录的按钮。
+    OpenFolder,
     /// 顶部一行的工具按钮。
     Tool(PanelTool),
     /// 展开或收起替换输入。
@@ -44,6 +46,8 @@ pub enum PanelButton {
     Regex,
     /// 也搜索被忽略的文件。
     Ignored,
+    /// 只在打开的文件中搜索。
+    OpenOnly,
     /// 全部替换。
     ReplaceAll,
     /// 结果统计行右端的「过滤」按钮：展开或收起「包含」「排除」两个输入。
@@ -80,7 +84,8 @@ pub const PANEL_CHEVRON: f32 = 20.0;
 /// 侧栏搜索面板的布局。
 ///
 /// 从上到下依次是：标题行（左边是项目和分支，右端是工具按钮）、查找（左端是展开替换的箭头，
-/// 右端是 Aa、ab、.* 三个开关和「过滤」按钮）、替换（展开时）、包含和排除（展开时）、结果统计
+/// 右端是 Aa、ab、.* 三个开关和「过滤」按钮）、替换（展开时）、包含和排除（展开时，右端各有
+/// 一个开关）、结果统计
 /// （有内容时才有这一行）、结果列表。输入框和标题行左右对齐：左边和项目名、右边和工具按钮
 /// 对齐。输入框的矩形是外框，文字在其内部从左对齐线开始。
 #[derive(Debug, Clone, Copy, Default)]
@@ -109,6 +114,8 @@ pub struct PanelParts {
     pub replace_all: Rect,
     /// 「排除」输入框内的「也搜索被忽略的文件」开关；收起时尺寸为 0。
     pub ignored_toggle: Rect,
+    /// 「包含」输入框内的「仅在打开的文件中搜索」开关；收起时尺寸为 0。
+    pub open_toggle: Rect,
     /// 查找输入框最右端的「过滤」按钮：展开或收起「包含」「排除」。
     pub details: Rect,
     /// 「包含」输入框；收起时尺寸为 0。
@@ -190,12 +197,14 @@ impl PanelParts {
             Default::default()
         };
 
-        let (include, exclude, details_band, ignored_toggle) = if details_shown > 0.0 {
+        let (include, exclude, details_band, (open_toggle, ignored_toggle)) = if details_shown > 0.0
+        {
             let (area, shift) = band(&mut y, details_shown, 2.0 * row);
             let include = Rect::new(left, area.y + shift + PANEL_GAP, width, PANEL_FIELD);
             let exclude = Rect::new(left, include.bottom() + PANEL_GAP, width, PANEL_FIELD);
-            let toggle = toggle(exclude.right() - inset, exclude.y);
-            (include, exclude, area, toggle)
+            let open = toggle(include.right() - inset, include.y);
+            let ignored = toggle(exclude.right() - inset, exclude.y);
+            (include, exclude, area, (open, ignored))
         } else {
             Default::default()
         };
@@ -222,6 +231,7 @@ impl PanelParts {
             word_toggle,
             regex_toggle,
             ignored_toggle,
+            open_toggle,
             replace,
             replace_all,
             replace_band,
@@ -244,6 +254,7 @@ impl PanelParts {
             (self.word_toggle, PanelButton::Word),
             (self.regex_toggle, PanelButton::Regex),
             (self.ignored_toggle, PanelButton::Ignored),
+            (self.open_toggle, PanelButton::OpenOnly),
             (self.details, PanelButton::Details),
         ]
         .into_iter()

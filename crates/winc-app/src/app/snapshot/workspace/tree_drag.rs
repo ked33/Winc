@@ -180,9 +180,8 @@ fn a_folder_cannot_go_into_itself_and_escape_cancels() {
         "top\n"
     );
     assert!(
-        app.notice
-            .text
-            .as_deref()
+        app.notices
+            .text()
             .unwrap()
             .starts_with("无法移动「main.rs」")
     );

@@ -5,7 +5,7 @@ use super::*;
 impl Palette {
     /// 返回默认的深色（`dark` 为 `true`）或浅色主题，供测试和截图使用。
     pub fn for_dark(dark: bool) -> &'static Palette {
-        themes(dark)[0].palette
+        if dark { &WINC_NIGHT } else { &WINC_DAY }
     }
 }
 
@@ -219,9 +219,18 @@ fn file_kinds_cover_each_ecosystem() {
 }
 
 #[test]
+fn built_in_tokens_rebuild_the_static_palettes() {
+    let themes = Themes::built_in();
+    for theme in themes.list(false).iter().chain(themes.list(true)) {
+        let base = list::BuiltIn::by_id(&theme.id).unwrap();
+        assert_eq!(&base.build(base.tokens), base.palette, "{}", theme.id);
+    }
+}
+
+#[test]
 fn light_syntax_colors_stand_out_from_the_card() {
-    for theme in &LIGHT_THEMES {
-        let p = theme.palette;
+    for theme in Themes::built_in().list(false) {
+        let p = &theme.palette;
         for (name, color) in [
             ("keyword", p.syntax_keyword),
             ("builtin", p.syntax_builtin),
@@ -243,11 +252,16 @@ fn light_syntax_colors_stand_out_from_the_card() {
 /// 纯黑的图，正文至少 6.5:1，语法色至少 4.5:1，注释和次要文字至少 3:1。浮层的底色与卡片不同。
 #[test]
 fn veil_themes_stay_readable_over_a_background_image() {
-    let veils = (LIGHT_THEMES.iter().chain(&DARK_THEMES)).filter(|t| t.id.starts_with("veil-"));
+    let themes = Themes::built_in();
+    let veils = themes
+        .list(false)
+        .iter()
+        .chain(themes.list(true))
+        .filter(|t| t.id.starts_with("veil-"));
     let mut count = 0;
     for theme in veils {
         count += 1;
-        let p = theme.palette;
+        let p = &theme.palette;
         let image = if p.dark { 1.0 } else { 0.0 };
         let part = |c: f32| c * 0.7 + image * 0.3;
         let (c, mut worst) = (p.editor_bg, p.editor_bg);
@@ -277,8 +291,9 @@ fn veil_themes_stay_readable_over_a_background_image() {
 
 #[test]
 fn terminal_colors_stand_out_from_the_card() {
-    for theme in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
-        let p = theme.palette;
+    let themes = Themes::built_in();
+    for theme in themes.list(false).iter().chain(themes.list(true)) {
+        let p = &theme.palette;
         for (i, &color) in p.ansi.iter().enumerate() {
             // 深色主题的黑、浅色主题的亮白原本就接近底色（程序拿它们铺底），不要求。
             if (p.dark && i == 0) || (!p.dark && i == 15) {
@@ -335,7 +350,9 @@ fn project_badges_take_the_initials_and_the_given_color() {
     assert_eq!(LIGHT.project_badge("--", 0).initials, "W");
 
     // 十种颜色互不相同，深色、浅色两套配色都是如此。
-    for palette in LIGHT_THEMES.iter().chain(&DARK_THEMES).map(|t| t.palette) {
+    let themes = Themes::built_in();
+    for theme in themes.list(false).iter().chain(themes.list(true)) {
+        let palette = &theme.palette;
         for (i, a) in palette.badges.iter().enumerate() {
             assert!(palette.badges[i + 1..].iter().all(|b| b.0 != a.0), "{i}");
         }
@@ -344,6 +361,7 @@ fn project_badges_take_the_initials_and_the_given_color() {
 
 #[test]
 fn winc_themes_are_comfortable_and_readable() {
+    let themes = Themes::built_in();
     for (id, p) in [
         ("winc-night", &WINC_NIGHT),
         ("winc-slate", &WINC_SLATE),
@@ -351,7 +369,7 @@ fn winc_themes_are_comfortable_and_readable() {
         ("winc-paper", &WINC_PAPER),
     ] {
         // 设置里选得到。
-        assert!(themes(p.dark).iter().any(|t| t.id == id), "{id}");
+        assert!(themes.list(p.dark).iter().any(|t| t.id == id), "{id}");
         // 底色不用纯黑纯白。
         let bg = luminance(p.editor_bg);
         assert!(bg > 0.005 && bg < 0.97, "{id} card: {bg:.3}");

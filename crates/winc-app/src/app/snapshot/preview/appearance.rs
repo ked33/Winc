@@ -38,7 +38,7 @@ fn markdown_theme_overrides_restyle_cached_content_and_paint_search_and_selectio
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert_eq!(laid.key.background, Color::hex(0x102938));
     assert_ne!(app.palette.editor_bg, laid.key.background);
-    let items = || laid.blocks.iter().flat_map(|(_, block)| &block.items);
+    let items = || laid.blocks.iter().flat_map(|entry| &entry.block.items);
     for (word, hex) in [
         ("TitleOne", 0x8654cf),
         ("TitleTwo", 0xd14572),
@@ -112,7 +112,7 @@ fn fenced_code_uses_the_active_editor_theme_before_and_after_clicking() {
             .unwrap()
             .blocks
             .iter()
-            .flat_map(|(_, block)| &block.items)
+            .flat_map(|entry| &entry.block.items)
             .find_map(|item| match item {
                 winc_typeset::Item::Text {
                     text,
@@ -135,7 +135,7 @@ fn fenced_code_uses_the_active_editor_theme_before_and_after_clicking() {
         .insert("syntax_keyword".into(), 0x123456ff);
     app.adopt_config(config);
     settle(&mut app);
-    let expected = Some(winc_render::Color::hex(0x123456));
+    let expected = Some(cpui_render::Color::hex(0x123456));
     assert_eq!(keyword(&app), expected);
 
     let text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
@@ -168,7 +168,7 @@ fn clicking_quoted_code_keeps_container_prefixes_out_of_the_code() {
     let copied = laid
         .blocks
         .iter()
-        .flat_map(|(_, block)| &block.items)
+        .flat_map(|entry| &entry.block.items)
         .find_map(|item| match item {
             winc_typeset::Item::Code { text, .. } => Some(text.as_ref()),
             _ => None,

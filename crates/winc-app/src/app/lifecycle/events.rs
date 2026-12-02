@@ -59,12 +59,8 @@ impl ApplicationHandler<UserEvent> for App {
             .with_theme(theme)
             .with_visible(false);
         if let (Some(frame), Some(placed)) = (frame, placed) {
-            // winit 0.30 的 Windows 后端即使 visible=false 也会在最大化时短暂显示窗口。
-            // Windows 延后到主题背景与渲染器就绪后再最大化，避免初始化期间露出空白窗口。
-            #[cfg(not(windows))]
-            {
-                attributes = attributes.with_maximized(frame.maximized);
-            }
+            // Windows 上窗口在遮蔽之后最大化（见下文 `show_cloaked`）。
+            attributes = attributes.with_maximized(frame.maximized && cfg!(not(windows)));
             if let Some(at) = placed.position {
                 attributes = attributes.with_position(window_position(at, frame.scale));
             }
@@ -118,7 +114,14 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(target_os = "macos")]
         {
             crate::macos::keep_title_bar_drags(&window);
-            crate::macos::capture_inserted_text(&window);
+            crate::macos::hook_text_input(&window);
+            crate::macos::expose_selection(&window);
+        }
+        // 命中测试回调须在窗口显示之前安装。窗口遮蔽期间显示并最大化，第一帧在用户看到窗口之前
+        // 画好，提交后解除遮蔽（见 `App::redraw`）。
+        #[cfg(windows)]
+        {
+            self.touch.window_input = crate::windows::WindowInput::new(&window);
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -139,7 +142,7 @@ impl ApplicationHandler<UserEvent> for App {
                 crate::windows::WindowBackground::new(&window, self.palette.frame_bg);
         }
 
-        let [mono, ui, terminal] = self.font_specs();
+        let [_, _, terminal] = font_specs(&self.config);
 
         // 配置中的字体找不到或无法绘制时仍使用默认字体启动，并提示用户；否则手动修改配置时写错
         // 字体名，用户只能看到设置未生效而不知道原因。仅在配置了字体时才解析字体。
@@ -166,41 +169,21 @@ impl ApplicationHandler<UserEvent> for App {
         })
         .collect();
 
-        // 同一进程中新开的窗口复用来源窗口的字体和字形缓存，两者配置相同，无需重新加载。
-        let renderer = match self.opening.glyphs_from.take() {
-            Some(glyphs) => Renderer::with_glyphs(window.clone(), self.palette.frame_bg, glyphs),
-            None => Renderer::new(
-                window.clone(),
-                self.palette.frame_bg,
-                &mono,
-                &ui,
-                &terminal,
-                self.font_weights(),
-            )
-            .map(|mut renderer| {
-                let prose = super::appearance::configured_fonts(&self.config.markdown_font);
-                renderer.set_prose_fonts(&prose);
-                renderer
-            }),
-        };
-        let renderer = match renderer {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                eprintln!("winc: 无法初始化渲染：{e}");
-                self.give_up_window(event_loop);
-                return;
-            }
-        };
+        let fonts = self.frame.fonts.clone();
+        let renderer =
+            match Renderer::with_font_system(window.clone(), self.palette.frame_bg, fonts) {
+                Ok(renderer) => renderer,
+                Err(e) => {
+                    eprintln!("winc: 无法初始化渲染：{e}");
+                    self.give_up_window(event_loop);
+                    return;
+                }
+            };
 
         self.frame.renderer = Some(renderer);
-        self.measure_fonts();
         self.window.handle = Some(window.clone());
         self.refresh_frame_interval();
         self.start_setup_intro();
-        #[cfg(windows)]
-        {
-            self.touch.window_input = crate::windows::WindowInput::new(&window);
-        }
         self.note_window_frame();
         window.set_ime_allowed(true);
         #[cfg(target_os = "macos")]
@@ -270,10 +253,8 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.sync_window_input();
             // GDI 需要可见 HWND 才能填满客户区；DWM 遮蔽让首帧提交前的窗口不露到桌面。
-            self.window.first_frame = crate::windows::FirstFrame::arm(&window);
-            if frame.is_some_and(|frame| frame.maximized) {
-                window.set_maximized(true);
-            }
+            let maximized = frame.is_some_and(|frame| frame.maximized);
+            self.window.first_frame = crate::windows::FirstFrame::show(&window, maximized);
         }
 
         #[cfg(target_os = "macos")]
@@ -283,8 +264,12 @@ impl ApplicationHandler<UserEvent> for App {
         } else {
             window.set_visible(true);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(not(target_os = "macos"), not(windows)))]
         window.set_visible(true);
+        #[cfg(windows)]
+        if self.window.first_frame.is_none() {
+            window.set_visible(true);
+        }
         if std::mem::take(&mut self.opening.fullscreen) {
             self.enter_fullscreen();
         }
@@ -331,6 +316,15 @@ impl ApplicationHandler<UserEvent> for App {
         ) {
             self.notice_focus_from_input();
         }
+        // 本事件返回后 winit 按指定的大小调整窗口，大小须在此指定。
+        #[cfg(windows)]
+        if let WindowEvent::ScaleFactorChanged {
+            scale_factor,
+            inner_size_writer,
+        } = &event
+        {
+            self.rescale_window(*scale_factor, inner_size_writer.clone());
+        }
         match event {
             WindowEvent::CloseRequested => self.request_close_window(),
             WindowEvent::RedrawRequested => self.redraw(),
@@ -345,14 +339,21 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cancel_touch();
                 self.window_frame_changed();
+                #[cfg(windows)]
+                let restoring = self.window.minimized && matches!(event, WindowEvent::Resized(_));
                 // 最小化时尺寸为 0：保留此前的排版，还原时按实际尺寸重新排版。
                 if self.note_minimized() {
                     return;
                 }
                 self.refresh_frame_interval();
+                #[cfg(windows)]
+                if restoring {
+                    self.ensure_restored_size();
+                }
                 if let Some(renderer) = &mut self.frame.renderer {
                     renderer.resize();
                 }
+                self.sync_fullscreen();
 
                 // 先摆放窗口控制按钮，布局按其本次的位置计算。
                 self.place_traffic_lights();
@@ -447,11 +448,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.frame.frame_log.pointer_moved();
                 self.pointer.cursor_inside = true;
-                let scale = self
-                    .frame
-                    .renderer
-                    .as_ref()
-                    .map_or(1.0, Renderer::scale_factor);
+                let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
                 self.on_mouse_move(position.x as f32 / scale, position.y as f32 / scale);
             }
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
@@ -520,6 +517,10 @@ impl App {
             self.close_tab_switch();
             let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
             self.auto_save(&ids);
+            #[cfg(target_os = "macos")]
+            self.withdraw_selection();
+            // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
+            self.vim_persist();
             self.drop_drags();
         }
 
@@ -543,6 +544,7 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
+            UserEvent::Pick(kind) => self.pick(kind),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
@@ -568,6 +570,7 @@ impl App {
             | UserEvent::RemoteConnected
             | UserEvent::RemoteListed
             | UserEvent::FolderListed
+            | UserEvent::LinkFolderListed
             | UserEvent::WatcherStarted
             | UserEvent::FormatPlanned
             | UserEvent::ToolsPlanned
@@ -586,7 +589,8 @@ impl App {
             | UserEvent::BackedUp
             | UserEvent::Replaced
             | UserEvent::Wrapped
-            | UserEvent::Compared) => self.finished(done),
+            | UserEvent::Compared
+            | UserEvent::FilesCompared) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
@@ -658,7 +662,8 @@ impl App {
             | UserEvent::UpdateFound(_)
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_)
-            | UserEvent::SystemThemeChanged(_) => {}
+            | UserEvent::SystemThemeChanged(_)
+            | UserEvent::ThemesLoaded(_) => {}
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);
@@ -687,6 +692,14 @@ impl App {
             // 只有 macOS 发出这两个事件。
             #[cfg(not(target_os = "macos"))]
             UserEvent::OfferMoveToApplications | UserEvent::MoveToApplications(..) => {}
+            #[cfg(target_os = "macos")]
+            UserEvent::RepositionTrafficLights => {
+                if let Some(lights) = &self.link.traffic_lights
+                    && lights.windowed()
+                {
+                    self.place_traffic_lights();
+                }
+            }
             UserEvent::TrafficLightsMoved => {
                 #[cfg(target_os = "macos")]
                 self.finish_hiding();
@@ -745,24 +758,7 @@ impl App {
             self.request_redraw();
         }
 
-        if self.notice.until.is_some_and(|t| now >= t) {
-            // 到期后原地淡出；淡出期间按钮不可点击。
-            let (message, action) = self.clear_notice();
-            let label = action.map(|a| a.label());
-            self.notice.leaving = match (
-                message,
-                self.motion_clock(animation::Kind::Popup, POPUP_OUT),
-            ) {
-                (Some(message), Some(clock)) => Some(NoticeGhost {
-                    kind: self.notice.kind,
-                    message,
-                    label,
-                    clock,
-                }),
-                _ => None,
-            };
-            self.request_redraw();
-        }
+        let notice_due = self.notice_tick(now);
 
         if self
             .git
@@ -778,7 +774,7 @@ impl App {
         let committed = self.git.commit.committed.as_ref().map(|(_, t)| *t);
         let mut wake = [
             self.status.until,
-            self.notice.until,
+            notice_due,
             committed,
             self.hint_tick(now),
             self.touch_tick(now),
@@ -795,6 +791,8 @@ impl App {
         earliest(&mut wake, mapping);
         let pdf_tools = self.pdf_tools_tick(now);
         earliest(&mut wake, pdf_tools);
+        let chord = self.chord_tick(now);
+        earliest(&mut wake, chord);
         // 当前标签正在读取且保留上一帧未绘制时，到期仍未读取完成则绘制「正在读取」。
         if self.disk.loads.held {
             match self.holding_frame(now) {
@@ -810,6 +808,9 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        if self.git_trust_due() {
+            self.check_git_trust();
+        }
 
         // 鼠标在标题指示条上停留满 `TOC_HOVER_DELAY`：展开标题列表。
         if let Some(since) = self.preview.markdown.toc_rest
@@ -865,12 +866,19 @@ impl App {
         earliest(&mut wake, self.poll_browse(now));
         earliest(&mut wake, self.poll_search_dialog(now));
 
-        // 光标闪烁的定时唤醒需要同时满足：窗口有焦点且可见、焦点位于可输入位置、当前文档可以编辑文
-        // 字（或光标在差异里）、没有进行中的输入法组字；图片预览和无法打开的文件不显示光标。离上次
-        // 输入超过 `BLINK_STOP` 后光标停在亮着的状态；Vim 的普通与可视模式块状光标仍然闪烁。
+        // 开启闪烁时才定时唤醒，并要求窗口有焦点且可见、焦点位于可输入位置、当前文档可以编辑文字
+        // （或光标在差异里）、没有进行中的输入法组字；图片预览和无法打开的文件不显示光标。关闭闪烁
+        // 或离上次输入超过 `BLINK_STOP` 后光标保持亮起；Vim 的普通与可视模式块状光标同样闪烁。
         let typing = self.takes_text() || self.vim_caret().is_some();
 
-        let blinking = now.duration_since(self.blink.epoch) < BLINK_STOP;
+        // 焦点在终端时由程序的指定或 `terminal.cursorBlinking` 决定是否闪烁，其余位置由
+        // `editor.cursorBlinking` 决定。
+        let blinks = if self.focus == Focus::Terminal {
+            (self.terminal.tab()).is_none_or(|tab| self.terminal_cursor(tab.cursor).1)
+        } else {
+            self.config.cursor_blinking != Some(false)
+        };
+        let blinking = blinks && now.duration_since(self.blink.epoch) < BLINK_STOP;
 
         if !self.window.focused {
             // 窗口没有焦点时不显示光标（终端的光标改为绘制空心框），

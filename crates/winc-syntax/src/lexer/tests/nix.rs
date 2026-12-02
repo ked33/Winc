@@ -32,7 +32,7 @@ fn nix_indented_strings_keep_escapes_inside() {
     assert_eq!(lines[5], [("in".into(), TokenKind::Keyword)]);
     assert_eq!(state, LineState::Normal);
 
-    let inside = LineState::BlockString(0);
+    let inside = lex("a.nix", "''", LineState::Normal).1;
     let escapes = texts("a.nix", r"'''a''' ''\n ''\'", inside, TokenKind::Escape);
     assert_eq!(escapes, ["'''", "'''", r"''\n", r"''\'"]);
     let (_, next) = lex("a.nix", r"'''a''' ''\n ''\'", inside);
@@ -59,7 +59,7 @@ fn doubled_dollars_do_not_interpolate() {
 #[test]
 fn nix_strings_span_lines_and_names_take_primes() {
     let (_, next) = lex("a.nix", r#"c = "line1"#, LineState::Normal);
-    assert_eq!(next, LineState::DoubleQuote);
+    assert!(next.is_quoted());
     let (tokens, next) = lex("a.nix", r#"line2"; d = true;"#, next);
     assert_eq!(
         tokens,
@@ -112,10 +112,6 @@ fn nix_interpolation_spans_lines_in_double_quoted_string() {
         ]
     );
     // 插值里是代码，不算在字符串中。
-    assert!(matches!(
-        lines[0].1,
-        LineState::Interpolation { top: 0, .. }
-    ));
     assert!(!lines[0].1.is_quoted());
     assert_eq!(lines[1].0, vec![("\"--flag\"".into(), TokenKind::String)]);
     assert_eq!(lines[1].1, lines[0].1);
@@ -139,7 +135,7 @@ fn nix_indented_string_nested_in_multiline_interpolation() {
             "x = 1;",
         ],
     );
-    assert_eq!(lines[0].1, LineState::BlockString(0));
+    assert!(lines[0].1.is_quoted());
     assert_eq!(
         lines[1].0,
         vec![
@@ -158,7 +154,7 @@ fn nix_indented_string_nested_in_multiline_interpolation() {
     );
     assert_eq!(lines[2].1, lines[1].1);
     // 内层字符串收尾后回到插值，插值收尾后回到外层字符串。
-    assert_eq!(lines[3].1, LineState::BlockString(0));
+    assert!(lines[3].1.is_quoted());
     assert_eq!(lines[4].1, LineState::Normal);
     assert_eq!(lines[5].0, vec![("1".into(), TokenKind::Number)]);
 }
@@ -168,24 +164,17 @@ fn nix_indented_string_nested_in_multiline_interpolation() {
 fn nix_multiline_interpolation_counts_braces() {
     let lines = lex_lines("a.nix", &[r#"a = "${ {"#, r#"  x = "}";"#, r#"}.x } b";"#]);
     assert_eq!(lines[1].0, vec![("\"}\"".into(), TokenKind::String)]);
-    assert!(matches!(
-        lines[1].1,
-        LineState::Interpolation { top: 0, .. }
-    ));
+    assert!(!lines[1].1.is_quoted());
     assert_eq!(lines[2].0, vec![("} b\"".into(), TokenKind::String)]);
     assert_eq!(lines[2].1, LineState::Normal);
 }
 
-/// Markdown 代码块的内层状态放不下插值的嵌套，退回外层的字符串，字符串收尾后恢复。
+/// Markdown 代码块中跨行的插值：插值结束、字符串收尾之后，后面的代码按 Nix 着色。
 #[test]
-fn nix_multiline_interpolation_in_markdown_fence_falls_back_to_string() {
+fn nix_multiline_interpolation_in_markdown_fence() {
     let lines = lex_lines("a.md", &["```nix", r#"a = "${f ["#, r#"]}";"#, "x = 1;"]);
-    let inner = |state| match state {
-        LineState::Fence { inner, .. } => inner,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(expand(inner(lines[1].1)), LineState::DoubleQuote);
-    assert_eq!(expand(inner(lines[2].1)), LineState::Normal);
+    assert!(lines[1].1.is_quoted());
+    assert_eq!(lines[2].1.embedded_language().map(|l| l.id), Some("nix"));
     assert_eq!(lines[3].0, vec![("1".into(), TokenKind::Number)]);
 }
 
@@ -226,7 +215,7 @@ fn nix_multiline_interpolation_reads_comments() {
         vec![("     still } '' */".into(), TokenKind::Comment)]
     );
     assert_eq!(lines[5].1, lines[1].1);
-    assert_eq!(lines[6].1, LineState::BlockString(0));
+    assert!(lines[6].1.is_quoted());
     assert_eq!(lines[7].1, LineState::Normal);
     assert_eq!(lines[8].0, vec![("1".into(), TokenKind::Number)]);
 }
@@ -277,8 +266,8 @@ fn nix_names_include_primes() {
         ]
     );
     assert_eq!(lines[3].0, vec![("''".into(), TokenKind::String)]);
-    assert_eq!(lines[3].1, LineState::BlockString(0));
-    assert_eq!(lines[4].1, LineState::BlockString(0));
+    assert!(lines[3].1.is_quoted());
+    assert!(lines[4].1.is_quoted());
     assert_eq!(lines[5].1, LineState::Normal);
     assert_eq!(lines[6].0, vec![("42".into(), TokenKind::Number)]);
 }
@@ -304,7 +293,7 @@ fn nix_path_ends_before_an_indented_string() {
     for path in ["./example", "dir/sub-dir/file.nix", "/tmp/test+1", "~/file"] {
         let (tokens, state) = lex("a.nix", &format!("[ {path}''"), LineState::Normal);
         assert_eq!(tokens, [("''".into(), TokenKind::String)]);
-        assert_eq!(state, LineState::BlockString(0));
+        assert!(state.is_quoted());
         let (tokens, state) = lex("a.nix", r#"  "$dir"/*)"#, state);
         assert_eq!(tokens, [(r#"  "$dir"/*)"#.into(), TokenKind::String)]);
         assert_eq!(lex("a.nix", "'' ]", state).1, LineState::Normal);

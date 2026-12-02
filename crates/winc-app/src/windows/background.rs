@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use winc_render::Color;
+use cpui_render::Color;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CLR_INVALID, DC_BRUSH, FillRect, GetStockObject, HDC, SetDCBrushColor,

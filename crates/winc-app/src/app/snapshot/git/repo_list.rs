@@ -92,8 +92,8 @@ fn a_repository_added_by_hand_is_kept_for_the_folder() {
 
     // 不在仓库中的目录：说明原因，列表不变。
     add_by_hand(&mut app, "vendor");
-    assert_eq!(app.notice.kind, NoticeKind::Error);
-    let text = app.notice.text.take().unwrap_or_default();
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
+    let text = app.notices.take_text().unwrap_or_default();
     assert!(text.contains("vendor"), "{text}");
     assert!(app.git.repositories.is_empty());
 

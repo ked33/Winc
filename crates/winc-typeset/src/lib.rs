@@ -9,9 +9,9 @@ use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use cpui_render::{Color, Font, FontKind, Frame, Rect, Stroke};
 use winc_preview::image::{Picture, Pixels};
 use winc_preview::markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
-use winc_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use winc_syntax::TokenKind;
 
 /// 一张图片的状态。
@@ -48,6 +48,7 @@ mod memo;
 mod raw;
 mod staged;
 mod table;
+mod words;
 
 pub use code::{code_copy_button, token_font};
 pub use colors::Colors;
@@ -307,7 +308,9 @@ impl Item {
     /// 上下边缘（块里的坐标）；文字算上选中时铺底色的范围。
     pub fn span_y(&self) -> (f32, f32) {
         match self {
-            Item::Text { baseline, size, .. } => (baseline - size * 1.2, baseline + size * 0.5),
+            Item::Text { baseline, font, .. } => {
+                (baseline - font.size * 1.2, baseline + font.size * 0.5)
+            }
             Item::Highlight { y, .. } => (y.start, y.end),
             Item::Fill { rect, .. }
             | Item::Corners { rect, .. }
@@ -351,15 +354,15 @@ impl Item {
                 rect,
                 color,
                 radius,
-            } => frame.rect_clipped(at(rect), *color, *radius, clip),
+            } => frame.rect_clipped(at(rect), *radius, *color, clip),
             Item::Corners { rect, color, radii } => {
-                frame.rect_corners(at(rect), *color, *radii, clip)
+                frame.rect_corners(at(rect), *radii, *color, clip)
             }
             Item::Highlight { x, y, color, radii } => frame.rect_edges(
                 (left + x.start)..(left + x.end),
                 (top + y.start)..(top + y.end),
-                *color,
                 *radii,
+                *color,
                 clip,
             ),
             _ => {}
@@ -460,12 +463,8 @@ pub enum Item {
         baseline: f32,
         /// 文字内容。
         text: Arc<str>,
-        /// 字体。
-        font: FontKind,
-        /// 模拟的粗体与斜体。
-        faux: Faux,
-        /// 字号（逻辑像素）。
-        size: f32,
+        /// 字体：种类、字号（逻辑像素）与粗体、斜体。
+        font: Font,
         /// 颜色。
         color: Color,
         /// 能选中时在块文字里的位置；列表记号这类不算文字的为 `None`。
@@ -605,6 +604,8 @@ impl Item {
                     grow(bx, by, 0.0);
                 }
                 Stroke::Circle(cx, cy, r) | Stroke::Arc(cx, cy, r, ..) => grow(cx, cy, r),
+                // 排版只产生上面三种线。
+                _ => {}
             }
         }
         let half = width / 2.0;
@@ -668,6 +669,8 @@ pub struct Cx<'a, 'f> {
     pub frame: &'a mut Frame<'f>,
     /// 正文字号（逻辑像素），标题、代码按它缩放。
     pub base: f32,
+    /// 正文的字体种类：应用用 `FontSet::add` 注册的正文字体。
+    pub prose: FontKind,
     /// 返回语法标记对应的颜色，用于代码的高亮。
     pub token: &'a dyn Fn(TokenKind) -> Color,
     /// 编辑区的底色，图的填充色由它与强调色混合得到。
@@ -1144,7 +1147,7 @@ impl Cx<'_, '_> {
 
     /// 按右边缘计算数字标记的笔位置。
     fn number_marker_x(&mut self, marker: &str, right: f32) -> f32 {
-        let width = self.frame.measure(FontKind::Prose, self.base, marker);
+        let width = self.frame.measure(Font::new(self.prose, self.base), marker);
         right - width
     }
 
@@ -1160,16 +1163,14 @@ impl Cx<'_, '_> {
     ) {
         let size = self.base;
         let baseline = baseline.unwrap_or_else(|| {
-            let m = self.frame.metrics(FontKind::Prose, size);
+            let m = self.frame.metrics(Font::new(self.prose, size));
             y + (size * 1.5 - m.ascent - m.descent) / 2.0 + m.ascent
         });
         out.push(Item::Text {
             x: self.number_marker_x(marker, right),
             baseline,
             text: marker.into(),
-            font: FontKind::Prose,
-            faux: Faux::default(),
-            size,
+            font: Font::new(self.prose, size),
             color,
             span: None,
         });
@@ -1281,7 +1282,9 @@ impl Cx<'_, '_> {
                     // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
                     let left = *bullet_left.get_or_insert_with(|| {
                         let x = self.number_marker_x("1.", marker_right);
-                        x + self.frame.glyph_left_bearing(FontKind::Prose, base, '1')
+                        x + self
+                            .frame
+                            .glyph_left_bearing(Font::new(self.prose, base), '1')
                     });
                     self.bullet(left, top, baseline, env, &mut out.items);
                 }
@@ -1306,7 +1309,7 @@ impl Cx<'_, '_> {
     /// 文字后新段落的位置相同，输入第一个字时内容不移动。
     fn blank_lines(&mut self, blanks: &[usize], x: f32, y: f32, width: f32, out: &mut Out) -> f32 {
         let size = self.base;
-        let m = self.frame.metrics(FontKind::Prose, size);
+        let m = self.frame.metrics(Font::new(self.prose, size));
         let row = Row {
             room: width.max(size),
             size,

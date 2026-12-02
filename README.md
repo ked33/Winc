@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue" /></a>
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
 </p>
@@ -90,8 +90,8 @@ Upstream measurements on macOS; these are not measurements of this Windows fork.
 | Preview | Markdown with math and Mermaid diagrams, images, SVG, PDF and LaTeX (macOS and Windows), Word documents, and spreadsheets, with the source one click away |
 | Git | Side-by-side diffs with word-level highlights, all uncommitted changes in one tab, staging by hunk, committing selected lines, push, a commit graph, and blame |
 | Project | A file tree, quick open, and project search that follows `.gitignore`, in the sidebar or a dialog, with results as a list or a tree |
-| Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically |
-| Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux hosts; on Windows, open folders in WSL distributions |
+| Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically; save run configurations in `.winc/run.json`, or run the current Python or shell script in the terminal |
+| Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
 | Interface | Sixteen built-in light and dark themes, categorized theme color customization, and a complete interface in English and Simplified Chinese |
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
 | Updates | Download new portable builds from this repository's Actions; this fork has no signed in-app update feed |
@@ -159,8 +159,9 @@ These helpers are bundled dependencies; the workflow does not produce Linux or m
 The original [release documentation](release/README.md) describes upstream signing and publishing,
 not this fork's artifact-only workflow.
 
-The interface is written in Rust. Windows come from winit, and rendering is done by winc's own
-CPU rasterizer. On macOS, frames are written directly to an IOSurface.
+The interface is written in Rust. Windows come from winit, and rendering is done on the CPU by
+[CPUI](https://github.com/DEEIX-AI/cpui)'s renderer, `cpui-render`. On macOS, frames are written
+directly to an IOSurface.
 
 The workspace is split into crates by responsibility:
 
@@ -173,7 +174,6 @@ The workspace is split into crates by responsibility:
 | `winc-backend` | File system access for local paths and for paths on remote hosts |
 | `winc-server` | The server process that runs on a remote host and serves file operations over SSH |
 | `winc-watch` | Watches folders on the machine that holds them (WSL distributions, remote hosts) |
-| `winc-render` | Rendering: glyphs, rasterization, and presentation |
 | `winc-preview` | Previews for images, SVG, Markdown, PDF, Word documents, and spreadsheets |
 | `winc-typeset` | Layout for the Markdown preview |
 | `winc-pty` | Terminal emulation and the pseudo-terminal helper process |
@@ -211,4 +211,6 @@ original project's contacts:
 
 ## License
 
-winc is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE).
+winc is licensed under the [GNU General Public License, version 3](LICENSE) or (at your option) any
+later version. Versions before 0.2.0 were released under the Apache License, Version 2.0. See
+[NOTICE](NOTICE).

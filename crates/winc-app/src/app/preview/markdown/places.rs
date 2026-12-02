@@ -171,7 +171,7 @@ impl App {
     /// 定位后只在新视口超出原保留范围时补排该窗口。
     pub(crate) fn refresh_markdown_window(
         &mut self,
-        frame: &mut winc_render::Frame<'_>,
+        frame: &mut cpui_render::Frame<'_>,
         laid: &mut Laid,
         parsed: &winc_preview::markdown::Markdown,
         live: Option<&super::LiveLeaf>,

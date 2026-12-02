@@ -1,6 +1,6 @@
 //! 预览缩略图绘制缓存的窗口轮廓或全文聚合图片，不读取文档或加载图片。
 
-use winc_render::{Frame, Rect};
+use cpui_render::{Frame, Rect};
 
 use crate::app::App;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
@@ -26,7 +26,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 滑块先画，保留文字实际颜色及空隙；拖动离开地图时仍保持活动状态。
     let active = app.markdown_minimap_active();
     let color = if active { p.selected_inactive } else { p.hover };
-    frame.rect_clipped(map.slider, color.alpha(color.a * 0.6), 2.0, area);
+    frame.rect_clipped(map.slider, 2.0, color.alpha(color.a * 0.6), area);
 
     if map.fit {
         let work = trace
@@ -91,10 +91,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                     Rect::new(rect.x, rect.y, edge, rect.h),
                     Rect::new(rect.right() - edge, rect.y, edge, rect.h),
                 ] {
-                    frame.rect_clipped(line, color, 0.0, area);
+                    frame.rect_clipped(line, 0.0, color, area);
                 }
             } else {
-                frame.rect_clipped(rect, color, 0.0, area);
+                frame.rect_clipped(rect, 0.0, color, area);
             }
         }
         if let Some(trace) = &mut trace {

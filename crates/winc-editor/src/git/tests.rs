@@ -153,6 +153,24 @@ fn directories_take_the_most_visible_state_but_not_deletions() {
     assert_eq!(map.get(&root()), None);
 }
 
+/// 已暂存的删除只指删除已在暂存区、工作区没有其余变化的条目：这类条目提交时不再交给
+/// `git add`。
+#[test]
+fn only_deletions_with_nothing_else_unstaged_count_as_staged() {
+    let entry = |staged, unstaged| Entry {
+        path: root().join("a.rs"),
+        from: None,
+        staged,
+        unstaged,
+        is_dir: false,
+    };
+    assert!(entry(Some(Change::Deleted), None).staged_deletion());
+    // 删除还没有暂存、暂存后又改动了工作区中的同名文件，或暂存的是其他变化：都不算。
+    assert!(!entry(None, Some(Change::Deleted)).staged_deletion());
+    assert!(!entry(Some(Change::Deleted), Some(Change::Untracked)).staged_deletion());
+    assert!(!entry(Some(Change::Modified), Some(Change::Deleted)).staged_deletion());
+}
+
 #[test]
 fn branches_list_local_first_and_skip_remote_head() {
     let output = "refs/heads/main\0*\0origin/main\0aaa\nrefs/heads/dev\0 \0\0bbb\n\
@@ -846,6 +864,12 @@ fn untrusted_repository_commands_do_not_run() {
         git.untrusted(&root)
             .is_some_and(|r| r.items.contains(&"hooks/pre-commit".to_owned()))
     );
+
+    // 信任所有仓库时不再要求确认；关闭后恢复。
+    git.trust_all(true);
+    assert!(git.untrusted(&root).is_none() && git.known_untrusted(&root).is_none());
+    git.trust_all(false);
+    assert!(git.known_untrusted(&root).is_some());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

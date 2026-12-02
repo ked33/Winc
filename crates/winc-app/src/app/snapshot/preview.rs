@@ -11,6 +11,8 @@ mod backspace_boundaries;
 mod backspace_marks;
 mod blank_lines;
 mod cache;
+mod drag;
+mod drag_drop;
 mod epub;
 mod format_boundaries;
 mod format_targets;
@@ -32,12 +34,14 @@ mod rule_enter;
 mod scrollbar;
 mod select_code;
 mod select_table;
+mod split_position;
 mod table_boundaries;
 mod table_insert;
 mod tables;
 mod toc;
 mod toc_links;
 mod underline;
+mod vim;
 mod writing;
 
 /// 覆盖常用 Markdown 写法的 README 样本。

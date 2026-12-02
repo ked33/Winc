@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use winc_render::Color;
+use cpui_render::Color;
 
 use super::Palette;
 
@@ -575,10 +575,7 @@ impl Palette {
 }
 
 /// 按稳定 id 查找内置主题；返回的配色始终是未经定制的默认值。
+#[cfg(test)]
 pub fn palette_by_id(id: &str) -> Option<&'static Palette> {
-    super::LIGHT_THEMES
-        .iter()
-        .chain(super::DARK_THEMES.iter())
-        .find(|theme| theme.id == id)
-        .map(|theme| theme.palette)
+    super::list::BuiltIn::by_id(id).map(|theme| theme.palette)
 }

@@ -197,7 +197,7 @@ impl Cx<'_, '_> {
         let text = block.get(leaf.clone()).unwrap_or_default();
         let size = self.base * 0.85;
         let line_h = (size * 1.45).round();
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.frame.metrics(Font::mono(size));
         let row = Row {
             room: width.max(size),
             size,
@@ -241,7 +241,7 @@ impl Cx<'_, '_> {
         let line = text.split('\n').next().unwrap_or_default();
         let line = line.trim_end_matches('\r');
         let size = self.base * 0.85;
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.frame.metrics(Font::mono(size));
         let row = Row {
             room: width.max(size),
             size,
@@ -311,7 +311,7 @@ impl Cx<'_, '_> {
         let code = indented || (fenced && !text.trim_start().starts_with("$$"));
         let pad = self.base;
         let size = self.base * 0.95;
-        let m = self.frame.metrics(FontKind::Mono, size);
+        let m = self.frame.metrics(Font::mono(size));
         let numbered = self.line_numbers && fenced && !matches!(lang, "mermaid" | "latex");
         let gutter = if numbered {
             (fenced_code(text).split('\n').count().to_string().len() + 1) as f32 * m.cell

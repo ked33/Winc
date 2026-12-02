@@ -224,6 +224,10 @@ pub struct Session {
     pub project: Option<PathBuf>,
     /// 打开着的标签中用户设为只读的文件。
     pub readonly: Vec<PathBuf>,
+    /// 打开着的标签中用户选择了语言的文件，及所选语言的 id。
+    pub languages: Vec<(PathBuf, String)>,
+    /// 打开着的标签中用户经「通过编码重新打开」选择了编码的文件，及所选编码的名字。
+    pub encodings: Vec<(PathBuf, String)>,
     /// 窗口是否把全部标签设为只读。
     pub readonly_all: bool,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
@@ -500,6 +504,8 @@ impl State {
                 run: s.get("run").and_then(Json::as_str).map(str::to_owned),
                 folders,
                 readonly,
+                languages: read_chosen(s, "languages"),
+                encodings: read_chosen(s, "encodings"),
                 readonly_all: s.get("readOnlyAll").and_then(Json::as_bool) == Some(true),
                 name: s.get("name").and_then(Json::as_str).map(str::to_owned),
                 project: s.get("project").and_then(Json::as_str).map(PathBuf::from),
@@ -871,105 +877,7 @@ impl State {
         });
         fields.push(("badges", Json::object(badges)));
 
-        let tab = |tab: &Tab| match tab {
-            Tab::File(file) => path(file),
-            Tab::Untitled(name) => Json::object(vec![("untitled", Json::String(name.clone()))]),
-        };
-        let sessions = self.sessions.iter().map(|session| {
-            let mut items = vec![
-                ("folder", path(&session.folder)),
-                ("files", Json::Array(session.tabs.iter().map(tab).collect())),
-            ];
-            if let Some(active) = session.active {
-                items.push(("active", Json::Number(active as f64)));
-            }
-            if !session.bookmarks.is_empty() {
-                let files = session.bookmarks.iter().map(|(file, lines)| {
-                    let lines = lines.iter().map(|&l| Json::Number(l as f64)).collect();
-                    (file.to_string_lossy().into_owned(), Json::Array(lines))
-                });
-                items.push(("bookmarks", Json::Object(files.collect())));
-            }
-            if !session.folds.is_empty() {
-                let files = session.folds.iter().map(|(file, blocks)| {
-                    let pair = |&(start, end): &(usize, usize)| {
-                        Json::Array(vec![Json::Number(start as f64), Json::Number(end as f64)])
-                    };
-                    let blocks = blocks.iter().map(pair).collect();
-                    (file.to_string_lossy().into_owned(), Json::Array(blocks))
-                });
-                items.push(("folds", Json::Object(files.collect())));
-            }
-            if !session.outline.is_empty() {
-                let files = session.outline.iter().map(|(file, symbols)| {
-                    let symbols = symbols.iter().cloned().map(Json::String).collect();
-                    (file.to_string_lossy().into_owned(), Json::Array(symbols))
-                });
-                items.push(("outline", Json::Object(files.collect())));
-            }
-            if let Some(t) = &session.terminal {
-                let number = |n: f32| Json::Number(f64::from(n));
-                let mut fields = vec![
-                    ("tabs", Json::Array(t.tabs.iter().map(path).collect())),
-                    ("active", Json::Number(t.active as f64)),
-                    ("open", Json::Bool(t.open)),
-                    ("height", number(t.height)),
-                    ("width", number(t.width)),
-                ];
-                // 没有最大化时不写。
-                if t.maximized {
-                    fields.push(("maximized", Json::Bool(true)));
-                }
-                // 都没起名字时不写。
-                if t.names.iter().any(|n| !n.is_empty()) {
-                    let names = t.names.iter().map(|n| Json::String(n.clone()));
-                    fields.push(("names", Json::Array(names.collect())));
-                }
-                // 都是默认 shell 时不写。
-                if t.shells.iter().any(|s| !s.is_empty()) {
-                    let shells = t.shells.iter().map(|s| Json::String(s.clone()));
-                    fields.push(("shells", Json::Array(shells.collect())));
-                }
-                if let Some(groups) = terminal_groups_json(&t.groups) {
-                    fields.push(("groups", groups));
-                }
-                items.push(("terminal", Json::object(fields)));
-            }
-            if let Some(run) = &session.run {
-                items.push(("run", Json::String(run.clone())));
-            }
-            if !session.folders.is_empty() {
-                let folders = session.folders.iter().map(&path);
-                items.push(("folders", Json::Array(folders.collect())));
-            }
-            if session.readonly_all {
-                items.push(("readOnlyAll", Json::Bool(true)));
-            }
-            if !session.readonly.is_empty() {
-                let files = session.readonly.iter().map(&path);
-                items.push(("readOnly", Json::Array(files.collect())));
-            }
-            if let Some(name) = &session.name {
-                items.push(("name", Json::String(name.clone())));
-            }
-            if let Some(project) = &session.project {
-                items.push(("project", path(project)));
-            }
-            // 展开是默认状态，不写。
-            if session.sidebar_hidden {
-                items.push(("sidebarHidden", Json::Bool(true)));
-            }
-            if let Some(frame) = &session.window {
-                items.push(("window", window_json(frame)));
-            }
-            if let Some(panes) = &session.panes {
-                items.push(("panes", panes_json(panes)));
-            }
-            if let Some(repositories) = repositories_json(&session.repositories) {
-                items.push(("repositories", repositories));
-            }
-            Json::object(items)
-        });
+        let sessions = self.sessions.iter().map(session::session_json);
         fields.push(("sessions", Json::Array(sessions.collect())));
 
         if !self.remote_keys.is_empty() {
@@ -1502,11 +1410,14 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
     })
 }
 
+mod chosen;
 mod places;
 mod rename;
 mod repositories;
+mod session;
 mod terminal;
 pub mod writer;
+use chosen::read_chosen;
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, read_views, write_file_places};
 pub use repositories::SessionRepositories;

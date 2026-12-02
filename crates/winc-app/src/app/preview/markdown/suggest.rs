@@ -1,16 +1,18 @@
 //! Markdown 中补全链接和图片的地址：在 `](` 之后输入时，在光标下方列出打开的目录里的文件，
 //! 按已输入的文字筛选（打分与快速打开相同），图片只列出图片，选中后写入相对文档的路径；地址
-//! 以 `#` 开头时列出本文的标题，写入锚点。
+//! 含 `/` 时改为列出所指目录中的各项（见 `folder`）；以 `#` 开头时列出本文的标题，写入锚点。
 //!
 //! 在行首或空白之后输入 `/` 时列出写作命令（见 `slash`）。
 //!
-//! 输入的文字仍写入文档，列表只处理 ↑↓、回车、Tab 和 Esc。文件来自快速打开的文件表，不另外
-//! 遍历磁盘。
+//! 输入的文字仍写入文档，列表只处理 ↑↓、回车、Tab 和 Esc。模糊匹配的文件来自快速打开的文件表，
+//! 不另外遍历磁盘。
 
 use winc_preview::markdown::paragraph::Target;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
+
+mod folder;
 
 /// 列出的文件最多几个。
 pub(crate) const SUGGEST_ROWS: usize = 8;
@@ -24,6 +26,8 @@ const LOOK_BACK: usize = 512;
 pub(crate) enum Hit {
     /// 文件：在文件表中的路径（相对打开的目录，见 `IndexedFile`）和绝对路径。
     File(String, PathBuf),
+    /// 地址所指目录中的一项：名字、绝对路径和是否为目录。
+    Entry(String, PathBuf, bool),
     /// 本文的标题：级别、文字和锚点。
     Heading(u8, String, String),
     /// 写作命令。
@@ -42,7 +46,7 @@ pub(crate) enum Kind {
 pub(crate) struct Suggest {
     /// 正在补全的内容：文档、开头的位置（字符偏移）和补全的对象。
     pub(crate) at: Option<(DocumentId, usize, Kind)>,
-    /// 列出的各项，最多 [`SUGGEST_ROWS`] 个。
+    /// 列出的各项：模糊匹配的文件最多 [`SUGGEST_ROWS`] 个。
     pub(crate) hits: Vec<Hit>,
     /// 选中的一项。
     pub(crate) selected: usize,
@@ -58,6 +62,10 @@ pub(crate) struct Suggest {
     pub(crate) first: usize,
     /// 滚轮累计的、不足一行的位移（逻辑像素）。
     wheel: f32,
+    /// 按目录补全时所指的目录和其中的各项；各项为 `None` 时正在后台读取。每次开始补全时清空。
+    folder: Option<(PathBuf, Option<Vec<winc_editor::DirEntry>>)>,
+    /// 后台读好的目录，等界面线程取走。
+    listed: folder::Listed,
 }
 
 impl App {
@@ -90,6 +98,7 @@ impl App {
         }
         if !same {
             (suggest.at, suggest.selected, suggest.basis) = (Some((id, start, kind)), 0, None);
+            (suggest.folder, suggest.first) = (None, 0);
             if matches!(kind, Kind::Link(Target::File | Target::Image)) {
                 self.prepare_index();
             }
@@ -101,10 +110,20 @@ impl App {
         }
         // 输入变了时回到第一项：重新排过的列表里原来那一行是另一个文件。
         let refiltered = old.is_some_and(|(query, _)| *query != basis.0);
+        let mut unread = None;
         let hits = match kind {
             Kind::Command => self.command_hits(&basis.0),
             Kind::Link(Target::Anchor) => self.heading_hits(&basis.0),
-            Kind::Link(link) => self.file_hits(&basis.0, link == Target::Image),
+            Kind::Link(link) => match folder::split(&basis.0) {
+                Some((typed, prefix)) => {
+                    let image = link == Target::Image;
+                    (self.entry_hits(typed, prefix, image)).unwrap_or_else(|dir| {
+                        unread = Some(dir);
+                        Vec::new()
+                    })
+                }
+                None => self.file_hits(&basis.0, link == Target::Image),
+            },
         };
         let suggest = &mut self.preview.markdown.suggest;
         let selected = if refiltered { 0 } else { suggest.selected };
@@ -113,6 +132,10 @@ impl App {
             suggest.first = 0;
         }
         (suggest.hits, suggest.basis) = (hits, Some(basis));
+        // 记下结果之后再读取：读好时清掉依据以重新筛选，测试中读取在当前线程完成。
+        if let Some(dir) = unread {
+            self.read_link_folder(dir);
+        }
     }
 
     /// 返回打开的目录中匹配 `query` 的文件，不含当前文档；`image` 为真时只返回图片。
@@ -184,12 +207,12 @@ impl App {
                 (at + 1, Kind::Command)
             }
         };
-        // 补全文件需要打开的目录；没有时只补全本文的标题。
+        let query = before[start..].to_owned();
+        // 模糊匹配文件需要打开的目录；没有时只按目录补全，以及补全本文的标题。
         let files = matches!(kind, Kind::Link(Target::File | Target::Image));
-        if files && self.editor.root().is_none() {
+        if files && self.editor.root().is_none() && folder::split(&query).is_none() {
             return None;
         }
-        let query = before[start..].to_owned();
         let start = from + before[..start].chars().count();
         Some((doc.id, doc.revision, start, kind, query))
     }
@@ -277,12 +300,16 @@ impl App {
 
     /// 用第 `i` 项替换已输入的地址（文件写相对路径，标题写 `#锚点`），补上缺少的 `)`，
     /// 并把光标移到 `)` 之后。
+    ///
+    /// 目录中的一项接在已输入的目录部分之后；选中的是目录时写入目录名和 `/`，不补 `)`，
+    /// 继续列出其中的各项。
     pub(in crate::app) fn accept_suggest(&mut self, i: usize) {
         let suggest = &mut self.preview.markdown.suggest;
         let (Some((id, start, _)), Some(hit)) = (suggest.at, suggest.hits.get(i)) else {
             return;
         };
         let hit = hit.clone();
+        let query = suggest.basis.as_ref().map(|(query, _)| query.clone());
         suggest.at = None;
         self.hits.suggest_card = None;
         if self.editor.active().is_none_or(|d| d.id != id) {
@@ -308,13 +335,29 @@ impl App {
         let dir = doc.path.as_deref().and_then(Path::parent);
         let target = match &hit {
             Hit::File(_, file) => winc_editor::paste::link_target(dir, root.as_deref(), file),
+            Hit::Entry(name, path, folder) => {
+                let Some((typed, _)) = query.as_deref().and_then(folder::split) else {
+                    return;
+                };
+                // 远端的名字按那台主机上的写法，不用虚拟路径中转义后的名字。
+                let native = path
+                    .parent()
+                    .and_then(|p| winc_backend::relative_lossy(path, p));
+                let name = winc_editor::paste::link_segment(native.as_deref().unwrap_or(name));
+                format!("{typed}{name}{}", if *folder { "/" } else { "" })
+            }
             Hit::Heading(_, _, slug) => format!("#{slug}"),
             Hit::Command(_) => return,
         };
+        let open = matches!(hit, Hit::Entry(_, _, true));
         let caret = doc.selection.head.min(rope.len_chars());
         let closed = caret < rope.len_chars() && rope.char(caret) == ')';
-        let text = if closed { target } else { format!("{target})") };
-        let end = start + text.chars().count() + usize::from(closed);
+        let text = if closed || open {
+            target
+        } else {
+            format!("{target})")
+        };
+        let end = start + text.chars().count() + usize::from(closed && !open);
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = winc_core::Selection::new(start, caret);
         }
@@ -322,8 +365,10 @@ impl App {
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = winc_core::Selection::point(end);
         }
-        let suggest = &mut self.preview.markdown.suggest;
-        suggest.dismissed = Some((id, start));
+        // 写入目录后列表随输入重新打开，列出其中的各项。
+        if !open {
+            self.preview.markdown.suggest.dismissed = Some((id, start));
+        }
         if self.markdown_live() {
             self.preview.markdown.goal = None;
             self.start_live_editing();

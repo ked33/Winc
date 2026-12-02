@@ -917,19 +917,35 @@ fn clearing_on_the_alternate_screen_leaves_the_program_alone() {
 }
 
 #[test]
-fn the_cursor_blinks_until_a_program_asks_for_a_steady_one() {
-    let blink = |t: &mut Terminal| t.take_frame().map(|frame| frame.cursor.blink);
+fn cursor_style_and_blink_are_independent_overrides() {
+    let cursor_style = |t: &mut Terminal| {
+        let cursor = t.take_frame().unwrap().cursor;
+        (cursor.shape, cursor.blink)
+    };
     let mut t = term(20, 4);
-    assert_eq!(blink(&mut t), Some(true));
-    feed(&mut t, "\x1b[2 q");
-    assert_eq!(blink(&mut t), Some(false));
-    feed(&mut t, "\x1b[1 q");
-    assert_eq!(blink(&mut t), Some(true));
+    assert_eq!(cursor_style(&mut t), (None, None));
     feed(&mut t, "\x1b[?12l");
-    assert_eq!(blink(&mut t), Some(false));
+    assert_eq!(cursor_style(&mut t), (None, Some(false)));
+    feed(&mut t, "\x1b[5 q");
+    assert_eq!(cursor_style(&mut t), (Some(CursorShape::Bar), Some(true)));
+    feed(&mut t, "\x1b[?12l");
+    assert_eq!(cursor_style(&mut t), (Some(CursorShape::Bar), Some(false)));
+    feed(&mut t, "\x1b[0 q");
+    assert_eq!(cursor_style(&mut t), (None, None));
+    feed(&mut t, "\x1b[6 q");
+    assert_eq!(cursor_style(&mut t), (Some(CursorShape::Bar), Some(false)));
     // 完全重置后恢复默认。
     feed(&mut t, "\x1bc");
-    assert_eq!(blink(&mut t), Some(true));
+    assert_eq!(cursor_style(&mut t), (None, None));
+}
+
+#[test]
+fn cursor_queries_report_a_blinking_block_by_default() {
+    let mut t = term(20, 4);
+    feed(&mut t, "\x1bP$q q\x1b\\\x1b[?12$p");
+    assert_eq!(t.take_responses(), b"\x1bP1$r1 q\x1b\\\x1b[?12;1$y");
+    feed(&mut t, "\x1b[?12l\x1bP$q q\x1b\\\x1b[?12$p");
+    assert_eq!(t.take_responses(), b"\x1bP1$r2 q\x1b\\\x1b[?12;2$y");
 }
 
 #[test]

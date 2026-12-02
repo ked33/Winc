@@ -16,10 +16,10 @@ fn the_button_follows_the_switch() {
     assert!(app.commit_parts().generate.is_none());
     app.run_action(Action::GitGenerateCommitMessage);
     assert_eq!(
-        app.notice.text.as_deref(),
+        app.notices.text(),
         Some("请先在设置中开启「AI 生成提交信息」")
     );
-    app.run_notice_action();
+    app.run_top_notice_action();
     assert!(app.settings.open);
     assert_eq!(app.settings.selected, Setting::GitGenerateCommitMessage);
     app.settings_toggle(Setting::GitGenerateCommitMessage);
@@ -27,7 +27,7 @@ fn the_button_follows_the_switch() {
 
     app.config.ai_model = None;
     app.run_action(Action::GitGenerateCommitMessage);
-    app.run_notice_action();
+    app.run_top_notice_action();
     assert_eq!(app.settings.selected, Setting::AiModel);
 
     app.close_settings();
@@ -132,13 +132,13 @@ fn failures_and_empty_commits_are_reported() {
     app.set_commit_checked(&paths, false);
     app.git.commit.message.set_text("草稿");
     app.run_action(Action::GitGenerateCommitMessage);
-    assert_eq!(app.notice.text.as_deref(), Some("请先选择要提交的更改"));
+    assert_eq!(app.notices.text(), Some("请先选择要提交的更改"));
     assert!(!app.git.commit.generating.running());
 
     app.set_commit_checked(&paths, true);
     app.run_action(Action::GitGenerateCommitMessage);
     app.poll_commit();
-    let notice = app.notice.text.clone().unwrap_or_default();
+    let notice = app.notices.text().map(str::to_owned).unwrap_or_default();
     assert!(notice.starts_with("无法生成提交信息"), "{notice}");
     assert_eq!(app.git.commit.message.text(), "草稿");
     assert!(!app.git.commit.generating.running());

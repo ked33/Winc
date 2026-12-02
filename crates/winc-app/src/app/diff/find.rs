@@ -102,7 +102,8 @@ impl App {
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(start);
         let last_line = text.line_of(end.saturating_sub(1).max(start));
-        let parts = diff_parts(self.layout.editor, view, self.metrics.cell);
+        let share = self.diff.split_share;
+        let parts = diff_parts(self.layout.editor, view, self.metrics.cell, share);
         let pane = parts.panes[side].text;
         let cells = |col: usize| winc_core::text::col_to_cell(text.line(line), col, tab_width);
         let x = cells(col) as f32 * self.metrics.cell;

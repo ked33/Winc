@@ -9,7 +9,7 @@ impl App {
     /// 正文里的回车、⇧ 回车见 [`App::live_enter`]。
     ///
     /// 其余的键返回 `false`，交给编辑区按普通编辑处理（输入、删除、←→、⌘↑↓ 等都作用于文档）。
-    pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: winc_render::Rect) -> bool {
+    pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: cpui_render::Rect) -> bool {
         self.preview.markdown.cancel_place();
         self.parse_markdown_inline();
         // 连续按键可能先于下一帧；逐次累计未变前缀，不让短期编辑日志丢失表格的原位置。

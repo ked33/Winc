@@ -6,6 +6,11 @@
 #[cfg(test)]
 mod tests;
 
+mod desktop;
+#[cfg(test)]
+pub(crate) use desktop::TEST_DESKTOP;
+pub(crate) use desktop::is_desktop;
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
@@ -66,7 +71,7 @@ fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
 /// 文件的句柄都关闭以后由系统删除。
 ///
 /// 只在 Windows 上有这种标记，其他平台上什么也不做。
-fn delete_on_close(path: &Path) {
+pub(crate) fn delete_on_close(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;

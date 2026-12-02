@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Tag, TagEnd};
 
 use crate::convert::html_attr;
 
@@ -35,7 +35,8 @@ pub fn resize(
 /// 改写 `![alt](src "title")`：写宽度时改为 `<img>`，去掉大小时只去掉替代文字末尾的 `|W`。
 fn markdown(text: &str, width: Option<Width>) -> Option<(Range<usize>, String)> {
     let (mut alt, mut range, mut found) = (String::new(), 0..0, None);
-    for (event, at) in Parser::new_ext(text, super::options()).into_offset_iter() {
+    let input = super::emphasis::Input::new(text);
+    for (event, at) in input.events() {
         match event {
             Event::Start(Tag::Image {
                 dest_url, title, ..

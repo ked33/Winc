@@ -28,7 +28,7 @@ fn markdown_heading_levels_do_not_draw_prefixes_or_reserve_prefix_space() {
     // 比较真实列表像素，既能发现残留的 h1~h6，也能发现为已隐藏标记保留的空白。
     let pixels = |app: &App| {
         let list = app.outline_list();
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         let x0 = (list.x * SCALE).ceil() as usize;
         let x1 = (list.right() * SCALE).floor() as usize;
         let y0 = (list.y * SCALE).ceil() as usize;

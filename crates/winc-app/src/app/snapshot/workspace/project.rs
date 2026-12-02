@@ -158,7 +158,7 @@ fn an_invalid_project_file_is_reported() {
     assert_eq!(app.editor.root(), None);
     assert_eq!(app.editor.tab_count(), 0);
     assert_eq!(
-        app.notice.text.as_deref(),
+        app.notices.text(),
         Some("「broken.winc-project」不是有效的项目文件")
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -253,29 +253,29 @@ fn a_project_file_opened_as_text_offers_to_open_it() {
     let mut app = app_with(&main.join("short.rs"), false);
     app.open_path(&file);
     let offered = Some("「docs.code-workspace」是项目文件");
-    assert_eq!(app.notice.text.as_deref(), offered);
-    assert_eq!(app.notice.until, None);
+    assert_eq!(app.notices.text(), offered);
+    assert_eq!(app.notices.next_due(), None);
     app.activate_tab(0);
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     app.activate_tab(1);
-    assert_eq!(app.notice.text.as_deref(), offered);
+    assert_eq!(app.notices.text(), offered);
     // 关掉以后，在换标签之前不再提示。
-    app.dismiss_notice();
+    app.close_notice(app.notices.top().unwrap().id);
     app.relayout();
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     app.activate_tab(0);
     app.activate_tab(1);
-    assert_eq!(app.notice.text.as_deref(), offered);
-    app.run_notice_action();
+    assert_eq!(app.notices.text(), offered);
+    app.run_top_notice_action();
     assert_eq!(app.editor.root(), Some(docs.as_path()));
 
     let own = main.join("own.winc-project");
     std::fs::write(&own, "{ \"folders\": [ { \"path\": \".\" } ] }").unwrap();
     let mut app = blank_app(false);
     app.open_from_outside(&own);
-    app.dismiss_notice();
+    app.notices.clear();
     app.open_path(&own);
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     let _ = std::fs::remove_dir_all(&main);
     let _ = std::fs::remove_dir_all(&docs);
 }

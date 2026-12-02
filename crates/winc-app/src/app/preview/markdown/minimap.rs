@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Weak};
 
-use winc_render::{Color, Frame, Rect};
+use cpui_render::{Color, Frame, Rect};
 use winc_typeset::LaidBlock;
 
 use super::laid::Key;
@@ -190,9 +190,7 @@ impl Minimap {
             let marks = if block.is_shed() {
                 fallback::summarize(block, kind, key, quota)
             } else {
-                outline::summarize(block, kind, key, quota, |font, faux, size, c| {
-                    frame.advance_faux(font, faux, size, c)
-                })
+                outline::summarize(block, kind, key, quota, |font, c| frame.advance(font, c))
             };
             if let Some(old) = self.cached.remove(&hash) {
                 self.marks -= old.marks.len();
@@ -303,7 +301,7 @@ impl Minimap {
         include_drafts: bool,
     ) {
         self.begin_mode(laid.key, laid.blocks.len(), fit_mode);
-        for (index, (((hash, block), &top), source)) in laid
+        for (index, ((entry, &top), source)) in laid
             .blocks
             .iter()
             .zip(&laid.tops)
@@ -313,7 +311,14 @@ impl Minimap {
             let resolved = laid.resolved(index);
             if resolved || include_drafts {
                 let before = self.scene.len();
-                self.add(index, *hash, top, block, Kind::of(source), frame);
+                self.add(
+                    index,
+                    entry.hash,
+                    top,
+                    &entry.block,
+                    Kind::of(source),
+                    frame,
+                );
                 self.cold_drafts |= !resolved && self.scene.len() > before;
             }
         }

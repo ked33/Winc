@@ -183,8 +183,8 @@ fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
             app.advance_markdown();
             let laid = app.preview.markdown.layout.as_ref().unwrap();
             assert_eq!(laid.live.as_ref(), Some(live));
-            assert!(Arc::ptr_eq(&laid.blocks[live.0].1, block));
-            assert!(!laid.blocks[live.0].1.is_shed());
+            assert!(Arc::ptr_eq(&laid.blocks[live.0].block, block));
+            assert!(!laid.blocks[live.0].block.is_shed());
         }
         settle(&mut app);
         assert_eq!(app.focus, Focus::Editor);
@@ -194,8 +194,8 @@ fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
         let md = &app.preview.markdown;
         let laid = md.layout.as_ref().unwrap();
         let live = laid.live.as_ref().expect("活动端所在块应保留编辑布局");
-        assert!(!laid.blocks[live.0].1.is_shed());
-        cached_live = Some((live.clone(), Arc::clone(&laid.blocks[live.0].1)));
+        assert!(!laid.blocks[live.0].block.is_shed());
+        cached_live = Some((live.clone(), Arc::clone(&laid.blocks[live.0].block)));
         let (_, y, h) = laid.caret_point(source).unwrap();
         assert!((y + h / 2.0 - md.scroll() - md.area.h / 2.0).abs() <= 1.0);
 
@@ -657,12 +657,16 @@ fn the_split_preview_reaches_its_end_with_the_text() {
 #[cfg(target_os = "macos")]
 #[test]
 fn the_preview_font_setting_changes_only_the_preview_body() {
-    use winc_render::FontKind;
+    use cpui_render::FontKind;
     let (mut app, dir) = readme("md-font", false, PreviewMode::Split);
     let widths = |app: &App| {
         let renderer = app.frame.renderer.as_ref().unwrap();
-        let width = |kind| renderer.measure(kind, 13.0, "winc 编辑器 Preview");
-        (width(FontKind::Prose), width(FontKind::Ui))
+        let width = |kind| {
+            renderer
+                .font_system()
+                .measure(Font::new(kind, 13.0), "winc 编辑器 Preview")
+        };
+        (width(PROSE_FONT), width(FontKind::Ui))
     };
     let (body, ui) = widths(&app);
     assert_eq!(body, ui);

@@ -9,9 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 
-use pulldown_cmark::{
-    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd,
-};
+use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
 
 /// 行内图片在 [`Inline::text`] 里占的字符；第 n 个此字符对应 [`Inline::images`] 的第 n 项。
 pub const IMAGE_MARK: char = '\u{FFFC}';
@@ -571,14 +569,12 @@ impl Inline {
 
 /// 解析 `text`。
 pub fn parse(text: &str) -> Markdown {
-    let options = options();
     let mut builder = Builder {
         source: text,
         ..Builder::default()
     };
-    // `\(…\)`、`\[…\]` 和公式环境换成等长的 `$$` 后解析，位置仍按原文。
-    let masked = delims::mask(text);
-    for (event, range) in Parser::new_ext(&masked, options).into_offset_iter() {
+    let input = emphasis::Input::new(text);
+    for (event, range) in input.events() {
         // 顶层段落开头的 1–3 个空格不属于段落（CommonMark 4.8）；段落的范围从行首算起，段首
         // 输入的空格仍属于该段落，光标在其中有位置。
         let block_start =
@@ -1474,12 +1470,14 @@ mod blank;
 pub mod cells;
 mod delims;
 mod emoji;
+mod emphasis;
 pub mod enter;
 pub mod format;
 pub mod from_html;
 mod front;
 mod html;
 mod incremental;
+mod list;
 mod mark;
 mod shrink;
 pub mod syntax;
@@ -1491,6 +1489,7 @@ pub mod mermaid;
 pub mod paragraph;
 pub mod resize;
 mod sections;
+pub use list::{ListItems, OrderedList, split_list_items};
 pub use sections::Section;
 #[cfg(test)]
 mod corpus;

@@ -463,7 +463,7 @@ fn the_compact_setting_also_applies_to_the_folder_opened_at_startup() {
         compact_folders: Some(false),
         ..Config::default()
     };
-    let mut app = App::new(editor, None, Bench::from_env(), config);
+    let mut app = App::for_test(editor, config);
     let ws = app.editor.workspace.as_mut().unwrap();
     ws.toggle(0);
     assert_eq!(ws.rows()[0].label(), "src");
@@ -583,6 +583,97 @@ fn click_tree_file(app: &mut App, root: &Path, name: &str, clicks: usize) {
         app.on_mouse_up(MouseButton::Left);
     }
     paint(app);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_tree_reveals_the_spelling_used_to_open_a_file() {
+    let dir = sample_folder("symlink-reveal");
+    let target = dir.join("a.txt");
+    let link = dir.join("b.txt");
+    let other = dir.join("short.rs");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    let selected = |app: &App| {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        ws.selected_entry().map(|entry| entry.path.clone())
+    };
+
+    click_tree_file(&mut app, &dir, "b.txt", 1);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(target.as_path()));
+    assert_eq!(selected(&app).as_ref(), Some(&link));
+    let id = doc.id;
+
+    app.open_path(&other);
+    assert_eq!(selected(&app).as_ref(), Some(&other));
+    app.activate_tab(app.editor.index_of(id).unwrap());
+    assert_eq!(selected(&app).as_ref(), Some(&link));
+
+    app.set_sidebar_view(SidebarView::Search);
+    app.editor.workspace.as_mut().unwrap().select(None);
+    app.set_sidebar_view(SidebarView::Files);
+    assert_eq!(selected(&app).as_ref(), Some(&link));
+
+    app.editor.workspace.as_mut().unwrap().select(None);
+    app.locate_active_in_tree();
+    assert_eq!(selected(&app).as_ref(), Some(&link));
+
+    let tabs = app.editor.tab_count();
+    click_tree_file(&mut app, &dir, "a.txt", 1);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert_eq!(app.editor.tab_count(), tabs);
+    assert_eq!(selected(&app).as_ref(), Some(&target));
+    click_tree_file(&mut app, &dir, "b.txt", 1);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert_eq!(selected(&app).as_ref(), Some(&link));
+
+    // 用键盘打开文件树中选中的行，同样改用该行的写法。
+    let ws = app.editor.workspace.as_mut().unwrap();
+    let row = ws.rows().iter().position(|e| e.path == target);
+    ws.select(row);
+    app.run_action(crate::keymap::Action::OpenSelected);
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert_eq!(selected(&app).as_ref(), Some(&target));
+    click_tree_file(&mut app, &dir, "b.txt", 1);
+
+    std::fs::remove_file(&link).unwrap();
+    app.locate_active_in_tree();
+    assert_eq!(selected(&app).as_ref(), Some(&target));
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    app.locate_active_in_tree();
+    assert_eq!(selected(&app).as_ref(), Some(&target));
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 回归：文件内的跳转以文档路径重新打开当前文件，不应改变文件树中选中的链接。
+#[cfg(unix)]
+#[test]
+fn jumping_inside_a_file_opened_through_a_link_keeps_the_link_selected() {
+    let dir = sample_folder("symlink-jump");
+    let target = dir.join("usage.py");
+    std::fs::write(&target, "def run():\n    total = 1\n    return total\n").unwrap();
+    let link = dir.join("usage-link.py");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    click_tree_file(&mut app, &dir, "usage-link.py", 1);
+
+    // 光标在局部变量的定义上，只有一处用法：直接跳到该用法（以文档路径打开当前文件）。
+    let doc = app.editor.active().unwrap();
+    let text = doc.text_range(0, usize::MAX).unwrap();
+    let at = text.find("total").unwrap() + 1;
+    app.select(at, at);
+    app.go_to_definition();
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (2, 11));
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!(ws.selected_entry().map(|e| &e.path), Some(&link));
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

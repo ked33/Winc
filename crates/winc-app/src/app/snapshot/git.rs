@@ -22,6 +22,7 @@ mod combined;
 mod commit;
 mod commit_selection;
 mod diff;
+mod line_counts;
 mod log;
 mod log_details;
 mod log_filters;
@@ -33,6 +34,7 @@ mod rebase;
 mod repo_list;
 mod repository;
 mod rewrite;
+mod trust;
 mod worktree;
 
 /// 在 `at` 处双击：第二次按下紧接着第一次，与两次之间过了多久无关。

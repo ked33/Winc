@@ -8,13 +8,14 @@ use winit::keyboard::NamedKey;
 fn assert_underlined(app: &App, needle: &str) {
     let source = doc_text(app).find(needle).unwrap();
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    for ((_, block), range) in laid.blocks.iter().zip(&laid.ranges) {
+    for (entry, range) in laid.blocks.iter().zip(&laid.ranges) {
+        let block = &entry.block;
         for item in &block.items {
             let Item::Text {
                 x,
                 baseline,
                 text,
-                size,
+                font,
                 color,
                 span: Some(span),
                 ..
@@ -28,14 +29,14 @@ fn assert_underlined(app: &App, needle: &str) {
                 }
                 let mid =
                     x + span.advances[..index].iter().sum::<f32>() + span.advances[index] / 2.0;
-                let y = baseline + size * 0.12;
+                let y = baseline + font.size * 0.12;
                 assert!(
                     block.items.iter().any(|item| matches!(item,
                         Item::Fill { rect, color: line_color, radius }
                             if *radius == 0.0 && line_color == color
                                 && rect.x <= mid && mid <= rect.right()
                                 && (rect.y - y).abs() < 0.1
-                                && (rect.h - (size / 16.0).max(1.0)).abs() < 0.1
+                                && (rect.h - (font.size / 16.0).max(1.0)).abs() < 0.1
                     )),
                     "字符 {needle} 的下划线应保留"
                 );

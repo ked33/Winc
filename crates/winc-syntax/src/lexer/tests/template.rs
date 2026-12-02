@@ -47,7 +47,7 @@ fn template_tags_highlight_names_filters_and_literals() {
 #[test]
 fn template_statements_span_lines() {
     let (_, next) = lex("page.njk", "{% set items = [", LineState::Normal);
-    assert!(next.is_quoted());
+    assert_ne!(next, LineState::Normal);
     let (tokens, next) = lex("page.njk", "  'a', true", next);
     assert_eq!(kind_of(&tokens, "'a'"), Some(TokenKind::String));
     assert_eq!(kind_of(&tokens, "true"), Some(TokenKind::Builtin));

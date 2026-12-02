@@ -3,10 +3,12 @@
 //! 第一次打开终端时启动辅助进程 `winc-pty`，每个终端是其中的一个 shell。帧存成可见的一屏，
 //! 往上翻时按需请求回滚缓冲中的行（[`tab`]）。只为可见的标签发帧额度；隐藏标签切回时请求最新帧，
 //! 模块关闭时不启动进程。编辑器标签归属、移动与拖放在 [`area`]，鼠标在 [`mod@pointer`]，查找在
-//! [`find`]，命令块在 [`blocks`]，链接在 [`link`]，编辑器交互在 [`editor`]，进程在 [`helper`]。
+//! [`find`]，命令块在 [`blocks`]，链接在 [`link`]，编辑器交互在 [`editor`]，进程在 [`helper`]，
+//! 光标的形状和闪烁在 [`cursor`]。
 
 mod area;
 mod blocks;
+mod cursor;
 mod editor;
 mod find;
 pub(crate) mod groups;
@@ -34,12 +36,12 @@ use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{Key, NamedKey};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
+use cpui_render::{Color, Rect};
 use winc_config::{OptionAsMeta, TerminalGroup, TerminalSession};
 use winc_i18n::t;
 use winc_pty::client::{Client, Poll};
 use winc_pty::input::{self, Key as TermKey, Mods};
 use winc_pty::protocol::{Event, FromHelper, MAGIC, Modes, Size, Theme, ToHelper, VERSION};
-use winc_render::{Color, Rect};
 
 use super::animation::{Clock, SIDEBAR_ANIMATION};
 use super::{App, CloseRequest, Focus, UserEvent};
@@ -51,9 +53,11 @@ pub(crate) use editor::shell_quote;
 pub(crate) use find::{FIND_OPTIONS_MIN, FindPart, TermFind};
 pub(crate) use link::TermLink;
 pub(crate) use pointer::BlockHit;
-#[cfg(all(test, unix))]
-pub(crate) use tab::{Point, Selection, Unit};
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(crate) use tab::Point;
 pub(crate) use tab::{SETTLE, TabEnd, TermSplit, TermTab, ViewRow};
+#[cfg(all(test, unix))]
+pub(crate) use tab::{Selection, Unit};
 
 /// 面板在下面时的默认高度（逻辑像素，含标签栏）。
 pub(crate) const DEFAULT_HEIGHT: f32 = 242.0;

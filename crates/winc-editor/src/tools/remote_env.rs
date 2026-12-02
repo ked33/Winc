@@ -39,6 +39,10 @@ fn ask(dir: &Path, exec: &Exec) -> Option<String> {
 /// `None`，这时命令沿用服务进程的环境。第一次调用要等远端应答，在后台线程上调用。
 pub fn login_path(dir: &Path) -> Option<String> {
     let at = winc_backend::locate(dir)?;
+    // Windows 主机上服务进程经 `ssh` 在用户的登录会话中启动，环境中已是用户的 `PATH`。
+    if on_windows(&at.target) {
+        return None;
+    }
     let known = |paths: &Option<HashMap<Target, Option<String>>>| {
         paths.as_ref().and_then(|all| all.get(&at.target).cloned())
     };
@@ -63,6 +67,12 @@ pub fn login_path(dir: &Path) -> Option<String> {
 pub fn find_program(dir: &Path, name: &str) -> Option<PathBuf> {
     let at = winc_backend::locate(dir)?;
     let root = winc_backend::virtual_path(&at.target, b"/");
+    // Windows 主机上没有 `sh`：由服务进程按 `PATH` 和 `PATHEXT` 查找。
+    if on_windows(&at.target) {
+        let found = ask(&root, &Exec::this_server().arg("which").arg(name))?;
+        let wire = found.lines().next()?.trim();
+        return winc_backend::host_path::windows_text(wire.as_bytes()).map(PathBuf::from);
+    }
     let mut exec = Exec::new("sh")
         .arg("-c")
         .arg(r#"command -v -- "$1""#)
@@ -75,4 +85,9 @@ pub fn find_program(dir: &Path, name: &str) -> Option<PathBuf> {
     // 别名、函数和内建命令输出的不是路径。
     let path = found.lines().next()?.trim();
     path.starts_with('/').then(|| PathBuf::from(path))
+}
+
+/// 是否 `target` 是 Windows 主机。
+fn on_windows(target: &Target) -> bool {
+    remote::host(target).is_some_and(remote::Host::is_windows)
 }

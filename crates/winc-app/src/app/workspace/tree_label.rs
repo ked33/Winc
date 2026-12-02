@@ -164,6 +164,22 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
         K: Borrow<Q>,
         Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
     {
+        self.sync_with_motion(key, cause, parts, width, true)
+    }
+
+    /// 同步名称的显示内容与宽度，`animate` 为假时立即采用终态。
+    pub(crate) fn sync_with_motion<Q>(
+        &self,
+        key: &Q,
+        cause: LabelCause,
+        parts: &[Cow<'_, str>],
+        width: f32,
+        animate: bool,
+    ) -> LabelView
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+    {
         let same = |row: &Label| {
             row.parts.len() == parts.len() && row.parts.iter().zip(parts).all(|(a, b)| a == b)
         };
@@ -182,6 +198,9 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
         }
         let row = rows.get_mut(key).expect("刚刚插入");
         row.frame = self.frame;
+        if !animate {
+            row.motion = None;
+        }
         let caused = row.cause != cause;
         row.cause = cause;
         if !same(row) || (row.width - width).abs() >= STILL {
@@ -192,7 +211,7 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
             );
             row.width = width;
             if caused {
-                row.motion = self.animate.then(|| Motion {
+                row.motion = (self.animate && animate).then(|| Motion {
                     from,
                     from_width: current,
                     clock: self.clock(),
@@ -227,7 +246,7 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
     }
 
     /// 返回一次过渡的时钟。
-    pub(crate) fn clock(&self) -> Clock {
+    fn clock(&self) -> Clock {
         #[cfg(test)]
         if self.animate_without_window {
             return Clock::stopped(STATUS_SLIDE, std::time::Duration::from_millis(1));

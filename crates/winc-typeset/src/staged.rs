@@ -418,7 +418,9 @@ impl ListWork {
                             None => {
                                 let left = *state.bullet_left.get_or_insert_with(|| {
                                     let x = cx.number_marker_x("1.", marker_right);
-                                    x + cx.frame.glyph_left_bearing(FontKind::Prose, cx.base, '1')
+                                    x + cx
+                                        .frame
+                                        .glyph_left_bearing(Font::new(cx.prose, cx.base), '1')
                                 });
                                 cx.bullet(
                                     left,
@@ -626,8 +628,7 @@ mod tests {
         check: impl FnOnce(&mut Cx<'_, '_>),
     ) {
         let mut renderer =
-            winc_render::Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None)
-                .unwrap();
+            cpui_render::Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
         let images = HashMap::new();
         let toggled = HashSet::new();
         let mut memo = Memo::default();
@@ -637,6 +638,7 @@ mod tests {
             let mut cx = Cx {
                 frame,
                 base: 16.0,
+                prose: FontKind::Ui,
                 token: &|_| color,
                 surface: Color::hex(0xffffff),
                 accent,
@@ -776,8 +778,6 @@ mod tests {
                     baseline: ay,
                     text: at,
                     font: af,
-                    faux: av,
-                    size: az,
                     color: ac,
                     span: asp,
                 },
@@ -786,13 +786,11 @@ mod tests {
                     baseline: by,
                     text: bt,
                     font: bf,
-                    faux: bv,
-                    size: bz,
                     color: bc,
                     span: bsp,
                 },
             ) => {
-                assert_eq!((ax, ay, at, af, av, az, ac), (bx, by, bt, bf, bv, bz, bc));
+                assert_eq!((ax, ay, at, af, ac), (bx, by, bt, bf, bc));
                 match (asp, bsp) {
                     (Some(a), Some(b)) => assert_eq!(
                         (a.start, &a.advances, a.source, &a.jumps),

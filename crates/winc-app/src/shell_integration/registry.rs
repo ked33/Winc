@@ -5,9 +5,11 @@ use std::path::Path;
 /// 安装程序登记的、Winc 能打开的文件类型（扩展名，写法同 `installer.nsi` 的
 /// `ForEachFileType`，测试核对两处一致）。
 pub(super) const FILE_TYPES: &[&str] = &[
+    "ASD",
     "ASH",
     "ASTRO",
     "ATOM",
+    "AXAML",
     "BASH",
     "BB",
     "BZL",
@@ -15,6 +17,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "CC",
     "CFG",
     "CJS",
+    "CL",
     "CLJ",
     "CLJC",
     "CLJS",
@@ -92,7 +95,9 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "KTS",
     "LESS",
     "LIQUID",
+    "LISP",
     "LOG",
+    "LSP",
     "LTX",
     "LUA",
     "LUAU",
@@ -176,6 +181,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "TSV",
     "TSX",
     "TXT",
+    "TYP",
     "VBPROJ",
     "VCXPROJ",
     "VUE",

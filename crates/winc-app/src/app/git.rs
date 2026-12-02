@@ -13,6 +13,7 @@ pub(super) mod commit;
 mod diffs;
 pub(super) mod fetch;
 pub(crate) mod form;
+mod line_counts;
 pub(crate) mod location_picker;
 pub(crate) mod log;
 pub(crate) mod merge;
@@ -169,6 +170,12 @@ pub(crate) struct GitState {
     pub(crate) edits: winc_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
     added: Arc<Mutex<Option<repo_list::Added>>>,
+    /// 正在进行的增删行数统计，见 `line_counts` 模块。
+    line_counts_running: Option<Cancel>,
+    /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
+    line_counts_serial: u64,
+    /// 后台统计完成的增删行数：（代数，结果）。
+    line_counts_done: Arc<Mutex<Option<(u64, winc_editor::git::LineCounts)>>>,
     /// 上次查找嵌套仓库时的（状态的代数，各仓库状态的版本），见
     /// [`App::adopt_nested_repositories`]。
     nested_seen: (u64, u64),
@@ -254,6 +261,9 @@ pub(crate) struct GitState {
     ///
     /// 用户选择不信任后本次运行不再询问，下次启动时重新询问。
     asked_trust: Vec<u64>,
+    /// 需要询问是否信任、但提示框未能弹出（窗口上已有其他提示框）；为 `true` 时由
+    /// [`App::tick`] 再次询问。
+    trust_due: bool,
     sender: Sender<Outcome>,
     receiver: Receiver<Outcome>,
     prepared: (Sender<Prepared>, Receiver<Prepared>),
@@ -312,6 +322,9 @@ impl Default for GitState {
             followed: None,
             edits: Default::default(),
             added: Arc::default(),
+            line_counts_running: None,
+            line_counts_serial: 0,
+            line_counts_done: Arc::default(),
             nested_seen: (u64::MAX, u64::MAX),
             summaries: Arc::default(),
             summaries_version: Arc::default(),
@@ -350,6 +363,7 @@ impl Default for GitState {
             stepped: None,
             preview_seq: 0,
             asked_trust: Vec::new(),
+            trust_due: false,
             sender,
             receiver,
             commit: Default::default(),
@@ -960,12 +974,21 @@ impl App {
     ) {
         let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
         let program = self.config.git_path.clone();
-        self.spawn_blocking_then(done, move || work(tool.resolve(&shell, program.as_deref())));
+        // 共用的 `git` 只在这里取得：按当前设置决定是否信任所有仓库，各副本共用该状态。
+        let trust_all = self.config.git_trust_all_repositories == Some(true);
+        self.spawn_blocking_then(done, move || {
+            let git = tool.resolve(&shell, program.as_deref());
+            if let Ok(git) = &git {
+                git.trust_all(trust_all);
+            }
+            work(git)
+        });
     }
 
     /// 接收后台刷新的结果；成功时同时更新已打开的 Git 差异。
     pub(super) fn poll_git(&mut self) {
         self.git_take_scan();
+        self.git_take_line_counts();
         self.take_push_preview();
         self.take_transfer_commits();
         self.take_auto_fetch();
@@ -991,7 +1014,11 @@ impl App {
             }
             let had_refs = outcome.refs.is_some();
             match outcome.status {
-                Ok(status) => {
+                Ok(mut status) => {
+                    // 新的行数统计完成之前沿用上一次的结果，数字不会先消失再出现。
+                    if let Some(old) = &self.git.status {
+                        status.line_counts = old.line_counts.clone();
+                    }
                     // `HEAD`、分支或标签变化（提交、切换、新建、删除）时，重新读取已打开的日志。
                     let moved = self.git.status.as_ref().is_some_and(|old| {
                         old.oid != status.oid
@@ -1015,6 +1042,7 @@ impl App {
                     }
                     let rows = self.commit_shown().then(|| self.commit_rows());
                     let old = self.git.status.replace(status);
+                    self.git_count_lines();
                     self.carry_checks_in();
                     self.begin_commit_shift(old, rows);
                     if let Some(refs) = outcome.refs {
@@ -1110,15 +1138,14 @@ impl App {
     ///
     /// 信任过相同配置时正常使用，否则询问用户一次。用户回答之前，读取状态时不运行这些命令，
     /// 修改仓库的操作被拒绝；被拒绝的操作的失败提示上可以再次确认（[`App::review_git_trust`]）。
-    fn check_git_trust(&mut self) {
+    /// 提示框未能弹出时记下，由 [`App::tick`] 在下一次事件时再次询问。
+    pub(in crate::app) fn check_git_trust(&mut self) {
+        self.git.trust_due = false;
         let (Some(root), Some(git)) = (self.git.root.clone(), self.git.tool.get()) else {
             return;
         };
-        // 状态读取成功时后台已检查过配置，`untrusted` 只读取检查结果，不在界面线程上运行 `git`。
-        if self.git.status.is_none() {
-            return;
-        }
-        let Some(risks) = git.untrusted(&root) else {
+        // 只读取后台读取状态时的检查结果，不在界面线程上运行 `git`。
+        let Some(risks) = git.known_untrusted(&root) else {
             return;
         };
         if self.state.trusted_repo(&root) == Some(risks.fingerprint) {
@@ -1128,21 +1155,26 @@ impl App {
         if self.git.asked_trust.contains(&risks.fingerprint) {
             return;
         }
-        // 窗口已有其他提示框时不显示，也不记录指纹，下次刷新时再询问。
+        // 窗口已有其他提示框时不显示，也不记录指纹，其他提示框关闭后再询问。
         if self.ask_git_trust(&root, &risks) {
             self.git.asked_trust.push(risks.fingerprint);
+        } else {
+            self.git.trust_due = true;
         }
+    }
+
+    /// 是否有未能弹出的信任询问在等待：等待时由 [`App::tick`] 再次调用
+    /// [`App::check_git_trust`]。
+    pub(in crate::app) fn git_trust_due(&self) -> bool {
+        self.git.trust_due && self.overlays.alert.is_none()
     }
 
     /// 询问用户是否信任仓库 `root` 检查出的配置 `risks`，返回是否显示了提示框。
     ///
-    /// 没有窗口或窗口已有其他提示框时不显示。回答见 [`App::answer_git_trust`]。
+    /// 窗口已有其他提示框时不显示。回答见 [`App::answer_git_trust`]。
     fn ask_git_trust(&mut self, root: &Path, risks: &winc_editor::git::Risks) -> bool {
         use crate::app::AlertButton;
 
-        if self.window.handle.is_none() {
-            return false;
-        }
         let name = winc_editor::display_name(root).into_owned();
         let message = t!("git-trust-confirm", name = name);
         let mut detail = t!("git-trust-confirm-detail").to_owned();
@@ -1189,6 +1221,15 @@ impl App {
         if let Some(risks) = risks {
             self.ask_git_trust(root, &risks);
         }
+    }
+
+    /// 「信任所有仓库」改变后按新的设置使用各仓库的配置：读取状态时是否运行仓库配置的命令随之
+    /// 改变，重新读取。
+    pub(in crate::app) fn git_trust_all_changed(&mut self) {
+        if let Some(git) = self.git.tool.get() {
+            git.trust_all(self.config.git_trust_all_repositories == Some(true));
+        }
+        self.git_refresh();
     }
 
     /// 处理提示框中对是否信任仓库 `root` 配置的回答。

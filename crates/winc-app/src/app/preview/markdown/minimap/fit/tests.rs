@@ -1,6 +1,6 @@
 use super::*;
+use cpui_render::Color;
 use std::time::{Duration, Instant};
-use winc_render::Color;
 
 fn geometry() -> Geometry {
     Geometry {

@@ -134,8 +134,8 @@ fn quitting_on_last_tab_close_defaults_on_and_is_configurable() {
 #[test]
 fn caret_animation_switch_and_reloads_finish_motion_and_keep_the_style() {
     use crate::app::animation::CaretTarget;
+    use cpui_render::Rect;
     use winc_editor::DocumentId;
-    use winc_render::Rect;
 
     let mut app = blank_app(false);
     app.config.ui_animations = Some(true);

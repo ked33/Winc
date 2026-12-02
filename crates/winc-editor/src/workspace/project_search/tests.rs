@@ -1153,3 +1153,98 @@ fn properties_escapes_are_searched_as_characters() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// 只在打开的文件中搜索：只搜给出的文件（未保存的按内存中的内容，被忽略的也搜），按「包含」
+/// 「排除」过滤；未命名的文档按内存中的内容搜索，以名字显示、以键区分，「包含」不为空时不搜。
+#[test]
+fn open_files_and_untitled_documents_are_searched_alone() {
+    let dir = scratch("open-only");
+    write(&dir, ".gitignore", b"dist/\n");
+    write(&dir, "src/main.rs", b"needle\n");
+    write(&dir, "src/lib.rs", b"nothing here\n");
+    write(&dir, "dist/out.js", b"needle\n");
+    write(&dir, "notes.md", b"needle\n");
+    let open = vec![
+        (dir.join("src/main.rs"), None),
+        (
+            dir.join("src/lib.rs"),
+            Some(Rope::from_str("unsaved needle\n")),
+        ),
+        (dir.join("dist/out.js"), None),
+    ];
+    let untitled = vec![
+        Untitled {
+            id: DocumentId(7),
+            name: "untitled-2".into(),
+            text: Rope::from_str("first\nneedle in a draft\n"),
+        },
+        Untitled {
+            id: DocumentId(8),
+            name: "untitled-3".into(),
+            text: Rope::from_str("no match\n"),
+        },
+    ];
+    let run = |q: &Query| {
+        let mut search = ProjectSearch::default();
+        search.start_in_open(&dir, q, open.clone(), untitled.clone(), || {});
+        search.wait();
+        search
+    };
+
+    let found = run(&query("needle"));
+    let names = files(&found);
+    assert_eq!(
+        names,
+        ["dist/out.js", "src/lib.rs", "src/main.rs", "untitled-2"]
+    );
+    let draft = found
+        .results
+        .iter()
+        .find(|f| f.relative == "untitled-2")
+        .unwrap();
+    assert_eq!(draft.path, untitled_key(DocumentId(7)));
+    assert_eq!(untitled_id(&draft.path), Some(DocumentId(7)));
+    assert_eq!(draft.matches[0].line, 1);
+    assert_eq!(found.total(), 4);
+
+    let rs = Query {
+        include: "*.rs".into(),
+        ..query("needle")
+    };
+    assert_eq!(files(&run(&rs)), ["src/lib.rs", "src/main.rs"]);
+    let no_dist = Query {
+        exclude: "dist".into(),
+        ..query("needle")
+    };
+    assert_eq!(
+        files(&run(&no_dist)),
+        ["src/lib.rs", "src/main.rs", "untitled-2"]
+    );
+
+    // 替换之后重新搜索一个未命名的文档：沿用它的名字，没有匹配时移出结果。
+    let mut found = run(&query("needle"));
+    let key = untitled_key(DocumentId(7));
+    found.refresh_file(&key, Some(&Rope::from_str("needle\nneedle\n")));
+    let draft = found.results.iter().find(|f| f.path == key).unwrap();
+    assert_eq!(
+        (draft.relative.as_str(), draft.matches.len()),
+        ("untitled-2", 2)
+    );
+    found.refresh_file(&key, Some(&Rope::from_str("gone\n")));
+    assert!(found.results.iter().all(|f| f.path != key));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 未命名文档的键与文件路径互不混淆：键换回同一个文档，路径（含名字相同的文件）都不是键。
+#[test]
+fn untitled_keys_are_never_paths() {
+    let key = untitled_key(DocumentId(42));
+    assert_eq!(untitled_id(&key), Some(DocumentId(42)));
+    assert!(!key.is_absolute());
+    assert_eq!(untitled_id(Path::new("untitled-42")), None);
+    assert_eq!(untitled_id(Path::new("/code/untitled-42")), None);
+    assert_eq!(
+        untitled_id(&untitled_key(DocumentId(0))),
+        Some(DocumentId(0))
+    );
+}

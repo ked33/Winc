@@ -746,3 +746,45 @@ fn a_rename_staged_in_the_terminal_commits() {
     assert!(!files.contains("src/config.rs"), "{files}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归（#622）：在终端里 `git rm` 删掉文件后提交。删除已经暂存，路径不在暂存区和工作区中，不再
+/// 交给 `git add`，否则暂存失败、无法提交。只取消跟踪（`git rm --cached`）时磁盘上的文件不再被
+/// 重新暂存，提交后它成为未跟踪的文件。
+#[test]
+fn deletions_staged_in_the_terminal_commit() {
+    let dir = search_folder("git-staged-deletion");
+    if !make_repo(&dir) {
+        return;
+    }
+    git_in(&dir, &["rm", "-q", "src/config.rs"]);
+    git_in(&dir, &["rm", "-q", "--cached", "Cargo.toml"]);
+    let mut app = app_with(&dir, false);
+    app.settings_toggle(Setting::GitModule);
+    if git_unusable(&app) {
+        return;
+    }
+    let root = app.git.root.clone().unwrap();
+    let status = app.git.status.clone().unwrap();
+    let deleted = |name: &str| {
+        let path = root.join(name);
+        (status.entries.iter()).any(|e| e.path == path && e.staged_deletion())
+    };
+    assert!(deleted("src/config.rs") && deleted("Cargo.toml"));
+
+    app.git.commit.message.set_text("remove config");
+    app.git_commit();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&root).args(args).output();
+        String::from_utf8(out.unwrap().stdout).unwrap()
+    };
+    let files = git(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(!files.contains("src/config.rs"), "{files}");
+    assert!(!files.contains("Cargo.toml"), "{files}");
+    assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "remove config");
+    assert!(
+        root.join("Cargo.toml").exists(),
+        "只取消跟踪的文件留在磁盘上"
+    );
+    assert!(git(&["status", "--porcelain"]).contains("?? Cargo.toml"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

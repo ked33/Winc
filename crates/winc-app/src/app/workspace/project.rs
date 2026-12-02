@@ -13,7 +13,7 @@ use winc_config::{PROJECT_EXTENSION, ProjectError, ProjectKind, read_project, wr
 use winc_i18n::t;
 
 use super::files::Pick;
-use crate::app::lifecycle::notice::NoticeAction;
+use crate::app::lifecycle::notice::{NoticeAction, NoticeKey};
 use crate::app::{App, NoticeKind};
 
 /// 从项目文件读出的一组目录。
@@ -110,12 +110,10 @@ impl App {
             Some(file) => {
                 let name = winc_editor::display_name(&file).into_owned();
                 let message = t!("workspace-project-file-opened", name = name);
-                self.notify_pinned(message, NoticeAction::OpenProject(file));
+                let action = NoticeAction::OpenProject(file);
+                self.pin_notice(NoticeKey::ProjectFile, message, action);
             }
-            None if matches!(self.notice.action, Some(NoticeAction::OpenProject(_))) => {
-                self.dismiss_notice();
-            }
-            None => {}
+            None => self.dismiss_notice(NoticeKey::ProjectFile),
         }
     }
 

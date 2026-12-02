@@ -1,7 +1,7 @@
 //! 正文与缩略图共用的坐标映射：固定行高或全文适应，绘制与拖动使用同一比例。
 
+use cpui_render::Rect;
 use winc_config::MinimapMode;
-use winc_render::Rect;
 
 use crate::theme::MINIMAP_ROW;
 

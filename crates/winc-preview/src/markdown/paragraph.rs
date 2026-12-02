@@ -200,7 +200,7 @@ pub fn fenced_word(line: &str, word: std::ops::Range<usize>) -> Option<(String, 
 
 /// 仅去掉完整包围词的已解析行内标记，不猜测跨行或部分嵌套格式的边界。
 fn standalone_word(line: &str, word: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
-    use pulldown_cmark::{Event, Parser, Tag};
+    use pulldown_cmark::{Event, Tag};
 
     let mut whole = word.clone();
     let paired = |range: &std::ops::Range<usize>| {
@@ -210,7 +210,8 @@ fn standalone_word(line: &str, word: std::ops::Range<usize>) -> Option<std::ops:
             .then_some(())
     };
     let mut literal = Vec::new();
-    for (event, range) in Parser::new_ext(line, super::options()).into_offset_iter() {
+    let input = super::emphasis::Input::new(line);
+    for (event, range) in input.events() {
         let overlaps = range.start < word.end && word.start < range.end;
         match event {
             Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) | Event::Code(_)

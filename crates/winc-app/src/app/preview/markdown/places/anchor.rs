@@ -34,7 +34,7 @@ impl Anchor {
         let block = laid.place_at(y).map_or(0, |(block, _)| block);
         let range = laid.ranges.get(block)?;
         let top = *laid.tops.get(block)?;
-        let height = laid.blocks.get(block)?.1.height;
+        let height = laid.blocks.get(block)?.block.height;
         let mut anchor = Self {
             source: range.start,
             block_start: range.start,
@@ -108,7 +108,7 @@ impl Anchor {
                 return Some((laid.pad + y - self.offset).max(0.0));
             }
         }
-        let height = laid.blocks.get(block)?.1.height;
+        let height = laid.blocks.get(block)?.block.height;
         let offset = match self.kind {
             Position::Before => self.offset,
             Position::Gap => height + self.share * (room(laid, block) - height).max(1.0),
@@ -163,7 +163,9 @@ impl Anchor {
 fn room(laid: &Laid, block: usize) -> f32 {
     laid.tops
         .get(block + 1)
-        .map_or(laid.blocks[block].1.height, |next| next - laid.tops[block])
+        .map_or(laid.blocks[block].block.height, |next| {
+            next - laid.tops[block]
+        })
         .max(0.0)
 }
 
@@ -171,8 +173,8 @@ fn room(laid: &Laid, block: usize) -> f32 {
 mod tests {
     use std::sync::Arc;
 
-    use crate::app::preview::markdown::laid::Key;
-    use winc_render::{Color, FontKind};
+    use crate::app::preview::markdown::laid::{BlockEntry, Key};
+    use cpui_render::{Color, Font};
     use winc_typeset::{Item, LaidBlock, Span};
 
     use super::*;
@@ -185,9 +187,7 @@ mod tests {
                 x,
                 baseline,
                 text: "text".into(),
-                font: FontKind::Ui,
-                faux: Default::default(),
-                size: 16.0,
+                font: Font::ui(16.0),
                 color,
                 span: Some(Span {
                     start: 0,
@@ -222,8 +222,16 @@ mod tests {
             parsed_revision: None,
             toc: Vec::new(),
             blocks: vec![
-                (0, block(top - 20.0, Vec::new())),
-                (1, block(height, items)),
+                BlockEntry {
+                    hash: 0,
+                    content: 0,
+                    block: block(top - 20.0, Vec::new()),
+                },
+                BlockEntry {
+                    hash: 1,
+                    content: 1,
+                    block: block(height, items),
+                },
             ],
             tops: vec![0.0, top],
             starts: vec![0, 0],

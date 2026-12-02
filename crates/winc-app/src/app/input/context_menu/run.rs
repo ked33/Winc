@@ -48,6 +48,7 @@ impl App {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::CommitFile(path) => self.run_commit_file_command(command, path),
+            MenuTarget::Repository(root) => self.run_repository_command(command, &root),
             // 提交上的分支子菜单：分支按弹出菜单时的列表解释。
             MenuTarget::LogCommit(_) | MenuTarget::HistoryCommit(_)
                 if let MenuCommand::GitBranch(op, i) = command =>
@@ -120,6 +121,11 @@ impl App {
                 }
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
+            MenuTarget::Picture => {
+                if command == MenuCommand::CopyImage {
+                    self.copy_shown_picture();
+                }
+            }
             MenuTarget::Markdown => match command {
                 MenuCommand::MarkdownFormat(action) if self.markdown_live() => {
                     self.run_markdown_format(action);
@@ -148,6 +154,11 @@ impl App {
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
                         self.open_markdown_picture(&path);
+                    }
+                }
+                MenuCommand::CopyImage => {
+                    if let Some(path) = self.preview.markdown.menu_picture.take() {
+                        self.copy_image_file(path);
                     }
                 }
                 _ => {}
@@ -233,7 +244,7 @@ impl App {
             }
             MenuTarget::NamedTheme(_) => {
                 if let MenuCommand::NamedTheme(dark, i) = command
-                    && i < crate::theme::themes(dark).len()
+                    && i < self.themes.list(dark).len()
                 {
                     self.set_named_theme(dark, i);
                 }
@@ -275,11 +286,15 @@ impl App {
                     self.set_auto_save(choice);
                 }
             }
-            MenuTarget::CursorStyle => {
+            MenuTarget::CursorStyle(setting) => {
                 if let MenuCommand::CursorStyle(i) = command
                     && let Some(&choice) = winc_config::CursorStyle::ALL.get(i)
                 {
-                    self.config.cursor_style = Some(choice);
+                    if setting == Setting::TerminalCursorStyle {
+                        self.config.terminal_cursor_style = Some(choice);
+                    } else {
+                        self.config.cursor_style = Some(choice);
+                    }
                     self.save_config();
                     self.request_redraw();
                 }
@@ -360,6 +375,11 @@ impl App {
                 self.save_config();
                 self.request_redraw();
             }
+            MenuTarget::SplitPreviewPosition => {
+                if let MenuCommand::SplitPreviewPosition(left) = command {
+                    self.set_split_preview_position(left);
+                }
+            }
             MenuTarget::TextWidth => {
                 if let MenuCommand::TextWidth(i) = command
                     && let Some(&width) = winc_config::TextWidth::ALL.get(i)
@@ -381,7 +401,10 @@ impl App {
             },
             MenuTarget::ColorTheme => {
                 if let MenuCommand::ColorTheme(id) = command {
-                    self.settings_set_color_theme(id);
+                    let theme_id = id
+                        .and_then(|(dark, i)| self.themes.list(dark).get(i))
+                        .map(|theme| theme.id.to_string());
+                    self.settings_set_color_theme(theme_id.as_deref());
                 }
             }
             MenuTarget::ColorGroup => {
@@ -425,12 +448,12 @@ impl App {
             MenuTarget::Font(setting) => match command {
                 MenuCommand::FontDefault => self.settings_choose_font(setting, None),
                 MenuCommand::Font(i) => {
-                    if let Some(family) = winc_render::installed_fonts().get(i) {
+                    if let Some(family) = cpui_render::installed_fonts().get(i) {
                         self.settings_choose_primary_font(setting, &family.name);
                     }
                 }
                 MenuCommand::FallbackFont(i) => {
-                    if let Some(family) = winc_render::installed_fonts().get(i) {
+                    if let Some(family) = cpui_render::installed_fonts().get(i) {
                         self.settings_toggle_fallback_font(setting, &family.name);
                     }
                 }
@@ -443,6 +466,15 @@ impl App {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
                 MenuCommand::ImportKeymap(i) => self.import_keymap(i),
                 MenuCommand::ResetAllShortcuts => self.reset_all_shortcuts(),
+                _ => {}
+            },
+            MenuTarget::ThemeFile(dark, index) => match command {
+                MenuCommand::EditTheme => self.edit_theme(dark, index),
+                MenuCommand::Reveal => {
+                    if let Some(path) = self.theme_file(dark, index) {
+                        self.reveal_in_file_manager(&path);
+                    }
+                }
                 _ => {}
             },
             MenuTarget::Shortcut(action) => match command {
@@ -581,6 +613,7 @@ impl App {
                 MenuCommand::Download => self.pick(Pick::Download(self.tree_targets())),
                 MenuCommand::CopyPath => self.copy_paths(&selection, false),
                 MenuCommand::CopyRelativePath => self.copy_paths(&selection, true),
+                MenuCommand::CopyFileName => self.copy_file_names(&selection),
                 MenuCommand::CopyAsPrompt => self.copy_as_prompt(self.tree_selected_files()),
                 _ => {}
             }
@@ -607,11 +640,13 @@ impl App {
             MenuCommand::FindInFolder => self.find_in_folder(&target),
             MenuCommand::CopyPath => self.copy_path(&target, false),
             MenuCommand::CopyRelativePath => self.copy_path(&target, true),
+            MenuCommand::CopyFileName => self.copy_file_names(&[target]),
             MenuCommand::CopyAsPrompt if path.is_some() => self.copy_as_prompt(vec![target]),
             MenuCommand::Rename => self.start_rename(&target),
             MenuCommand::Delete => self.ask_delete(&target),
             MenuCommand::Cut => self.cut_entries(std::slice::from_ref(&target)),
             MenuCommand::Copy => self.copy_entry(&target),
+            MenuCommand::CopyImage => self.copy_image_file(target),
             // 右键时已选中了那一行（空白处则取消选中），粘贴到的目录由选中的行决定。
             MenuCommand::Paste => self.paste_into_tree(),
             MenuCommand::Download => self.pick(Pick::Download(vec![target])),
@@ -700,6 +735,17 @@ impl App {
         }
     }
 
+    /// 执行提交视图中仓库标题行的菜单命令，都作用于该仓库的根目录 `root`。
+    fn run_repository_command(&mut self, command: MenuCommand, root: &Path) {
+        match command {
+            MenuCommand::Reveal => self.reveal_in_file_manager(root),
+            MenuCommand::OpenInTerminal => self.open_in_terminal(Some(root)),
+            MenuCommand::CopyPath => self.copy_path(root, false),
+            MenuCommand::CopyRelativePath => self.copy_path(root, true),
+            _ => {}
+        }
+    }
+
     fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
         if self.editor.document(id).is_some_and(|doc| doc.terminal) {
             match command {
@@ -774,6 +820,11 @@ impl App {
                 self.move_to_split(if down { Axis::Column } else { Axis::Row });
             }
             MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
+            MenuCommand::RunScript => {
+                if let Some(path) = path {
+                    self.run_script(&path);
+                }
+            }
             MenuCommand::CloseOthers => {
                 let ids = docs.iter().filter(|d| d.id != id).map(|d| d.id).collect();
                 self.close_tabs(ids);
@@ -801,6 +852,11 @@ impl App {
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 if let Some(path) = path {
                     self.copy_path(&path, command == MenuCommand::CopyRelativePath);
+                }
+            }
+            MenuCommand::CopyFileName => {
+                if let Some(path) = path {
+                    self.copy_file_names(&[path]);
                 }
             }
             MenuCommand::Reveal => {
@@ -848,6 +904,7 @@ impl App {
         let selection = self.editor.workspace.as_ref().map(|w| w.selection());
         let files = self.tree_selected_files();
         for path in &files {
+            self.editor.choose_spelling(path);
             self.open_path(path);
         }
         if files.is_empty() {
@@ -888,16 +945,30 @@ impl App {
         } else {
             paths.iter().map(|p| path_to_copy(p)).collect()
         };
+        let notice = if relative {
+            t!("menu-copied-relative-path")
+        } else {
+            t!("menu-copied-path")
+        };
+        self.copy_path_lines(lines, notice);
+    }
+
+    /// 复制 `paths` 里各项的文件名或目录名，一行一个。没有名字的项（如根目录）跳过，一个都不剩
+    /// 时不复制。
+    pub(in crate::app) fn copy_file_names(&mut self, paths: &[PathBuf]) {
+        let names = paths.iter().filter_map(|path| winc_editor::file_name(path));
+        let lines = names.map(std::borrow::Cow::into_owned).collect();
+        self.copy_path_lines(lines, t!("menu-copied-file-name"));
+    }
+
+    /// 把 `lines` 按行复制到剪贴板并显示提示 `notice`，`lines` 为空时不复制。
+    fn copy_path_lines(&mut self, lines: Vec<String>, notice: &str) {
         if lines.is_empty() {
             return;
         }
 
         self.set_clipboard(lines.join("\n"), false);
-        self.flash(if relative {
-            t!("menu-copied-relative-path")
-        } else {
-            t!("menu-copied-path")
-        });
+        self.flash(notice);
     }
 
     /// 复制代码引用：路径加行号，如 `src/app.rs:12`；选了几行时是 `src/app.rs:12-18`，选区停在

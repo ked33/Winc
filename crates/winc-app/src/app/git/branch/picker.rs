@@ -8,9 +8,9 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use cpui_render::Rect;
 use winc_editor::git::{Branch, Status};
 use winc_i18n::t;
-use winc_render::Rect;
 
 use super::{TagOp, local_name};
 use crate::app::animation::TREE_ANIMATION;
@@ -811,6 +811,7 @@ impl App {
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.anchor = anchor;

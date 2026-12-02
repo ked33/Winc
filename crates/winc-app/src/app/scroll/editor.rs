@@ -271,6 +271,7 @@ impl App {
             .map_or(0, |d| d.text().line_of(d.selection.head));
         let top = (self.sticky_depth(caret_line) as f64).max(1.0);
         let width = self.layout.text.w;
+        let pad = self.text_pad();
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let max_scroll = self.max_scroll_line();
@@ -304,7 +305,7 @@ impl App {
         let col = col.min(doc.line_limit(line));
         let caret_x = doc.col_to_cell(line, col, tab_width) as f32 * cell;
         let margin = cell * 4.0;
-        let right = width - TEXT_PAD - margin - SCROLLBAR_HIT;
+        let right = width - pad - margin - SCROLLBAR_HIT;
 
         if caret_x < doc.scroll_x + margin {
             doc.scroll_x = (caret_x - margin).max(0.0);

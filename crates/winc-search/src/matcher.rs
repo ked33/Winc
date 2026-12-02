@@ -55,6 +55,8 @@ pub struct Matcher {
     ///
     /// 不区分大小写的纯文本虽然也编译为正则，但其替换文字按字面处理。
     regex: bool,
+    /// 是否保留正则的空匹配。
+    include_empty: bool,
     /// 是否跨行查找（见 `is_multiline`）：在整篇文本上匹配，不逐行匹配。
     multiline: bool,
     /// 在多行文本块上预先查找候选位置的正则（见 [`Self::block_find`]）。
@@ -217,6 +219,15 @@ pub struct JoinedMatch {
     pub range: (usize, usize),
 }
 
+/// 匹配器的字节断点，保留判定相邻空匹配所需的位置。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MatchCursor {
+    /// 下次查找的起点（字节偏移）。
+    from: usize,
+    /// 上一处匹配的终点（字节偏移）：紧挨该终点的空匹配不算；尚无匹配时为 `None`。
+    previous_end: Option<usize>,
+}
+
 impl Matcher {
     /// 编译查询。
     ///
@@ -273,10 +284,17 @@ impl Matcher {
             kind,
             whole_word: options.whole_word,
             regex: options.regex,
+            include_empty: false,
             multiline,
             block,
             gave_up: Arc::default(),
         })
+    }
+
+    /// 在正则模式下保留空匹配。默认忽略空匹配。
+    pub fn with_empty_matches(mut self) -> Self {
+        self.include_empty = self.regex;
+        self
     }
 
     /// 是否可以用 [`Self::block_find`] 在整块文本上预先查找候选位置。
@@ -329,73 +347,56 @@ impl Matcher {
     /// 在一行里依次查找所有不重叠的匹配，把每处匹配在 `line` 中的字节范围交给 `f`；`f` 返回
     /// `Break` 时停止并返回 `Break`。
     ///
-    /// 空匹配和不满足全字条件的匹配不算。
+    /// 不满足全字条件的匹配不算。启用空匹配后，跳过紧挨上一处匹配末尾的空匹配。
     pub fn find_all(
         &self,
         line: &str,
         mut f: impl FnMut(usize, usize) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
+        self.find_all_from(line, &mut MatchCursor::default(), |s, e, _| f(s, e))
+    }
+
+    /// 从 `cursor` 继续查找。回调收到当前匹配之前的断点，返回 `Break` 时断点保存在当前匹配之后。
+    pub fn find_all_from(
+        &self,
+        line: &str,
+        cursor: &mut MatchCursor,
+        mut f: impl FnMut(usize, usize, MatchCursor) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
         // 用到环视、反向引用时先用放宽后的正则判断：该正则不匹配时该行一定没有匹配，可以跳过回溯。
         if let (Kind::Regex(Pattern::Fancy(_)), Some(block)) = (&self.kind, &self.block)
+            && cursor.from == 0
             && !block.is_match(line)
         {
             return ControlFlow::Continue(());
         }
 
         let bytes = line.as_bytes();
-        let mut from = 0;
-
-        while from <= bytes.len() {
-            let Some((s, e)) = self.find(line, from) else {
+        while cursor.from <= bytes.len() {
+            let before = *cursor;
+            let Some((s, e)) = self.find(line, cursor.from) else {
                 break;
             };
 
-            // 跳过空匹配和不满足全字条件的匹配，从下一个字符继续查找；例如在「foofoo foo」中
-            // 仍能找到最后的 `foo`。
-            if s == e || (self.whole_word && !is_whole_word(bytes, s, e)) {
-                from = s + char_width(bytes, s);
+            if s == e {
+                cursor.from = s + char_width(bytes, s);
+                if !self.include_empty || cursor.previous_end == Some(s) {
+                    continue;
+                }
+            } else {
+                cursor.from = e;
+            }
+            // 整词条件不满足时从匹配起点的下一个字符继续，以免跳过与之重叠的候选。
+            if self.whole_word && !is_whole_word(bytes, s, e) {
+                cursor.from = s + char_width(bytes, s);
                 continue;
             }
 
-            f(s, e)?;
-            from = e;
+            cursor.previous_end = Some(e);
+            f(s, e, before)?;
         }
 
         ControlFlow::Continue(())
-    }
-
-    /// 在一行里查找所有不重叠的匹配，位置记入 `matches`，行号记入 `lines`。
-    ///
-    /// `index` 是行号（从 0 起），`start` 是该行行首的位置（字符偏移）。`matches` 的长度达到
-    /// `limit` 时返回 `Break`。
-    pub fn scan(
-        &self,
-        index: usize,
-        start: usize,
-        line: &str,
-        matches: &mut Vec<(usize, usize)>,
-        lines: &mut Vec<usize>,
-        limit: usize,
-    ) -> ControlFlow<()> {
-        let bytes = line.as_bytes();
-        // 查找得到的是字节偏移，增量换算为字符偏移：`byte` 处的位置是 `pos`。
-        let (mut byte, mut pos) = (0, start);
-
-        self.find_all(line, |s, e| {
-            let from = pos + count_chars(&bytes[byte..s]);
-            (byte, pos) = (e, from + count_chars(&bytes[s..e]));
-            matches.push((from, pos));
-
-            if lines.last() != Some(&index) {
-                lines.push(index);
-            }
-
-            if matches.len() >= limit {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        })
     }
 
     /// 跨行查找：在 `joined`（见 [`joined`]）中依次查找，每处匹配交给 `f`，`f` 返回 `Break`
@@ -408,39 +409,8 @@ impl Matcher {
         starts: &[usize],
         mut f: impl FnMut(JoinedMatch) -> ControlFlow<()>,
     ) {
-        let bytes = joined.as_bytes();
-        let mut cursor = Cursor::default();
-        let mut from = 0;
-
-        while from <= bytes.len() {
-            let Some((s, e)) = self.find(joined, from) else {
-                break;
-            };
-            if s == e || (self.whole_word && !is_whole_word(bytes, s, e)) {
-                from = s + char_width(bytes, s);
-                continue;
-            }
-
-            let (line, line_byte, col) = cursor.seek(bytes, s);
-            let (end_line, _, end_col) = cursor.seek(bytes, e);
-            // 匹配终点恰好在换行之后（列 0）时，不计入终点所在的下一行。
-            let last = if end_col == 0 && end_line > line {
-                end_line - 1
-            } else {
-                end_line
-            };
-            let found = JoinedMatch {
-                line,
-                last,
-                line_byte,
-                bytes: (s, e),
-                range: (starts[line] + col, starts[end_line] + end_col),
-            };
-            if f(found).is_break() {
-                return;
-            }
-            from = e;
-        }
+        let mut cursor = JoinedCursor::default();
+        let _ = self.find_all(joined, |s, e| f(cursor.match_at(joined, starts, s, e)));
     }
 
     /// 返回从字节偏移 `from` 起的第一个匹配的字节范围。
@@ -564,15 +534,56 @@ pub fn joined(text: &impl Lines) -> (String, Vec<usize>) {
 }
 
 /// 在连接文本中自前向后移动，同时统计当前行号和行内的字符数（列号）。
-#[derive(Default)]
-struct Cursor {
+#[derive(Debug, Default, Clone, Copy)]
+pub struct JoinedCursor {
     byte: usize,
     line: usize,
     line_byte: usize,
     col: usize,
 }
 
-impl Cursor {
+impl JoinedCursor {
+    /// 在已知行号与列的位置恢复偏移换算。
+    pub fn at(byte: usize, line: usize, line_byte: usize, col: usize) -> Self {
+        Self {
+            byte,
+            line,
+            line_byte,
+            col,
+        }
+    }
+
+    /// 返回指定字节偏移所在的行、行首字节偏移及文档字符偏移。
+    pub fn position(
+        &mut self,
+        joined: &str,
+        starts: &[usize],
+        byte: usize,
+    ) -> (usize, usize, usize) {
+        let (line, line_byte, col) = self.seek(joined.as_bytes(), byte);
+        (line, line_byte, starts[line] + col)
+    }
+
+    /// 将向前取得的匹配从字节范围换算为行号及文档字符范围。
+    pub fn match_at(&mut self, joined: &str, starts: &[usize], s: usize, e: usize) -> JoinedMatch {
+        let bytes = joined.as_bytes();
+        let (line, line_byte, col) = self.seek(bytes, s);
+        let (end_line, _, end_col) = self.seek(bytes, e);
+        // 匹配终点恰好在换行之后时，不计入下一行。
+        let last = if end_col == 0 && end_line > line {
+            end_line - 1
+        } else {
+            end_line
+        };
+        JoinedMatch {
+            line,
+            last,
+            line_byte,
+            bytes: (s, e),
+            range: (starts[line] + col, starts[end_line] + end_col),
+        }
+    }
+
     /// 向后移动到字节偏移 `to`，返回所在行的行号、该行起始字节偏移和列号。
     ///
     /// 行号与列号从 0 起，列号按字符计。

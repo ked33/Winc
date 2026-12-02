@@ -500,7 +500,7 @@ git-diff-side-index-missing = Staging Area · File Doesn’t Exist
 ## Trusting repository configuration
 
 git-trust-confirm = Do you trust the repository “{ $name }”?
-git-trust-confirm-detail = This repository runs the programs below automatically during Git operations such as committing and pushing. Trust only repositories from sources you know. If you don’t trust it, change status is still shown, but actions that run these programs, such as committing and switching branches, are unavailable.
+git-trust-confirm-detail = This repository runs the programs below automatically during Git operations such as committing and pushing. Trust only repositories from sources you know. If you don’t trust it, change status is still shown, but actions that run these programs, such as committing and switching branches, are unavailable. To stop asking, turn on “Trust All Repositories” in Settings › Git.
 git-trust-more = { $count ->
     [one] …{ $count } item in total
    *[other] …{ $count } items in total
@@ -809,6 +809,8 @@ git-change-popup-modified = { $count ->
    *[other] Modified { $count } lines
 }
 git-change-popup-not-in-head = New file, not in the last commit
+git-change-popup-saved = Saved version
+git-change-popup-not-saved = Not in the saved version
 git-change-popup-more-lines = { $count ->
     [one] { $count } more line not shown
    *[other] { $count } more lines not shown

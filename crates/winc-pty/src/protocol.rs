@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -235,10 +235,10 @@ pub struct Cursor {
     pub row: u16,
     /// 第几格（从 0 起，按格计）。
     pub col: u16,
-    /// 形状。
-    pub shape: CursorShape,
-    /// 程序要求闪烁。
-    pub blink: bool,
+    /// 程序指定的形状，未指定时使用主程序的设置。
+    pub shape: Option<CursorShape>,
+    /// 程序指定的闪烁状态，未指定时使用主程序的设置。
+    pub blink: Option<bool>,
     /// 程序要求显示（DECTCEM）。
     pub visible: bool,
 }

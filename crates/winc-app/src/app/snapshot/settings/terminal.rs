@@ -164,6 +164,32 @@ fn the_terminal_font_size_and_switches_write_the_config() {
 }
 
 #[test]
+fn terminal_cursor_controls_write_the_config_and_request_a_redraw() {
+    let (mut app, dir) = terminal_settings("settings-terminal-cursor");
+    let style = Setting::TerminalCursorStyle;
+    let blinking = Setting::TerminalCursorBlinking;
+    app.settings_open_menu(style);
+    assert!(app.menu_checked(MenuCommand::CursorStyle(1)));
+    app.clear_frame_dirty();
+    app.run_menu_command(MenuCommand::CursorStyle(2));
+    assert_eq!(
+        app.config.terminal_cursor_style,
+        Some(winc_config::CursorStyle::Underline)
+    );
+    assert_eq!(app.config.cursor_style, None);
+    assert_eq!(app.choice_text(style).0, "下划线");
+    assert!(app.frame_dirty());
+
+    assert!(app.switch_on(blinking));
+    app.clear_frame_dirty();
+    app.settings_toggle(blinking);
+    assert_eq!(app.config.terminal_cursor_blinking, Some(false));
+    assert!(!app.switch_on(blinking));
+    assert!(app.frame_dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_position_and_meta_key_are_chosen_from_menus() {
     let (mut app, dir) = terminal_settings("settings-terminal-choices");
     assert_eq!(
@@ -356,22 +382,29 @@ fn shoot_terminal_page_slide() {
 /// 配置文件里只改了字重（另一个窗口或手动修改）：重新加载字体，终端的文字按新的字重画。
 #[test]
 fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
-    use winc_render::{Color, FontKind};
+    use cpui_render::{Color, FontKind};
     let (mut app, dir) = terminal_settings("settings-terminal-weight-adopt");
-    app.frame.renderer =
-        Some(Renderer::offscreen(60.0, 40.0, 1.0, Color::hex(0x000000), None, None).unwrap());
+    let mut renderer = Renderer::offscreen(60.0, 40.0, 1.0, Color::hex(0x000000)).unwrap();
+    renderer.set_font_system(app.frame.fonts.clone());
+    app.frame.renderer = Some(renderer);
     app.apply_fonts().unwrap();
     let ink = |app: &mut App, kind: FontKind| {
         let renderer = app.frame.renderer.as_mut().unwrap();
         renderer.draw(|frame| {
             let all = frame.bounds();
-            frame.text(kind, 30.0, 5.0, 32.0, "H", Color::hex(0xffffff), all);
+            frame.text(
+                Font::new(kind, 30.0),
+                (5.0, 32.0),
+                "H",
+                Color::hex(0xffffff),
+                all,
+            );
         });
-        let image = renderer.image().unwrap();
+        let image = renderer.snapshot().unwrap();
         image.pixels.iter().map(|p| p & 0xff).sum::<u32>()
     };
     let (terminal, mono, ui) = (
-        ink(&mut app, FontKind::Terminal),
+        ink(&mut app, TERMINAL_FONT),
         ink(&mut app, FontKind::Mono),
         ink(&mut app, FontKind::Ui),
     );
@@ -379,7 +412,7 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
     let mut config = app.config.clone();
     config.terminal_font_weight = Some(800);
     app.adopt_config(config);
-    assert!(ink(&mut app, FontKind::Terminal) > terminal);
+    assert!(ink(&mut app, TERMINAL_FONT) > terminal);
     assert_eq!(ink(&mut app, FontKind::Mono), mono);
 
     // 界面字重只作用于界面文字；编辑区字重只作用于编辑区。

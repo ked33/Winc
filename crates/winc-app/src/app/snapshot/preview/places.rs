@@ -143,8 +143,7 @@ fn a_long_paragraph_restores_its_visible_text_after_the_width_changes_in_another
     let old_width = md.layout.as_ref().unwrap().width();
     second_tab(&mut app, &dir);
 
-    app.frame.renderer =
-        Some(Renderer::offscreen(900.0, SIZE.1, SCALE, app.palette.frame_bg, None, None).unwrap());
+    app.frame.renderer = Some(offscreen(&app, (900.0, SIZE.1), SCALE));
     app.relayout();
     settle(&mut app);
     switch_to(&mut app, first);

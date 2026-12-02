@@ -5,6 +5,122 @@ use super::*;
 mod edit;
 mod open;
 mod side;
+mod split;
+
+#[test]
+fn readonly_diff_folds_code_and_jumps_between_brackets() {
+    use winc_editor::diff_view::{DiffSide, DiffView, ReadSelection};
+
+    let dir = sample_folder("diff-code-structure");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let old = "fn main() {\n    one();\n}\n";
+    let new = "fn main() {\n    changed();\n}\n";
+    let language = winc_syntax::detect("short.rs");
+    let mut view = DiffView::new(
+        DiffSide::new("old", old, None, language),
+        DiffSide::new("new", new, None, language),
+    );
+    view.set_collapse(false, 0);
+    let open = new.find('{').unwrap();
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (open + 1, open + 1),
+    });
+    app.editor.show_diff("short.rs", view);
+    app.focus = Focus::Editor;
+
+    assert!(app.run_action(Action::JumpToBracket));
+    paint(&mut app);
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    assert_eq!(view.read_caret(), Some((RIGHT, new.rfind('}').unwrap())));
+
+    let inside = new.find("changed").unwrap();
+    app.editor
+        .active_mut()
+        .unwrap()
+        .diff
+        .as_deref_mut()
+        .unwrap()
+        .read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (inside, inside),
+    });
+    assert!(app.run_action(Action::Fold));
+    paint(&mut app);
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    assert!(view.collapsed_code_fold(RIGHT, 0).is_some());
+    assert_eq!(view.read_caret(), Some((RIGHT, new.find('\n').unwrap())));
+    assert!(
+        app.hits
+            .diff
+            .iter()
+            .any(|&(_, target)| target == DiffTarget::CodeFold(RIGHT, 0))
+    );
+
+    assert!(app.run_action(Action::Unfold));
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .diff
+            .as_deref()
+            .unwrap()
+            .collapsed_code_fold(RIGHT, 0)
+            .is_none()
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 差异中的折叠命令作用于代码块，未改动的长段只由「全部折叠」「全部展开」一并处理。
+#[test]
+fn diff_fold_commands_act_on_code_and_fold_all_also_on_unchanged_runs() {
+    use winc_editor::diff_view::{DiffSide, DiffView, ReadSelection, SideRow};
+
+    let dir = sample_folder("diff-fold-commands");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let mut old = String::from("fn a() {\n");
+    for i in 0..30 {
+        old.push_str(&format!("    s{i}();\n"));
+    }
+    old.push_str("}\nfn b() {\n    old();\n}\n");
+    let new = old.replace("old();", "new();");
+    let language = winc_syntax::detect("short.rs");
+    let mut view = DiffView::new(
+        DiffSide::new("old", &old, None, language),
+        DiffSide::new("new", &new, None, language),
+    );
+    view.set_collapse(true, 0);
+    let inside = new.find("new();").unwrap();
+    view.read_selection = Some(ReadSelection {
+        side: RIGHT,
+        range: (inside, inside),
+    });
+    app.editor.show_diff("short.rs", view);
+    app.focus = Focus::Editor;
+    fn diff(app: &App) -> &DiffView {
+        app.editor.active().unwrap().diff.as_deref().unwrap()
+    }
+    let runs = |app: &App| {
+        (diff(app).rows[RIGHT].iter())
+            .filter(|row| matches!(row, SideRow::Fold { .. }))
+            .count()
+    };
+    assert_eq!(runs(&app), 1);
+
+    // 「折叠」收起光标所在的函数，未改动的长段保持原样。
+    assert!(app.run_action(Action::Fold));
+    assert!(diff(&app).collapsed_code_fold(RIGHT, 32).is_some());
+    assert_eq!(runs(&app), 1);
+
+    // 「全部展开」展开代码块和未改动的长段，「全部折叠」把两者都收起。
+    assert!(app.run_action(Action::UnfoldAll));
+    assert!(diff(&app).collapsed_code_fold(RIGHT, 32).is_none());
+    assert_eq!(runs(&app), 0);
+    assert!(app.run_action(Action::FoldAll));
+    assert!(diff(&app).collapsed_code_fold(RIGHT, 32).is_some());
+    assert_eq!(runs(&app), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 #[test]
 fn expanded_diff_pins_the_enclosing_scopes_for_each_version() {
@@ -54,7 +170,7 @@ fn expanded_diff_pins_the_enclosing_scopes_for_each_version() {
     let doc = app.editor.active().unwrap();
     let before = doc.scroll_line;
     let view = doc.diff.as_deref().unwrap();
-    let parts = diff_parts(app.layout.editor, view, app.metrics.cell);
+    let parts = app.diff_parts(view);
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     let top = view.side_scroll(RIGHT, before, visible).floor() as usize;
     let line = view.line_at(RIGHT, top).unwrap();
@@ -138,7 +254,7 @@ fn sticky_worktree_diff(name: &str) -> (App, std::path::PathBuf) {
 fn right_row_below_top(app: &App, line: usize) -> f64 {
     let doc = app.editor.active().unwrap();
     let view = doc.diff.as_deref().unwrap();
-    let parts = diff_parts(app.layout.editor, view, app.metrics.cell);
+    let parts = app.diff_parts(view);
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     view.row_of(RIGHT, line) as f64 - view.side_scroll(RIGHT, doc.scroll_line, visible)
 }
@@ -156,7 +272,7 @@ fn worktree_source(app: &mut App) -> &mut winc_editor::Document {
 fn scroll_right_line_to_top(app: &mut App, line: usize) {
     let parts = {
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        diff_parts(app.layout.editor, view, app.metrics.cell)
+        app.diff_parts(view)
     };
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     let doc = app.editor.active_mut().unwrap();
@@ -278,7 +394,7 @@ fn shoot_git_diff() {
         // 光标放在右侧第一处改动上。
         paint(&mut app);
         let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let lh = app.fonts.line_height;
         click(
             &mut app,
@@ -489,10 +605,9 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     assert!(!app.bars.find.replace_open);
     app.close_search();
 
-    let doc = app.editor.active_mut().unwrap();
-    doc.scroll_line = 0.0;
-    let view = doc.diff.as_deref().unwrap();
-    let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+    app.editor.active_mut().unwrap().scroll_line = 0.0;
+    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let parts = app.diff_parts(view);
     let point = (
         parts.panes[LEFT].text.x + crate::app::diff::DIFF_TEXT_PAD + app.metrics.cell,
         parts.body.y + 4.0,
@@ -624,11 +739,7 @@ fn stepping_through_changes_marks_each_one_and_walks_the_files() {
 
     // 点击差异后不再标记。
     paint(&mut app);
-    let parts = crate::app::diff_parts(
-        app.layout.editor,
-        app.editor.active().unwrap().diff.as_deref().unwrap(),
-        app.metrics.cell,
-    );
+    let parts = app.diff_parts(app.editor.active().unwrap().diff.as_deref().unwrap());
     click(
         &mut app,
         (parts.panes[0].text.x + 20.0, parts.body.y + 30.0),
@@ -680,10 +791,10 @@ fn moving_to_a_change_clears_the_message_about_having_none() {
     // 隐藏状态栏时消息在提示条上，同样清除。
     app.settings_toggle(Setting::StatusBar);
     assert!(app.run_action(Action::PreviousDifference));
-    assert_eq!(app.notice.text.as_deref(), Some("已是第一处更改"));
+    assert_eq!(app.notices.text(), Some("已是第一处更改"));
     assert!(app.run_action(Action::NextDifference));
     assert_eq!(focus(&app), Some(1));
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1019,12 +1130,12 @@ fn word_wrap_applies_to_the_diff_view() {
             unreachable!();
         };
         let indent = view.breaks(RIGHT, line).indent as f32;
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let lh = app.fonts.line_height;
         let scroll = view.side_scroll(RIGHT, 0.0, f64::from(parts.body.h / lh));
         let x = parts.panes[RIGHT].text.x + DIFF_TEXT_PAD + indent * app.metrics.cell;
         let y = parts.body.y + (row as f64 - scroll) as f32 * lh + 3.0;
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         let pixel = |x: f32, y: f32| {
             let (x, y) = ((x * SCALE) as usize, (y * SCALE) as usize);
             image.pixels[y * image.width as usize + x]
@@ -1042,7 +1153,7 @@ fn word_wrap_applies_to_the_diff_view() {
         })
         .unwrap();
     let breaks = view(&app).breaks(RIGHT, line);
-    let parts = crate::app::diff_parts(app.layout.editor, view(&app), app.metrics.cell);
+    let parts = app.diff_parts(view(&app));
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     let scroll = view(&app).side_scroll(RIGHT, 0.0, visible);
     let y = parts.body.y + ((row as f64 - scroll) as f32 + 0.5) * app.fonts.line_height;
@@ -1085,7 +1196,7 @@ fn toggling_word_wrap_keeps_the_top_line_of_the_diff_in_place() {
     fn top(app: &App) -> (usize, usize, f64) {
         let doc = app.editor.active().unwrap();
         let view = doc.diff.as_deref().unwrap();
-        let parts = crate::app::diff_parts(app.layout.editor, view, app.metrics.cell);
+        let parts = app.diff_parts(view);
         let visible = f64::from(parts.body.h / app.fonts.line_height);
         let row = view.side_scroll(RIGHT, doc.scroll_line, visible);
         let SideRow::Line { line, part, .. } = view.rows[RIGHT][row as usize] else {

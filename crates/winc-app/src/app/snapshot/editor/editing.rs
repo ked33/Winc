@@ -229,10 +229,10 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     app.auto_save(&ids);
     assert!(!b.exists());
     assert!(app.editor.active().unwrap().is_dirty());
-    let notice = app.notice.text.take().unwrap();
+    let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("已从磁盘上删除"), "{notice}");
     app.auto_save(&ids);
-    assert!(app.notice.text.is_none());
+    assert!(app.notices.is_empty());
     assert!(app.run_action(crate::keymap::Action::Save));
     assert!(b.exists());
 
@@ -342,13 +342,16 @@ fn a_save_the_system_refuses_can_be_retried_as_administrator() {
     if std::fs::OpenOptions::new().write(true).open(&file).is_err() {
         app.run(Command::Insert("new ".into()));
         assert!(!app.save_document(id, None));
-        assert_eq!(app.notice.action, Some(NoticeAction::SaveAsAdmin(id)));
+        assert_eq!(
+            app.notices.action().cloned(),
+            Some(NoticeAction::SaveAsAdmin(id))
+        );
 
         mode(&file, 0o664);
-        app.run_notice_action();
+        app.run_top_notice_action();
         assert!(!app.editor.document(id).unwrap().is_dirty());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new old\n");
-        assert!(app.notice.text.is_none(), "{:?}", app.notice.text);
+        assert!(app.notices.is_empty(), "{:?}", app.notices.text());
     }
     mode(&locked, 0o755);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -370,7 +373,7 @@ fn saving_as_administrator_keeps_outside_changes() {
         "theirs, and longer\n"
     );
     assert!(app.editor.document(id).unwrap().is_dirty());
-    let notice = app.notice.text.clone().unwrap_or_default();
+    let notice = app.notices.text().map(str::to_owned).unwrap_or_default();
     assert!(notice.contains("文件已被其他程序修改"), "{notice}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -850,6 +853,40 @@ fn csv_columns_line_up_for_clicks_and_moving_up_and_down() {
 }
 
 #[test]
+fn narrow_gutter_aligns_with_the_first_tab_and_uses_the_text_origin() {
+    let dir = sample_folder("narrow-gutter-text-origin");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    assert!(app.run_action(Action::ToggleLineNumbers));
+    paint(&mut app);
+
+    let text = app.layout.text;
+    let origin = text.x + app.text_pad();
+    assert_eq!(app.text_pad(), crate::theme::NARROW_TEXT_PAD);
+    assert_eq!(origin, app.layout.editor.x + crate::theme::TAB_INSET);
+    let first_tab = app.hits.tabs.iter().find(|h| h.index == 0).unwrap().tab;
+    assert_eq!(origin, first_tab.x);
+    let cell = app.metrics.cell;
+    let y = text.y + app.fonts.line_height / 2.0;
+    click(&mut app, (origin + 4.0 * cell, y));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (0, 4));
+    assert_eq!(doc.scroll_x, 0.0);
+
+    // 将可用宽度设在整列边界附近，使两种左侧留白得到不同的换行宽度。
+    let pad = crate::theme::NARROW_TEXT_PAD;
+    let columns = ((text.w - pad - SCROLLBAR_HIT) / cell).floor() as usize;
+    let width = columns as f32 * cell + pad + SCROLLBAR_HIT + 1.0;
+    app.panels.sidebar.width += text.w - width;
+    assert!(app.run_action(Action::ToggleWordWrap));
+    paint(&mut app);
+    let (wrapped, _) = app.editor.active().unwrap().wrap_width().unwrap();
+    assert_eq!(wrapped, columns);
+    let with_full_pad = ((app.layout.text.w - TEXT_PAD - SCROLLBAR_HIT) / cell).floor() as usize;
+    assert!(wrapped > with_full_pad);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn word_wrap_folds_long_lines_to_the_editor_width() {
     let dir = sample_folder("word-wrap");
     let long = "word ".repeat(80);
@@ -1037,8 +1074,8 @@ fn lines_read_up_to_the_right_edge_keep_the_highlight_state() {
         assert!(app.editor.active().unwrap().is_large());
         let (text, lh) = (app.layout.text, app.fonts.line_height);
         let renderer = app.frame.renderer.take().unwrap();
-        let scale = renderer.scale_factor();
-        let image = renderer.image().unwrap();
+        let scale = renderer.scale();
+        let image = renderer.snapshot().unwrap();
         let (x0, x1) = (
             (text.x * scale) as usize,
             ((text.x + 240.0) * scale) as usize,
@@ -1063,6 +1100,33 @@ fn lines_read_up_to_the_right_edge_keep_the_highlight_state() {
     assert!(far == near, "右边缘之外打开的块注释延续到下一行");
     assert!(far != none);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zero_width_find_advances_after_replace_and_selects_carets() {
+    let dir = sample_folder("zero-width-find");
+    let path = dir.join("anchors.txt");
+    std::fs::write(&path, "test\n1231\nsafas").unwrap();
+    let mut app = app_with(&path, false);
+    app.open_search(true);
+    app.bars.search.query = "$".into();
+    app.bars.search.regex = true;
+    app.bars.search.replacement = "!".into();
+    app.search_changed();
+    assert_eq!(app.bars.search.current, Some(0));
+    app.find_next(false);
+    assert_eq!(app.bars.search.current, Some(1));
+    app.find_next(true);
+    assert_eq!(app.bars.search.current, Some(0));
+
+    app.replace_current();
+    assert_eq!(app.bars.search.current, Some(1));
+    assert!(app.select_all_matches());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().substring(0, 100), "test!\n1231\nsafas");
+    let (points, _) = doc.selections();
+    assert_eq!(points, [5, 10, 16].map(winc_core::Selection::point));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 不换行时每行只显示前 `MAX_LINE_CHARS` 个字符。查找跳到其后的匹配时展开该行并横向滚动到
@@ -1158,7 +1222,7 @@ fn lines_past_sixteen_million_rows_each_take_their_own_row() {
     paint(&mut app);
 
     let (gutter, text, lh) = (app.layout.gutter, app.layout.text, app.fonts.line_height);
-    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let width = image.width as usize;
     let px = |v: f32| (v * SCALE) as usize;
     // 行号栏中每一行都画有行号。
@@ -1192,7 +1256,7 @@ fn long_lines_expand_by_clicking_or_by_the_setting() {
     // 文本区第 `row` 行右半边是否画有内容。
     let inked = |app: &App, row: usize| {
         let (t, lh) = (app.layout.text, app.fonts.line_height);
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         let px = |v: f32| (v * SCALE) as usize;
         let (y0, y1) = (
             px(t.y + row as f32 * lh + 2.0),
@@ -1275,7 +1339,7 @@ fn the_far_end_of_a_whole_line_is_drawn_in_place() {
     let (t, lh, cell) = (app.layout.text, app.fonts.line_height, app.metrics.cell);
     let scroll = f64::from(app.editor.active().unwrap().scroll_x);
     let expected = f64::from(t.x + TEXT_PAD) + col as f64 * f64::from(cell) - scroll;
-    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     let px = |v: f32| (v * SCALE) as usize;
     let (y0, y1) = (px(t.y + 2.0), px(t.y + lh - 2.0));
     let width = image.width as usize;

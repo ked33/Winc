@@ -11,9 +11,10 @@ fn state_advances_within_budget_and_invalidates() {
     let mut highlighter = Highlighter::new(detect("a.py"));
 
     assert_eq!(highlighter.state_at(&text, 3, 1), None);
-    assert_eq!(
-        highlighter.state_at(&text, 3, 10),
-        Some(LineState::TripleDouble)
+    assert!(
+        highlighter
+            .state_at(&text, 3, 10)
+            .is_some_and(LineState::is_quoted)
     );
     assert_eq!(highlighter.state_at(&text, 4, 10), Some(LineState::Normal));
 
@@ -32,21 +33,12 @@ fn astro_frontmatter_states() {
     let mut highlighter = Highlighter::new(detect("a.astro"));
 
     assert_eq!(highlighter.known_state(0), Some(LineState::Start));
-    assert_eq!(
-        highlighter.state_at(&text, 1, 10),
-        Some(LineState::Frontmatter { inner: 0 })
-    );
-    assert_eq!(
-        highlighter.state_at(&text, 2, 10),
-        Some(LineState::Frontmatter { inner: 0 })
-    );
+    for line in [1, 2] {
+        let state = highlighter.state_at(&text, line, 10);
+        let language = state.and_then(|s| s.embedded_language()).map(|l| l.id);
+        assert_eq!(language, Some("typescript"), "line {line}");
+    }
     assert_eq!(highlighter.state_at(&text, 3, 10), Some(LineState::Normal));
-    assert_eq!(
-        LineState::Frontmatter { inner: 0 }
-            .embedded_language()
-            .map(|language| language.id),
-        Some("typescript")
-    );
 }
 
 #[test]
@@ -54,14 +46,11 @@ fn state_near_uses_only_nearby_lines() {
     let text = Rope::from_str("x = 1\n\"\"\"doc\nstill doc\nmore\n\"\"\"\n");
     let mut highlighter = Highlighter::new(detect("a.py"));
 
-    assert_eq!(
-        highlighter.state_near(&text, 3, 10),
-        LineState::TripleDouble
-    );
+    assert!(highlighter.state_near(&text, 3, 10).is_quoted());
     assert_eq!(highlighter.states.len(), 1);
     // 已推算的一段继续使用：只多推算一行，结果与从更早处重新推算相同。
     assert_eq!(highlighter.near_from, 0);
-    assert_eq!(highlighter.state_near(&text, 4, 1), LineState::TripleDouble);
+    assert!(highlighter.state_near(&text, 4, 1).is_quoted());
     assert_eq!((highlighter.near_from, highlighter.near.len()), (0, 5));
     // 编辑后从修改所在行起失效，`near` 只保留到该行。
     highlighter.invalidate_from(2);
@@ -80,14 +69,12 @@ fn scan_sees_only_line_prefix() {
     let mut highlighter = Highlighter::new(detect("a.py"));
 
     let text = Rope::from_str(&format!("{inside}\nx\n"));
-    assert_eq!(
-        highlighter.state_at(&text, 1, 10),
-        Some(LineState::TripleDouble)
+    assert!(
+        highlighter
+            .state_at(&text, 1, 10)
+            .is_some_and(LineState::is_quoted)
     );
-    assert_eq!(
-        highlighter.state_near(&text, 1, 10),
-        LineState::TripleDouble
-    );
+    assert!(highlighter.state_near(&text, 1, 10).is_quoted());
 
     highlighter.invalidate_from(0);
     let text = Rope::from_str(&format!("{outside}\nx\n"));

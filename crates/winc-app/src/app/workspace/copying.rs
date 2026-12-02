@@ -134,9 +134,7 @@ impl App {
             .retain(|(other, _)| !Arc::ptr_eq(other, copying));
         if copies.running.iter().all(|(other, _)| other.is_cancelled()) {
             copies.due = None;
-            if self.notice.action == Some(NoticeAction::CancelCopy) {
-                self.dismiss_notice();
-            }
+            self.dismiss_notice(NoticeKey::Copy);
         }
         if copying.is_cancelled() {
             self.flash(match download {
@@ -222,26 +220,17 @@ impl App {
 
     /// 到时刻时显示或更新复制的进度，返回下一次的时刻；没有复制在进行时返回 `None`。
     ///
-    /// 显示最早开始的一次。右上角正显示着别的提示时不替换它，等它消失之后再显示。
+    /// 显示最早开始的一次。
     pub(in crate::app) fn copy_tick(&mut self, now: Instant) -> Option<Instant> {
         let due = self.panels.tree.copies.due?;
         if now < due {
             return Some(due);
         }
-        let ours = self.notice.action == Some(NoticeAction::CancelCopy);
         let running =
             (self.panels.tree.copies.running.iter()).find(|(copying, _)| !copying.is_cancelled());
         if let Some(message) = running.map(|(copying, download)| progress_label(copying, *download))
         {
-            if ours {
-                // 只换文字：提示条留在原处，不重新播放入场动画。
-                if self.notice.text.as_deref() != Some(message.as_str()) {
-                    self.notice.text = Some(message);
-                    self.request_redraw();
-                }
-            } else if self.notice.text.is_none() {
-                self.notify_pinned(message, NoticeAction::CancelCopy);
-            }
+            self.pin_notice(NoticeKey::Copy, message, NoticeAction::CancelCopy);
         }
         let next = now + PROGRESS_REFRESH;
         self.panels.tree.copies.due = Some(next);

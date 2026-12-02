@@ -400,16 +400,16 @@ fn exits_are_reported_only_when_unseen() {
 
     app.terminal_message(FromHelper::Exited { tab: id, code: 1 });
     assert_eq!(app.terminal.tabs[0].unseen, None);
-    assert!(app.notice.text.is_none());
+    assert!(app.notices.is_empty());
 
     run_current(&mut app);
     app.terminal.open = false;
     let id = app.terminal.tabs[0].id;
     app.terminal_message(FromHelper::Exited { tab: id, code: 2 });
     assert_eq!(app.terminal.tabs[0].unseen, Some(true));
-    assert!(app.notice.text.as_deref().unwrap().contains("api"));
+    assert!(app.notices.text().unwrap().contains("api"));
 
-    app.notice.text = None;
+    app.notices.clear();
     app.terminal.open = true;
     app.terminal.tabs[0].unseen = None;
     run_current(&mut app);
@@ -418,7 +418,7 @@ fn exits_are_reported_only_when_unseen() {
     app.stop_current_config();
     app.terminal_message(FromHelper::Exited { tab: id, code: 137 });
     assert_eq!(app.terminal.tabs[0].unseen, None);
-    assert!(app.notice.text.is_none());
+    assert!(app.notices.is_empty());
     clean(&dir);
 }
 
@@ -780,6 +780,100 @@ fn a_script_in_the_tree_runs_in_the_terminal() {
     );
     assert_eq!(cwd, root.to_str().unwrap().as_bytes());
     clean(&dir);
+}
+
+/// 「运行当前文件」：当前标签是能运行的文件时列出，标签栏右端显示运行按钮，标签页的右键菜单列出
+/// 「在终端中运行」；Python 脚本用项目虚拟环境中的解释器，工作目录是脚本所在的目录。其他文件都
+/// 不显示，直接执行命令时在状态栏说明原因。
+#[cfg(unix)]
+#[test]
+fn the_current_file_runs_in_the_terminal() {
+    use crate::app::input::context_menu::MenuTarget;
+    use crate::keymap::Action;
+
+    let dir = sample_folder("run-file");
+    std::fs::create_dir_all(dir.join("tools")).unwrap();
+    std::fs::write(dir.join("tools/hello.py"), "print('hi')\n").unwrap();
+    std::fs::create_dir_all(dir.join(".venv")).unwrap();
+    std::fs::write(dir.join(".venv/pyvenv.cfg"), "").unwrap();
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    app.relayout();
+    let log = app.attach_recording_helper(&dir);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let offered_on_tab = |app: &mut App| {
+        let id = app.editor.active().unwrap().id;
+        app.open_context_menu(MenuTarget::Tab(id), (0.0, 0.0));
+        let commands = menu_commands(app);
+        app.overlays.context_menu = None;
+        commands.iter().any(|(c, _)| *c == MenuCommand::RunScript)
+    };
+
+    paint(&mut app);
+    assert_eq!(app.layout.run_file.w, 0.0);
+    assert!(!app.action_available(Action::RunCurrentFile));
+    assert!(!offered_on_tab(&mut app));
+    app.run_active_file();
+    let status = app.status_text().map(|s| s.into_owned());
+    assert_eq!(
+        status.as_deref(),
+        Some("无法在终端中运行「short.rs」：不支持此类文件")
+    );
+
+    let script = root.join("tools/hello.py");
+    app.open_path(&script);
+    paint(&mut app);
+    assert!(app.action_available(Action::RunCurrentFile));
+    assert!(offered_on_tab(&mut app));
+    assert!(app.layout.run_file.w > 0.0);
+    app.config.terminal_enabled = Some(false);
+    paint(&mut app);
+    assert!(!app.action_available(Action::RunCurrentFile));
+    assert!(!offered_on_tab(&mut app));
+    assert_eq!(app.layout.run_file.w, 0.0);
+    app.config.terminal_enabled = Some(true);
+    paint(&mut app);
+
+    let button = app.layout.run_file;
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    app.on_mouse_move(at.0, at.1);
+    assert_eq!(app.pointer.hover, Hover::RunFile);
+    crate::app::snapshot::click(&mut app, at);
+    app.relayout();
+    assert_eq!(app.terminal.tabs[0].label(), "hello.py");
+    let sent = app.sent_to_helper(&log);
+    let Some(ToHelper::Spawn { args, cwd, .. }) =
+        sent.iter().find(|m| matches!(m, ToHelper::Spawn { .. }))
+    else {
+        panic!("应该发了 Spawn：{sent:?}");
+    };
+    let line = String::from_utf8_lossy(args.last().unwrap());
+    let python = line.starts_with("../.venv/bin/python ");
+    assert!(python && line.ends_with("tools/hello.py"), "{line}");
+    assert_eq!(cwd, root.join("tools").to_str().unwrap().as_bytes());
+    clean(&dir);
+}
+
+/// 截图：标签栏右端的「运行当前文件」按钮，鼠标悬停在上面。
+#[test]
+#[ignore = "截图，手动运行"]
+fn shoot_run_file_button() {
+    for dark in [false, true] {
+        let name = if dark {
+            "run-file-button-dark"
+        } else {
+            "run-file-button-light"
+        };
+        let dir = sample_folder(name);
+        std::fs::write(dir.join("hello.py"), "print('hi')\n").unwrap();
+        let mut app = app_with(&dir.join("hello.py"), dark);
+        app.config.terminal_enabled = Some(true);
+        paint(&mut app);
+        let b = app.layout.run_file;
+        app.on_mouse_move(b.x + 4.0, b.y + 4.0);
+        shoot(&mut app, name);
+        clean(&dir);
+    }
 }
 
 /// 截图：面板标签栏上的按钮，分别是未运行和运行中。

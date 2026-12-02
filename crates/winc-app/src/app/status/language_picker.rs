@@ -108,6 +108,7 @@ impl App {
         picker.vim_list = None;
         picker.remote = None;
         picker.languages = true;
+        picker.notices = false;
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);
         picker.input.set_text("");

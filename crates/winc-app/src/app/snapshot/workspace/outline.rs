@@ -139,15 +139,13 @@ fn the_outline_open_state_and_height_survive_restarts() {
     assert_eq!(again.outline_list().h, height);
 
     // 窗口变矮时只夹取实际布局，不覆盖用户上次拖出的高度；放大后恢复原高度。
-    let small = Renderer::offscreen(SIZE.0, 320.0, SCALE, again.palette.frame_bg, None, None);
-    again.frame.renderer = Some(small.unwrap());
+    again.frame.renderer = Some(offscreen(&again, (SIZE.0, 320.0), SCALE));
     again.measure_fonts();
     paint(&mut again);
     assert!(again.outline_list().h < height);
     assert_eq!(again.panels.outline.height, height);
     assert_eq!(State::load_from(&state_path).outline_height, Some(height));
-    let normal = Renderer::offscreen(SIZE.0, SIZE.1, SCALE, again.palette.frame_bg, None, None);
-    again.frame.renderer = Some(normal.unwrap());
+    again.frame.renderer = Some(offscreen(&again, (SIZE.0, SIZE.1), SCALE));
     again.measure_fonts();
     paint(&mut again);
     assert_eq!(again.outline_list().h, height);

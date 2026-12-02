@@ -352,7 +352,7 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     assert!(!app.wheel_glides(PixelDelta(PhysicalPosition::new(0.0, -40.0))));
     app.layout.terminal = text;
     assert!(!app.wheel_glides(LineDelta(0.0, -1.0)));
-    app.layout.terminal = winc_render::Rect::default();
+    app.layout.terminal = cpui_render::Rect::default();
 
     // 向下滚动 30 行：时钟过半时位于缓出曲线的对应位置。
     let half = Clock::stopped(LENGTH, LENGTH / 2);
@@ -915,4 +915,68 @@ fn newly_split_pane_wraps_around_the_original_top_text() {
     doc.ensure_wrap(Some(20), 4);
     place.restore(doc, true);
     assert_eq!(doc.scroll_line, 8.25);
+}
+
+/// 匹配超过保存上限时，滚到文件末尾绘制一帧：匹配窗口移到绘制过的文字处，末尾的匹配得以标出。
+#[test]
+fn find_highlights_follow_scrolling_past_the_stored_matches() {
+    let dir = sample_folder("find-follow");
+    let path = dir.join("many.txt");
+    std::fs::write(&path, "x\n".repeat(30_000)).unwrap();
+    let mut app = app_with(&path, false);
+    app.open_search(false);
+    app.bars.search.query = "x".into();
+    app.search_changed();
+    while !app.bars.search.is_complete() {
+        app.advance_search();
+    }
+    paint(&mut app);
+    assert_eq!(app.bars.search.total_matches(), 30_000);
+    let last = app.editor.active().unwrap().text().line_start(29_999);
+    assert!(app.bars.search.matches().last().unwrap().0 < last);
+
+    app.editor.active_mut().unwrap().scroll_line = 29_990.0;
+    // 每一帧先推进查找、再绘制：绘制查询可见的文字，下一帧窗口据此移动并按时间片重新填充。
+    for _ in 0..1_000 {
+        app.advance_search();
+        paint(&mut app);
+        if app.bars.search.matches().last() == Some(&(last, last + 1)) {
+            break;
+        }
+    }
+    assert_eq!(app.bars.search.matches().last(), Some(&(last, last + 1)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn find_highlights_stay_on_a_match_reached_past_the_stored_matches() {
+    let dir = sample_folder("find-jump-window");
+    let path = dir.join("many.txt");
+    std::fs::write(&path, "x\n".repeat(30_000)).unwrap();
+    let mut app = app_with(&path, false);
+    app.open_search(false);
+    app.bars.search.query = "x".into();
+    app.search_changed();
+    while !app.bars.search.is_complete() {
+        app.advance_search();
+    }
+    paint(&mut app);
+    let last = app.editor.active().unwrap().text().line_start(29_999);
+    assert!(app.bars.search.matches().last().unwrap().0 < last);
+
+    // 从第一处反向查找，回绕到窗口之外的最后一处。
+    app.find_next(true);
+    for _ in 0..1_000 {
+        app.advance_search();
+        if app.bars.find.pending_jump.is_none() && app.bars.search.is_complete() {
+            break;
+        }
+    }
+    assert_eq!(
+        app.editor.active().unwrap().selection.from(),
+        last,
+        "跳到最后一处"
+    );
+    assert_eq!(app.bars.search.matches().last(), Some(&(last, last + 1)));
+    let _ = std::fs::remove_dir_all(&dir);
 }

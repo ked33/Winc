@@ -1,7 +1,7 @@
 //! 排版的测试：折行、标题、表格、任务列表、代码块和链接排出的项。
 
 use super::*;
-use winc_render::Renderer;
+use cpui_render::Renderer;
 
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);
@@ -30,8 +30,7 @@ fn lay_in(
     bleed: (f32, f32),
 ) -> Vec<(Out, f32)> {
     let parsed = winc_preview::markdown::parse(markdown);
-    let mut renderer =
-        Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let mut laid = Vec::new();
@@ -40,6 +39,7 @@ fn lay_in(
         let mut cx = Cx {
             frame,
             base: 16.0,
+            prose: FontKind::Ui,
             token: &|kind| if kind == TokenKind::Text { TEXT } else { TOKEN },
             surface: Color::hex(0xffffff),
             accent,
@@ -81,11 +81,11 @@ fn texts(out: &Out) -> Vec<(f32, f32, Color, String)> {
         .filter_map(|item| match item {
             Item::Text {
                 baseline,
-                size,
+                font,
                 color,
                 text,
                 ..
-            } => Some((*baseline, *size, *color, text.to_string())),
+            } => Some((*baseline, font.size, *color, text.to_string())),
             _ => None,
         })
         .collect()
@@ -519,8 +519,7 @@ fn a_wrapped_highlight_uses_one_layer_of_color_across_pixel_boundaries() {
     assert_eq!(seams.len() + 1, lines(out));
 
     for scale in [1.0, 1.25, 1.5, 2.0] {
-        let mut renderer =
-            Renderer::offscreen(620.0, 360.0, scale, background, None, None).unwrap();
+        let mut renderer = Renderer::offscreen(620.0, 360.0, scale, background).unwrap();
         for offset in [8.0, 8.25, 9.37] {
             renderer.draw(|frame| {
                 let clip = frame.bounds();
@@ -529,7 +528,7 @@ fn a_wrapped_highlight_uses_one_layer_of_color_across_pixel_boundaries() {
                     item.draw_background(frame, (0.0, offset), clip);
                 }
             });
-            let image = renderer.image().unwrap();
+            let image = renderer.snapshot().unwrap();
             for &(x, middle, seam) in &seams {
                 let column = (x * scale).round() as usize;
                 let pixel = |y: usize| image.pixels[y * image.width as usize + column];
@@ -607,17 +606,17 @@ fn code_blocks_keep_their_text_and_are_highlighted() {
 fn fenced_aliases_highlight_code_and_preserve_multiline_lexer_state() {
     let markdown = "```{.js #sample}\nconst a = 1; /* first\nsecond */\n```\n\n~~~bash\ncat <<-'END'\n\tEND\n# outside\n~~~\n\n```unknown\nconst a = 1;\n```\n";
     let laid = lay(markdown, 600.0);
-    let has = |block: usize, word: &str, color: Color, font: FontKind| {
+    let has = |block: usize, word: &str, color: Color, italic: bool| {
         laid[block].0.items.iter().any(|item| {
             matches!(item, Item::Text { text, color: actual, font: face, span: Some(_), .. }
-                if text.as_ref() == word && *actual == color && *face == font)
+                if text.as_ref() == word && *actual == color && face.kind == FontKind::Mono && face.italic == italic)
         })
     };
-    assert!(has(0, "const", TOKEN, FontKind::Mono));
-    assert!(has(0, "second */", TOKEN, FontKind::MonoItalic));
+    assert!(has(0, "const", TOKEN, false));
+    assert!(has(0, "second */", TOKEN, true));
     // Shell 的 <<- 只接受以制表符缩进的结束行；下一行已经恢复为普通注释。
-    assert!(has(1, "# outside", TOKEN, FontKind::MonoItalic));
-    assert!(has(2, "const a = 1;", TEXT, FontKind::Mono));
+    assert!(has(1, "# outside", TOKEN, true));
+    assert!(has(2, "const a = 1;", TEXT, false));
 }
 
 #[test]
@@ -635,8 +634,7 @@ fn the_code_of_a_fenced_block_is_the_text_between_its_fences() {
 
 #[test]
 fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
-    let renderer =
-        Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
     let long = "测试语言".repeat(100);
     for (name, width, expected) in [
         ("py", 400.0, Some("Python")),
@@ -660,11 +658,10 @@ fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
                 x,
                 baseline,
                 text,
-                font: FontKind::Ui,
-                size,
+                font,
                 span: None,
                 ..
-            } => Some((*x, *baseline, text.as_ref(), *size)),
+            } if font.kind == FontKind::Ui => Some((*x, *baseline, text.as_ref(), font.size)),
             _ => None,
         });
         if width == 1.0 {
@@ -677,10 +674,10 @@ fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
         } else {
             assert!(label.ends_with('…'));
         }
-        let metrics = renderer.metrics(FontKind::Ui, size);
+        let metrics = renderer.metrics(Font::ui(size));
         assert!(baseline - metrics.ascent >= code_copy_button(rect).bottom());
         assert!(baseline + metrics.descent <= rect.bottom());
-        assert!(x >= rect.x && x + renderer.measure(FontKind::Ui, size, label) <= rect.right());
+        assert!(x >= rect.x && x + renderer.measure(Font::ui(size), label) <= rect.right());
         for item in items {
             if let Item::Text {
                 span: Some(_),
@@ -771,16 +768,17 @@ fn edge_labels_do_not_overlap() {
                 x,
                 baseline,
                 text,
-                size,
+                font,
                 ..
             } => {
+                let size = font.size;
                 let w: f32 = text
                     .chars()
-                    .map(|c| if c.is_ascii() { size * 0.5 } else { *size })
+                    .map(|c| if c.is_ascii() { size * 0.5 } else { size })
                     .sum();
                 Some((
                     text.to_string(),
-                    Rect::new(*x, baseline - size * 0.8, w, *size),
+                    Rect::new(*x, baseline - size * 0.8, w, size),
                 ))
             }
             _ => None,
@@ -820,10 +818,9 @@ fn bullet_left_edges_align_with_numbered_markers_at_each_depth() {
         .collect();
     assert_eq!(numbers.len(), 3);
     assert_eq!(bullets.len(), numbers.len());
-    let mut renderer =
-        Renderer::offscreen(200.0, 100.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut renderer = Renderer::offscreen(200.0, 100.0, 1.0, Color::hex(0xffffff)).unwrap();
     renderer.draw(|frame| {
-        let bearing = frame.glyph_left_bearing(FontKind::Prose, 16.0, '1');
+        let bearing = frame.glyph_left_bearing(Font::ui(16.0), '1');
         for (bullet, number) in bullets.into_iter().zip(numbers) {
             assert!((bullet - (number + bearing)).abs() < 0.001);
         }
@@ -992,5 +989,69 @@ fn default_and_non_image_blocks_have_no_image_dependencies() {
         let shed = block.shed();
         assert!(!shed.has_images());
         assert!(!shed.uses_any(&[PathBuf::from("missing.png")]));
+    }
+}
+
+/// 返回 `out` 中文字项的（左端，文字）。
+fn placed(out: &Out) -> Vec<(f32, String)> {
+    out.items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { x, text, .. } => Some((*x, text.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn text_after_shaped_scripts_starts_where_the_shaped_text_ends() {
+    let mut renderer = Renderer::offscreen(10.0, 10.0, 1.0, Color::hex(0xffffff)).unwrap();
+    for lead in ["किताब पढ़ो ", "สวัสดีครับ ", "e\u{301}te\u{301} "]
+    {
+        let laid = lay(&format!("{lead}**x**"), 800.0);
+        let items = placed(&laid[0].0);
+        let bold = items
+            .iter()
+            .find(|(_, text)| text == "x")
+            .expect("粗体的 x");
+        let mut width = 0.0;
+        renderer.draw(|frame| width = frame.measure(Font::ui(16.0), lead));
+        assert!(
+            (bold.0 - width).abs() < 0.01,
+            "{lead}：{} ≠ {width}",
+            bold.0
+        );
+    }
+}
+
+#[test]
+fn wrapped_thai_lines_start_on_a_consonant() {
+    // 泰文的词之间不写空格，只能强制断行；元音符号和声调符号不放在行首。
+    let laid = lay(&"กี่ที่นี่".repeat(30), 120.0);
+    let lines: Vec<String> = placed(&laid[0].0)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert!(lines.len() > 3, "{lines:?}");
+    for line in &lines {
+        let first = line.chars().next().unwrap();
+        assert!(matches!(first, 'ก' | 'ท' | 'น'), "{line}");
+    }
+    assert_eq!(lines.concat(), "กี่ที่นี่".repeat(30));
+}
+
+#[test]
+fn thai_paragraphs_wrap_between_words() {
+    let laid = lay(&"สวัสดีครับ".repeat(20), 150.0);
+    let lines: Vec<String> = placed(&laid[0].0)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    assert!(lines.len() > 3, "{lines:?}");
+    for line in &lines {
+        assert!(
+            line.starts_with("สวัสดี") || line.starts_with("ครับ"),
+            "{line}"
+        );
     }
 }

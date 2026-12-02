@@ -8,6 +8,16 @@ config-project-read-failed = 无法读取（{ $error }），已忽略
 config-project-invalid-json = 不是有效的 JSON 对象，已忽略
 config-project-unsupported-key = 项目设置仅支持 format，已忽略 { $key }
 
+## 用户主题（themes/*.json）。
+
+config-custom-theme-invalid-json = 主题文件不是有效的 JSON，已忽略
+config-custom-theme-read-failed = 无法读取（{ $error }），已忽略
+config-custom-theme-invalid-id = 文件名不是有效的 UTF-8，已忽略
+config-custom-theme-built-in-id = 文件名与内置主题的 id 相同，已忽略
+config-custom-theme-root-not-object = 主题文件的顶层应为对象，已忽略
+config-custom-theme-unknown-base = base 中的内置主题「{ $value }」不存在，已忽略
+config-custom-theme-invalid-color = { $name } 应为 #RRGGBB 或 #RGB 格式的颜色，已忽略
+
 ## 运行配置（.winc/run.json）。
 
 config-run-read-failed = 无法读取（{ $error }），已忽略
@@ -42,6 +52,7 @@ config-vim-leader-invalid = { $name } 应为一个按键的记法，已忽略
 config-vim-keys-invalid = { $name } 应为映射的数组，各项含 mode（normal、visual、insert 或 operator）、keys 与 to，已忽略
 config-background-fit-invalid = { $name } 的值只能是 fill、fit、stretch 或 tile，已忽略
 config-text-width-invalid = { $name } 的值只能是 standard、wide 或 full，已忽略
+config-split-preview-position-invalid = { $name } 的值只能是 right 或 left，已忽略
 config-language-invalid = { $name } 的值只能是 auto、zh-CN 或 en-US，已忽略
 config-not-integer = { $name } 应为整数（当前为 { $value }），已忽略
 config-not-string = { $name } 应为字符串，已忽略

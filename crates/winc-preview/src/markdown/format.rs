@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Tag};
 
 #[cfg(test)]
 mod tests;
@@ -46,8 +46,8 @@ pub fn is_mark(byte: u8) -> bool {
 fn pairs(text: &str, links: bool) -> Vec<[Range<usize>; 2]> {
     let mut formats = Vec::new();
     let mut literal = Vec::new();
-    let masked = super::delims::mask(text);
-    for (event, range) in Parser::new_ext(&masked, super::options()).into_offset_iter() {
+    let input = super::emphasis::Input::new(text);
+    for (event, range) in input.events() {
         let bytes = &text.as_bytes()[range.clone()];
         let width = match event {
             Event::Start(Tag::Emphasis) => 1,

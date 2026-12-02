@@ -15,6 +15,7 @@ use crate::keymap::Action;
 mod commands;
 mod diff;
 mod state;
+mod tree;
 
 /// 创建打开了内容为 `text` 的文件、并已开启 Vim 模式的界面；返回界面与样本目录。
 fn vim_app(name: &str, text: &str) -> (App, PathBuf) {
@@ -59,7 +60,7 @@ fn head(app: &App) -> usize {
 fn pixels(app: &mut App) -> Vec<u32> {
     paint(app);
     let renderer = app.frame.renderer.as_ref().unwrap();
-    renderer.image().unwrap().pixels.clone()
+    renderer.snapshot().unwrap().pixels.clone()
 }
 
 /// 返回光标占用的像素数：光标亮、灭、再亮三帧中，随光标亮灭而变化的像素。

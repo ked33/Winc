@@ -29,6 +29,37 @@ fn gutter_point(app: &App, line: usize, x: f32) -> (f32, f32) {
 }
 
 #[test]
+fn narrow_gutter_hides_bookmarks_and_disables_fold_hits() {
+    use crate::keymap::Action;
+
+    let dir = navigation_folder("folding-narrow-gutter");
+    let mut app = app_with(&dir, false);
+    app.open_path(&sticky_file(&dir));
+    assert!(app.run_action(Action::ToggleLineNumbers));
+    paint(&mut app);
+
+    let (x, y) = gutter_point(&app, 2, app.layout.gutter.w - 0.5);
+    assert_eq!(app.fold_at(x, y), None);
+    assert_eq!(app.hover_at(x, y), Hover::Gutter);
+    let pos = app.editor.active().unwrap().text().line_start(2);
+    app.select(pos, pos);
+    paint(&mut app);
+    let blank = pixel(&app, (x, y));
+    assert!(app.run_action(Action::ToggleBookmark));
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().bookmark_lines(), [2]);
+    assert_eq!(pixel(&app, (x, y)), blank);
+
+    assert!(app.run_action(Action::ToggleLineNumbers));
+    paint(&mut app);
+    let (x, y) = gutter_point(&app, 2, 7.5);
+    assert!(near(pixel(&app, (x, y)), app.palette.accent));
+    let column = fold_column(app.layout.gutter);
+    assert_eq!(app.fold_at(column.x + column.w / 2.0, y), Some(2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn folding_from_keys_the_gutter_and_the_dots() {
     crate::app::snapshot::use_vscode_keys();
     let dir = navigation_folder("folding");

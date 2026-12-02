@@ -74,7 +74,7 @@ fn the_diff_header_opens_the_file_where_the_diff_is_looking() {
     std::fs::remove_file(&file).unwrap();
     app.press_diff(DiffTarget::OpenFile);
     assert_eq!(app.editor.active().unwrap().id, diff);
-    let message = app.status.message.as_deref().or(app.notice.text.as_deref());
+    let message = app.status.message.as_deref().or(app.notices.text());
     assert_eq!(message, Some(winc_i18n::t!("git-commit-open-deleted")));
 
     // 没有对应文件的差异（两段文字的比较）没有这个按钮。

@@ -1,7 +1,7 @@
 //! 远端主机：到服务进程的连接，以及经连接执行的文件操作。
 //!
 //! 每个连接目标至多一个连接，登记在进程级的表中，[`fs`](crate::fs) 中的函数遇到虚拟路径时按
-//! 目标取用。连接是一个子进程（通常是 `ssh`）的标准输入输出，对端是服务进程（Unix 上的 `serve`）。
+//! 目标取用。连接是一个子进程（通常是 `ssh`）的标准输入输出，对端是服务进程（[`serve`]）。
 //!
 //! 请求是同步的：发出后等待应答。同一连接上可以同时有多个请求，各自等待自己的应答。会等待
 //! 网络的调用不能发生在界面线程上，见 [`forbid_blocking`]。除文件操作外，还可以在远端运行
@@ -9,7 +9,7 @@
 
 mod deploy;
 mod files;
-#[cfg(unix)]
+mod host;
 mod server;
 #[cfg(test)]
 mod tests;
@@ -27,9 +27,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage};
-#[cfg(all(unix, feature = "test-support"))]
+pub use host::{Host, Shell, host};
+#[cfg(feature = "test-support")]
 pub use server::{Builtin, register_builtin};
-#[cfg(unix)]
 pub use server::{answer_from_server, serve};
 pub(crate) use wire::MAX_READ;
 use wire::{Frame, Reader, Writer, kind};
@@ -44,6 +44,8 @@ use crate::fs::{Kind, Metadata, SaveError};
 pub struct Connection {
     link: Arc<Link>,
     reader: Option<thread::JoinHandle<()>>,
+    /// 对端主机的系统和登录 shell；建立在其他字节流上的连接（见 [`Connection::over`]）为 Unix。
+    host: Host,
 }
 
 impl std::fmt::Debug for Connection {
@@ -371,7 +373,13 @@ impl Connection {
         Self {
             link,
             reader: Some(reader),
+            host: Host::Unix,
         }
+    }
+
+    /// 对端主机的系统和登录 shell。
+    pub fn host(&self) -> Host {
+        self.host
     }
 
     /// 与对端交换协议版本。
@@ -768,7 +776,8 @@ pub struct Ask {
 }
 
 /// 远端的命令向用户提问时，服务进程交给它的 askpass 程序（服务进程自身）用来找到服务进程的
-/// 环境变量：值是一个只有用户本人可以访问的套接字的路径。
+/// 环境变量：Unix 上值是一个只有用户本人可以访问的套接字的路径，Windows 上是本机回环地址和
+/// 口令（见 [`answer_from_server`]）。
 pub const ASKPASS_SOCKET: &str = "WINC_ASKPASS_SOCKET";
 
 impl Exec {

@@ -39,15 +39,16 @@ fn assert_rendered(app: &App) -> usize {
     let tables: Vec<_> = laid
         .blocks
         .iter()
-        .flat_map(|(_, block)| {
-            block.items.iter().filter_map(|item| match item {
+        .flat_map(|entry| {
+            entry.block.items.iter().filter_map(|item| match item {
                 Item::Table { rows, .. } => Some(rows.len()),
                 _ => None,
             })
         })
         .collect();
     assert_eq!(tables.len(), 1, "首帧必须保留排版表格");
-    for (_, block) in &laid.blocks {
+    for entry in &laid.blocks {
+        let block = &entry.block;
         assert!(
             !block.text.contains("|---|"),
             "不得显示整表源码：{}",

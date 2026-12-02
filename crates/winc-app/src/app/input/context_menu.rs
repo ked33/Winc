@@ -7,12 +7,12 @@
 use std::path::{Path, PathBuf};
 use winc_editor::encoding::CHOICES;
 
+#[cfg(any(target_os = "macos", test))]
+use cpui_render::Snapshot;
 use winc_core::{Indent, LineEnding};
 use winc_editor::format::{Auto, PRESETS, Task};
 use winc_editor::{DocumentId, EntryKind};
 use winc_i18n::t;
-#[cfg(any(target_os = "macos", test))]
-use winc_render::Image;
 
 use super::*;
 use crate::app::git::location_picker::Place;
@@ -130,6 +130,7 @@ pub enum MenuCommand {
     FindInFolder,
     CopyPath,
     CopyRelativePath,
+    CopyFileName,
     /// 将文件树中选中的文件复制为 Markdown 提示词。
     CopyAsPrompt,
     /// 编辑区：复制 `路径:行`。
@@ -172,6 +173,8 @@ pub enum MenuCommand {
     ImportKeymap(usize),
     /// 「快捷键」页：恢复全部命令的默认快捷键。
     ResetAllShortcuts,
+    /// 「外观」页：在编辑区打开用户主题的文件。
+    EditTheme,
     /// 在文件树中显示并选中该文件。
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
@@ -300,7 +303,7 @@ pub enum MenuCommand {
     /// 中的序号（从 0 起）。
     Zoom(usize),
     /// 颜色编辑的目标；None 跟随当前主题。
-    ColorTheme(Option<&'static str>),
+    ColorTheme(Option<(bool, usize)>),
     /// 颜色用途分类在登记表中的序号。
     ColorGroup(usize),
     /// 背景图片菜单：选择一张图片。
@@ -312,6 +315,8 @@ pub enum MenuCommand {
     BackgroundFit(usize),
     /// [`TextWidth::ALL`](winc_config::TextWidth::ALL) 中的序号（从 0 起）。
     TextWidth(usize),
+    /// 分栏时预览是否位于左侧。
+    SplitPreviewPosition(bool),
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
     TerminalPosition(bool),
     /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
@@ -324,7 +329,7 @@ pub enum MenuCommand {
     RightClick(usize),
     /// 设置中字体菜单的「系统默认」（终端字体为「跟随编辑器」）。
     FontDefault,
-    /// 设置中字体菜单的一项，参数为 [`winc_render::installed_fonts`] 中的序号（从 0 起）。
+    /// 设置中字体菜单的一项，参数为 [`cpui_render::installed_fonts`] 中的序号（从 0 起）。
     Font(usize),
     /// 设置中字体菜单「后备字体」中的一项，参数同 [`MenuCommand::Font`]：加入或移出字体列表。
     FallbackFont(usize),
@@ -603,6 +608,8 @@ pub enum MenuCommand {
     PastePlain,
     /// 在新标签中打开右键点击的本地图片。
     OpenImage,
+    /// 把图片的像素复制到剪贴板：图片预览、Markdown 预览中的图片、文件树中的图片文件。
+    CopyImage,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
@@ -636,6 +643,7 @@ impl MenuCommand {
             MenuCommand::FindInFolder => t!("cmd-find-in-folder"),
             MenuCommand::CopyPath => t!("cmd-copy-path"),
             MenuCommand::CopyRelativePath => t!("cmd-copy-relative-path"),
+            MenuCommand::CopyFileName => t!("cmd-copy-file-name"),
             MenuCommand::CopyAsPrompt => t!("menu-copy-as-prompt"),
             MenuCommand::CopyReference => t!("cmd-copy-reference"),
             MenuCommand::Rename => t!("cmd-rename-file"),
@@ -664,6 +672,7 @@ impl MenuCommand {
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
             MenuCommand::KeymapPreset(preset) => preset.title(),
             MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
+            MenuCommand::EditTheme => t!("menu-edit-theme"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
@@ -678,18 +687,18 @@ impl MenuCommand {
             | MenuCommand::DefaultShell(Some(_))
             | MenuCommand::Zoom(_)
             | MenuCommand::TerminalDock
-            | MenuCommand::OpenRecentInNewWindow(_) => "",
+            | MenuCommand::OpenRecentInNewWindow(_)
+            | MenuCommand::NamedTheme(..) => "",
             MenuCommand::ColorTheme(None) => t!("settings-color-follow-current"),
-            MenuCommand::ColorTheme(Some(id)) => crate::theme::themes(false)
-                .iter()
-                .chain(crate::theme::themes(true))
-                .find(|theme| theme.id == id)
-                .map_or("", |theme| theme.name()),
+            MenuCommand::ColorTheme(Some(_)) => "",
             MenuCommand::ColorGroup(i) => crate::theme::colors::ColorGroup::ALL
                 .get(i)
                 .map_or("", |&group| crate::layout::theme_color_group_label(group)),
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
             MenuCommand::DefaultShellCustom => t!("settings-terminal-shell-custom"),
+            MenuCommand::SplitPreviewPosition(left) => {
+                crate::layout::split_preview_position_label(left)
+            }
             MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
             MenuCommand::TerminalPosition(true) => t!("settings-terminal-position-right"),
             MenuCommand::TerminalTabPosition(false) => t!("settings-terminal-tab-position-top"),
@@ -880,11 +889,8 @@ impl MenuCommand {
             MenuCommand::Locale(i) => winc_i18n::LocaleChoice::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::locale_label(choice)),
-            MenuCommand::NamedTheme(dark, i) => crate::theme::themes(dark)
-                .get(i)
-                .map_or("", |theme| theme.name()),
             MenuCommand::FontDefault => t!("settings-font-default"),
-            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => winc_render::installed_fonts()
+            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => cpui_render::installed_fonts()
                 .get(i)
                 .map_or("", |family| family.name.as_str()),
             MenuCommand::NewWindow => t!("cmd-new-window"),
@@ -892,6 +898,7 @@ impl MenuCommand {
             MenuCommand::BackgroundNone => t!("settings-background-none"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::OpenImage => t!("menu-open-image"),
+            MenuCommand::CopyImage => t!("menu-copy-image"),
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -1093,6 +1100,8 @@ pub enum MenuTarget {
     Tab(DocumentId),
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
+    /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
+    Picture,
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
     Markdown,
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
@@ -1129,8 +1138,8 @@ pub enum MenuTarget {
     SearchStyle,
     /// 设置的编辑器页中的「自动保存」。
     AutoSave,
-    /// 设置的编辑器页中的「光标样式」。
-    CursorStyle,
+    /// 设置中「光标样式」一行的选项菜单，编辑器页和终端页由所属的设置项区分。
+    CursorStyle(Setting),
     /// 设置的编辑器页中的「光标移动」。
     SmoothCaret,
     /// 设置的外观页中的「缩略图模式」。
@@ -1147,6 +1156,8 @@ pub enum MenuTarget {
     BackgroundFit,
     /// 设置中「Markdown 预览正文宽度」的选项菜单。
     TextWidth,
+    /// 选择分栏时预览所在的一侧。
+    SplitPreviewPosition,
     /// 设置中「新建文件的默认语言」的选项菜单：纯文本和全部语言。
     DefaultLanguage,
     /// 设置的终端页中的「默认 Shell」。
@@ -1173,6 +1184,8 @@ pub enum MenuTarget {
     ReadOnly(DocumentId),
     /// 「快捷键」页中一个命令的一行。
     Shortcut(Action),
+    /// 「外观」页中深色（`true`）或浅色主题列表里第几个用户主题的缩略图。
+    ThemeFile(bool, usize),
     /// 「快捷键」页「键位方案」一行的值。
     Keymap,
     /// 状态栏中一个文档的语言。
@@ -1203,6 +1216,8 @@ pub enum MenuTarget {
     TerminalShells,
     /// 提交视图改动列表里的一个文件。
     CommitFile(PathBuf),
+    /// 提交视图中一个仓库的标题行（含「没有更改的仓库」下的各行）：该仓库的根目录。
+    Repository(PathBuf),
     /// 新建工作树对话框的「基于」。
     FormBase,
     /// 推送对话框的远程。

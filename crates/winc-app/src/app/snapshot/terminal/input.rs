@@ -74,7 +74,7 @@ fn clipboard_images_saved_as_files_paste_their_path() {
     let before = sent_input(&app, &log).len();
     app.terminal_image_saved(id + 1, Ok(path.into()));
     assert_eq!(sent_input(&app, &log).len(), before);
-    let notice = app.notice.text.take().unwrap();
+    let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("已存为"), "{notice}");
     app.clipboard.copied_image = None;
     assert!(!app.save_clipboard_image(id));

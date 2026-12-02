@@ -57,8 +57,7 @@ fn sample(name: &str, text: &str, preview: bool) -> (App, PathBuf) {
 }
 
 fn scale(app: &mut App, system: f32, zoom: u16) {
-    app.frame.renderer =
-        Some(Renderer::offscreen(SIZE.0, 520.0, system, app.palette.frame_bg, None, None).unwrap());
+    app.frame.renderer = Some(offscreen(&app, (SIZE.0, 520.0), system));
     app.config.ui_zoom = (zoom != 100).then_some(zoom);
     app.apply_zoom();
     app.measure_fonts();
@@ -68,7 +67,7 @@ fn scale(app: &mut App, system: f32, zoom: u16) {
 
 /// 读取物理行，避免 `snapshot::pixel` 固定使用 `SCALE=2` 的假设。
 fn physical_row(app: &App, row: usize) -> Vec<u32> {
-    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
     assert!(row < image.height as usize);
     let width = image.width as usize;
     image.pixels[row * width..(row + 1) * width].to_vec()
@@ -78,7 +77,7 @@ fn physical_row(app: &App, row: usize) -> Vec<u32> {
 fn check_width(app: &mut App, expected: usize, context: &str) {
     let anchor = app.ime.cursor.expect("输入法锚点存在");
     assert_eq!(anchor.w, 2.0, "逻辑锚点保留原宽度：{context}");
-    let scale = app.frame.renderer.as_ref().unwrap().scale_factor();
+    let scale = app.frame.renderer.as_ref().unwrap().scale();
     let row = ((anchor.y + anchor.h / 2.0) * scale).floor() as usize;
     app.blink.visible = false;
     paint(app);

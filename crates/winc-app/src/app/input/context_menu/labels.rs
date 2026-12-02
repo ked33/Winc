@@ -12,6 +12,9 @@ impl App {
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) => self.tab_list_label(i),
             MenuCommand::LatexProblem(i) => self.latex_problem_label(i),
+            MenuCommand::NamedTheme(dark, i) => {
+                MenuLabel::plain(self.themes.list(dark).get(i).map_or("", ThemeEntry::name))
+            }
             MenuCommand::ImportKeymap(i) => {
                 let source = self.settings.import_sources.get(i);
                 let name = source.map_or("", |s| s.name.as_str());
@@ -66,11 +69,14 @@ impl App {
                     tooltip: None,
                 }
             }
-            MenuCommand::ColorTheme(Some(id)) => MenuLabel {
-                title: command.label().to_owned(),
-                subtitle: Some(id.to_owned()),
-                tooltip: None,
-            },
+            MenuCommand::ColorTheme(Some((dark, i))) => {
+                let theme = self.themes.list(dark).get(i);
+                MenuLabel {
+                    title: theme.map_or("", ThemeEntry::name).to_owned(),
+                    subtitle: theme.map(|theme| theme.id.to_string()),
+                    tooltip: None,
+                }
+            }
             MenuCommand::Zoom(i) => MenuLabel {
                 title: (crate::app::settings::ZOOM_STEPS.get(i))
                     .map(|zoom| format!("{zoom}%"))

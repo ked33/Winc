@@ -8,15 +8,13 @@ impl App {
     ///
     /// 外观固定为另一种时切过去，选中后立刻生效；跟随系统时只换该外观的主题，当前不是那种外观时
     /// 在状态栏说明它何时生效。
-    ///
-    /// # Panics
-    ///
-    /// `index` 超出该外观主题列表的范围时 panic。
     pub(in crate::app) fn set_named_theme(&mut self, dark: bool, index: usize) {
         self.settings_leave_field();
-        let entry = &crate::theme::themes(dark)[index];
-        self.settings.color_theme = Some(entry.id);
-        let id = entry.id.to_owned();
+        let Some(entry) = self.themes.list(dark).get(index) else {
+            return;
+        };
+        let id = entry.id.to_string();
+        self.settings.color_theme = Some(id.clone());
         if dark {
             self.config.dark_theme = Some(id);
         } else {
@@ -61,21 +59,16 @@ impl App {
     }
 
     /// 当前颜色编辑目标；输入期间锁定到开始编辑时的主题。
-    pub(crate) fn settings_color_theme(&self) -> &'static crate::theme::ThemeEntry {
-        let id = self
-            .settings
+    pub(crate) fn settings_color_theme(&self) -> &crate::theme::ThemeEntry {
+        self.settings
             .editing_color_theme
-            .or(self.settings.color_theme);
-        id.and_then(|id| {
-            crate::theme::themes(false)
-                .iter()
-                .chain(crate::theme::themes(true))
-                .find(|theme| theme.id == id)
-        })
-        .unwrap_or_else(|| {
-            let dark = self.palette.dark;
-            &crate::theme::themes(dark)[self.theme_slot(dark)]
-        })
+            .as_deref()
+            .or(self.settings.color_theme.as_deref())
+            .and_then(|id| self.themes.by_id(id))
+            .unwrap_or_else(|| {
+                let dark = self.palette.dark;
+                &self.themes.list(dark)[self.theme_slot(dark)]
+            })
     }
 
     /// 当前浏览的颜色分类。
@@ -89,11 +82,11 @@ impl App {
     /// 从覆盖项或当前目标主题的继承值读取颜色。
     pub(crate) fn settings_color_value(&self, key: ColorKey) -> u32 {
         let theme = self.settings_color_theme();
-        let saved = self.config.theme_colors.get(theme.id);
+        let saved = self.config.theme_colors.get(theme.id.as_ref());
         saved
             .and_then(|colors| colors.get(key.key()))
             .copied()
-            .unwrap_or_else(|| pack_color(key.default_color(theme.palette, saved)))
+            .unwrap_or_else(|| pack_color(key.default_color(&theme.palette, saved)))
     }
 
     /// 此颜色是否与目标主题的内置值不同。
@@ -101,18 +94,20 @@ impl App {
         let theme = self.settings_color_theme();
         self.config
             .theme_colors
-            .get(theme.id)
+            .get(theme.id.as_ref())
             .and_then(|colors| colors.get(key.key()))
-            .is_some_and(|&value| key.is_inherited() || value != pack_color(key.get(theme.palette)))
+            .is_some_and(|&value| {
+                key.is_inherited() || value != pack_color(key.get(&theme.palette))
+            })
     }
 
     /// 选择编辑目标；None 随当前外观选择主题。
-    pub(in crate::app) fn settings_set_color_theme(&mut self, id: Option<&'static str>) {
-        if id.is_some_and(|id| crate::theme::palette_by_id(id).is_none()) {
+    pub(in crate::app) fn settings_set_color_theme(&mut self, id: Option<&str>) {
+        if id.is_some_and(|id| self.themes.by_id(id).is_none()) {
             return;
         }
         self.settings_leave_field();
-        self.settings.color_theme = id;
+        self.settings.color_theme = id.map(str::to_owned);
         self.settings.error = None;
         self.settings.cache = None;
         self.settings.scroll_base = None;
@@ -148,11 +143,12 @@ impl App {
         let previous = self
             .config
             .theme_colors
-            .get(theme.id)
+            .get(theme.id.as_ref())
             .and_then(|colors| colors.get(key.key()))
             .copied();
-        let saved = self.config.theme_colors.get(theme.id);
-        let base = pack_color(key.default_color(theme.palette, saved));
+        let saved = self.config.theme_colors.get(theme.id.as_ref());
+        let base = pack_color(key.default_color(&theme.palette, saved));
+        let id = theme.id.to_string();
         // 打开后原样确认时，保留已经保存的显式覆盖，即使当前碰巧等于继承值。
         let next = if key.is_inherited() && previous == Some(value) {
             previous
@@ -168,11 +164,11 @@ impl App {
             if let Some(value) = next {
                 self.config
                     .theme_colors
-                    .entry(theme.id.to_owned())
+                    .entry(id)
                     .or_default()
                     .insert(key.key().to_owned(), value);
             } else {
-                self.remove_theme_color(theme.id, key);
+                self.remove_theme_color(&id, key);
             }
             self.settings_colors_applied();
         } else {
@@ -195,7 +191,7 @@ impl App {
 
     /// 恢复当前目标的一项颜色；同一字段未确认的草稿直接取消，不先写入配置。
     pub(super) fn settings_reset_color(&mut self, key: ColorKey) {
-        let id = self.settings_color_theme().id;
+        let id = self.settings_color_theme().id.to_string();
         if self
             .settings
             .editing
@@ -207,7 +203,7 @@ impl App {
             self.settings_leave_field();
         }
         self.settings.error = None;
-        if self.remove_theme_color(id, key) {
+        if self.remove_theme_color(&id, key) {
             self.settings_colors_applied();
         } else {
             self.request_redraw();
@@ -216,10 +212,10 @@ impl App {
 
     /// 仅移除当前主题的颜色覆盖，其他主题保留。
     pub(in crate::app) fn settings_reset_theme_colors(&mut self) {
-        let id = self.settings_color_theme().id;
+        let id = self.settings_color_theme().id.to_string();
         self.settings_leave_field();
         self.settings.error = None;
-        if self.config.theme_colors.remove(id).is_some() {
+        if self.config.theme_colors.remove(&id).is_some() {
             self.settings_colors_applied();
         }
     }

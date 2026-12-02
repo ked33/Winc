@@ -117,6 +117,7 @@ impl App {
         self.update_text_link();
         self.update_cursor_icon();
 
+        self.end_stale_text_drag();
         match self.pointer.drag {
             Drag::SearchDialog { grab } => self.move_search_dialog(x, y, grab),
             Drag::SearchDialogEdge { edge, from, rect } => {
@@ -250,6 +251,10 @@ impl App {
                 start_x,
                 start_width,
             } => self.drag_log_files_edge(x, (start_x, start_width)),
+            Drag::DiffSplit {
+                start_x,
+                start_left,
+            } => self.drag_diff_split(x, start_x, start_left),
             Drag::LogBranches {
                 start_x,
                 start_width,
@@ -482,6 +487,7 @@ impl App {
             Drag::LogText => self.drag_log_text(x, y),
             Drag::Hex => self.drag_hex(x, y),
             Drag::MarkdownText => self.drag_markdown(x, y),
+            Drag::MarkdownBlock => self.drag_markdown_block(y),
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableCells => self.drag_table(x, y),
             Drag::Field => {
@@ -582,6 +588,24 @@ impl App {
         true
     }
 
+    /// 开始编辑区中的文本拖动 `drag`，记下当前文档及其版本号。
+    pub(super) fn start_text_drag(&mut self, drag: Drag) {
+        self.pointer.drag = drag;
+        self.pointer.text_drag_doc = self.editor.active().map(|d| (d.id, d.revision));
+    }
+
+    /// 文本拖动开始后当前文档被编辑（任何途径：输入、Vim、重新载入、格式化）或换成了其他文档
+    /// 时结束拖动：拖动记下的偏移已不对应现在的文本，继续使用会选中无关的一段。
+    pub(in crate::app) fn end_stale_text_drag(&mut self) {
+        let now = self.editor.active().map(|d| (d.id, d.revision));
+        if !self.pointer.drag.on_text() || now.is_some() && now == self.pointer.text_drag_doc {
+            return;
+        }
+        self.pointer.drag = Drag::None;
+        self.pointer.drag_scrolled_at = None;
+        self.update_cursor_icon();
+    }
+
     /// 每帧绘制前调用：拖选停在编辑区边缘之外时，即使鼠标不动也按经过的时间滚动并扩展选区。
     pub(in crate::app) fn continue_drag_scroll(&mut self) {
         if self.drag_autoscrolling() {
@@ -591,8 +615,11 @@ impl App {
     }
 
     /// 是否需要逐帧自动滚动：正在拖选、列选择或拖动文字，鼠标位于编辑区边缘之外，且该方向仍可
-    /// 滚动。
+    /// 滚动；拖动预览中的块时见 [`App::markdown_drag_autoscrolling`]。
     pub(in crate::app) fn drag_autoscrolling(&self) -> bool {
+        if self.pointer.drag == Drag::MarkdownBlock {
+            return self.markdown_drag_autoscrolling();
+        }
         if self.pointer.drag == Drag::TerminalSelect {
             let view = self.terminal_view();
             let y = self.pointer.mouse.1;
@@ -601,15 +628,9 @@ impl App {
             };
             return (y < view.y && position < limit) || (y >= view.bottom() && position > 0.0);
         }
-        let selecting = matches!(
-            self.pointer.drag,
-            Drag::Select { .. }
-                | Drag::SelectLine { .. }
-                | Drag::Columns { .. }
-                | Drag::ColumnClick { .. }
-                | Drag::AddSelect { .. }
-                | Drag::MoveText { moving: true, .. }
-        );
+        // 在选区上按下、还没有开始拖动文字时不滚动。
+        let selecting = self.pointer.drag.on_text()
+            && !matches!(self.pointer.drag, Drag::MoveText { moving: false, .. });
         let (t, (x, y)) = (self.layout.text, self.pointer.mouse);
         let Some(doc) = self.editor.active() else {
             return false;

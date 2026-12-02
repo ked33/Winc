@@ -267,6 +267,38 @@ fn find_in_files_reads_its_values() {
 }
 
 #[test]
+fn terminal_cursor_settings_round_trip_and_reject_invalid_values() {
+    let default = Config::default();
+    assert_eq!(default.terminal_cursor_style, None);
+    assert_eq!(default.terminal_cursor_blinking, None);
+    for (style, expected) in [
+        ("line", CursorStyle::Line),
+        ("block", CursorStyle::Block),
+        ("underline", CursorStyle::Underline),
+    ] {
+        for blink in [true, false] {
+            let text =
+                format!(r#"{{"terminal":{{"cursorStyle":"{style}","cursorBlinking":{blink}}}}}"#);
+            let (config, problems) = Config::parse(&text);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(config.terminal_cursor_style, Some(expected));
+            assert_eq!(config.terminal_cursor_blinking, Some(blink));
+            assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+        }
+    }
+    let (invalid, problems) =
+        Config::parse(r#"{"terminal":{"cursorStyle":"bar","cursorBlinking":"false"}}"#);
+    assert_eq!(invalid, default);
+    assert_eq!(problems.len(), 2);
+    for name in ["terminal.cursorStyle", "terminal.cursorBlinking"] {
+        assert!(
+            problems.iter().any(|problem| problem.contains(name)),
+            "{problems:?}"
+        );
+    }
+}
+
+#[test]
 fn terminal_application_priority_is_optional_and_round_trips() {
     assert_eq!(Config::default().terminal_application_priority, None);
     for enabled in [true, false] {
@@ -532,6 +564,7 @@ fn round_trips_through_json() {
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         cursor_style: Some(CursorStyle::Underline),
+        cursor_blinking: Some(false),
         ui_font: Some("「带引号」的字体".to_string()),
         ui_size: Some(12.5),
         ui_zoom: Some(150),
@@ -565,6 +598,7 @@ fn round_trips_through_json() {
         whole_lines: Some(true),
         minimap: Some(true),
         minimap_mode: Some(MinimapMode::Fixed),
+        mark_unsaved_changes: Some(true),
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
         diff_inline: Some(true),
@@ -594,11 +628,13 @@ fn round_trips_through_json() {
         markdown_keep_preview_cache: Some(false),
         markdown_diagnostics: Some(true),
         markdown_text_width: Some(TextWidth::Wide),
+        split_preview_left: Some(true),
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
         markdown_minimap: Some(true),
         markdown_toc: Some(true),
+        markdown_drag: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
         markdown_typewriter: Some(true),
@@ -630,6 +666,8 @@ fn round_trips_through_json() {
         terminal_font: Some("Menlo".to_owned()),
         terminal_size: Some(12.0),
         terminal_font_weight: Some(450),
+        terminal_cursor_style: Some(CursorStyle::Line),
+        terminal_cursor_blinking: Some(false),
         terminal_scrollback: Some(5000),
         option_as_meta: Some(OptionAsMeta::Both),
         terminal_minimum_contrast: Some(4.5),
@@ -648,9 +686,11 @@ fn round_trips_through_json() {
         drop_folder: Some(FolderDrop::Add),
         find_in_files: Some(SearchStyle::Dialog),
         git_remember_credentials: Some(false),
+        git_trust_all_repositories: Some(true),
         system_proxy: Some(false),
         git_inline_blame: Some(false),
         git_commit_history: Some(true),
+        git_line_counts: Some(false),
         git_auto_fetch: Some(true),
         git_staging_area: Some(true),
         git_combined_diff: Some(true),
@@ -661,6 +701,7 @@ fn round_trips_through_json() {
         git_log_placement: Some(LogPlacement::Editor),
         git_path: Some("C:\\Tools\\wslgit.exe".to_string()),
         remote_enabled: Some(true),
+        remote_remember_passwords: Some(false),
         remote_local_folders: BTreeMap::from([
             ("devbox:2222:/home/me".to_string(), r"Z:\".to_string()),
             ("me@build:/".to_string(), "~/mnt/build".to_string()),
@@ -965,6 +1006,7 @@ fn configs_are_read_as_jsonc_and_comments_are_kept_aside_when_writing() {
 fn config_path_lands_in_the_platform_directory() {
     let path = config_path().expect("总能算出配置路径");
     assert!(path.ends_with("winc/config.json"), "{}", path.display());
+    assert_eq!(themes_dir(), Some(path.with_file_name("themes")));
 
     if cfg!(target_os = "macos") {
         assert!(path.to_string_lossy().contains("Application Support"));
@@ -1169,4 +1211,28 @@ fn rulers_keep_valid_columns_in_order() {
     let (config, problems) = Config::parse(r#"{"editor": {"rulers": 80}}"#);
     assert!(config.editor_rulers.is_empty());
     assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[test]
+fn split_preview_position_defaults_to_right_and_round_trips() {
+    let (unset, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(unset.split_preview_left, None);
+    assert!(!unset.split_preview_left.unwrap_or_default());
+    assert!(!unset.to_json().contains("splitPreviewPosition"));
+
+    for (value, left) in [("right", false), ("left", true)] {
+        let json = format!(r#"{{"markdown":{{"splitPreviewPosition":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&json);
+        assert!(problems.is_empty());
+        assert_eq!(config.split_preview_left, Some(left));
+        let saved = config.to_json();
+        assert!(saved.contains(&format!(r#""splitPreviewPosition": "{value}""#)));
+        assert_eq!(Config::parse(&saved), (config, Vec::new()));
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"markdown":{"splitPreviewPosition":"bottom"}}"#);
+    assert_eq!(invalid.split_preview_left, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("markdown.splitPreviewPosition"));
 }

@@ -104,5 +104,6 @@ terminal-run-remote = 远端主机上的目录没有运行配置
 terminal-run-stopped = 已停止
 terminal-run-finished = 已完成
 terminal-run-failed = 「{ $name }」运行失败（退出码 { $code }）
+terminal-run-file-unsupported = 无法在终端中运行「{ $name }」：不支持此类文件
 terminal-run-menu-running = 运行中 · { $command }
 terminal-split-group = { $count } 个终端

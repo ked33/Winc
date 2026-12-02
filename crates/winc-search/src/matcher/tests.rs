@@ -82,3 +82,63 @@ fn lookaround_falls_back_to_fancy_regex_with_a_relaxed_block() {
     assert_eq!(kind(r"(?<!\s)\d+"), (true, true));
     assert_eq!(kind(r"(a)(?(1)b|c)"), (true, false));
 }
+
+#[test]
+fn empty_matches_follow_regex_iteration() {
+    let options = Options {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    };
+    let find = |pattern, text| {
+        let matcher = Matcher::new(pattern, options).unwrap().with_empty_matches();
+        let mut actual = Vec::new();
+        let _ = matcher.find_all(text, |start, end| {
+            actual.push((start, end));
+            ControlFlow::Continue(())
+        });
+        actual
+    };
+    for (pattern, text) in [
+        ("a*", "aa中a🙂b"),
+        ("a*?", "🙂aa中"),
+        (r"\b", "éx 中"),
+        ("^$", ""),
+    ] {
+        let regex = Regex::new(pattern).unwrap();
+        let expected: Vec<_> = regex
+            .find_iter(text)
+            .map(|m| (m.start(), m.end()))
+            .collect();
+        assert_eq!(find(pattern, text), expected, "{pattern}");
+    }
+    assert_eq!(find("a|(?=x)", "ax中x"), [(0, 1), (5, 5)]);
+}
+
+#[test]
+fn joined_empty_matches_use_document_offsets_without_duplicates() {
+    let options = Options {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    };
+    let (text, starts) = crate::lines::joined_text("中a\r\n\r\nx\n");
+    let matcher = Matcher::new(r"a\n|^|$", options)
+        .unwrap()
+        .with_empty_matches();
+    let mut actual = Vec::new();
+    matcher.scan_joined(&text, &starts, |m| {
+        actual.push((m.line, m.last, m.range));
+        ControlFlow::Continue(())
+    });
+    assert_eq!(
+        actual,
+        [
+            (0, 0, (0, 0)),
+            (0, 0, (1, 4)),
+            (2, 2, (6, 6)),
+            (2, 2, (7, 7)),
+            (3, 3, (8, 8))
+        ]
+    );
+}

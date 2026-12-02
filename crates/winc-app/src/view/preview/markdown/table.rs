@@ -7,7 +7,7 @@ pub(super) fn draw_header_background(frame: &mut Frame<'_>, rect: Rect, color: C
     // 矩形边缘四舍五入，文字裁剪边缘向外取整；小数缩放时直接画 rect 会漏出一行正文。
     // 实底向外多画一个物理像素，再裁剪回原范围，保持布局与命中区域不变。
     let pixel = 1.0 / frame.scale();
-    frame.rect_clipped(rect.inset(-pixel, -pixel), color, 0.0, rect);
+    frame.rect_clipped(rect.inset(-pixel, -pixel), 0.0, color, rect);
 }
 
 /// 正文光标不能透到吸顶表头上；表头自己的光标裁剪在吸顶区域内。
@@ -170,7 +170,7 @@ pub(super) fn table_toolbar(
             if label.is_empty() {
                 h - pad * 2.0
             } else {
-                frame.measure(winc_render::FontKind::Ui, size, label) + 16.0
+                frame.measure(Font::ui(size), label) + 16.0
             }
         })
         .collect();
@@ -183,12 +183,12 @@ pub(super) fn table_toolbar(
     frame.within(area, |frame| {
         frame.shadow(bar, 6.0, 8.0, 2.0, p.shadow, None);
     });
-    frame.rect_clipped(bar, p.popup_bg, 6.0, area);
+    frame.rect_clipped(bar, 6.0, p.popup_bg, area);
     let mut x = bar.x + pad;
     for (i, ((op, label), bw)) in tools.iter().zip(&widths).enumerate() {
         if gaps.contains(&i) {
             let line = Rect::new(x + 4.0, y + 7.0, 1.0, h - 14.0);
-            frame.rect_clipped(line, p.border, 0.0, area);
+            frame.rect_clipped(line, 0.0, p.border, area);
             x += 9.0;
         }
         let button = Rect::new(x, y + pad, *bw, h - pad * 2.0);
@@ -199,9 +199,9 @@ pub(super) fn table_toolbar(
             _ => false,
         };
         if on {
-            frame.rect_clipped(button, p.accent.alpha(0.18), 4.0, area);
+            frame.rect_clipped(button, 4.0, p.accent.alpha(0.18), area);
         } else if button.contains(mouse.0, mouse.1) {
-            frame.rect_clipped(button, p.text.alpha(0.08), 4.0, area);
+            frame.rect_clipped(button, 4.0, p.text.alpha(0.08), area);
         }
         let color = if on { p.accent } else { p.text_muted };
         if label.is_empty() {
@@ -214,19 +214,11 @@ pub(super) fn table_toolbar(
                     _ => cx + 6.0 - len,
                 };
                 let ly = cy - 5.5 + k as f32 * 3.5;
-                frame.rect_clipped(Rect::new(lx, ly, len, 1.5), color, 0.0, area);
+                frame.rect_clipped(Rect::new(lx, ly, len, 1.5), 0.0, color, area);
             }
         } else {
             let baseline = button.y + button.h / 2.0 + size * 0.35;
-            frame.text(
-                winc_render::FontKind::Ui,
-                size,
-                x + 8.0,
-                baseline,
-                label,
-                color,
-                area,
-            );
+            frame.text(Font::ui(size), (x + 8.0, baseline), label, color, area);
         }
         // 再次点击已选中的对齐方式时取消对齐，使对齐按钮可以切换开关。
         let op = if on { "none" } else { op };

@@ -44,7 +44,16 @@ fn numbered(lines: usize) -> String {
 
 /// 没有目录的窗口；这些流程断言只检查应用状态，不需要离屏渲染器。
 fn unscoped_app(editor: Editor) -> App {
-    App::new(editor, None, Bench::off(), Config::default())
+    let config = Config::default();
+    let fonts = FontSystem::new(&font_set(&config)).unwrap();
+    App::new(
+        editor,
+        None,
+        Bench::off(),
+        config,
+        fonts,
+        Arc::new(Themes::built_in()),
+    )
 }
 
 #[test]

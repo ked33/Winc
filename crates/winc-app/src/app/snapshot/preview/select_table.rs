@@ -142,7 +142,7 @@ fn selecting_a_tall_wide_table_keeps_both_scroll_positions() {
         .unwrap()
         .blocks
         .iter()
-        .position(|(_, block)| !block.scrolls.is_empty())
+        .position(|entry| !entry.block.scrolls.is_empty())
         .expect("表格可横向滚动");
     let scroll = |app: &App| {
         (

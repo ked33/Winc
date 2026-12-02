@@ -1,8 +1,8 @@
 //! Fit 只更新已提交块的标记。整数栅格聚合与输入顺序无关，因此不需要全场景纵向排序。
 
+use cpui_render::Frame;
 use std::ops::Range;
 use winc_preview::markdown::Markdown;
-use winc_render::Frame;
 
 use super::{Kind, Mark, Minimap, outline};
 use crate::app::preview::markdown::laid::Laid;
@@ -57,12 +57,13 @@ impl Minimap {
             if self.quota(i) == 0 {
                 continue;
             }
-            let (hash, block) = &laid.blocks[i];
+            let entry = &laid.blocks[i];
+            let block = &entry.block;
             if !laid.resolved(i) || block.height <= 0.0 {
                 changed |= self.replace(i, laid.tops[i], &[], &mut patches);
                 continue;
             }
-            let marks = self.summarize(i, *hash, block, Kind::of(&parsed.blocks[i]), frame);
+            let marks = self.summarize(i, entry.hash, block, Kind::of(&parsed.blocks[i]), frame);
             changed |= self.replace(i, laid.tops[i], &marks, &mut patches);
         }
         self.apply(patches);
@@ -209,7 +210,7 @@ fn same_mark(a: &Mark, b: &Mark) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winc_render::{Color, Rect};
+    use cpui_render::{Color, Rect};
 
     fn mark(y: f32, color: u32) -> Mark {
         Mark {

@@ -2,6 +2,169 @@
 
 use super::*;
 
+/// 当前配色是否为 `dark` 外观列表中的第 `i` 个主题。
+pub(super) fn shows_theme(app: &App, dark: bool, i: usize) -> bool {
+    Arc::ptr_eq(&app.palette, &app.themes.list(dark)[i].palette)
+}
+
+#[test]
+fn custom_themes_apply_at_startup_and_wrap_in_settings() {
+    let dir = std::env::temp_dir().join(format!("winc-theme-grid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (mode, dark) in [("light", false), ("dark", true)] {
+        for i in 0..24 {
+            let id = format!("{mode}-{i:02}");
+            let name = if i == 23 {
+                id.repeat(40)
+            } else {
+                format!("Custom {id}")
+            };
+            let text =
+                format!(r##"{{"dark":{dark},"name":"{name}","colors":{{"frame":"#123456"}}}}"##);
+            std::fs::write(dir.join(format!("{id}.json")), text).unwrap();
+        }
+    }
+    let (themes, problems) = Themes::load(Some(&dir));
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let themes = Arc::new(themes);
+
+    for (mode, dark, setting) in [
+        ("light", false, Setting::LightTheme),
+        ("dark", true, Setting::DarkTheme),
+    ] {
+        let (config, problems) = Config::parse(&format!(
+            r#"{{"theme":"{mode}","lightTheme":"light-00","darkTheme":"dark-00"}}"#
+        ));
+        assert!(problems.is_empty(), "{problems:?}");
+        let fonts = FontSystem::new(&font_set(&config)).unwrap();
+        let mut app = App::new(
+            Editor::default(),
+            None,
+            Bench::from_env(),
+            config,
+            fonts,
+            Arc::clone(&themes),
+        );
+        let list = themes.list(dark);
+        let first_id = format!("{mode}-00");
+        let first = themes.index(dark, Some(&first_id));
+        assert_eq!(list[first].id, first_id);
+        assert!(Arc::ptr_eq(&app.palette, &list[first].palette));
+        assert_eq!(app.palette.frame_bg, Color::hex(0x123456));
+        app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+        app.measure_fonts();
+        paint(&mut app);
+
+        app.open_settings();
+        app.settings.motion = None;
+        app.settings_show_page(SettingsPage::Appearance);
+        let layout = app.settings_layout();
+        let [row, next] = layout
+            .rows
+            .windows(2)
+            .find(|rows| rows[0].setting == setting)
+            .unwrap()
+        else {
+            unreachable!();
+        };
+        let last = list.len() - 1;
+        let last_tile = theme_tile(row.control, last);
+        assert!(last_tile.y > theme_tile(row.control, first).y);
+        assert!(last_tile.bottom() <= row.row.bottom());
+        assert!(row.row.bottom() <= next.row.y);
+        assert!(layout.max_scroll() > 0.0);
+
+        for i in 0..list.len() {
+            let part = SettingsPart::NamedTheme(dark, i);
+            let (_, y) = settings_point(&app, part);
+            let middle = layout.body.y + layout.body.h / 2.0;
+            app.settings_scroll_by(middle - y);
+            let (x, y) = settings_point(&app, part);
+            assert_eq!(app.settings_part_at(x, y), Some(part), "{mode} {i}");
+        }
+        paint(&mut app);
+        let (x, y) = settings_point(&app, SettingsPart::NamedTheme(dark, last));
+        click(&mut app, (x, y));
+        let id = if dark {
+            &app.config.dark_theme
+        } else {
+            &app.config.light_theme
+        };
+        assert_eq!(id.as_deref(), Some(list[last].id.as_ref()));
+        assert!(Arc::ptr_eq(&app.palette, &list[last].palette));
+
+        app.settings_step(false);
+        assert_eq!(app.theme_slot(dark), last - 1);
+        app.settings_step(true);
+        app.settings_step(true);
+        assert_eq!(app.theme_slot(dark), last);
+        assert!(Arc::ptr_eq(&app.palette, &list[last].palette));
+        let (x, y) = settings_point(&app, SettingsPart::NamedTheme(dark, last));
+        assert_eq!(
+            app.settings_part_at(x, y),
+            Some(SettingsPart::NamedTheme(dark, last))
+        );
+
+        app.close_settings();
+        app.settings.motion = None;
+        app.state.setup_pending = true;
+        paint(&mut app);
+        let (control, _) = app
+            .hits
+            .start
+            .iter()
+            .find(|(_, action)| *action == StartAction::Theme)
+            .unwrap();
+        assert!(control.x >= app.layout.editor.x);
+        let at = (control.x + control.w / 2.0, control.y + control.h / 2.0);
+        click(&mut app, at);
+        assert_eq!(
+            app.overlays.context_menu.as_ref().unwrap().target,
+            MenuTarget::NamedTheme(dark)
+        );
+        let expected: Vec<_> = (0..list.len())
+            .map(|i| (MenuCommand::NamedTheme(dark, i), true))
+            .collect();
+        assert_eq!(menu_commands(&app), expected);
+        let command = MenuCommand::NamedTheme(dark, first);
+        assert_eq!(app.menu_label(command).title, format!("Custom {first_id}"));
+        app.run_menu_command(command);
+        assert!(Arc::ptr_eq(&app.palette, &list[first].palette));
+    }
+}
+
+#[test]
+fn theme_reload_clears_hover_and_closes_the_old_theme_menu() {
+    use crate::app::input::context_menu::MenuTarget;
+
+    let root = sample_folder("theme-reload-settings");
+    let dir = root.join("themes");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("custom.json"), r#"{"dark":true}"#).unwrap();
+    let (themes, problems) = Themes::load(Some(&dir));
+    assert!(problems.is_empty());
+    let mut app = blank_app(true);
+    app.reload_themes(Arc::new(themes));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let index = app.themes.list(true).len() - 1;
+    app.open_context_menu(MenuTarget::NamedTheme(true), (0.0, 0.0));
+    assert!(app.popup().is_some());
+    app.settings.hover = Some(SettingsPart::NamedTheme(true, index));
+    app.settings.scroll = f32::MAX;
+
+    app.reload_themes(Arc::new(Themes::built_in()));
+    assert!(app.settings.open);
+    assert!(app.settings.hover.is_none());
+    assert!(app.overlays.context_menu.is_none());
+    assert!(app.settings.scroll <= app.settings_layout().max_scroll());
+    app.set_named_theme(true, index);
+    assert!(app.config.dark_theme.is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn font_size_keys_change_the_editor_font_size_and_reset() {
     let dir = search_folder("zoom");
@@ -68,7 +231,7 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
     );
 
     // 字体列表中逐个检查，写明第一个找不到的字体（第一项是系统中已安装的任一字族）。
-    if let Some(family) = winc_render::installed_fonts().first() {
+    if let Some(family) = cpui_render::installed_fonts().first() {
         let list = format!("{}, 绝对不存在的字体 ZZZ, 另一个 YYY", family.name);
         app.edit_field(|f| {
             f.select_all();
@@ -189,7 +352,7 @@ fn a_font_can_be_chosen_from_the_menu() {
     // 编辑器字体直接列出已安装的常用编程字体和当前的字体，界面字体直接列出常用界面字体，其余
     // 字体在子菜单里。
     use crate::app::input::context_menu::{COMMON_FONTS, COMMON_UI_FONTS, MenuEntry, font_menu};
-    let fonts = winc_render::installed_fonts();
+    let fonts = cpui_render::installed_fonts();
     let listed = |setting, current| {
         (font_menu(setting, current).iter())
             .filter(|entry| matches!(entry, MenuEntry::Item(MenuCommand::Font(_), _)))
@@ -377,7 +540,7 @@ fn shoot_font_weights() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 背景图片：配置后在后台生成铺满窗口（按逻辑像素）的图层，底色之下透出图片；不透明度、配色
+/// 背景图片：配置后在后台生成铺满窗口（按物理像素）的图层，底色之下透出图片；不透明度、配色
 /// 改变后随之更新，取消后恢复纯色；无法加载的图片提示一次，不反复重试。生成好的图层写入磁盘
 /// 缓存，之后直接读取，不再解码原图。
 #[test]
@@ -385,7 +548,7 @@ fn the_background_image_shows_under_the_base_colors() {
     let dir = sample_folder("settings-background");
     // 一张纯红的图片，比窗口大。
     let image = dir.join("红.png");
-    let red = winc_render::Image {
+    let red = cpui_render::Snapshot {
         pixels: vec![0xffff_0000; 2000 * 1500],
         width: 2000,
         height: 1500,
@@ -402,7 +565,7 @@ fn the_background_image_shows_under_the_base_colors() {
         paint(app);
         app.wait_for_wallpaper();
         paint(app);
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         let at = (y * SCALE) as usize * image.width as usize + (x * SCALE) as usize;
         let px = image.pixels[at];
         ((px >> 16) & 0xff, (px >> 8) & 0xff, px & 0xff)
@@ -430,16 +593,23 @@ fn the_background_image_shows_under_the_base_colors() {
 
     app.set_background_image(Some(image.clone()));
     assert_eq!(sample(&mut app), mixed(plain, 0.15));
-    // 图层保持图片的宽高比，缩小到刚好铺满窗口（按逻辑像素，不是物理像素）。
-    let size = app.frame.renderer.as_ref().unwrap().wallpaper_size();
-    assert_eq!((SIZE.0, SIZE.1), (1280.0, 820.0));
-    assert_eq!(size, Some((1280, 960)));
+    // 图层按物理像素生成，不论不透明度：铺满窗口需要 2560 × 1920，比图片大，图层保持图片原来的
+    // 大小，不放大。
+    let size = app
+        .frame
+        .renderer
+        .as_ref()
+        .unwrap()
+        .wallpaper()
+        .map(|w| w.size());
+    assert_eq!((SIZE.0, SIZE.1, SCALE), (1280.0, 820.0, 2.0));
+    assert_eq!(size, Some((2000, 1500)));
     // 浮在内容之上的设置卡片不透出背景图。
     assert_eq!(card(&mut app), plain_card);
 
     // 图层已写入缓存。把缓存中的像素改成绿色后调整不透明度：读的是缓存，不再解码原图。
     let mut bytes = std::fs::read(&cache).unwrap();
-    let pixels = bytes.len() - 1280 * 960 * 4;
+    let pixels = bytes.len() - 2000 * 1500 * 4;
     for px in bytes[pixels..].as_chunks_mut::<4>().0 {
         *px = [0, 255, 0, 255];
     }
@@ -466,14 +636,29 @@ fn the_background_image_shows_under_the_base_colors() {
     app.settings_adjust(Setting::BackgroundOpacity, false);
     assert_eq!(app.config.ui_background_opacity, Some(0.0));
     assert_eq!(sample(&mut app), plain);
-    assert_eq!(app.frame.renderer.as_ref().unwrap().wallpaper_size(), None);
+    assert_eq!(
+        app.frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .wallpaper()
+            .map(|w| w.size()),
+        None
+    );
     app.config.ui_background_opacity = Some(95.0);
     app.settings_adjust(Setting::BackgroundOpacity, true);
     app.settings_adjust(Setting::BackgroundOpacity, true);
     assert_eq!(app.config.ui_background_opacity, Some(100.0));
     assert_eq!(sample(&mut app), (255, 0, 0));
-    // 不透明度超过一半：图层按物理像素生成，这里即图片原来的大小。
-    let size = |app: &App| app.frame.renderer.as_ref().unwrap().wallpaper_size();
+    // 不透明度不影响图层的大小。
+    let size = |app: &App| {
+        app.frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .wallpaper()
+            .map(|w| w.size())
+    };
     assert_eq!(size(&app), Some((2000, 1500)));
     app.config.ui_background_opacity = Some(20.0);
     assert_eq!(sample(&mut app), mixed(plain, 0.2));
@@ -483,7 +668,7 @@ fn the_background_image_shows_under_the_base_colors() {
     assert_eq!(Setting::BackgroundFit.page(), SettingsPage::Appearance);
     app.set_background_fit(BackgroundFit::Fit);
     assert_eq!(sample(&mut app), plain);
-    assert_eq!(size(&app), Some((1093, 820)));
+    assert_eq!(size(&app), Some((2000, 1500)));
     let middle = (SIZE.0 / 2.0, app.layout.editor.bottom() - 40.0);
     assert_eq!(pixel(&mut app, middle), mixed(plain, 0.2));
     // 拉伸：铺满窗口。
@@ -510,7 +695,15 @@ fn the_background_image_shows_under_the_base_colors() {
     // 取消：恢复纯色，图层释放。
     app.set_background_image(None);
     assert_eq!(sample(&mut app), dark);
-    assert_eq!(app.frame.renderer.as_ref().unwrap().wallpaper_size(), None);
+    assert_eq!(
+        app.frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .wallpaper()
+            .map(|w| w.size()),
+        None
+    );
 
     // 无法加载的图片：保持纯色，之后不再重试。
     app.set_background_image(Some(dir.join("不存在.png")));
@@ -579,7 +772,7 @@ fn scrolling_settings_over_a_background_image_looks_the_same() {
     let image = dir.join("图.png");
     let (w, h) = (640, 400);
     let pixels = (0..w * h).map(|i| 0xff00_0000 | ((i % w * 255 / w) << 16) | (i / w * 255 / h));
-    let gradient = winc_render::Image {
+    let gradient = cpui_render::Snapshot {
         pixels: pixels.collect(),
         width: w,
         height: h,
@@ -598,7 +791,7 @@ fn scrolling_settings_over_a_background_image_looks_the_same() {
             .renderer
             .as_ref()
             .unwrap()
-            .image()
+            .snapshot()
             .unwrap()
             .pixels
             .clone()
@@ -629,4 +822,114 @@ fn scrolling_settings_over_a_background_image_looks_the_same() {
     assert_eq!(corner & 0xff_ffff, plain);
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 新建主题时用于测试的配置目录：`config.json` 放在临时目录中，主题目录在它旁边。
+///
+/// 外观固定为浅色：跟随系统时，系统为深色外观的机器上选用浅色主题不改变当前的配色。
+fn theme_app(name: &str) -> (App, PathBuf) {
+    let root = std::env::temp_dir().join(format!("winc-new-theme-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let config = root.join("config.json");
+    std::fs::write(&config, "{}").unwrap();
+    let mut app = blank_app(false);
+    app.set_theme_choice(winc_config::ThemeChoice::Light);
+    app.store.config_path = Some(config);
+    (app, root)
+}
+
+/// 当前标签是否为文件 `file`：两边都取规范路径，不受符号链接和 Windows 的 `\\?\` 前缀影响。
+fn shows_file(app: &App, file: &Path) -> bool {
+    let path = app.editor.active().and_then(|doc| doc.path.as_deref());
+    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+    path.and_then(canonical)
+        .is_some_and(|path| Some(path) == canonical(file))
+}
+
+/// 打开「外观」页，把 `part` 所在的一行滚到可见处后点击它。
+fn click_appearance(app: &mut App, part: SettingsPart) {
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Appearance);
+    if let SettingsPart::Action(setting) = part {
+        let layout = app.settings_layout();
+        let row = layout.row(setting).unwrap().row;
+        app.settings.scroll = (row.y - layout.body.y).clamp(0.0, layout.max_scroll());
+    }
+    paint(app);
+    let point = settings_point(app, part);
+    click(app, point);
+}
+
+#[test]
+fn a_new_theme_starts_from_the_current_one_and_opens_its_file() {
+    let (mut app, root) = theme_app("create");
+    // 「晴空」推算后另有调整：新主题写出全部基本颜色并继承它，配色与它相同。
+    let sky = app.themes.index_of(false, "sky").unwrap();
+    app.set_named_theme(false, sky);
+    let source = Arc::clone(&app.palette);
+    click_appearance(&mut app, SettingsPart::Action(Setting::NewTheme(false)));
+
+    let file = root.join("themes/my-theme.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    for key in [
+        "\"base\": \"sky\"",
+        "\"textMuted\"",
+        "\"brightWhite\"",
+        "\"conflict\"",
+    ] {
+        assert!(text.contains(key), "{key}\n{text}");
+    }
+    assert_eq!(app.config.light_theme.as_deref(), Some("my-theme"));
+    let index = app.themes.index_of(false, "my-theme").unwrap();
+    assert!(shows_theme(&app, false, index));
+    assert_eq!(*app.palette, *source);
+    assert!(!app.settings.open);
+    assert!(shows_file(&app, &file));
+
+    // 再建一套：从刚选用的主题开始，文件名和显示名加上序号，不覆盖已有的文件。
+    click_appearance(&mut app, SettingsPart::Action(Setting::NewTheme(false)));
+    let second = app.themes.index_of(false, "my-theme-2").unwrap();
+    assert!(shows_theme(&app, false, second));
+    assert_eq!(app.themes.list(false)[second].name(), "我的主题 2");
+    assert_eq!(*app.palette, *source);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+
+    // 深色一组下面的按钮以深色主题为起点，新主题归入深色列表。
+    click_appearance(&mut app, SettingsPart::Action(Setting::NewTheme(true)));
+    assert!(app.themes.index_of(true, "my-theme-3").is_some());
+    assert_eq!(app.config.dark_theme.as_deref(), Some("my-theme-3"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn only_user_themes_have_a_menu_to_edit_their_file() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+
+    let (mut app, root) = theme_app("edit");
+    click_appearance(&mut app, SettingsPart::Action(Setting::NewTheme(false)));
+    let file = root.join("themes/my-theme.json");
+    // 切到另一个标签，之后看「编辑主题」能否切回主题文件。
+    app.new_file();
+
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+    let (x, y) = settings_point(&app, SettingsPart::NamedTheme(false, 0));
+    app.context_click(x, y);
+    assert!(app.overlays.context_menu.is_none(), "内置主题没有文件");
+
+    let index = app.themes.index_of(false, "my-theme").unwrap();
+    let (x, y) = settings_point(&app, SettingsPart::NamedTheme(false, index));
+    app.context_click(x, y);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(menu.target, MenuTarget::ThemeFile(false, index));
+    let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
+    assert_eq!(commands, [MenuCommand::EditTheme, MenuCommand::Reveal]);
+    app.run_menu_command(MenuCommand::EditTheme);
+    assert!(!app.settings.open);
+    assert!(shows_file(&app, &file));
+    std::fs::remove_dir_all(root).unwrap();
 }

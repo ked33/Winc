@@ -101,7 +101,8 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
             .blocks
             .iter()
             .zip(&laid.tops)
-            .map(|((_, block), &top)| {
+            .map(|(entry, &top)| {
+                let block = &entry.block;
                 let visible = top < visible_end && top + block.height > visible_start;
                 (Arc::clone(block), visible)
             })
@@ -119,7 +120,8 @@ fn returning_to_a_long_document_reuses_its_trimmed_layout_and_minimap() {
         let laid = layout(app);
         assert!(!laid.pending());
         assert_eq!(laid.blocks.len(), saved.len());
-        for (i, ((_, now), (old, visible))) in laid.blocks.iter().zip(saved).enumerate() {
+        for (i, (entry, (old, visible))) in laid.blocks.iter().zip(saved).enumerate() {
+            let now = &entry.block;
             if *visible || old.is_shed() {
                 assert!(Arc::ptr_eq(now, old), "第 {i} 块未复用本次离开前的布局");
             } else {
@@ -228,7 +230,7 @@ fn changing_an_inactive_documents_path_rejects_its_cache_without_a_revision_chan
     let first = app.editor.active().unwrap().id;
     let revision = app.editor.active().unwrap().revision;
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
-    let block = Arc::clone(&layout(&app).blocks[0].1);
+    let block = Arc::clone(&layout(&app).blocks[0].block);
     second_tab(&mut app, &dir);
     assert!(app.preview.markdown_cache.contains(first));
 
@@ -248,7 +250,7 @@ fn changing_an_inactive_documents_path_rejects_its_cache_without_a_revision_chan
         &parsed,
         app.preview.markdown.parsed.as_ref().unwrap()
     ));
-    assert!(!Arc::ptr_eq(&block, &layout(&app).blocks[0].1));
+    assert!(!Arc::ptr_eq(&block, &layout(&app).blocks[0].block));
     assert!(fingerprint(&app).3.contains("第 039 段"));
     assert!(!app.preview.markdown_cache.contains(first));
     let _ = std::fs::remove_dir_all(&dir);
@@ -264,15 +266,12 @@ fn changed_width_theme_and_size_keep_the_parse_but_rebuild_cached_layout() {
         switch_to(&mut app, first);
         finish(&mut app);
         let old_key = layout(&app).key;
-        let old_block = Arc::clone(&layout(&app).blocks[0].1);
+        let old_block = Arc::clone(&layout(&app).blocks[0].block);
         switch_to(&mut app, second);
         finish(&mut app);
         match change {
             0 => {
-                app.frame.renderer = Some(
-                    Renderer::offscreen(850.0, SIZE.1, SCALE, app.palette.frame_bg, None, None)
-                        .unwrap(),
-                );
+                app.frame.renderer = Some(offscreen(&app, (850.0, SIZE.1), SCALE));
                 app.relayout();
             }
             1 => app.set_theme_choice(winc_config::ThemeChoice::Dark),
@@ -289,7 +288,7 @@ fn changed_width_theme_and_size_keep_the_parse_but_rebuild_cached_layout() {
             &parsed,
             app.preview.markdown.parsed.as_ref().unwrap()
         ));
-        assert!(!Arc::ptr_eq(&old_block, &layout(&app).blocks[0].1));
+        assert!(!Arc::ptr_eq(&old_block, &layout(&app).blocks[0].block));
         match change {
             0 => assert!(layout(&app).key.width < old_key.width),
             1 => assert_ne!(layout(&app).key.background, old_key.background),
@@ -356,9 +355,9 @@ fn cached_image_blocks_retry_failures_reload_changed_sizes_and_release_pixels() 
     let plain = layout(&app)
         .blocks
         .iter()
-        .position(|(_, block)| block.text.contains("after text"))
+        .position(|entry| entry.block.text.contains("after text"))
         .unwrap();
-    let kept = Arc::clone(&layout(&app).blocks[plain].1);
+    let kept = Arc::clone(&layout(&app).blocks[plain].block);
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
     let second = second_tab(&mut app, &dir);
 
@@ -378,10 +377,10 @@ fn cached_image_blocks_retry_failures_reload_changed_sizes_and_release_pixels() 
             app.preview.markdown.parsed.as_ref().unwrap()
         ));
         assert_eq!(layout(&app).remaining(), 1, "只失效含图片的顶层块");
-        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].1));
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].block));
         finish(&mut app);
         settle(&mut app);
-        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].1));
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[plain].block));
         let Some(ImageSlot::Ready {
             width,
             height: actual_height,
@@ -450,24 +449,27 @@ fn returning_in_one_pane_does_not_replace_the_other_panes_active_layout() {
     finish(&mut app);
     let (left_block, left_width) = app.with_pane(left.id, |app| {
         finish(app);
-        (Arc::clone(&layout(app).blocks[0].1), layout(app).key.width)
+        (
+            Arc::clone(&layout(app).blocks[0].block),
+            layout(app).key.width,
+        )
     });
     app.focus_pane(right.id);
     finish(&mut app);
-    let right_block = Arc::clone(&layout(&app).blocks[0].1);
+    let right_block = Arc::clone(&layout(&app).blocks[0].block);
     let right_width = layout(&app).key.width;
     assert_ne!(left_width, right_width);
     second_tab(&mut app, &dir);
     app.with_pane(left.id, |app| {
         assert_eq!(app.editor.active().unwrap().id, first);
-        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].1));
+        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].block));
     });
     switch_to(&mut app, first);
     draw_once(&mut app);
-    assert!(Arc::ptr_eq(&right_block, &layout(&app).blocks[0].1));
+    assert!(Arc::ptr_eq(&right_block, &layout(&app).blocks[0].block));
     assert_eq!(layout(&app).key.width, right_width);
     app.with_pane(left.id, |app| {
-        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].1));
+        assert!(Arc::ptr_eq(&left_block, &layout(app).blocks[0].block));
         assert_eq!(layout(app).key.width, left_width);
     });
     assert!(!app.preview.markdown_cache.contains(first));

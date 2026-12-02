@@ -254,7 +254,7 @@ fn files_given_with_diff_open_side_by_side() {
     let tabs = app.editor.documents.len();
     app.open_diffs(&[diff("old.txt", "binary.bin")]);
     assert_eq!(app.editor.documents.len(), tabs);
-    let notice = app.notice.text.take().unwrap_or_default();
+    let notice = app.notices.take_text().unwrap_or_default();
     assert!(notice.contains("binary.bin"), "{notice}");
     let _ = std::fs::remove_dir_all(&dir);
 }

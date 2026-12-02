@@ -1,9 +1,10 @@
 //! 未保存内容的备份：退出时无需逐个询问是否保存，下次启动时原样恢复；进程异常中止后也能找回。
 //!
 //! 每个目录（没有打开目录时为「空窗口」）的备份放在一个子目录里，每个文档一个文件：第一行是
-//! `MAGIC` 前缀加一行 JSON 头（对应的文件、磁盘文件的修改时间、选区、标签序号、保存用的编码和
-//! 行尾），其后是文档的全部内容（UTF-8）。同一目录被两个 winc 实例打开时，只有先启动的实例读取、
-//! 写入、删除该目录的备份，即同一时刻只允许一个实例处理同一目录（[`Backups::lock`]）。
+//! `MAGIC` 前缀加一行 JSON 头（对应的文件、磁盘文件的修改时间、选区、标签序号、保存用的编码、
+//! 行尾和选择的语言），其后是文档的全部内容（UTF-8）。同一目录被两个 winc 实例打开时，只有
+//! 先启动的实例读取、写入、删除该目录的备份，即同一时刻只允许一个实例处理同一目录
+//! （[`Backups::lock`]）。
 
 #![allow(
     clippy::disallowed_methods,
@@ -102,6 +103,9 @@ pub struct Backup {
     pub encoding: Option<Encoding>,
     /// 备份时新输入的换行使用的行尾；缺失时为 `None`，沿用打开文件时识别出的行尾。
     pub line_ending: Option<LineEnding>,
+    /// 备份时经 [`Document::choose_language`] 指定的语言的 id；缺失或不认识时为 `None`，按文件名
+    /// 识别，未命名文档为纯文本。
+    pub language: Option<&'static str>,
 }
 
 impl Backups {
@@ -247,6 +251,9 @@ impl Backups {
             LineEnding::Cr => "cr",
         };
         fields.push(("eol".to_owned(), Json::String(eol.to_owned())));
+        if let Some(language) = doc.chosen_language() {
+            fields.push(("language".to_owned(), Json::String(language.id.to_owned())));
+        }
         let header = Json::Object(fields.into_iter().collect()).compact();
 
         Some(Snapshot {
@@ -438,7 +445,7 @@ impl Editor {
                 let doc = &self.documents[index];
                 // 读的时候按默认的方式读；标签要按别的方式读（用户选了编码等）时就地重读。
                 let plain =
-                    !doc.reads_as_text() && !doc.reads_as_hex() && doc.reads_with().is_none();
+                    !doc.reads_as_text() && !doc.reads_as_hex() && doc.chosen_encoding().is_none();
                 if plain {
                     let (id, encoding) = (doc.id, None);
                     // 后台读时按规范化的路径记下；经符号链接打开的目录中，标签用链接下的写法。
@@ -484,7 +491,7 @@ impl Editor {
     }
 }
 
-/// 把备份记下的编码和行尾设回 `doc`。
+/// 把备份记下的编码、行尾和语言设回 `doc`。
 ///
 /// 文档不能按记下的编码保存（大文件只能用 UTF-8）时保留文档自己的编码。
 fn restore_format(doc: &mut Document, backup: &Backup) {
@@ -493,6 +500,9 @@ fn restore_format(doc: &mut Document, backup: &Backup) {
     }
     if let Some(line_ending) = backup.line_ending {
         doc.line_ending = line_ending;
+    }
+    if let Some(language) = backup.language.and_then(winc_syntax::by_id) {
+        doc.choose_language(language);
     }
 }
 
@@ -552,6 +562,9 @@ fn read_header(file: &Path) -> Option<Backup> {
             Some("cr") => Some(LineEnding::Cr),
             _ => None,
         },
+        language: (header.get("language").and_then(Json::as_str))
+            .and_then(winc_syntax::by_id)
+            .map(|language| language.id),
     })
 }
 

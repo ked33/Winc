@@ -7,7 +7,6 @@
 use super::details::{RowsKey, RowsShape, log_file_rows};
 use super::*;
 use crate::app::diff::DIFF_FILES_MIN;
-use crate::app::diff_parts;
 
 /// 差异标签对应的文件列表：所属的提交或比较，以及当前打开的文件。
 pub(crate) struct LogDiffTree {
@@ -197,8 +196,7 @@ impl App {
             return;
         };
         let view = self.editor.active().and_then(|d| d.diff.as_deref());
-        let Some(area) = view.map(|v| diff_parts(self.layout.editor, v, self.metrics.cell).files)
-        else {
+        let Some(area) = view.map(|v| self.diff_parts(v).files) else {
             return;
         };
         let rows = self.log_files_rows();
@@ -219,11 +217,7 @@ impl App {
     /// 文件栏现在画出来的宽度（逻辑像素）；收起时为 0。
     pub(in crate::app) fn log_files_width(&self) -> f32 {
         let view = self.editor.active().and_then(|d| d.diff.as_deref());
-        view.map_or(0.0, |view| {
-            crate::app::diff_parts(self.layout.editor, view, self.metrics.cell)
-                .files
-                .w
-        })
+        view.map_or(0.0, |view| self.diff_parts(view).files.w)
     }
 
     /// 展开或收起文件栏：从左边滑进、滑出，与日志的分支面板相同。
@@ -269,7 +263,7 @@ impl App {
     pub(in crate::app) fn in_log_files(&self, x: f32, y: f32) -> bool {
         let view = self.editor.active().and_then(|d| d.diff.as_deref());
         view.filter(|v| v.panel > 0.0).is_some_and(|view| {
-            let parts = crate::app::diff_parts(self.layout.editor, view, self.metrics.cell);
+            let parts = self.diff_parts(view);
             parts.files.contains(x, y)
         })
     }

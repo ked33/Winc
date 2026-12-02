@@ -249,11 +249,11 @@ impl Diagnostics {
     }
 
     /// 放在整帧绘制结束处。先停止计时再写日志，汇总追加本身不计入这帧的 `frame_wall`。
-    pub(crate) fn end_frame(&mut self, timings: Option<winc_render::DrawTimings>) {
+    pub(crate) fn end_frame(&mut self, timings: Option<cpui_render::DrawTimings>) {
         self.end_frame_at(Instant::now(), timings);
     }
 
-    fn end_frame_at(&mut self, now: Instant, timings: Option<winc_render::DrawTimings>) {
+    fn end_frame_at(&mut self, now: Instant, timings: Option<cpui_render::DrawTimings>) {
         let frame = self
             .frame_started
             .take()
@@ -758,8 +758,8 @@ mod tests {
         Key {
             width: 640.0,
             base: 16.0,
-            text: winc_render::Color::hex(0x202020),
-            background: winc_render::Color::hex(0xffffff),
+            text: cpui_render::Color::hex(0x202020),
+            background: cpui_render::Color::hex(0xffffff),
             images: 0,
             numbers: false,
             tall: f32::INFINITY,
@@ -1109,7 +1109,7 @@ mod tests {
             (
                 0,
                 3,
-                winc_render::DrawTimings {
+                cpui_render::DrawTimings {
                     setup_wall: Duration::from_millis(1),
                     paint_wall: Duration::from_millis(4),
                     present_wall: Duration::from_millis(2),
@@ -1120,15 +1120,15 @@ mod tests {
             (
                 20,
                 5,
-                winc_render::DrawTimings {
+                cpui_render::DrawTimings {
                     setup_wall: Duration::from_millis(6),
-                    ..winc_render::DrawTimings::default()
+                    ..cpui_render::DrawTimings::default()
                 },
             ),
             (
                 40,
                 2,
-                winc_render::DrawTimings {
+                cpui_render::DrawTimings {
                     setup_wall: Duration::from_millis(2),
                     paint_wall: Duration::from_millis(8),
                     present_wall: Duration::from_millis(7),

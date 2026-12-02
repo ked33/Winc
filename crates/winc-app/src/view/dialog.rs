@@ -7,8 +7,8 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use cpui_render::{Font, Frame, Rect, Stroke};
 use winc_i18n::t;
-use winc_render::{FontKind, Frame, Rect, Stroke};
 
 use super::*;
 use crate::app::git::form::{Direction, FormKind, FormPlan};
@@ -17,7 +17,7 @@ use crate::layout::{DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, RE
 /// 绘制对话框：遮罩，再绘制卡片（淡入途中按 [`draw_moving_card`] 整张叠上去）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let layout = app.dialog_layout();
-    let p = &app.palette;
+    let p = &*app.palette;
     match app.motion.dialog_card.motion {
         // 换页时遮罩一直在，不随新的一页重新淡入。
         Some(_) if app.motion.dialog_card.turning.is_some() => {
@@ -30,7 +30,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         // 卡片遮住的地方不用再铺遮罩。
         _ => {
             let covered = frame.covered(layout.card, RADIUS_CARD);
-            frame.rect_except(app.layout.window, p.scrim, 0.0, covered);
+            frame.rect_except(app.layout.window, 0.0, p.scrim, covered);
         }
     }
     let card = layout.card;
@@ -42,7 +42,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
 pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
-    let p = &app.palette;
+    let p = &*app.palette;
     if let Some((clock, _, _)) = app.motion.dialog_card.closing() {
         let fade = dialog_curve(false, clock).0;
         frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
@@ -53,7 +53,7 @@ pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制卡片内部：标题行、几行表单、选项和底部按钮。
 fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let palette = std::sync::Arc::clone(&app.palette);
-    let p = &palette;
+    let p = &*palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -119,7 +119,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         FormKind::Rebase(_) => return draw_rebase(app, frame, layout),
     };
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
 
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
@@ -137,7 +137,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     // 标签在名称列里右对齐，紧挨着输入框。
     for (rect, text) in layout.labels.iter().zip(labels) {
-        let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
+        let w = frame.measure(Font::ui(app.fonts.ui), text);
         ui_text(
             frame,
             app,
@@ -164,7 +164,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let area = base.inset(DIALOG_FIELD_INSET, 0.0);
     let color = if plan.base_enabled {
         if hover == Some(DialogPart::Base) {
-            frame.rounded(base, p.hover, RADIUS_ROW);
+            frame.rounded(base, RADIUS_ROW, p.hover);
         }
         let arrows = (area.right() - 3.0, base.y + base.h / 2.0);
         icons::up_down(frame, arrows, p.text_dim, card);
@@ -278,7 +278,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 绘制 `git`、`ssh` 的输入请求：标题行、说明文字、只读信息、输入框和底部按钮。
 fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let palette = std::sync::Arc::clone(&app.palette);
-    let p = &palette;
+    let p = &*palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
@@ -289,7 +289,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
     let remember = dialog.checkout;
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
 
     let header = layout.header;
     ui_text(
@@ -321,7 +321,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     let labels = (view.values.iter().map(|v| v.label)).chain(view.inputs.iter().map(|i| i.label));
     for (rect, text) in layout.labels.iter().zip(labels) {
-        let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
+        let w = frame.measure(Font::ui(app.fonts.ui), text);
         ui_text(
             frame,
             app,
@@ -356,7 +356,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     // 密钥文件右端选文件的按钮，样子同「位置」右端的目录按钮。
     if let Some(choose) = layout.choose {
         if hover == Some(DialogPart::Change) {
-            frame.rounded(choose, p.hover, RADIUS_ROW - 2.0);
+            frame.rounded(choose, RADIUS_ROW - 2.0, p.hover);
         }
         let (cx, cy) = center(choose);
         let at = ((cx - 7.5).round(), (cy - 6.0).round());
@@ -406,7 +406,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 绘制编辑提交说明的对话框：标题行，名称列右边是提交和信息框；底部按钮左边是不能保存的原因，
 /// 或者已推送提交的提醒。
 fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = &app.palette;
+    let p = &*app.palette;
     let Some(dialog) = app.overlays.form_dialog.as_ref() else {
         return;
     };
@@ -420,7 +420,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let pushed = form.pushed > 0;
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
     let title = t!("git-reword-title");
     ui_text(
@@ -445,7 +445,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     let labels = [t!("git-reword-commit"), t!("git-reword-message")];
     for (rect, text) in layout.labels.iter().zip(labels) {
-        let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
+        let w = frame.measure(Font::ui(app.fonts.ui), text);
         ui_text(
             frame,
             app,
@@ -532,7 +532,7 @@ fn draw_reword(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
 /// 绘制交互式变基的对话框：标题行、已推送提交的提醒、提交列表、信息框和底部按钮。
 fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
-    let p = &app.palette;
+    let p = &*app.palette;
     let Some(dialog) = app.overlays.form_dialog.as_ref() else {
         return;
     };
@@ -542,7 +542,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let form = form.clone();
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
     let title = t!("git-rebase-title");
     ui_text(
@@ -582,15 +582,15 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         }
         if i == form.selected {
             let fill = if focused_list { p.selection } else { p.hover };
-            frame.rect_clipped(band, fill, RADIUS_ROW, list);
+            frame.rect_clipped(band, RADIUS_ROW, fill, list);
         } else if hover == Some(DialogPart::RebaseRow(i)) {
-            frame.rect_clipped(band, p.hover, RADIUS_ROW, list);
+            frame.rect_clipped(band, RADIUS_ROW, p.hover, list);
         }
         let dropped = row.action == winc_editor::git::RebaseAction::Drop;
         let color = if dropped { p.text_dim } else { p.text };
         let pill = Rect::new(band.x, band.y, REBASE_PILL_W, band.h);
         if hover == Some(DialogPart::RebaseAction(i)) {
-            frame.rect_clipped(pill, p.hover, RADIUS_ROW, list);
+            frame.rect_clipped(pill, RADIUS_ROW, p.hover, list);
         }
         let label = crate::app::git::rebase::action_label(row.action);
         let accent = row.action != winc_editor::git::RebaseAction::Pick && !dropped;
@@ -619,7 +619,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         let end = ui_text(frame, app, text_x, band, &subject, subject_color, list);
         if dropped {
             let strike = Rect::new(text_x, band.y + band.h / 2.0, (end - text_x).max(0.0), 1.0);
-            frame.rect_clipped(strike, p.text_dim, 0.0, list);
+            frame.rect_clipped(strike, 0.0, p.text_dim, list);
         }
     }
 
@@ -661,7 +661,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         let h = (list.h * list.h / content).max(16.0);
         let y = list.y + (list.h - h) * (form.scroll / (content - list.h)).clamp(0.0, 1.0);
         let thumb = Rect::new(list.right() - 3.0, y, 3.0, h);
-        frame.rect_clipped(thumb, p.text_dim.alpha(0.5), 1.5, list);
+        frame.rect_clipped(thumb, 1.5, p.text_dim.alpha(0.5), list);
     }
 
     // 上移、下移：选中的行已在首尾时变淡。
@@ -746,14 +746,14 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 /// 绘制克隆仓库的对话框：标题行、地址、位置和底部按钮。
 fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let palette = std::sync::Arc::clone(&app.palette);
-    let p = &palette;
+    let p = &*palette;
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
     let card = layout.card;
-    frame.rounded(card, p.editor_bg, RADIUS_CARD);
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
     let header = layout.header;
     let title = t!("git-clone-title");
     ui_text(
@@ -771,7 +771,7 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     icons::close(frame, center(close), 7.0, p.text_muted, close);
     let labels = [t!("git-clone-url"), t!("common-dialog-location")];
     for (rect, text) in layout.labels.iter().zip(labels) {
-        let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
+        let w = frame.measure(Font::ui(app.fonts.ui), text);
         ui_text(
             frame,
             app,
@@ -849,7 +849,7 @@ fn focus_outline(frame: &mut Frame<'_>, rect: Rect, r: f32, color: Color, clip: 
 
 /// 以错误色小字在底部按钮左侧绘制创建失败的原因，最多两行，超出部分截短。
 fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout, error: &str) {
-    let p = &app.palette;
+    let p = &*app.palette;
     let size = app.fonts.ui_small;
     let left = layout.card.x + SETTINGS_PAD;
     let room = (layout.cancel.x - 16.0 - left).max(0.0);
@@ -858,7 +858,7 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout, error: &s
     let mut lines = vec![String::new()];
     let mut width = 0.0;
     for c in text.chars() {
-        let w = frame.measure(FontKind::Ui, size, c.encode_utf8(&mut [0; 4]));
+        let w = frame.measure(Font::ui(size), c.encode_utf8(&mut [0; 4]));
         if width + w > room && lines.len() < 2 {
             lines.push(String::new());
             width = 0.0;
@@ -889,7 +889,7 @@ fn draw_field(
     plan: &FormPlan,
     placeholder: &str,
 ) {
-    let p = &app.palette;
+    let p = &*app.palette;
     let focused = app.focus == crate::app::Focus::Dialog
         && app
             .overlays
@@ -917,7 +917,7 @@ fn draw_field(
     if let Some(problem) = plan.problem.as_ref().filter(|_| part == DialogPart::Branch) {
         let size = app.fonts.ui_small;
         let text = ellipsize(frame, problem, size, (area.w * 0.6).round());
-        let w = frame.measure(FontKind::Ui, size, &text);
+        let w = frame.measure(Font::ui(size), &text);
         ui_text_small(frame, app, area.right() - w, rect, &text, p.error, rect);
         area.w = (area.w - w - 12.0).max(0.0);
     }
@@ -945,7 +945,7 @@ fn draw_location(
     plan: &FormPlan,
     empty: bool,
 ) {
-    let p = &app.palette;
+    let p = &*app.palette;
     field_box(app, frame, rect, p.editor_bg, false, false);
     let x = rect.x + DIALOG_FIELD_INSET;
     let area = Rect::new(x, rect.y, (change.x - 8.0 - x).max(0.0), rect.h);
@@ -955,7 +955,7 @@ fn draw_location(
             let parent = dir.parent().unwrap_or(dir);
             let head = format!("{}/", winc_editor::display_path(parent, None));
             let tail = t!("common-dialog-branch-name");
-            let room = area.w - frame.measure(FontKind::Ui, size, tail);
+            let room = area.w - frame.measure(Font::ui(size), tail);
             let head = ellipsize(frame, &head, size, room.max(0.0));
             let end = ui_text(frame, app, area.x, rect, &head, p.text_muted, area);
             ui_text(frame, app, end, rect, tail, p.text_dim, area);
@@ -976,7 +976,7 @@ fn draw_location(
         .as_ref()
         .is_some_and(|d| d.hover == Some(DialogPart::Change));
     if hovered {
-        frame.rounded(change, p.hover, RADIUS_ROW - 2.0);
+        frame.rounded(change, RADIUS_ROW - 2.0, p.hover);
     }
     let (cx, cy) = center(change);
     let at = ((cx - 7.5).round(), (cy - 6.0).round());

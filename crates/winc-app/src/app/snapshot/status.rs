@@ -240,7 +240,7 @@ fn the_folder_menu_uses_the_same_icons_as_the_file_tree() {
                     }
                 }
             }
-            let image = Image {
+            let image = Snapshot {
                 pixels: sheet,
                 width: w * 5,
                 height: h,
@@ -481,7 +481,7 @@ fn shoot_status_motion() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 提示条记着种类，到期淡出时仍是那一种；隐藏状态栏时临时消息改用提示条，是一般的信息。
+/// 提示条记着种类，到期后收起；隐藏状态栏时临时消息改用一条提示，是一般的信息。
 #[test]
 fn notices_keep_their_kind() {
     use crate::app::NoticeKind;
@@ -495,17 +495,24 @@ fn notices_keep_their_kind() {
     ] {
         app.notify(kind, "无法保存「short.rs」：磁盘已满");
         paint(&mut app);
-        assert_eq!(app.notice.kind, kind);
-        assert!(app.hits.notice_card.is_some());
+        assert_eq!(app.notices.kind(), Some(kind));
+        assert_eq!(app.hits.notices[0].id, app.notices.top().unwrap().id);
     }
-    app.notice.until = Some(std::time::Instant::now());
-    app.tick();
-    let ghost = app.notice.leaving.as_ref().map(|g| g.kind);
-    assert!(ghost.is_none() || ghost == Some(NoticeKind::Error));
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    app.notice_tick(later);
+    assert!(app.notices.is_empty());
 
     app.config.status_bar = Some(false);
+    let logged = app.notices.history().len();
     app.flash("已复制路径");
-    assert_eq!(app.notice.kind, NoticeKind::Info);
+    assert_eq!(app.notices.kind(), Some(NoticeKind::Info));
+    // 与状态栏中一样只有一条：新消息原地替换旧消息，清除时收起，不记入最近的提示。
+    app.flash("已复制相对路径");
+    assert_eq!(app.notices.cards().len(), 1);
+    assert_eq!(app.notices.text(), Some("已复制相对路径"));
+    app.clear_flash();
+    assert!(app.notices.is_empty());
+    assert_eq!(app.notices.history().len(), logged);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -528,8 +535,8 @@ fn shoot_notice_kinds() {
             ),
             (NoticeKind::Error, "error", "无法保存「short.rs」：磁盘已满"),
         ] {
+            app.notices.clear();
             app.notify(kind, message);
-            app.notice.entering = None;
             shoot(&mut app, &format!("notice-{tag}-{name}"));
         }
     }
@@ -549,8 +556,8 @@ fn long_crumbs_fold_to_keep_the_message() {
     std::fs::write(&project, r#"{"folders":[{"path":"."}]}"#).unwrap();
     let mut app = blank_app(false);
     app.open_project_file(&project);
-    let narrow = Renderer::offscreen(800.0, 420.0, SCALE, app.palette.frame_bg, None, None);
-    app.frame.renderer = Some(narrow.unwrap());
+    let narrow = offscreen(&app, (800.0, 420.0), SCALE);
+    app.frame.renderer = Some(narrow);
     app.measure_fonts();
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     app.open_path(&root.join(&deep).join("settings.rs"));
@@ -581,6 +588,36 @@ fn long_crumbs_fold_to_keep_the_message() {
     app.clear_flash();
     paint(&mut app);
     assert_eq!(shown(&app), (before, edge));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 临时消息按长度决定显示的时间，有上下限；放不下时截短，悬停时提示全文。
+#[test]
+fn status_messages_last_by_length_and_show_in_full_on_hover() {
+    use std::time::Instant;
+    let dir = sample_folder("status-message-length");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    let shown_for = |app: &mut App, message: &str| {
+        let now = Instant::now();
+        app.flash(message);
+        app.status.until.unwrap().duration_since(now)
+    };
+    assert_eq!(shown_for(&mut app, "已复制路径").as_secs(), 4);
+    let long = "已将「main.rs」中的三处修改合并到当前分支，并保留了工作区中尚未提交的更改";
+    let secs = shown_for(&mut app, long).as_secs_f32();
+    assert!((7.0..10.0).contains(&secs), "{secs}");
+    assert_eq!(shown_for(&mut app, &long.repeat(4)).as_secs(), 10);
+
+    // 完整显示的消息不提示；截短的消息悬停时提示全文。
+    app.flash("已复制路径");
+    paint(&mut app);
+    assert_eq!(app.hits.status_message, None);
+    app.flash(long.repeat(4));
+    paint(&mut app);
+    let rect = app.hits.status_message.expect("消息被截短");
+    app.on_mouse_move(rect.x + 10.0, rect.y + rect.h / 2.0);
+    assert_eq!(app.pointer.hover, Hover::StatusMessage);
+    assert!(app.pointer.hover.has_tooltip());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

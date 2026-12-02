@@ -8,7 +8,9 @@
 //! 模块关闭时命令不可用，不启动 `ssh`；关闭模块会断开已有的连接。
 
 pub(crate) mod mounts;
+pub(crate) mod passwords;
 pub(crate) mod picker;
+mod programs;
 mod shell_setup;
 
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use winc_backend::Target;
-use winc_backend::remote::{self, ConnectError, Connection, Deploy, Exec, Program, Stage};
+use winc_backend::remote::{self, ConnectError, Connection, Deploy, Exec, Stage};
 use winc_editor::git::ASKPASS_ENDPOINT;
 use winc_i18n::t;
 
@@ -25,7 +27,7 @@ use crate::app::NoticeKind;
 use crate::app::animation::Card;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
 use crate::app::git::question::Asker;
-use crate::app::lifecycle::notice::NoticeAction;
+use crate::app::lifecycle::notice::{NoticeAction, NoticeKey};
 use crate::app::workspace::project::{
     ProjectFolders, opens_on_host, project_error, project_folders,
 };
@@ -33,15 +35,12 @@ use crate::app::{App, TextField, UserEvent};
 use crate::askpass::{Listener, Question};
 use crate::layout::DialogPart;
 
+#[cfg(test)]
+use programs::is_system;
+use programs::programs;
 pub(crate) use shell_setup::{Setup, shell_pending, shell_ready, shells};
 #[cfg(all(test, unix))]
 pub(crate) use shell_setup::{set_shell_ready, set_shells};
-
-/// 指定服务进程所在目录的环境变量；未设置时在安装位置中查找（见 [`server_dirs`]）。
-const SERVER_DIR: &str = "WINC_SERVER_DIR";
-
-/// 服务进程的文件名前缀，其后是它所运行的系统（写法见 [`Program::system`]）。
-const SERVER_PREFIX: &str = "winc-server-";
 
 /// 取得目录在远端的真实路径的脚本，参数是用户输入的目录或项目文件。
 ///
@@ -119,6 +118,9 @@ pub(crate) struct RemoteState {
     questions: (Sender<Question>, Receiver<Question>),
     /// 用户是否关闭了本次连接的询问对话框：随后的失败按取消提示。
     pub(in crate::app) declined: bool,
+    /// 本次连接中用户勾选「记住密码」后答复的登录密码：（`用户@主机`，密码）。只在连接期间
+    /// 留在内存中，连接成功后保存到系统的凭据存储（见 [`passwords`]）。
+    password: Option<(String, String)>,
     /// 是否已提示过当前目录所在主机的连接中断：重新连接之前不重复提示。
     lost: bool,
     /// 中止正在进行的连接；没有连接在进行时为 `None`。
@@ -150,6 +152,7 @@ impl Default for RemoteState {
             outcome: Arc::default(),
             questions: channel(),
             declined: false,
+            password: None,
             lost: false,
             abort: None,
             stage: Arc::default(),
@@ -435,74 +438,24 @@ fn is_port(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `name` 是否为「系统-架构」的写法（如 `Linux-x86_64`）：目录中名字相近的其他文件不算
-/// 服务进程。
-fn is_system(name: &str) -> bool {
-    let word = |part: &str| {
-        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
-    name.split_once('-')
-        .is_some_and(|(system, machine)| word(system) && word(machine))
+/// 本次运行中认出的、登录 shell 为 cmd 或 PowerShell 的 Windows 主机：重新连接时直接用
+/// Windows 的引导命令，不再先登录一次探测。
+static WINDOWS_HOSTS: Mutex<Vec<(Target, remote::Shell)>> = Mutex::new(Vec::new());
+
+/// 返回 `target` 是否是已知的、登录 shell 为 cmd 或 PowerShell 的 Windows 主机，是时给出 shell。
+fn windows_shell(target: &Target) -> Option<remote::Shell> {
+    let known = WINDOWS_HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
+    known
+        .iter()
+        .find(|(host, _)| host == target)
+        .map(|&(_, shell)| shell)
 }
 
-/// 返回可能放有服务进程的目录，按查找的顺序。
-///
-/// 环境变量 [`SERVER_DIR`] 指定时只看它。否则是本程序所在的目录（Windows 的安装目录和便携版、
-/// 开发时的构建目录），以及各系统安装包中放置数据文件的位置：macOS 应用包的 `Resources`，
-/// Linux 上与 `bin` 并列的 `lib/winc`。
-fn server_dirs() -> Vec<PathBuf> {
-    if let Some(dir) = std::env::var_os(SERVER_DIR) {
-        return vec![PathBuf::from(dir)];
-    }
-    let program = std::env::current_exe().ok();
-    let Some(beside) = program.as_deref().and_then(Path::parent) else {
-        return Vec::new();
-    };
-    let mut dirs = vec![beside.to_path_buf()];
-    if let Some(prefix) = beside.parent() {
-        if cfg!(target_os = "macos") {
-            dirs.push(prefix.join("Resources"));
-        } else if cfg!(unix) {
-            dirs.push(prefix.join("lib/winc"));
-        }
-    }
-    dirs
-}
-
-/// 读取随本程序发布的各个系统的服务进程；同一个系统的程序出现在多个目录中时取先找到的。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "只访问本机：服务进程在本程序的安装位置中"
-)]
-fn programs() -> Vec<Program> {
-    let entries = server_dirs()
-        .into_iter()
-        .filter_map(|dir| std::fs::read_dir(dir).ok())
-        .flatten();
-    let mut programs = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let system = name.to_str().and_then(|n| n.strip_prefix(SERVER_PREFIX));
-        let Some(system) = system.filter(|system| is_system(system)) else {
-            continue;
-        };
-        if programs
-            .iter()
-            .any(|known: &Program| known.system == system)
-        {
-            continue;
-        }
-        let Ok(content) = std::fs::read(entry.path()) else {
-            continue;
-        };
-        programs.push(Program {
-            system: system.to_owned(),
-            // 摘要只用来区分不同版本的程序，作为远端的目录名。
-            digest: format!("{:016x}", winc_core::hash::fnv(content.iter().copied())),
-            content,
-        });
-    }
-    programs
+/// 记下 `target` 是登录 shell 为 `shell` 的 Windows 主机。
+fn remember_windows(target: &Target, shell: remote::Shell) {
+    let mut known = WINDOWS_HOSTS.lock().unwrap_or_else(PoisonError::into_inner);
+    known.retain(|(host, _)| host != target);
+    known.push((target.clone(), shell));
 }
 
 /// 连接状况的变化。
@@ -541,24 +494,47 @@ fn connect(
         batch: askpass.is_none(),
         ..remote::Ssh::filling(target)
     };
-    let mut command: Command = deploy
-        .ssh_command(target, options)
-        .map_err(|e| e.to_string())?;
-    if let Some(askpass) = askpass {
-        // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
+    let prepare = |mut command: Command| {
+        if let Some(askpass) = &askpass {
+            // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
+            command
+                .env("SSH_ASKPASS", &askpass.program)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env(ASKPASS_ENDPOINT, &askpass.endpoint);
+        }
         command
-            .env("SSH_ASKPASS", &askpass.program)
-            .env("SSH_ASKPASS_REQUIRE", "force")
-            .env(ASKPASS_ENDPOINT, &askpass.endpoint);
-    }
-    let connection = Connection::deploy_reporting(command, &deploy, abort, report).map_err(
-        |error| match error {
-            ConnectError::Unsupported(system) => {
-                t!("workspace-remote-unsupported-system", system = system)
+    };
+    let describe = |error: ConnectError| match error {
+        ConnectError::Unsupported(system) => {
+            t!("workspace-remote-unsupported-system", system = system)
+        }
+        other => other.to_string(),
+    };
+    // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
+    let known = windows_shell(target);
+    let deployed = match known {
+        Some(shell) => Err(ConnectError::Windows(shell)),
+        None => {
+            let command = deploy
+                .ssh_command(target, options)
+                .map_err(|e| e.to_string())?;
+            Connection::deploy_reporting(prepare(command), &deploy, abort, report)
+        }
+    };
+    let connection = match deployed {
+        Err(ConnectError::Windows(shell)) => {
+            let command = deploy
+                .windows_ssh_command(target, options)
+                .map_err(|e| e.to_string())?;
+            let connection =
+                Connection::deploy_windows(prepare(command), &deploy, shell, abort, report);
+            if connection.is_ok() {
+                remember_windows(target, shell);
             }
-            other => other.to_string(),
-        },
-    )?;
+            connection.map_err(describe)?
+        }
+        other => other.map_err(describe)?,
+    };
     if let Some(notify) = notify.cloned() {
         let stalled = Arc::clone(&notify);
         connection.on_close(move || notify(Signal::Ended));
@@ -579,11 +555,15 @@ fn connect(
 /// 不是目录或无法进入时返回原因。
 fn resolve(target: &Target, folder: &str, abort: &remote::Abort) -> std::io::Result<Outcome> {
     let home = winc_backend::virtual_path(target, b"/");
-    let exec = Exec::new("sh")
-        .arg("-c")
-        .arg(RESOLVE)
-        .arg("winc")
-        .arg(folder);
+    // Windows 主机上没有 `sh`（或 `pwd` 给出的是 MSYS 的写法）：由服务进程按同样的约定取得。
+    let exec = match remote::host(target).is_some_and(remote::Host::is_windows) {
+        true => Exec::this_server().arg("resolve").arg(folder),
+        false => Exec::new("sh")
+            .arg("-c")
+            .arg(RESOLVE)
+            .arg("winc")
+            .arg(folder),
+    };
     let output = remote::exec(&home, &exec, &|| abort.is_aborted())?;
     let text = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
     let path = |bytes| winc_backend::virtual_path(target, bytes);
@@ -918,7 +898,7 @@ impl App {
         // 提示留在右上角并带「取消」：登录可能在等待网络，没有时限。
         if let Some(busy) = &self.remote.connecting {
             let message = t!("workspace-remote-connecting", host = busy.as_str());
-            self.notify_pinned(message, NoticeAction::CancelConnect);
+            self.pin_notice(NoticeKey::Connect, message, NoticeAction::CancelConnect);
             return;
         }
         // 经对话框连接时进度和取消都在对话框里，不另外提示。
@@ -928,7 +908,7 @@ impl App {
                 After::Restore => t!("workspace-remote-reconnecting", host = host),
                 After::Open | After::Browse => t!("workspace-remote-connecting", host = host),
             };
-            self.notify_pinned(message, NoticeAction::CancelConnect);
+            self.pin_notice(NoticeKey::Connect, message, NoticeAction::CancelConnect);
         }
         // 自动重新连接不打扰用户：需要口令或确认时直接失败，由用户点「重新连接」再来。
         let quiet = after == After::Restore;
@@ -942,6 +922,8 @@ impl App {
         self.remote.connecting = Some(target.clone());
         self.remote.after = after;
         self.remote.declined = false;
+        self.remote.password = None;
+        let allowed = self.config.remote_remember_passwords == Some(true);
         let slot = Arc::clone(&self.remote.outcome);
         let wake = self.link.proxy.clone();
         let staged = wake.clone();
@@ -959,12 +941,20 @@ impl App {
                 };
                 Arc::new(notify) as Notify
             });
-            let listener = wake.filter(|_| !quiet).and_then(|proxy| {
-                Listener::bind(false, move |question| {
-                    let _ = questions.send(question);
-                    let _ = proxy.send_event(UserEvent::RemoteQuestion);
-                })
-            });
+            let passwords = passwords::Passwords::new(target.as_str(), allowed);
+            let listener = match wake {
+                Some(proxy) if !quiet => Listener::bind(false, move |question| {
+                    if let Some(question) = passwords.screen(question) {
+                        let _ = questions.send(question);
+                        let _ = proxy.send_event(UserEvent::RemoteQuestion);
+                    }
+                }),
+                // 自动重新连接只用保存的密码答复，其余请求按取消答复，同不提问时直接失败。
+                _ if quiet && passwords.saved() => Listener::bind(false, move |question| {
+                    drop(passwords.screen(question));
+                }),
+                _ => None,
+            };
             let report = |reached| {
                 *stage.lock().unwrap_or_else(PoisonError::into_inner) = Some(reached);
                 if let Some(proxy) = &staged {
@@ -988,13 +978,13 @@ impl App {
         let (Some(stage), Some(target)) = (self.remote_stage(), &self.remote.connecting) else {
             return;
         };
-        if self.notice.action == Some(NoticeAction::CancelConnect) {
+        if self.notices.shows(NoticeKey::Connect) {
             let host = target.as_str();
-            // 只换文字：提示条留在原处，不重新播放入场动画。
-            self.notice.text = Some(match stage {
+            let message = match stage {
                 Stage::Uploading => t!("workspace-remote-installing", host = host),
                 Stage::Starting => t!("workspace-remote-starting", host = host),
-            });
+            };
+            self.pin_notice(NoticeKey::Connect, message, NoticeAction::CancelConnect);
         }
         self.request_redraw();
     }
@@ -1018,10 +1008,9 @@ impl App {
             Ok(_) if aborted => Err(String::new()),
             other => other,
         };
+        self.settle_remote_password(target.as_str(), outcome.is_ok());
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
-        if self.notice.action == Some(NoticeAction::CancelConnect) {
-            self.dismiss_notice();
-        }
+        self.dismiss_notice(NoticeKey::Connect);
         // 经对话框连接：失败的原因写在对话框里（用户取消了询问时不写），改了可以再连。
         if let (Err(error), Some((host, port))) = (&outcome, self.remote.form.clone()) {
             let declined = std::mem::take(&mut self.remote.declined);

@@ -92,7 +92,7 @@ fn menus_depend_on_what_was_clicked() {
     };
 
     // 根目录不能复制、改名、删除，没有相对路径，但可以粘贴；文件没有「在目录中查找」。
-    let root: Vec<_> = commands(tree_menu(None, true, false))
+    let root: Vec<_> = commands(tree_menu(None, true, false, false))
         .into_iter()
         .map(|(c, _)| c)
         .collect();
@@ -108,13 +108,25 @@ fn menus_depend_on_what_was_clicked() {
             CopyPath
         ]
     );
-    let file: Vec<_> = commands(tree_menu(Some(EntryKind::File), false, false))
+    let file: Vec<_> = commands(tree_menu(Some(EntryKind::File), false, false, false))
         .into_iter()
         .map(|(c, _)| c)
         .collect();
     assert!(!file.contains(&FindInFolder) && file.contains(&Delete) && file.contains(&Copy));
-    assert!(file.contains(&Cut));
-    assert!(commands(tree_menu(Some(EntryKind::Dir), true, false)).contains(&(FindInFolder, true)));
+    assert!(file.contains(&Cut) && !file.contains(&CopyImage));
+    // 图片文件在「复制」之后有「复制图片」；目录即使名字像图片也没有。
+    let image: Vec<_> = commands(tree_menu(Some(EntryKind::File), false, true, true))
+        .into_iter()
+        .map(|(c, _)| c)
+        .collect();
+    let at = image.iter().position(|c| *c == Copy).unwrap();
+    assert_eq!(image.get(at + 1), Some(&CopyImage));
+    let dir = commands(tree_menu(Some(EntryKind::Dir), false, false, true));
+    assert!(!dir.iter().any(|(c, _)| *c == CopyImage));
+    assert!(
+        commands(tree_menu(Some(EntryKind::Dir), true, false, false))
+            .contains(&(FindInFolder, true))
+    );
     // 多选：正好两个文件时才能比较，没有文件时「打开」灰显。
     assert!(commands(tree_selection_menu(2, false)).contains(&(CompareFiles, true)));
     assert!(
@@ -124,14 +136,31 @@ fn menus_depend_on_what_was_clicked() {
     );
     assert!(commands(tree_selection_menu(0, false)).contains(&(OpenFiles, false)));
     // 剪贴板中没有文件或图片时「粘贴」灰显。
-    assert!(commands(tree_menu(Some(EntryKind::File), false, false)).contains(&(Paste, false)));
+    assert!(
+        commands(tree_menu(Some(EntryKind::File), false, false, false)).contains(&(Paste, false))
+    );
     // 「下载…」只在远端的文件、目录和多选上出现，本机的项和根目录没有。
     let download = |menu: Vec<MenuEntry>| commands(menu).contains(&(Download, true));
-    assert!(download(tree_menu(Some(EntryKind::File), false, true)));
-    assert!(download(tree_menu(Some(EntryKind::Dir), false, true)));
+    assert!(download(tree_menu(
+        Some(EntryKind::File),
+        false,
+        true,
+        false
+    )));
+    assert!(download(tree_menu(
+        Some(EntryKind::Dir),
+        false,
+        true,
+        false
+    )));
     assert!(download(tree_selection_menu(2, true)));
-    assert!(!download(tree_menu(Some(EntryKind::File), false, false)));
-    assert!(!download(tree_menu(None, false, true)));
+    assert!(!download(tree_menu(
+        Some(EntryKind::File),
+        false,
+        false,
+        false
+    )));
+    assert!(!download(tree_menu(None, false, true, false)));
     assert!(!download(tree_selection_menu(2, false)));
 
     // 只有一个未命名的标签：关闭其他、关闭右侧、路径相关的命令都灰显。
@@ -243,9 +272,9 @@ fn local_only_items_are_left_out_for_remote_files() {
                 .any(|pair| separator(&pair[0]) && separator(&pair[1]))
     };
     let menus = [
-        tree_menu(Some(EntryKind::File), true, true),
+        tree_menu(Some(EntryKind::File), true, true, false),
         tree_selection_menu(2, true),
-        tree_menu(None, true, false),
+        tree_menu(None, true, false, false),
         tab_menu((0, 0), 1, 3, true, true, true),
         commit_file_menu(true, true, &[]),
         log_file_menu(true, true),

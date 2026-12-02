@@ -220,6 +220,25 @@ fn a_silent_command_is_still_found_as_the_foreground_process() {
     c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
 }
 
+/// 回归：发帧后的补查若查到一串命令中途的程序，之后没有输出的命令曾一直查不到。两个
+/// `sleep` 各 0.2 秒，补查（发帧后 300 ms）时前台是第二个，`cat` 在其后启动、没有输出。
+#[test]
+fn a_silent_command_after_a_chain_is_still_found() {
+    let mut c = Client::start();
+    c.spawn(1, "/bin/sh", &["-i"]);
+    let send = |c: &mut Client, bytes: &[u8]| {
+        c.send(ToHelper::Input {
+            tab: 1,
+            bytes: bytes.to_vec(),
+            rest: 0,
+        });
+    };
+    send(&mut c, b"sleep 0.2; sleep 0.2; cat");
+    thread::sleep(Duration::from_millis(500));
+    send(&mut c, b"\n");
+    c.until(|_, m| matches!(m, FromHelper::Process { name, .. } if name == "cat"));
+}
+
 #[test]
 fn closing_the_last_tab_ends_the_helper_and_its_processes() {
     let mut c = Client::start();

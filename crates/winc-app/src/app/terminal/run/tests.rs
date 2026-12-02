@@ -184,15 +184,16 @@ fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {
     assert_eq!(launch.program.as_deref(), Some(&b"pwsh.exe"[..]));
 }
 
-/// 脚本的运行方式：Windows 上按扩展名交给命令提示符或 PowerShell，写法随执行这一行的 shell
-/// 而定；其他系统上直接执行带 `#!` 的可执行文件，或按扩展名交给对应的 shell。
+/// 脚本的运行方式：Windows 上按扩展名交给命令提示符、PowerShell 或 Python，写法随执行这一行的
+/// shell 而定；其他系统上直接执行带 `#!` 的可执行文件，或按扩展名交给 Python、对应的 shell。
 #[test]
 fn scripts_run_with_the_program_for_their_kind() {
-    use script::script_config;
+    use script::{Python, script_config};
 
     let root = Path::new("/code/project");
     let command = |name: &str, kind, system| {
-        let config = script_config(&root.join(name), root, kind, system);
+        let python = || Python::Command("uv run python");
+        let config = script_config(&root.join(name), root, kind, system, python);
         config.map(|config| config.command)
     };
     let powershell = "powershell -NoLogo -ExecutionPolicy Bypass -File";
@@ -201,7 +202,9 @@ fn scripts_run_with_the_program_for_their_kind() {
         ("build.CMD", ShellKind::Cmd, Some("call")),
         ("build.cmd", ShellKind::Posix, Some("cmd //C")),
         ("setup.ps1", ShellKind::Cmd, Some(powershell)),
+        ("tool.PY", ShellKind::PowerShell, Some("uv run python")),
         ("build.bat", ShellKind::Wsl, None),
+        ("tool.py", ShellKind::Wsl, None),
         ("build.sh", ShellKind::PowerShell, None),
         ("notes.txt", ShellKind::PowerShell, None),
     ] {
@@ -214,13 +217,13 @@ fn scripts_run_with_the_program_for_their_kind() {
         ("build.zsh", Some("zsh")),
         ("build.fish", Some("fish")),
         ("build.bat", None),
-        ("tool.py", None),
+        ("tool.py", Some("uv run python")),
         ("Makefile", None),
     ] {
         let found = command(name, ShellKind::Posix, (false, false));
         assert_eq!(found.as_deref(), expected, "{name}");
     }
-    // 带 `#!` 的可执行文件直接执行，不看扩展名。
+    // 带 `#!` 的可执行文件直接执行，不看扩展名：例如 `uv run --script` 的 Python 脚本。
     for name in ["tool.py", "deploy", "build.sh"] {
         let direct = command(name, ShellKind::Posix, (false, true));
         assert_eq!(direct.as_deref(), Some("exec"), "{name}");
@@ -234,7 +237,15 @@ fn a_script_runs_in_its_own_folder_under_its_file_name() {
 
     let root = Path::new("/code/my project");
     let config = |path: &str| {
-        script_config(Path::new(path), root, ShellKind::Posix, (false, false)).unwrap()
+        let system = (false, false);
+        script_config(
+            Path::new(path),
+            root,
+            ShellKind::Posix,
+            system,
+            || unreachable!(),
+        )
+        .unwrap()
     };
     let nested = config("/code/my project/tools/ci/build.sh");
     assert_eq!(nested.name, "build.sh");
@@ -267,4 +278,111 @@ fn approval_keys_stay_below_the_run_configs_file() {
         assert!(key.starts_with(&file), "{name}: {}", key.display());
         assert_ne!(key, root);
     }
+}
+
+/// 虚拟环境中的解释器写成相对于脚本所在目录的路径，只由 `.`、`..` 和固定的目录名组成，含空格的
+/// 目录也不需要加引号；Windows 上在 `Scripts` 下，分隔符随执行这一行的 shell 而定。
+#[test]
+fn virtual_environments_run_relative_to_the_script() {
+    use script::{Python, script_config};
+
+    let root = Path::new("/code/my project");
+    let command = |python, kind, windows| {
+        let path = root.join("run.py");
+        let config = script_config(&path, root, kind, (windows, false), || python);
+        config.unwrap().command
+    };
+    for (python, kind, windows, expected) in [
+        (
+            Python::Venv(".venv", 0),
+            ShellKind::Posix,
+            false,
+            "./.venv/bin/python",
+        ),
+        (
+            Python::Venv("venv", 2),
+            ShellKind::Posix,
+            false,
+            "../../venv/bin/python",
+        ),
+        (
+            Python::Venv(".venv", 1),
+            ShellKind::Cmd,
+            true,
+            r"..\.venv\Scripts\python.exe",
+        ),
+        (
+            Python::Venv(".venv", 0),
+            ShellKind::PowerShell,
+            true,
+            r".\.venv\Scripts\python.exe",
+        ),
+        (
+            Python::Venv(".venv", 1),
+            ShellKind::Posix,
+            true,
+            "../.venv/Scripts/python.exe",
+        ),
+        (
+            Python::Command("python3"),
+            ShellKind::Posix,
+            false,
+            "python3",
+        ),
+    ] {
+        assert_eq!(
+            command(python, kind, windows),
+            expected,
+            "{python:?} {kind:?}"
+        );
+    }
+
+    let path = Path::new("/code/my project/tools/ci/run.py");
+    let python = || Python::Venv(".venv", 2);
+    let config = script_config(path, root, ShellKind::Posix, (false, false), python).unwrap();
+    assert_eq!(config.cwd.as_deref(), Some("tools/ci"));
+    let (launch, _) = run_launch(&config, root, Some("/bin/zsh"), false, Vec::new());
+    let line = "../../.venv/bin/python '/code/my project/tools/ci/run.py'";
+    assert_eq!(texts(&launch.args), ["-i", "-c", line]);
+}
+
+/// Python 脚本的解释器：项目由 uv 或 Poetry 管理时交给它们，其次是项目目录中的虚拟环境（只认
+/// 有 `pyvenv.cfg` 的目录，`.venv` 优先），都没有或脚本不在项目目录中时用系统的解释器。
+#[test]
+fn python_scripts_use_the_project_tool_or_environment() {
+    use script::{Python, python_for};
+
+    let dir = std::env::temp_dir().join(format!("winc-python-for-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tools")).unwrap();
+    let script = dir.join("tools/run.py");
+    assert_eq!(python_for(&script, &dir, false), Python::Command("python3"));
+    assert_eq!(python_for(&script, &dir, true), Python::Command("python"));
+
+    std::fs::create_dir_all(dir.join(".venv")).unwrap();
+    assert_eq!(python_for(&script, &dir, false), Python::Command("python3"));
+    std::fs::create_dir_all(dir.join("venv")).unwrap();
+    std::fs::write(dir.join("venv/pyvenv.cfg"), "").unwrap();
+    assert_eq!(python_for(&script, &dir, false), Python::Venv("venv", 1));
+    std::fs::write(dir.join(".venv/pyvenv.cfg"), "").unwrap();
+    assert_eq!(python_for(&script, &dir, false), Python::Venv(".venv", 1));
+    assert_eq!(
+        python_for(&dir.join("run.py"), &dir, false),
+        Python::Venv(".venv", 0)
+    );
+    let outside = Path::new("/elsewhere/run.py");
+    assert_eq!(python_for(outside, &dir, false), Python::Command("python3"));
+
+    std::fs::write(dir.join("poetry.lock"), "").unwrap();
+    assert_eq!(
+        python_for(&script, &dir, false),
+        Python::Command("poetry run python")
+    );
+    std::fs::write(dir.join("uv.lock"), "").unwrap();
+    assert_eq!(
+        python_for(&script, &dir, false),
+        Python::Command("uv run python")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

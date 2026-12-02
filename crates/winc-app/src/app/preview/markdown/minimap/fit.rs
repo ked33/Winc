@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use winc_render::Rect;
+use cpui_render::Rect;
 
 use super::{Kind, Mark};
 

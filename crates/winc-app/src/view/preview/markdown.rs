@@ -5,17 +5,18 @@
 //! 时进行，结果按顶层块缓存（[`Laid`]）：文字改了只重排变了的块，宽度、字号、配色或图片大小
 //! 变了才整份重排。换行时不在「，。」这类标点前面、「（“」这类标点后面断。
 
+use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
-use winc_render::{Color, FontKind, Frame, Rect, Stroke};
 
 use crate::app::Hover;
 use crate::app::animation::CaretTarget;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
+use crate::app::preview::markdown::drag;
 use crate::app::preview::markdown::resize::{ImageAt, OUTLINE_GAP};
 use crate::app::preview::markdown::{ImageSlot, TableBar, TocTarget};
 use crate::app::{App, Focus, ScrollArea};
 use crate::icons;
-use crate::theme::{Palette, colors::ColorKey};
+use crate::theme::{PROSE_FONT, Palette, colors::ColorKey};
 use crate::view::draw_current_match_outline;
 
 mod layout;
@@ -23,14 +24,45 @@ mod minimap;
 mod resize;
 mod table;
 mod viewer;
+mod vim_caret;
 
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(in crate::view) use viewer::draw_diagram_view;
+
+mod drag_view;
+mod overlay;
+pub(crate) use overlay::caret_bar;
+use overlay::{draw_heading_folds, heading_fold_column, room_below};
 use winc_typeset::Item;
 
 use crate::app::preview::markdown::laid::*;
 use crate::layout::drawn_scroll;
+
+/// 为这一帧登记 `items` 中的图片：被拖动的块原位置不绘制，浮动卡片仍使用图片的像素。
+fn note_images(
+    items: &[Item],
+    scale: f32,
+    slots: &std::collections::HashMap<std::path::PathBuf, ImageSlot>,
+    shown: &mut Vec<std::path::PathBuf>,
+    wanted: &mut Vec<(std::path::PathBuf, (u32, u32))>,
+) {
+    for item in items {
+        let Item::Image { rect, path, .. } = item else {
+            continue;
+        };
+        let size = (
+            (rect.w * scale).round() as u32,
+            (rect.h * scale).round() as u32,
+        );
+        let ready = matches!(slots.get(path), Some(ImageSlot::Ready { pixels, .. })
+            if pixels.iter().any(|px| (px.width, px.height) == size));
+        if !ready {
+            wanted.push((path.clone(), size));
+        }
+        shown.push(path.clone());
+    }
+}
 
 /// 以 `(left, top)` 为块的左上角绘制 `items` 中的底色和文字，裁剪到 `clip`。
 fn draw_plain(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), clip: Rect) {
@@ -44,21 +76,10 @@ fn draw_plain(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), cl
                 baseline,
                 text,
                 font,
-                faux,
-                size,
                 color,
                 ..
             } => {
-                frame.text_faux(
-                    *font,
-                    *faux,
-                    *size,
-                    left + x,
-                    top + baseline,
-                    text,
-                    *color,
-                    clip,
-                );
+                frame.text(*font, (left + x, top + baseline), text, *color, clip);
             }
             _ => {}
         }
@@ -79,15 +100,14 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let mut x = rect.x;
         while x < rect.right() {
             let w = 2.0f32.min(rect.right() - x);
-            frame.rect_clipped(Rect::new(x, y, w, 1.0), color, 0.0, area);
+            frame.rect_clipped(Rect::new(x, y, w, 1.0), 0.0, color, area);
             x += 4.0;
         }
     }
     app.hits.markdown_links = links;
 }
 
-/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
-/// 是整个编辑区。
+/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览。
 ///
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；
 /// 需要读取的图片记进请求，下一帧再画。
@@ -111,7 +131,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         );
         trace.mark_detail(Phase::PrepareEntry);
     }
-    frame.rect(area, background);
+    frame.surface(area, background);
     if let Some(trace) = &mut trace {
         trace.mark_detail(Phase::PrepareBackground);
     }
@@ -156,11 +176,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let bars = area.x + TOC_ROOM;
     let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
     let pinned = app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
-    let (left, width) = match (outline, pinned) {
+    let (mut left, mut width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
+    let handles = drag::shows_handles(app);
+    if handles {
+        (left, width) = drag_view::make_room(0.0, (left, width), area.right() - pad);
+    }
     // 钉住状态变化时正文按新宽度排版，左边缘从原位置过渡到新位置，与标题列表的过渡同步。
     app.preview.markdown.toc_left = left;
     let left = match (app.preview.markdown.toc_pin, app.preview.markdown.toc_slide) {
@@ -232,11 +256,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             block(a.min(b)).saturating_sub(1)..block(a.max(b)) + 2
         });
         let caret = caret_leaf.as_ref().map(|leaf| around(leaf.block));
+        let drag = app.preview.markdown.drag.session.as_ref();
+        let dragged = drag.map(|session| around(session.block));
+        let target = drag.and_then(|session| match session.target {
+            drag::Boundary::Block(block) => Some(around(block)),
+            drag::Boundary::Item(_) => None,
+        });
         Near {
             rows: (view - area.h * 2.0, view + area.h * 3.0),
             blocks: caret
                 .into_iter()
                 .chain(picked)
+                .chain(dragged)
+                .chain(target)
                 .chain(app.preview.markdown.place_blocks())
                 .collect(),
         }
@@ -322,6 +354,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.hold_book_place();
     app.align_outline_heading(align_outline);
     app.apply_live_find_match();
+    // 拖动的状态在取出 `layout` 之前推进：列表项的形状按当前排版计算。
+    let dragging = drag_view::prepare(app);
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
     if let Some(trace) = &mut trace {
@@ -331,10 +365,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let max = (app.preview.markdown.height - area.h).max(0.0);
     let scroll = app.preview.markdown.scroll().min(max);
     let origin_y = area.y + pad - scroll;
-    if let Some((before, slide)) = before.filter(|_| !align_outline && !aligned) {
+    if let Some((before, slide, reordered)) = before.filter(|_| !align_outline && !aligned) {
         let muted = p.text_muted;
-        let moves = before.motion(&laid, scroll, muted, slide);
-        app.start_markdown_motion(moves);
+        let mut moves = before.motion(&laid, scroll, muted, slide, reordered);
+        app.carry_drag_release(&before, &laid, scroll, &mut moves);
+        let duration = match reordered {
+            true => crate::app::animation::DROP_SLIDE,
+            false => crate::app::animation::MARKDOWN_MOTION,
+        };
+        app.start_markdown_motion(moves, duration);
     }
     let motion = app.preview.markdown.motion.take();
     let selection_color = ColorKey::MarkdownSelection.get(p);
@@ -424,9 +463,26 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (source <= laid.ranges[i].end).then_some(i)
     });
     // 正常内容先画，表头最后复用相同的绘制与命中路径，包含选区、查找标记、链接和图片。
+    let offset = |i: usize| {
+        let shift = dragging
+            .as_ref()
+            .map_or(0.0, |drag| drag.block_shift(md, i));
+        motion.as_ref().map_or(0.0, |motion| motion.offset(i)) + shift
+    };
     let mut passes = Vec::new();
-    for (i, (_, block)) in laid.blocks.iter().enumerate().skip(first) {
-        let top = origin_y + laid.tops[i] + motion.as_ref().map_or(0.0, |m| m.offset(i));
+    for (i, entry) in laid.blocks.iter().enumerate().skip(first) {
+        let block = &entry.block;
+        if dragging.as_ref().is_some_and(|drag| drag.hides(i)) {
+            note_images(
+                &block.items,
+                frame.scale(),
+                &md.images,
+                &mut images,
+                &mut wanted,
+            );
+            continue;
+        }
+        let top = origin_y + laid.tops[i] + offset(i);
         if top > area.bottom() {
             break;
         }
@@ -438,12 +494,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         passes.push((head.block, Some(head)));
     }
     for (i, overlay) in passes {
-        let block = &laid.blocks[i].1;
+        let block = &laid.blocks[i].block;
         let opacity = match focused {
             Some(b) if b != i => crate::theme::FOCUS_DIM,
             _ => 1.0,
         };
-        let offset = |i: usize| motion.as_ref().map_or(0.0, |m| m.offset(i));
         let top = origin_y + laid.tops[i] + overlay.map_or_else(|| offset(i), |head| head.delta);
         let whole = area;
         // 滑动过程中每块只绘制到下一块（同样在滑动）的上边缘：变高的块逐渐显露，
@@ -498,6 +553,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 .iter()
                 .map(|&k| (k as usize, &block.items[k as usize]))
             {
+                // 列表项拖动中和放下后按项平移；被拖动的项由浮动卡片代替，不绘制。
+                let drag = dragging.as_ref();
+                let Some(dy) = drag.map_or(Some(0.0), |d| d.item_offset(md, i, laid.tops[i], item))
+                else {
+                    continue;
+                };
+                let top = top + dy;
                 let (top, area) = match inner {
                     Some((first, d)) if k >= first => (top + d, area),
                     Some((_, d)) => {
@@ -521,8 +583,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         baseline,
                         text,
                         font,
-                        faux,
-                        size,
                         color,
                         span,
                     } => {
@@ -530,21 +590,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
-                            let mut mark = |a: usize, b: usize, color: Color, current: bool| {
-                                let (a, b) = (a.max(from), b.min(to));
-                                if a >= b {
-                                    return;
-                                }
-                                let (a, b) = (a - from, b - from);
-                                let x0: f32 = span.advances[..a].iter().sum();
-                                let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
-                                let (y0, h) = line_box(top + baseline, *size);
-                                let r = Rect::new(left + x + x0, y0, x1 - x0, h);
-                                frame.rect_clipped(r, color, 2.0, area);
-                                if current {
-                                    current_match_rect = Some(r);
-                                }
-                            };
+                            let mut mark =
+                                |a: usize, b: usize, color: Color, current: bool, point: bool| {
+                                    let (a, b) = (a.max(from), b.min(to));
+                                    if a > b || (a == b && !point) {
+                                        return;
+                                    }
+                                    let (a, b) = (a - from, b - from);
+                                    let x0: f32 = span.advances[..a].iter().sum();
+                                    let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
+                                    let (y0, h) = line_box(top + baseline, font.size);
+                                    let width = if point { 2.0 } else { x1 - x0 };
+                                    let r = Rect::new(left + x + x0, y0, width, h);
+                                    frame.rect_clipped(r, 2.0, color, area);
+                                    if current {
+                                        current_match_rect = Some(r);
+                                    }
+                                };
                             if let Some((search, current)) = matches {
                                 for &(a, b) in search.matches_in(from, to) {
                                     let color = if current == Some((a, b)) {
@@ -552,11 +614,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     } else {
                                         match_color
                                     };
-                                    mark(a, b, color, current == Some((a, b)));
+                                    mark(a, b, color, current == Some((a, b)), a == b);
                                 }
                             }
                             if let Some((a, b)) = selection {
-                                mark(a, b, selection_color, false);
+                                mark(a, b, selection_color, false, false);
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
@@ -567,7 +629,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let chars = |b: usize| rope.byte_to_char(b.min(rope.len_bytes()));
                                 let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
                                 let (c0, c1) = (chars(start + first), chars(start + last));
-                                for &(a, b) in search.matches_in(c0, c1.max(c0 + 1)) {
+                                for &(a, b) in search.matches_in(c0, c1) {
                                     let color = if current == Some((a, b)) {
                                         current_match_color
                                     } else {
@@ -578,21 +640,25 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                         from + local(byte(b)),
                                         color,
                                         current == Some((a, b)),
+                                        a == b,
                                     );
                                 }
                             }
                             if let Some((a, b)) = live_selection
                                 && span.source.is_some()
                             {
-                                mark(from + local(a), from + local(b), selection_color, false);
+                                mark(
+                                    from + local(a),
+                                    from + local(b),
+                                    selection_color,
+                                    false,
+                                    false,
+                                );
                             }
                         }
-                        frame.text_faux(
+                        frame.text(
                             *font,
-                            *faux,
-                            *size,
-                            left + x,
-                            top + baseline,
+                            (left + x, top + baseline),
                             text,
                             if fading.contains(&k) {
                                 color.alpha(color.a * fade)
@@ -604,6 +670,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         if let Some(rect) = current_match_rect {
                             draw_current_match_outline(frame, rect, current_match_outline, area);
                         }
+                    }
+                    // 与页面同色的填充属于页面（连线文字的底色、收起的图下沿），背景图同样透出。
+                    Item::Fill {
+                        rect,
+                        color,
+                        radius,
+                    } if *color == background => {
+                        frame.surface_clipped(at(rect), *radius, *color, area);
                     }
                     Item::Fill { .. } | Item::Corners { .. } | Item::Highlight { .. } => {
                         item.draw_background(frame, (left, top), area);
@@ -735,7 +809,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let border = ColorKey::MarkdownTableLine
                 .override_color(p)
                 .unwrap_or(p.border);
-            frame.rect_clipped(line, border, 0.0, head.rect);
+            frame.rect_clipped(line, 0.0, border, head.rect);
             if let Some(s) = block.scroller_of(head.item) {
                 let scroller = &block.scrolls[s];
                 let strip = Rect::new(
@@ -755,10 +829,22 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewBody);
     }
+    if let Some((search, current)) = matches {
+        let end = (laid.chars, laid.chars);
+        if search.matches_in(end.0, end.1).contains(&end) && laid.has_trailing_empty_line() {
+            let color = if current == Some(end) {
+                current_match_color
+            } else {
+                match_color
+            };
+            let rect = Rect::new(left, origin_y + laid.height, 2.0, app.fonts.line_height);
+            frame.rect_clipped(rect, 2.0, color, area);
+        }
+    }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
-        let scroller = &laid.blocks[i].1.scrolls[s];
+        let scroller = &laid.blocks[i].block.scrolls[s];
         draw_table_fades(frame, p, scroller, strip, off, area);
         let bar = TableBar {
             key: (i, s),
@@ -779,8 +865,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let band = Rect::new(left, origin_y + y, key.width, h);
         frame.rect_clipped(
             band,
-            p.accent.alpha(p.accent.a * alpha),
             TOC_FLASH_RADIUS,
+            p.accent.alpha(p.accent.a * alpha),
             area,
         );
     }
@@ -810,7 +896,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .map(displayed)
         .map(|(_, y, h)| caret_bar(&laid, (y, h), area.y - scroll));
     // 正文中的组字已排入所在的行：光标绘制在其中输入法的光标处，没有光标时不绘制。
-    let inline = laid.blocks.iter().any(|(_, b)| b.preedit);
+    let inline = laid.blocks.iter().any(|entry| entry.block.preedit);
     let composing = composing.filter(|_| inline);
     // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
     // 滑动过程中随所在的块移动。
@@ -831,7 +917,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             };
             // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
             let below = laid.blocks[b]
-                .1
+                .block
                 .preview
                 .map(|(_, top)| top + laid.tops[b] + pad);
             let inner = m
@@ -844,7 +930,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         });
         let point = (x, y + if pinned != 0.0 { pinned } else { shift }, h);
         // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
-        let body = (winc_render::FontKind::Prose, Default::default(), key.base);
+        let body = Font::new(PROSE_FONT, key.base);
         let font = match blank {
             true => Some(body),
             false => font_at(&laid, source),
@@ -891,14 +977,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             }
         };
         // 动画只改变竖线的绘制位置；候选框始终对齐当前输入位置，不追逐动画。
-        app.ime.cursor = Some(draw_live_caret(
-            app,
-            frame,
-            (x, y, h),
-            (painted.x, painted.y, painted.h),
-            shape,
-            clip,
-        ));
+        let modal = app
+            .vim_caret()
+            .filter(|_| app.preedit_at(Focus::Editor).is_empty());
+        app.ime.cursor = modal
+            .and_then(|(pos, modal)| {
+                vim_caret::draw(app, frame, (left, area.y - scroll), pos, modal, clip)
+            })
+            .or_else(|| {
+                Some(draw_live_caret(
+                    app,
+                    frame,
+                    (x, y, h),
+                    (painted.x, painted.y, painted.h),
+                    shape,
+                    clip,
+                ))
+            });
     } else if owns_caret {
         app.caret_hidden();
     }
@@ -922,7 +1017,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 cut.w <= 0.0 || cut.h <= 0.0
             })
     }) {
-        frame.rect_clipped(bar, p.accent.alpha(0.7), 1.0, area);
+        frame.rect_clipped(bar, 1.0, p.accent.alpha(0.7), area);
     }
     // 分栏时在预览的文字中同一位置画出编辑区的光标，与编辑区的光标一同闪烁。
     if let Some(point) = mirrored.filter(|_| app.blink.visible) {
@@ -936,6 +1031,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.mark(Phase::PreviewDecorations);
     }
     draw_broken_links(app, frame, area);
+    drag_view::draw(app, frame, area);
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewLinks);
     }
@@ -978,112 +1074,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
 const TABLE_FADE: f32 = 24.0;
-
-/// 分栏时标出编辑区光标所在行的竖条（窗口坐标）：宽 2 逻辑像素，位于内容左侧。
-///
-/// `(y, h)` 是光标的上边缘（内容坐标，含上边距）和高度，`top` 是内容坐标原点的窗口纵坐标。所在
-/// 行是向左展开的表格时，竖条随表格的左边缘左移，不压在表格上。
-pub(crate) fn caret_bar(laid: &Laid, (y, h): (f32, f32), top: f32) -> Rect {
-    let spread = (laid.table_span(y + h / 2.0 - laid.pad)).map_or(0.0, |(x, _)| x.min(0.0));
-    Rect::new(laid.left + spread - FOLD_ROOM / 2.0 - 1.0, top + y, 2.0, h)
-}
-
-/// 在标题左边画收起、展开下面一节的箭头：鼠标在标题上时显示，收起的标题一直显示，朝右；
-/// 点击的范围记成链接（[`FOLD`]）。
-///
-/// 箭头和右侧的 h1–h6 标记只使用正文左侧已有的留白，不改变标题的排版位置。竖条 `bar`
-/// 落在画了箭头的标题上时控件改用强调色、不再画竖条。返回竖条是否被控件代替。
-fn draw_heading_folds(app: &mut App, frame: &mut Frame<'_>, area: Rect, bar: Option<Rect>) -> bool {
-    let mut covered = false;
-    let Some(laid) = app.preview.markdown.layout.as_ref() else {
-        return covered;
-    };
-    let folds = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
-    let scroll = drawn_scroll(app.preview.markdown.scroll());
-    let (mx, my) = app.mouse();
-    let p = &app.palette;
-    let column = heading_fold_column(laid.left, area);
-    let arrow_size = ARROW * (column.w / HEADING_FOLD_ROOM);
-    let view = scroll - laid.pad;
-    for i in laid.blocks_in(view, view + area.h) {
-        let Some(section) = laid.sections.get(i).and_then(Option::as_ref) else {
-            continue;
-        };
-        let top = area.y - scroll + laid.pad + laid.tops[i];
-        let height = laid.blocks[i].1.height;
-        let folded = folds.is_some_and(|f| f.contains(&section.key));
-        let over = area.contains(mx, my) && (top..top + height).contains(&my);
-        if !(folded || over) {
-            continue;
-        }
-        let start = laid.ranges[i].start;
-        let cy = laid
-            .caret_point(start)
-            .map_or(top + height / 2.0, |(_, y, h)| {
-                area.y - scroll + y + h / 2.0
-            });
-        let hovered = app.pointer.hover == Hover::MarkdownLink(app.hits.markdown_links.len());
-        let marked = bar.is_some_and(|b| (b.y..b.bottom()).contains(&cy));
-        covered |= marked;
-        let color = match (marked, hovered) {
-            (true, _) => p.accent,
-            (false, true) => p.text,
-            (false, false) => p.text_dim,
-        };
-        let turned = if folded {
-            0.0
-        } else {
-            std::f32::consts::FRAC_PI_2
-        };
-        let x = column.x + 1.0 + arrow_size / 2.0;
-        icons::chevron_turned(frame, (x, cy), arrow_size, turned, color, column);
-        let label = Rect::new(
-            column.x + arrow_size + 3.0,
-            cy - 10.0,
-            (column.w - arrow_size - 4.0).max(0.0),
-            20.0,
-        );
-        let level = match section.level {
-            1 => "h1",
-            2 => "h2",
-            3 => "h3",
-            4 => "h4",
-            5 => "h5",
-            _ => "h6",
-        };
-        // 窄视口只有 20 像素留白：按实际字宽缩小标记，标题文字仍保持原位。
-        let measured = frame.measure(FontKind::Ui, HEADING_LEVEL_SIZE, level);
-        let size = HEADING_LEVEL_SIZE * (label.w / measured.max(1.0)).min(1.0);
-        let baseline = crate::view::ui_baseline(app, label, size);
-        frame.text(
-            FontKind::Ui,
-            size,
-            label.x,
-            baseline,
-            level,
-            color,
-            label.intersect(area),
-        );
-        let hit = Rect::new(column.x, cy - 10.0, column.w, 20.0).intersect(area);
-        let url = format!("{FOLD}{}", section.key);
-        app.hits.markdown_links.push((hit, url));
-    }
-    covered
-}
-
-/// 标题折叠控件的绘制与命中列，严格限制在正文左侧已有的留白内。
-fn heading_fold_column(left: f32, area: Rect) -> Rect {
-    let width = (left - area.x).clamp(0.0, HEADING_FOLD_ROOM);
-    Rect::new(left - width, area.y, width, area.h)
-}
-
-/// 返回第 `i` 块的上沿到下一块上沿的距离（逻辑像素）。
-fn room_below(laid: &Laid, i: usize) -> f32 {
-    let top = laid.tops[i];
-    laid.tops
-        .get(i + 1)
-        .map_or(laid.blocks[i].1.height, |next| next - top)
-}
 
 /// mermaid 图的高度上限占预览区高度的比例。
 const TALL_SHARE: f32 = 0.66;
@@ -1200,9 +1190,9 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         .iter()
         .zip(laid.tops.iter().zip(&laid.blocks))
         .enumerate()
-        .filter_map(|(i, (block, (&top, (_, laid))))| match block {
+        .filter_map(|(i, (block, (&top, entry)))| match block {
             winc_preview::markdown::Block::Heading(level, inline) => {
-                Some((*level, inline.text.as_str(), top, laid.height, i))
+                Some((*level, inline.text.as_str(), top, entry.block.height, i))
             }
             _ => None,
         })
@@ -1242,7 +1232,14 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let room = (area.h - pad * 2.0).max(0.0);
     let step = (room / headings.len() as f32).clamp(TOC_BAR + 2.0, TOC_STEP);
     let shown = ((room / step).floor() as usize).min(headings.len());
-    let x0 = (laid.left - TOC_GAP - TOC_CURRENT).max(area.x + TOC_X);
+    // 把手向左偏出预留槽位，指示条再向左让出把手左偏距离的 2 倍，窄窗口中不与把手、折叠箭头
+    // 重叠。
+    let handle_room = if drag::shows_handles(app) {
+        2.0 * drag::HANDLE_LEFT_OFFSET
+    } else {
+        0.0
+    };
+    let x0 = (laid.left - TOC_GAP - TOC_CURRENT - handle_room).max(area.x + TOC_X);
     let y0 = area.y + pad;
     let left = laid.left;
     let width = laid.key.width;
@@ -1256,8 +1253,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         let band = Rect::new(left, y0 - scroll + top, width, height);
         frame.rect_clipped(
             band,
-            p.accent.alpha(p.accent.a * alpha),
             TOC_FLASH_RADIUS,
+            p.accent.alpha(p.accent.a * alpha),
             area,
         );
     }
@@ -1288,7 +1285,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let natural = open.then(|| {
         let widths = headings.iter().map(|(level, title, ..)| {
             let title = heading_title(title);
-            depth(*level) * TOC_INDENT + frame.measure(FontKind::Ui, size, &title)
+            depth(*level) * TOC_INDENT + frame.measure(Font::ui(size), &title)
         });
         toc_natural_width(widths, inner)
     });
@@ -1335,7 +1332,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
             TOC_DASH
         };
         let y = y0 + i as f32 * step + (TOC_BAR - thick) / 2.0;
-        frame.rect_clipped(Rect::new(x0, y, len, thick), color, thick / 2.0, bars_clip);
+        frame.rect_clipped(Rect::new(x0, y, len, thick), thick / 2.0, color, bars_clip);
     }
     let bars_h = (shown.max(1) - 1) as f32 * step + TOC_BAR;
     let bars =
@@ -1407,7 +1404,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                     TOC_ROW,
                 );
                 if app.pointer.hover == Hover::MarkdownToc(TocTarget::Heading(i)) {
-                    frame.rect_clipped(band, p.hover, crate::theme::RADIUS_ROW, reveal);
+                    frame.rect_clipped(band, crate::theme::RADIUS_ROW, p.hover, reveal);
                 }
                 let row_mid = band.y + band.h / 2.0;
                 let from = if i < shown { bar_y(i) } else { row_mid };
@@ -1419,21 +1416,13 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                 let title = heading_title(title);
                 let title = crate::view::ellipsize(frame, &title, size, room);
                 // 当前所在一节的标题加粗显示。
-                let faux = winc_render::Faux {
-                    bold: current == Some(i),
-                    ..Default::default()
+                let font = if current == Some(i) {
+                    Font::ui(size).bold()
+                } else {
+                    Font::ui(size)
                 };
                 let baseline = crate::view::ui_baseline(app, band, size);
-                frame.text_faux(
-                    FontKind::Ui,
-                    faux,
-                    size,
-                    tx,
-                    baseline,
-                    &title,
-                    p.text,
-                    reveal,
-                );
+                frame.text(font, (tx, baseline), &title, p.text, reveal);
                 if live {
                     hits.push((band, TocTarget::Heading(i)));
                 }
@@ -1447,7 +1436,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
             );
             let pin_hovered = app.pointer.hover == Hover::MarkdownToc(TocTarget::Pin);
             if pin_hovered {
-                frame.rect_clipped(pin, p.hover, crate::theme::RADIUS_ROW, reveal);
+                frame.rect_clipped(pin, crate::theme::RADIUS_ROW, p.hover, reveal);
             }
             let color = match (pinned, pin_hovered) {
                 (true, _) => p.accent,
@@ -1478,7 +1467,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                 TOC_DASH
             };
             let dash = Rect::new(card.x + dash_x, mid - thick / 2.0, len, thick);
-            frame.rect_clipped(dash, color, thick / 2.0, area);
+            frame.rect_clipped(dash, thick / 2.0, color, area);
         }
         // 卡片的内边距也算在内：鼠标经过行与行之外的地方时列表不收起。
         if live {
@@ -1536,7 +1525,7 @@ enum Composing {
     Inline(bool),
     /// 代码块和表格中组字覆盖在光标处绘制，字体字号同光标处的文字（`None`：无文字时用等宽
     /// 字体，字号见 [`line_box`]）。
-    Over(Option<(winc_render::FontKind, winc_render::Faux, f32)>),
+    Over(Option<Font>),
 }
 
 /// 绘制可编辑预览中的文字光标（左边缘 `x`、所在那一行的上边缘 `y` 和高度 `h`，窗口坐标），
@@ -1570,35 +1559,28 @@ fn draw_live_caret(
         }
         Composing::Over(font) => font,
     };
-    let (font, faux, size) = font.unwrap_or((
-        winc_render::FontKind::Mono,
-        winc_render::Faux::default(),
-        h / 1.4,
-    ));
+    let font = font.unwrap_or(Font::mono(h / 1.4));
     // 光标的高度和基线均按 [`line_box`] 由字号计算。
-    let baseline = y + size * 1.05;
-    let width = frame.measure_faux(font, faux, size, preedit);
-    frame.rect_clipped(Rect::new(x, y, width, h), p.markdown_bg(), 0.0, clip);
-    frame.text_faux(
+    let baseline = y + font.size * 1.05;
+    let width = frame.measure(font, preedit);
+    frame.surface_clipped(Rect::new(x, y, width, h), 0.0, p.markdown_bg(), clip);
+    frame.text(
         font,
-        faux,
-        size,
-        x,
-        baseline,
+        (x, baseline),
         preedit,
         ColorKey::MarkdownText.get(p),
         clip,
     );
     frame.rect_clipped(
         Rect::new(x, baseline + 3.0, width, 1.0),
-        p.accent,
         0.0,
+        p.accent,
         clip,
     );
     let Some(at) = app.preedit_cursor(preedit) else {
         return Rect::new(x + width, y, 2.0, h);
     };
-    let at = x + frame.measure_faux(font, faux, size, &preedit[..at]);
+    let at = x + frame.measure(font, &preedit[..at]);
     bar(frame, (at, y, h));
     Rect::new(at, y, 2.0, h)
 }
@@ -1611,8 +1593,8 @@ fn code_button(
     clip: Rect,
     icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
-    frame.rect_clipped(button, p.markdown_bg(), 6.0, clip);
-    frame.rect_clipped(button, p.text.alpha(0.08), 6.0, clip);
+    frame.rect_clipped(button, 6.0, p.markdown_bg(), clip);
+    frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     icon(frame, center, p.text_muted, clip);
 }
@@ -1620,7 +1602,7 @@ fn code_button(
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。
 fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: Rect) {
     if checked {
-        frame.rect_clipped(r, ColorKey::MarkdownTaskChecked.get(p), 3.0, clip);
+        frame.rect_clipped(r, 3.0, ColorKey::MarkdownTaskChecked.get(p), clip);
         let (x, y, w, h) = (r.x, r.y, r.w, r.h);
         let mark = [
             Stroke::Line(x + w * 0.26, y + h * 0.52, x + w * 0.43, y + h * 0.69),
@@ -1628,8 +1610,8 @@ fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: 
         ];
         frame.stroke(&mark, 1.5, ColorKey::MarkdownTaskTick.get(p), clip);
     } else {
-        frame.rect_clipped(r, ColorKey::MarkdownTaskBorder.get(p), 3.0, clip);
-        frame.rect_clipped(r.inset(1.0, 1.0), p.markdown_bg(), 2.0, clip);
+        frame.rect_clipped(r, 3.0, ColorKey::MarkdownTaskBorder.get(p), clip);
+        frame.surface_clipped(r.inset(1.0, 1.0), 2.0, p.markdown_bg(), clip);
     }
 }
 

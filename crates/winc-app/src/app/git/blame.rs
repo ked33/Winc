@@ -14,17 +14,17 @@ use std::time::{Duration, Instant};
 
 use ropey::Rope;
 
+use cpui_render::Rect;
 use winc_core::Lines;
 use winc_editor::DocumentId;
 use winc_editor::diff_view::{BlameSource, LEFT, RIGHT};
 use winc_editor::format::Cancel;
 use winc_editor::git::{Blame, BlameCommit};
 use winc_i18n::t;
-use winc_render::Rect;
 
 use super::log::{display_at, local_text, short};
 use super::unusable;
-use crate::app::{App, UserEvent};
+use crate::app::{App, NoticeKind, UserEvent};
 
 /// 逐行追溯一栏的宽度（逻辑像素）。
 ///
@@ -414,7 +414,7 @@ impl App {
                         BlameKey::Section(..) => self.close_combined_blame(done.key),
                     }
                     self.relayout();
-                    self.flash(t!("git-blame-failed", error = e));
+                    self.notify(NoticeKind::Error, t!("git-blame-failed", error = e));
                 }
             }
         }

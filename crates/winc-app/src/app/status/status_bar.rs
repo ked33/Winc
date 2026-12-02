@@ -42,6 +42,8 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 有未经查看即收起的警告或出错时的提醒：点击列出最近的提示。
+    Notices,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -68,6 +70,9 @@ impl App {
         }
         if item == StatusItem::Remote {
             return self.open_remote_picker();
+        }
+        if item == StatusItem::Notices {
+            return self.open_notice_history();
         }
         // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
         if item == StatusItem::Branch {
@@ -104,6 +109,7 @@ impl App {
                 | StatusItem::Terminal
                 | StatusItem::GitPanel
                 | StatusItem::Remote
+                | StatusItem::Notices
                 | StatusItem::Settings
                 | StatusItem::Update,
                 _,
@@ -159,8 +165,12 @@ impl App {
                     .editor
                     .active()
                     .and_then(|d| d.path.as_deref()?.file_name());
-                if let Some(name) = name.and_then(|n| n.to_str()) {
-                    self.use_language(winc_syntax::detect(name));
+                if let Some(name) = name.and_then(|n| n.to_str()).map(str::to_owned) {
+                    self.use_language(winc_syntax::detect(&name));
+                    // 回到按文件名识别（含首行的 `#!`），现场与备份不再记下语言。
+                    if let Some(doc) = self.editor.active_mut() {
+                        doc.set_language(&name);
+                    }
                 }
             }
             _ => {}
@@ -360,10 +370,10 @@ impl App {
                 Some(Delivery::Download) => {
                     let page = crate::release_notes::downloads(winc_i18n::locale());
                     if let Err(e) = crate::system::open_url(page) {
-                        self.flash(t!(
-                            "preview-markdown-link-open-failed",
-                            error = e.to_string()
-                        ));
+                        self.notify(
+                            NoticeKind::Error,
+                            t!("preview-markdown-link-open-failed", error = e.to_string()),
+                        );
                     }
                 }
                 Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),

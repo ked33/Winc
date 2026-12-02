@@ -73,6 +73,29 @@ fn selection_and_editing() {
 }
 
 #[test]
+fn word_moves_split_cjk_from_latin_and_punctuation() {
+    let mut f = field("查找VSCode配置，结果");
+    f.move_to_edge(false, false);
+    let mut stops = vec![];
+    for _ in 0..5 {
+        f.move_caret(Unit::Word, true, false);
+        stops.push(f.text()[..f.caret()].to_owned());
+    }
+    assert_eq!(
+        stops,
+        [
+            "查找",
+            "查找VSCode",
+            "查找VSCode配置",
+            "查找VSCode配置，",
+            "查找VSCode配置，结果"
+        ]
+    );
+    f.select_word_at("查找VS".len());
+    assert_eq!(f.selected_text(), "VSCode");
+}
+
+#[test]
 fn insert_keeps_first_line_and_applies_filter() {
     let mut f = field("ab\ncd");
     assert_eq!(f.text(), "ab");

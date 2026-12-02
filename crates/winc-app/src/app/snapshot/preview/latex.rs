@@ -261,6 +261,10 @@ fn compiled_pdfs_replace_the_reading_view() {
     assert_eq!(app.pointer.hover, Hover::LatexProblem(3));
     let (_, tip) = app.latex_problem_tip(3).unwrap();
     assert!(tip.contains("Undefined control sequence"), "{tip}");
+    assert!(app.run_action(crate::keymap::Action::ToggleLineNumbers));
+    assert_eq!(app.latex_problem_at(dot.0, dot.1), None);
+    assert_eq!(app.latex_problem_tip(3), None);
+    assert!(app.run_action(crate::keymap::Action::ToggleLineNumbers));
     app.on_mouse_move(0.0, 0.0);
     // 点错误数列出各处错误，选一项跳过去。
     assert_eq!(app.latex_problem_count(), 1);

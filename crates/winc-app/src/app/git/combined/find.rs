@@ -49,6 +49,25 @@ impl App {
         Some((doc.id, selection))
     }
 
+    /// 返回该段查找的一侧及文字在快照中的起点。
+    pub(crate) fn combined_search_start(&self, section: usize) -> Option<(usize, usize)> {
+        let tab = self.combined_tab()?;
+        let find = tab
+            .find
+            .as_ref()
+            .filter(|f| f.generation == tab.generation)?;
+        let doc = self.editor.document(tab.doc)?;
+        if self.bars.search.snapshot_side(doc) != Some(FIND_SIDE + tab.generation as usize) {
+            return None;
+        }
+        let i = find
+            .parts
+            .binary_search_by_key(&section, |part| part.0)
+            .ok()?;
+        let (_, side, start) = find.parts[i];
+        Some((side, start))
+    }
+
     /// 选中查找快照中 `start..end` 处的匹配：展开它所在的段和折叠的未更改内容，标为选区，看不见
     /// 时滚到视口上部三分之一处。
     pub(in crate::app) fn combined_reveal_match(&mut self, start: usize, end: usize) {
@@ -109,11 +128,18 @@ fn find_text(sections: &[Section], generation: u64) -> FindText {
             continue;
         };
         let side = if view.new.missing { LEFT } else { RIGHT };
+        if !parts.is_empty() {
+            let end = text.len_chars();
+            let separator = if text.get_char(end.saturating_sub(1)) == Some('\r') {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            text.insert(end, separator);
+        }
         parts.push((i, side, text.len_chars()));
         let end = text.len_chars();
         text.insert(end, &view.side(side).text.to_string());
-        let end = text.len_chars();
-        text.insert(end, "\n");
     }
     FindText {
         generation,

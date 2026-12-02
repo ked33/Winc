@@ -2,7 +2,7 @@
 
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWM_CLOAKED_APP, DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection, DC_BRUSH,
@@ -15,7 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
-use super::*;
+use crate::windows::cloak::set_hwnd_cloaked;
 
 const SIZE: i32 = 16;
 const DARK: u32 = 0x0033_2211;
@@ -167,7 +167,10 @@ impl Drop for Frame {
 #[test]
 fn cloaked_visible_window_accepts_first_frame_before_uncloaking() {
     let window = TestWindow::new();
-    assert!(set_cloaked(window.0, true), "DWM cloak must be supported");
+    assert!(
+        set_hwnd_cloaked(window.0, true),
+        "DWM cloak must be supported"
+    );
     assert_ne!(window.cloaked() & DWM_CLOAKED_APP, 0);
     // SAFETY: 此时已遮蔽，不会显示到桌面；不激活窗口，只开启 GDI 可见区域。
     unsafe { ShowWindow(window.0, SW_SHOWNOACTIVATE) };
@@ -201,7 +204,7 @@ fn cloaked_visible_window_accepts_first_frame_before_uncloaking() {
     // 查询解除遮蔽的结果时仍不露出窗口：先隐藏，再清除本应用设置的 cloak 位。
     // SAFETY: 窗口存活，在创建线程操作；隐藏后取消遮蔽不会出现在桌面。
     unsafe { ShowWindow(window.0, SW_HIDE) };
-    assert!(set_cloaked(window.0, false));
+    assert!(set_hwnd_cloaked(window.0, false));
     assert_eq!(window.cloaked() & DWM_CLOAKED_APP, 0);
     // SAFETY: 仅读取这个仍存活窗口的可见位。
     assert_eq!(unsafe { IsWindowVisible(window.0) }, 0);

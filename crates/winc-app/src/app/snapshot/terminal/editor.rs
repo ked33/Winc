@@ -333,7 +333,7 @@ fn snapshot_terminal_prompt() {
 /// # Panics
 ///
 /// 最近一帧没有画出该按钮时 panic，调用前须先 [`paint`]。
-fn header_hit(app: &App, hit: HeaderHit) -> winc_render::Rect {
+fn header_hit(app: &App, hit: HeaderHit) -> cpui_render::Rect {
     app.hits
         .terminal
         .iter()
@@ -990,10 +990,10 @@ fn bells_and_notifications_reach_the_user() {
             body: "完成".into(),
         },
     );
-    assert_eq!(app.notice.text.as_deref(), Some("构建：完成"));
+    assert_eq!(app.notices.text(), Some("构建：完成"));
 
     // 窗口不在前台：回到窗口时再提示。
-    app.notice.text = None;
+    app.notices.clear();
     app.window.focused = false;
     event(
         &mut app,
@@ -1003,9 +1003,9 @@ fn bells_and_notifications_reach_the_user() {
             body: "测试通过".into(),
         },
     );
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     app.terminal_window_focused();
-    assert_eq!(app.notice.text.as_deref(), Some("测试通过"));
+    assert_eq!(app.notices.text(), Some("测试通过"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1045,7 +1045,7 @@ fn notices_and_cards_stay_in_the_maximized_terminal() {
     assert_eq!((area.x, area.right()), (content.x, content.right()));
     assert!(area.y > content.y && area.bottom() == content.bottom());
     let (card, buttons) = app.hits.conflict_card.clone().unwrap();
-    let notice = app.hits.notice_card.unwrap();
+    let notice = app.hits.notices[0].card;
     for rect in [card, notice] {
         assert!(
             rect.x > area.x && rect.right() < area.right() && rect.y > area.y,
@@ -1061,7 +1061,7 @@ fn notices_and_cards_stay_in_the_maximized_terminal() {
     // 消息完整显示：提示条比图标和留白宽出整条消息。
     let mut text = 0.0;
     let renderer = app.frame.renderer.as_mut().unwrap();
-    renderer.draw(|frame| text = frame.measure(winc_render::FontKind::Ui, app.fonts.ui, message));
+    renderer.draw(|frame| text = frame.measure(Font::ui(app.fonts.ui), message));
     let pad = crate::view::NOTICE_TEXT_X;
     assert!(notice.w >= text + pad, "{} < {text}", notice.w);
 

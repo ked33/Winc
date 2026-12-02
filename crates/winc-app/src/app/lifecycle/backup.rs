@@ -379,6 +379,25 @@ pub(crate) fn restore_prepared(
             doc.set_locked(true);
         }
     }
+    // 尚未读取的标签读取后仍沿用此处选择的语言。
+    for (path, id) in session.iter().flat_map(|session| &session.languages) {
+        let at = |doc: &&mut Document| doc.path.as_deref() == Some(path.as_path());
+        let doc = editor.documents.iter_mut().find(at);
+        if let (Some(doc), Some(language)) = (doc, winc_syntax::by_id(id)) {
+            doc.choose_language(language);
+        }
+    }
+    // 尚未读取的标签读取时按选过的编码解码，取自备份的标签之后从磁盘重读时按该编码解码；恢复
+    // 之前已读取的标签不受影响。
+    for (path, key) in session.iter().flat_map(|session| &session.encodings) {
+        let from_backup = |doc: &Document| restored.backups.iter().any(|(id, _)| *id == doc.id);
+        let doc = (editor.documents.iter_mut())
+            .find(|doc| doc.path.as_deref() == Some(path.as_path()))
+            .filter(|doc| doc.is_pending() || from_backup(doc));
+        if let (Some(doc), Some(encoding)) = (doc, winc_editor::Encoding::from_key(key)) {
+            doc.restore_chosen_encoding(encoding);
+        }
+    }
 
     let mut terminal_active = None;
     if let Some(session) = session {

@@ -218,6 +218,14 @@ editor-vim-help-supported = 支持
 editor-vim-help-unsupported = 不支持
 editor-vim-help-ex = 命令行的命令（方括号中的部分可省略）
 editor-vim-help-options = :set 的选项（括号中是缩写）
+editor-vim-help-lists = 列表与只读视图（文件树、搜索结果、大纲、提交列表、Git 日志、只读的预览）
+editor-vim-help-list-move = 上下移动
+editor-vim-help-list-ends = 移到第一行、最后一行
+editor-vim-help-list-page = 向下、向上翻页
+editor-vim-help-list-fold = 收起、展开（仅列表）
+editor-vim-help-list-open = 打开（仅列表）
+editor-vim-help-list-focus = 在侧栏、编辑区与终端之间移动焦点
+editor-vim-help-tree = 文件树
 editor-vim-key-notice = { $key } 已由 Vim 处理，未执行「{ $action }」
 
 ## 复制和粘贴。
@@ -236,6 +244,8 @@ editor-paste-image-markdown-only = 图片只能粘贴到 Markdown 文件或文�
 editor-paste-image-save-failed = 无法保存图片：{ $error }
 editor-paste-clipboard-empty = 剪贴板为空
 editor-paste-clipboard-unavailable = 无法写入系统剪贴板
+editor-copied-image = 已复制图片
+editor-copy-image-failed = 无法复制图片：{ $error }
 editor-paste-copy-name = { $stem } 副本{ $ext }
 editor-paste-copy-name-numbered = { $stem } 副本 { $number }{ $ext }
 

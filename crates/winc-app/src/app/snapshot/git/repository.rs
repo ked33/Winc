@@ -869,12 +869,12 @@ fn old_git_is_reported_once() {
     let minimum = winc_editor::git::MINIMUM_VERSION;
     app.warn_old_git(None);
     app.warn_old_git(Some(minimum));
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     app.warn_old_git(Some((minimum.0, minimum.1 - 1)));
-    let text = app.notice.text.take().expect("旧版本应有提示");
+    let text = app.notices.take_text().expect("旧版本应有提示");
     assert!(text.contains("2.23") && text.contains("2.24"), "{text}");
     app.warn_old_git(Some((1, 9)));
-    assert_eq!(app.notice.text, None);
+    assert!(app.notices.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

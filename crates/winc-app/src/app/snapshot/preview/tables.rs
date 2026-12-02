@@ -7,10 +7,7 @@ mod transitions;
 
 /// 改变离屏窗口尺寸，重新排版并限制滚动位置。
 fn resize_table_view(app: &mut App, size: (f32, f32)) {
-    app.frame.renderer = Some(
-        winc_render::Renderer::offscreen(size.0, size.1, SCALE, app.palette.frame_bg, None, None)
-            .unwrap(),
-    );
+    app.frame.renderer = Some(offscreen(&app, (size.0, size.1), SCALE));
     app.relayout();
     app.clamp_scroll();
 }
@@ -21,7 +18,8 @@ fn table_boxes(app: &App) -> Vec<(usize, usize, Rect, f32)> {
     laid.blocks
         .iter()
         .enumerate()
-        .flat_map(|(i, (_, block))| {
+        .flat_map(|(i, entry)| {
+            let block = &entry.block;
             block.tables.iter().map(move |&k| {
                 let k = k as usize;
                 let winc_typeset::Item::Table { rect, rows, .. } = &block.items[k] else {
@@ -125,7 +123,7 @@ fn pinned_headers_cover_body_glyphs_at_fractional_pixel_edges() {
         let x1 = ((head.rect.x + head.rect.w * 0.65) * scale).floor() as usize;
         let y0 = (head.rect.y * scale).floor() as usize;
         assert!(x1 > x0);
-        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
         (y0..y0 + 3)
             .flat_map(|y| {
                 let start = y * image.width as usize;
@@ -140,21 +138,20 @@ fn pinned_headers_cover_body_glyphs_at_fractional_pixel_edges() {
         paint(&mut app);
         app.set_preview_mode(PreviewMode::Preview);
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            app.frame.renderer = Some(
-                Renderer::offscreen(800.0, 480.0, scale, app.palette.frame_bg, None, None).unwrap(),
-            );
+            app.frame.renderer = Some(offscreen(&app, (800.0, 480.0), scale));
             app.measure_fonts();
             settle(&mut app);
             // 使用真实标题栏高度；46 * 1.25 = 57.5，旧的底色 round 比字形 clip floor 少一行。
             assert_eq!(app.preview.markdown.area.y, crate::theme::TOP_BAR_END);
             let (block, item, table, header_h) = table_boxes(&app)[0];
             let laid = app.preview.markdown.layout.as_ref().unwrap();
-            let winc_typeset::Item::Table { rows, .. } = &laid.blocks[block].1.items[item] else {
+            let winc_typeset::Item::Table { rows, .. } = &laid.blocks[block].block.items[item]
+            else {
                 unreachable!()
             };
             let reference_scroll = table.y + header_h + rows[1] / 2.0;
             let body_baseline = laid.blocks[block]
-                .1
+                .block
                 .items
                 .iter()
                 .find_map(|item| match item {
@@ -801,7 +798,7 @@ fn tables_wrap_within_the_body_and_ignore_unused_margins() {
         assert!(
             laid.blocks
                 .iter()
-                .all(|(_, block)| block.scrolls.is_empty())
+                .all(|entry| entry.block.scrolls.is_empty())
         );
         let cells = table_cells(app);
         assert_eq!((cells.len(), cells[0].len()), (2, 3));
@@ -983,8 +980,8 @@ fn relayouts_leave_a_wide_table_where_it_was_scrolled() {
     let scrolled = app.markdown_table_scroll(key);
     assert!(scrolled > 0.0);
 
-    let narrow = Renderer::offscreen(1000.0, SIZE.1, SCALE, app.palette.frame_bg, None, None);
-    app.frame.renderer = Some(narrow.unwrap());
+    let narrow = offscreen(&app, (1000.0, SIZE.1), SCALE);
+    app.frame.renderer = Some(narrow);
     app.measure_fonts();
     settle(&mut app);
     assert_eq!(app.markdown_table_scroll(key), scrolled);
@@ -1025,9 +1022,9 @@ fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
         let block = &laid
             .blocks
             .iter()
-            .find(|(_, block)| !block.tables.is_empty())
+            .find(|entry| !entry.block.tables.is_empty())
             .unwrap()
-            .1;
+            .block;
         let rect = block
             .items
             .iter()
@@ -1147,7 +1144,7 @@ fn shoot_wide_tables_within_the_body() {
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
         let (mut app, dir) = live_doc(&format!("md-table-body-{theme}"), &text);
-        app.palette = Arc::new(crate::theme::Palette::for_dark(dark).clone());
+        app.palette = Arc::clone(&app.themes.list(dark)[0].palette);
         app.config.markdown_toc = Some(true);
         app.config.markdown_line_numbers = Some(false);
         app.toggle_sidebar();
@@ -1183,8 +1180,8 @@ fn the_split_caret_bar_stays_beside_the_table() {
         "md-split-caret-bar",
         &format!("前文\n\n{head}\n{rule}\n{row}\n\n后文\n"),
     );
-    let wide = Renderer::offscreen(2600.0, SIZE.1, SCALE, app.palette.frame_bg, None, None);
-    app.frame.renderer = Some(wide.unwrap());
+    let wide = offscreen(&app, (2600.0, SIZE.1), SCALE);
+    app.frame.renderer = Some(wide);
     app.measure_fonts();
     app.set_preview_mode(PreviewMode::Split);
     settle(&mut app);

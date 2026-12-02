@@ -27,6 +27,8 @@ use crate::app::git::merge::MergeTarget;
 /// `index` 超出 `documents` 的范围时 panic。
 pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let layout = app.layout;
+    let pad = app.text_pad();
+    let line_numbers = app.line_numbers_shown();
 
     // 折叠或展开动画进行中，按展开后的位置与高度绘制：临时替换为该状态的折叠与滚动位置，
     // 绘制后恢复。
@@ -58,7 +60,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     // CSV 按列对齐时需要每一列的起始位置。
     let tab_width = doc.tab_width(app.editor.tab_width);
     let columns = doc.columns(tab_width);
-    let origin_x = layout.text.x + TEXT_PAD - doc.scroll_x;
+    let origin_x = layout.text.x + pad - doc.scroll_x;
     let span = (origin_x, layout.text.right(), app.metrics.cell);
     let read_cap = line_read_cap(doc, columns.is_some(), span, (layout.text.x, tab_width));
     let mut pending = false;
@@ -76,8 +78,8 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         })
         .collect();
     app.caches.highlight_pending |= pending;
-    // 鼠标在行号栏上时，所有可折叠的行都绘制箭头（已折叠的行始终绘制）。
-    let foldable: Vec<usize> = if app.pointer.hover == Hover::Gutter {
+    // 鼠标在行号栏上时，所有可折叠的行都绘制箭头（已折叠的行始终绘制）；隐藏行号时不画箭头。
+    let foldable: Vec<usize> = if line_numbers && app.pointer.hover == Hover::Gutter {
         let tab_width = doc.tab_width(app.editor.tab_width);
         doc.block_starts(segments.iter().flat_map(|r| r.clone()), tab_width)
     } else {
@@ -89,7 +91,8 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     let conflicts = app.conflicts(index);
     let mut merge_hits = Vec::new();
 
-    // 与 `HEAD` 比较得到的改动绘制在行号右侧；改动卡片打开的一处在文字区铺一层底色。
+    // 与 `HEAD` 或已保存的版本比较得到的改动绘制在行号右侧；改动卡片打开的一处在文字区铺一层
+    // 底色。
     app.update_line_changes(index);
     let id = app.editor.documents[index].id;
 
@@ -123,9 +126,11 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         let text = doc.text();
         let tab_width = doc.tab_width(app.editor.tab_width);
         let lh = app.fonts.line_height;
-        // 查找对象是分栏右侧的预览时，匹配位置属于预览文字，不在左侧标注。
-        let show_matches =
-            (layout.search.h > 0.0 || app.vim_highlights()) && !app.markdown_focused();
+        // 查找对象是分栏右侧的预览时，匹配位置属于预览文字，不在左侧标注；其他窗格中的文档
+        // 不属于查找结果，不标注，也不计入窗口应覆盖的范围（见 `Search::matches_in`）。
+        let show_matches = (layout.search.h > 0.0 || app.vim_highlights())
+            && !app.markdown_focused()
+            && app.bars.search.document() == Some(doc.id);
 
         let selection = doc.selection;
         // Vim 的可视模式下光标画在选区的光标一端所含的字符上。
@@ -562,7 +567,7 @@ impl Screen<'_> {
         if !self.app.merge_panes_placed() {
             return;
         }
-        let p = &self.app.palette;
+        let p = &*self.app.palette;
         let editor = self.app.layout.editor;
         let clip = Rect::new(editor.x, self.text_rect.y, editor.w, self.text_rect.h);
         // 冲突在两侧各有一段，底色半透明，只按第一侧绘制，避免叠加后颜色加深。
@@ -580,7 +585,7 @@ impl Screen<'_> {
                 let line = segment.file.start;
                 if self.visible.contains(&line) && self.shown(line) {
                     let mark = Rect::new(editor.x, self.row_y(line) - 1.0, editor.w, 2.0);
-                    frame.rect_clipped(mark, edge, 0.0, clip);
+                    frame.rect_clipped(mark, 0.0, edge, clip);
                 }
                 continue;
             }
@@ -589,7 +594,7 @@ impl Screen<'_> {
                 if self.shown(line) {
                     let h = self.doc.rows_of(line) as f32 * self.lh;
                     let band = Rect::new(editor.x, self.row_y(line), editor.w, h);
-                    frame.rect_clipped(band, color, 0.0, clip);
+                    frame.rect_clipped(band, 0.0, color, clip);
                 }
             }
         }
@@ -597,7 +602,7 @@ impl Screen<'_> {
 
     /// 为合并冲突的当前、对方、共同祖先各铺一种底色；标记行在文字绘制后绘制为标题。
     fn draw_conflict_tints(&self, frame: &mut Frame<'_>, conflicts: &[Conflict]) {
-        let p = &self.app.palette;
+        let p = &*self.app.palette;
         let text_rect = self.text_rect;
         for conflict in conflicts {
             let lines = conflict.lines();
@@ -607,7 +612,7 @@ impl Screen<'_> {
                 {
                     let h = self.doc.rows_of(line) as f32 * self.lh;
                     let band = Rect::new(text_rect.x, self.row_y(line), text_rect.w, h);
-                    frame.rect_clipped(band, color, 0.0, text_rect);
+                    frame.rect_clipped(band, 0.0, color, text_rect);
                 }
             }
         }
@@ -630,14 +635,14 @@ impl Screen<'_> {
                     self.row_y(line)
                 };
                 let mark = Rect::new(text_rect.x, y - 1.0, text_rect.w, 2.0);
-                frame.rect_clipped(mark, shade.edge, 0.0, text_rect);
+                frame.rect_clipped(mark, 0.0, shade.edge, text_rect);
             }
         } else {
             for line in h.new.start.max(self.visible.start)..h.new.end.min(self.visible.end) {
                 if self.shown(line) {
                     let h = self.doc.rows_of(line) as f32 * self.lh;
                     let band = Rect::new(text_rect.x, self.row_y(line), text_rect.w, h);
-                    frame.rect_clipped(band, shade.line.alpha(0.6), 0.0, text_rect);
+                    frame.rect_clipped(band, 0.0, shade.line.alpha(0.6), text_rect);
                 }
             }
         }
@@ -650,7 +655,7 @@ impl Screen<'_> {
         for &column in &self.app.config.editor_rulers {
             let x = (self.origin_x + column as f32 * self.cell).round();
             let line = Rect::new(x, self.text_rect.y, 1.0, self.text_rect.h);
-            frame.rect_clipped(line, color, 0.0, self.text_rect);
+            frame.rect_clipped(line, 0.0, color, self.text_rect);
         }
     }
 
@@ -701,7 +706,7 @@ impl Screen<'_> {
         let editor = self.editor;
         let y = self.part_y(line, part);
         let row = Rect::new(editor.x + 6.0, y, editor.w - 12.0, self.lh);
-        frame.rect_clipped(row, self.app.palette.current_line, RADIUS_ROW, editor);
+        frame.rect_clipped(row, RADIUS_ROW, self.app.palette.current_line, editor);
     }
 
     /// 绘制主选区和其余选区。

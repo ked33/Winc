@@ -36,25 +36,38 @@ fn head_cells(line: ropey::RopeSlice<'_>, tab_width: usize) -> usize {
 }
 
 impl App {
-    /// 返回行号栏的宽度（逻辑像素）：随行数的位数变化，至少按 2 位计算。
+    /// 返回行号栏的宽度（逻辑像素）。显示行号时随行数的位数变化，至少按 2 位计算。
     ///
-    /// 不显示行号时只保留两侧供折叠箭头、书签和改动标记使用的空白。
+    /// 隐藏行号时只保留改动标记栏。开启逐行追溯时，两种布局都计入追溯栏的宽度。
     pub(in crate::app) fn gutter_width(&self) -> f32 {
+        if !self.line_numbers_shown() {
+            return GUTTER_MARK_STRIP + self.blame_width();
+        }
         let digits = self.line_count().max(1).ilog10() as usize + 1;
-        let numbers = if self.config.line_numbers == Some(false) {
-            0.0
-        } else {
-            digits.max(2) as f32 * self.metrics.cell
-        };
+        let numbers = digits.max(2) as f32 * self.metrics.cell;
         numbers + 2.0 * GUTTER_PADDING + self.blame_width()
+    }
+
+    /// 是否在编辑区左侧显示行号。隐藏时行号栏只保留改动标记栏，不画折叠箭头和书签。
+    pub(crate) fn line_numbers_shown(&self) -> bool {
+        self.config.line_numbers != Some(false)
+    }
+
+    /// 返回文本区左侧的留白（逻辑像素），随是否显示行号变化，绘制和坐标换算共用。
+    pub(crate) fn text_pad(&self) -> f32 {
+        if !self.line_numbers_shown() {
+            NARROW_TEXT_PAD
+        } else {
+            TEXT_PAD
+        }
     }
 
     /// 返回自动换行时一个显示行可容纳的单元格数，至少 10 格。
     ///
-    /// 可用宽度为文本区宽度减去左侧留白 `TEXT_PAD` 和右侧滚动条 `SCROLLBAR_HIT`。
+    /// 可用宽度为文本区宽度减去左侧留白和右侧滚动条宽度。
     /// 下限取自调参：窗口极窄时每个显示行仍能显示若干字符。
     fn wrap_cells(&self) -> usize {
-        let room = self.layout.text.w - TEXT_PAD - SCROLLBAR_HIT;
+        let room = self.layout.text.w - self.text_pad() - SCROLLBAR_HIT;
         ((room / self.metrics.cell).floor() as usize).max(10)
     }
 
@@ -372,7 +385,7 @@ impl App {
             return Some(doc.text().end_pos());
         }
         // 超长行末尾的滚动距离可达数千万像素；先升到双精度，避免加回滚动量时丢失半字宽。
-        let cell = ((f64::from(x) - f64::from(t.x + TEXT_PAD) + f64::from(doc.scroll_x))
+        let cell = ((f64::from(x) - f64::from(t.x + self.text_pad()) + f64::from(doc.scroll_x))
             / f64::from(self.metrics.cell))
         .round()
         .max(0.0) as usize;
@@ -403,6 +416,7 @@ impl App {
     /// 范围只按可见行中最长的一行计算。
     pub(crate) fn text_max_scroll_x(&mut self) -> f32 {
         let width = self.layout.text.w;
+        let pad = self.text_pad();
         let visible = self.visible_lines() + 1;
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
@@ -416,7 +430,7 @@ impl App {
         let segments =
             doc.folds()
                 .segments(doc.scroll_line as usize, visible, doc.text().line_count());
-        // 绘制滚动条与限制滚动位置每帧都会调用；可见行和宽度不变时复用上次的结果。
+        // 绘制滚动条与限制滚动位置每帧都会调用，可见行、宽度和留白不变时可复用结果。
         // 每条超长行需测量前 `MAX_LINE_CHARS` 个字符，逐帧重算开销过大。
         let key = MaxScrollKey {
             doc: doc.id,
@@ -424,6 +438,7 @@ impl App {
             segments: segments.clone(),
             tab_width,
             width: width.to_bits(),
+            pad: pad.to_bits(),
             cell: cell.to_bits(),
             epoch: doc.long_lines_epoch(),
         };
@@ -466,7 +481,7 @@ impl App {
                 let estimate = text.chars().count() as f32 * size;
                 let measured = renderer
                     .as_ref()
-                    .map(|r| r.measure(FontKind::Ui, size, &text));
+                    .map(|r| r.font_system().measure(Font::ui(size), &text));
                 ((measured.unwrap_or(estimate) + 24.0) / cell).ceil() as usize
             })
         };
@@ -493,7 +508,7 @@ impl App {
             };
             widest = widest.max(shift + cells);
         }
-        let max_x = (widest as f32 * cell - width + TEXT_PAD + cell * 8.0).max(0.0);
+        let max_x = (widest as f32 * cell - width + pad + cell * 8.0).max(0.0);
         self.caches.max_scroll_x = Some((key, max_x));
         max_x
     }
@@ -796,10 +811,15 @@ impl App {
             return;
         };
         let revision = doc.revision;
-        if heading_gap && doc.execute_with_blank_line_after(&command, tab_width) {
-            self.finish_live_line_insertion();
-        } else {
+        let inserted = heading_gap && doc.execute_with_blank_line_after(&command, tab_width);
+        if !inserted {
             doc.execute(command, page, tab_width);
+        }
+        if doc.revision != revision {
+            self.end_stale_text_drag();
+        }
+        if inserted {
+            self.finish_live_line_insertion();
         }
         if let Some(input) = input {
             self.vim_typed(input);
@@ -892,8 +912,9 @@ pub(crate) struct MaxScrollKey {
     /// 可见的各段行（行号，左闭右开）。
     segments: Vec<std::ops::Range<usize>>,
     tab_width: usize,
-    /// 文字区宽度和单元格宽度（逻辑像素）的位表示。
+    /// 文字区宽度、左侧留白和单元格宽度（逻辑像素）的位表示。
     width: u32,
+    pad: u32,
     cell: u32,
     /// 超长行列索引的计数：展开的行的宽度随之变化，见 `Document::long_lines_epoch`。
     epoch: u64,

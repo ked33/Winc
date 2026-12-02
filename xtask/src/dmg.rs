@@ -77,8 +77,9 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     .map_err(io)?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(io)?;
     write_services_menu(&contents.join("Resources"))?;
-    // 远端的服务进程是 Linux 的程序，不是本应用的可执行代码：放在 Resources 中，由应用的签名
-    // 一并封存。没有构建过（`cargo xtask server`）时不带，这个应用包不能连接远端主机。
+    // 远端的服务进程不是本应用的一部分：放在 Resources 中，由应用的签名一并封存。macOS 的程序
+    // 由链接器连同签名一起产出，上传到那台主机后直接运行。没有构建过（`cargo xtask server`）时
+    // 不带，这个应用包不能连接远端主机。
     let mut servers = 0;
     for (_, name) in crate::server::PROGRAMS {
         let built = crate::server::dir().join(name);
@@ -86,6 +87,10 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
             std::fs::copy(&built, contents.join("Resources").join(name)).map_err(io)?;
             servers += 1;
         }
+    }
+    // 许可证和版权声明随程序分发，其中包括所用 CPUI 的声明。
+    for name in ["LICENSE", "NOTICE"] {
+        std::fs::copy(root().join(name), contents.join("Resources").join(name)).map_err(io)?;
     }
     // 图标必须在签名之前放进去：签名会封存 Resources 里的全部文件。
     let icon = contents.join("Resources").join(format!("{ICON_NAME}.icns"));
@@ -677,9 +682,11 @@ fn write_services_menu(resources: &Path) -> Result<(), String> {
 
 /// 按扩展名声明的文本类型，同 Windows 安装包登记的文本类型（测试核对两处一致）。
 const TEXT_EXTENSIONS: &[&str] = &[
+    "asd",
     "ash",
     "astro",
     "atom",
+    "axaml",
     "bash",
     "bb",
     "bzl",
@@ -687,6 +694,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "cc",
     "cfg",
     "cjs",
+    "cl",
     "clj",
     "cljc",
     "cljs",
@@ -763,7 +771,9 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "kts",
     "less",
     "liquid",
+    "lisp",
     "log",
+    "lsp",
     "ltx",
     "lua",
     "luau",
@@ -846,6 +856,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "tsv",
     "tsx",
     "txt",
+    "typ",
     "vbproj",
     "vcxproj",
     "vue",

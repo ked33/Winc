@@ -141,3 +141,75 @@ fn a_window_covering_the_usable_area_is_neither_restored_nor_recorded() {
     assert!(!covers((1280.0, 1368.0), screen.work));
     assert!(!covers((2581.0, 1390.0), None));
 }
+
+#[test]
+fn a_scale_change_on_a_restoring_window_keeps_its_normal_size() {
+    // 最小化的无边框窗口在还原时处理缩放比例的变化，换算之前的内容区为最小化窗口的 160×28。
+    let normal = frame(Some((100.0, 80.0)), 1200.0, 800.0, 1.5);
+    let minimized = PhysicalSize::new(160, 28);
+    assert_eq!(
+        rescaled_size(minimized, false, 1.0, Some(&normal)),
+        Some(PhysicalSize::new(1200, 800))
+    );
+    assert_eq!(
+        rescaled_size(minimized, false, 1.5, Some(&normal)),
+        Some(PhysicalSize::new(1800, 1200))
+    );
+    // 系统仍报告最小化时同样改用记录的大小。
+    assert_eq!(
+        rescaled_size(PhysicalSize::new(1800, 1200), true, 1.0, Some(&normal)),
+        Some(PhysicalSize::new(1200, 800))
+    );
+    // 正常显示的窗口沿用 winit 换算的大小，包括最小尺寸的窗口。
+    assert_eq!(
+        rescaled_size(PhysicalSize::new(1800, 1200), false, 1.0, Some(&normal)),
+        None
+    );
+    assert_eq!(
+        rescaled_size(PhysicalSize::new(960, 630), false, 1.0, Some(&normal)),
+        None
+    );
+}
+
+#[test]
+fn a_rescaled_window_never_falls_below_the_minimum_size() {
+    let minimized = PhysicalSize::new(160, 28);
+    // 没有记录时使用默认大小；记录的大小小于最小尺寸时使用最小尺寸。
+    assert_eq!(
+        rescaled_size(minimized, false, 1.5, None),
+        Some(PhysicalSize::new(1920, 1230))
+    );
+    let tiny = frame(None, 107.0, 19.0, 1.0);
+    assert_eq!(
+        rescaled_size(minimized, false, 1.5, Some(&tiny)),
+        Some(PhysicalSize::new(960, 630))
+    );
+}
+
+#[test]
+fn a_restored_window_below_the_minimum_size_returns_to_its_normal_size() {
+    let normal = frame(Some((100.0, 80.0)), 1200.0, 800.0, 1.0);
+    // 在 150% 下最小化、在 100% 下还原后的大小为 160×28 × 100% ÷ 150%。
+    assert_eq!(
+        restored_size(PhysicalSize::new(107, 19), 1.0, Some(&normal)),
+        Some(PhysicalSize::new(1200, 800))
+    );
+    // 只剩顶栏高度的窗口同样恢复，单位为新缩放比例下的物理像素。
+    assert_eq!(
+        restored_size(PhysicalSize::new(1800, 42), 1.5, Some(&normal)),
+        Some(PhysicalSize::new(1800, 1200))
+    );
+    // 最小尺寸本身，以及换算时舍入造成的 1 物理像素差值，不视为小于最小尺寸。
+    assert_eq!(
+        restored_size(PhysicalSize::new(960, 630), 1.5, Some(&normal)),
+        None
+    );
+    assert_eq!(
+        restored_size(PhysicalSize::new(1119, 734), 1.75, Some(&normal)),
+        None
+    );
+    assert_eq!(
+        restored_size(PhysicalSize::new(1200, 800), 1.0, Some(&normal)),
+        None
+    );
+}

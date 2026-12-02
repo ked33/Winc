@@ -43,6 +43,28 @@ fn touching_elements_keeps_their_markers_hidden() {
 }
 
 #[test]
+fn cjk_emphasis_markers_show_when_touched() {
+    assert_eq!(shown("前|字**“引号”**后"), "前字“引号”后");
+    assert_eq!(shown("前字**“引|号”**后"), "前字‹**›“引号”‹**›后");
+}
+
+#[test]
+fn cjk_emphasis_repairs_pairs_before_revealing_markers() {
+    assert_eq!(
+        shown("|他说**“好”**，我说**“不”**。"),
+        "他说“好”，我说“不”。"
+    );
+    assert_eq!(
+        shown("他说**“好|”**，我说**“不”**。"),
+        "他说‹**›“好”‹**›，我说“不”。"
+    );
+    assert_eq!(
+        shown("他说**“好”**，我说**“不|”**。"),
+        "他说“好”，我说‹**›“不”‹**›。"
+    );
+}
+
+#[test]
 fn continuation_lines_drop_container_markers() {
     // 续行的 `>` 和缩进不显示，软换行照原文换行；文字与原文逐字对照。
     let text = "一 **二**\n> 三";

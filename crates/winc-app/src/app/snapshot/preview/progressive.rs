@@ -102,7 +102,7 @@ fn same_laid(laid: &laid::Laid, other: &laid::Laid) {
         layout
             .blocks
             .iter()
-            .map(|(_, block)| block.height.to_bits())
+            .map(|entry| entry.block.height.to_bits())
             .collect::<Vec<_>>()
     };
     assert_eq!(heights(laid), heights(other));
@@ -388,8 +388,8 @@ fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
     let (mut app, dir, image) = open_loading_image("md-progress-shared-image", text);
     let before = app.preview.markdown.layout.as_ref().unwrap().blocks.clone();
     assert_eq!(before.len(), 3);
-    assert!(before[0].1.has_images() && before[2].1.has_images());
-    assert!(!before[1].1.has_images());
+    assert!(before[0].block.has_images() && before[2].block.has_images());
+    assert!(!before[1].block.has_images());
 
     app.preview
         .markdown
@@ -399,11 +399,14 @@ fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
     draw_once(&mut app);
     let ready = app.preview.markdown.layout.as_ref().unwrap().blocks.clone();
     for i in [0, 2] {
-        assert!(ready[i].1.height >= 96.0, "同图的每个顶层块都必须更新尺寸");
-        assert!(!Arc::ptr_eq(&before[i].1, &ready[i].1));
+        assert!(
+            ready[i].block.height >= 96.0,
+            "同图的每个顶层块都必须更新尺寸"
+        );
+        assert!(!Arc::ptr_eq(&before[i].block, &ready[i].block));
     }
     assert!(
-        Arc::ptr_eq(&before[1].1, &ready[1].1),
+        Arc::ptr_eq(&before[1].block, &ready[1].block),
         "图片返回不应重排无关段落"
     );
 
@@ -414,10 +417,10 @@ fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
     app.preview.markdown.loaded.push(image);
     draw_once(&mut app);
     let failed = app.preview.markdown.layout.as_ref().unwrap();
-    assert!(failed.blocks[0].1.text.contains("first image"));
-    assert!(failed.blocks[2].1.text.contains("second image"));
-    assert!(!failed.blocks[0].1.has_images() && !failed.blocks[2].1.has_images());
-    assert!(Arc::ptr_eq(&ready[1].1, &failed.blocks[1].1));
+    assert!(failed.blocks[0].block.text.contains("first image"));
+    assert!(failed.blocks[2].block.text.contains("second image"));
+    assert!(!failed.blocks[0].block.has_images() && !failed.blocks[2].block.has_images());
+    assert!(Arc::ptr_eq(&ready[1].block, &failed.blocks[1].block));
     assert!(!failed.pending());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -445,7 +448,7 @@ fn an_image_can_change_its_items_without_changing_document_positions() {
             })
             .unwrap()
     };
-    assert_eq!(image_size(&before[0].1), (0.0, 0.0));
+    assert_eq!(image_size(&before[0].block), (0.0, 0.0));
 
     // 一像素高的行内图片不增加正文行高，但零尺寸占位必须换成可绘制的图片项。
     app.preview
@@ -466,10 +469,10 @@ fn an_image_can_change_its_items_without_changing_document_positions() {
             .collect::<Vec<_>>(),
         tops
     );
-    assert_eq!(laid.blocks[0].1.text, before[0].1.text);
-    assert!(!Arc::ptr_eq(&laid.blocks[0].1, &before[0].1));
-    assert!(Arc::ptr_eq(&laid.blocks[1].1, &before[1].1));
-    assert_eq!(image_size(&laid.blocks[0].1), (64.0, 1.0));
+    assert_eq!(laid.blocks[0].block.text, before[0].block.text);
+    assert!(!Arc::ptr_eq(&laid.blocks[0].block, &before[0].block));
+    assert!(Arc::ptr_eq(&laid.blocks[1].block, &before[1].block));
+    assert_eq!(image_size(&laid.blocks[0].block), (64.0, 1.0));
 
     // 短替代文字仍占同一行；这次只改变字符偏移，不能因高度相同而跳过 starts。
     app.preview
@@ -479,8 +482,8 @@ fn an_image_can_change_its_items_without_changing_document_positions() {
     app.preview.markdown.loaded.push(image);
     draw_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    assert!(!laid.pending() && !laid.blocks[0].1.has_images());
-    assert!(laid.blocks[0].1.text.contains("small image"));
+    assert!(!laid.pending() && !laid.blocks[0].block.has_images());
+    assert!(laid.blocks[0].block.text.contains("small image"));
     assert_eq!(laid.height.to_bits(), height);
     assert_eq!(
         laid.tops
@@ -544,16 +547,16 @@ fn out_of_order_image_completions_match_a_fresh_layout() {
         app.preview.markdown.catch_up.budget = budget;
         draw_once(&mut app);
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        assert!(!laid.blocks[middle].1.has_images());
+        assert!(!laid.blocks[middle].block.has_images());
         if budget.is_some() {
             assert!(laid.pending());
             assert!(Arc::ptr_eq(
-                &laid.blocks[image_blocks[0]].1,
-                &before[image_blocks[0]].1
+                &laid.blocks[image_blocks[0]].block,
+                &before[image_blocks[0]].block
             ));
             assert!(Arc::ptr_eq(
-                &laid.blocks[image_blocks[2]].1,
-                &before[image_blocks[2]].1
+                &laid.blocks[image_blocks[2]].block,
+                &before[image_blocks[2]].block
             ));
             assert_eq!(laid.starts[middle], starts[middle]);
         } else {
@@ -562,9 +565,9 @@ fn out_of_order_image_completions_match_a_fresh_layout() {
         finish(&mut app);
         let laid = app.preview.markdown.layout.as_ref().unwrap();
         for i in image_blocks {
-            assert!(laid.blocks[i].1.text.contains(&alt));
-            assert!(laid.blocks[i].1.height > before[i].1.height);
-            assert!(laid.blocks[i].1.chars > before[i].1.chars);
+            assert!(laid.blocks[i].block.text.contains(&alt));
+            assert!(laid.blocks[i].block.height > before[i].block.height);
+            assert!(laid.blocks[i].block.chars > before[i].block.chars);
         }
 
         let incremental = app.preview.markdown.layout.take().unwrap();
@@ -591,7 +594,7 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     }
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(
-        laid.incomplete() && !laid.blocks[0].1.has_images(),
+        laid.incomplete() && !laid.blocks[0].block.has_images(),
         "图片尚未进入只读草稿"
     );
     assert!(
@@ -622,7 +625,7 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     finish(&mut app);
     assert!(
         app.preview.markdown.layout.as_ref().unwrap().blocks[0]
-            .1
+            .block
             .has_images()
     );
     // 首次分帧提交之后还会再次收到图片结果，候选必须随完整块加入。
@@ -637,7 +640,7 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     assert!(shown.contains("late image alternative") && shown.contains("Tail marker"));
     assert!(
         !app.preview.markdown.layout.as_ref().unwrap().blocks[0]
-            .1
+            .block
             .has_images()
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -652,7 +655,7 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
     let (mut app, dir, image) = open_loading_image("md-progress-distant-image", &text);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     let index = laid.blocks.len() - 2;
-    assert!(laid.blocks[index].1.is_shed() && laid.blocks[index].1.has_images());
+    assert!(laid.blocks[index].block.is_shed() && laid.blocks[index].block.has_images());
 
     app.preview
         .markdown
@@ -662,11 +665,11 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
     draw_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(
-        laid.blocks[index].1.is_shed(),
+        laid.blocks[index].block.is_shed(),
         "屏外图片更新后仍应释放绘制项"
     );
     assert!(
-        laid.blocks[index].1.height >= 96.0,
+        laid.blocks[index].block.height >= 96.0,
         "已shed的图片仍需响应返回尺寸"
     );
     let top = laid.tops[index];
@@ -674,7 +677,7 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
     draw_once(&mut app);
     finish(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    assert!(!laid.blocks[index].1.is_shed() && laid.blocks[index].1.has_images());
+    assert!(!laid.blocks[index].block.is_shed() && laid.blocks[index].block.has_images());
 
     app.preview
         .markdown
@@ -684,7 +687,7 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
     draw_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(
-        laid.blocks[index].1.height >= 160.0,
+        laid.blocks[index].block.height >= 160.0,
         "refresh_near恢复的块仍需参与图片失效"
     );
     app.preview
@@ -697,11 +700,11 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert!(
         laid.blocks[index]
-            .1
+            .block
             .text
             .contains("distant image alternative")
     );
-    assert!(!laid.blocks[index].1.has_images());
+    assert!(!laid.blocks[index].block.has_images());
     assert!(!laid.pending());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -795,7 +798,7 @@ fn image_height_changes_shed_and_restore_blocks_at_the_viewport() {
         "图片增高必须把原保留块推到保留范围之外"
     );
     assert!(
-        displaced.iter().all(|&i| laid.blocks[i].1.is_shed()),
+        displaced.iter().all(|&i| laid.blocks[i].block.is_shed()),
         "按变化后的坐标查旧范围会漏掉这些块，必须在本帧回收"
     );
     assert!(
@@ -821,7 +824,7 @@ fn image_height_changes_shed_and_restore_blocks_at_the_viewport() {
         visible.clone().any(|i| displaced.contains(&i)),
         "先前被释放的段落应重新进入视口"
     );
-    assert!(visible.all(|i| !laid.blocks[i].1.is_shed()));
+    assert!(visible.all(|i| !laid.blocks[i].block.is_shed()));
     assert!(!laid.pending() && !app.preview.markdown.catch_up.pending);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -844,7 +847,7 @@ fn choosing_preview_at_a_toc_marker_does_not_lay_out_a_discarded_directory() {
         let laid = app.preview.markdown.layout.as_ref().unwrap();
         assert!(laid.pending());
         assert_eq!(laid.live.as_ref().map(|key| key.0), Some(0));
-        let marker_block = &laid.blocks[0].1;
+        let marker_block = &laid.blocks[0].block;
         assert!(marker_block.text.contains(marker));
         assert!(!marker_block.text.contains("标题 179"));
         assert!(

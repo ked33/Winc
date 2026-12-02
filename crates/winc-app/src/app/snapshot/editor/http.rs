@@ -30,6 +30,26 @@ fn serve_once() -> (u16, std::thread::JoinHandle<String>) {
     (port, server)
 }
 
+#[test]
+fn narrow_gutter_hides_request_buttons_and_disables_their_hits() {
+    let dir = sample_folder("http-narrow-gutter");
+    let file = dir.join("api.http");
+    std::fs::write(&file, "GET http://127.0.0.1/items\n").unwrap();
+    let mut app = app_with(&file, false);
+    paint(&mut app);
+    let (button, line) = app.hits.http_runs[0];
+    assert_eq!(line, 0);
+    let (x, y) = (button.x + 4.0, button.y + button.h / 2.0);
+    assert_eq!(app.hover_at(x, y), Hover::HttpRun(0));
+
+    assert!(app.run_action(Action::ToggleLineNumbers));
+    assert_eq!(app.hover_at(x, y), Hover::Gutter);
+    paint(&mut app);
+    assert!(app.hits.http_runs.is_empty());
+    assert!(app.action_available(Action::SendHttpRequest));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 请求行的行号栏中有发送按钮；点击后在后台发送，响应显示在只读的「响应」标签页中，按 HTTP
 /// 着色。不是 `.http` 文件时命令不可用。没有 `curl` 时跳过。
 #[test]
@@ -60,10 +80,11 @@ fn the_gutter_button_sends_the_request_and_shows_the_response() {
     let id = app.editor.active().unwrap().id;
     assert_eq!(app.http_mark(id), Some((3, RunMark::Running)));
     assert!(app.http_sending(3));
+    assert_eq!(app.status_text().as_deref(), Some("正在发送请求…"));
 
     // 测试中没有事件循环：反复取结果，直到响应标签页出现。
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while app.http_running() && std::time::Instant::now() < deadline {
+    while app.http_busy() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
         app.poll_http();
     }

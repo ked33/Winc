@@ -607,9 +607,7 @@ impl App {
             self.focus = Focus::Editor;
             return;
         }
-        self.git.commit.selected = None;
-        self.git.commit.marked.clear();
-        self.git.commit.anchor = None;
+        self.git.commit.clear_selection();
         self.git.commit.other_selected = Some((root, path.clone()));
         let kind = match side {
             _ if conflicted => DiffKind::Whole,

@@ -105,7 +105,7 @@ fn shape(app: &App) -> Option<(usize, usize)> {
         .unwrap()
         .blocks
         .iter()
-        .flat_map(|(_, block)| block.items.iter())
+        .flat_map(|entry| entry.block.items.iter())
         .filter_map(|item| match item {
             winc_typeset::Item::Table { rows, cols, .. } => Some((rows.len(), cols.len())),
             _ => None,

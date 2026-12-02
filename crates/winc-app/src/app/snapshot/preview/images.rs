@@ -55,14 +55,15 @@ fn placing_the_caret_on_an_image_keeps_its_layout_and_maps_to_its_source() {
         laid.blocks
             .iter()
             .enumerate()
-            .find_map(|(i, (_, block))| {
+            .find_map(|(i, entry)| {
+                let block = &entry.block;
                 block.items.iter().find_map(|item| match item {
                     winc_typeset::Item::Image {
                         rect,
                         at: Some((_, at)),
                         ..
                     } => Some((
-                        winc_render::Rect::new(
+                        cpui_render::Rect::new(
                             laid.left + rect.x,
                             top + laid.tops[i] + rect.y,
                             rect.w,
