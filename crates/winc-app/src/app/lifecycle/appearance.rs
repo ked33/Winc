@@ -256,6 +256,13 @@ pub(in crate::app) fn editor_font_weight(config: &Config) -> u16 {
     config.editor_font_weight.unwrap_or(Config::FONT_WEIGHT)
 }
 
+/// 返回 Markdown 正文的字重。未单独设置时沿用界面字重。
+pub(in crate::app) fn markdown_font_weight(config: &Config) -> u16 {
+    config
+        .markdown_font_weight
+        .unwrap_or_else(|| ui_font_weight(config))
+}
+
 /// 返回终端文字的字重（`terminal.fontWeight`）；未设置时同编辑区字重，因为终端默认使用
 /// 编辑区的字体。
 pub(in crate::app) fn terminal_font_weight(config: &Config) -> u16 {
@@ -293,9 +300,9 @@ pub(crate) fn font_set(config: &Config) -> FontSet {
     // 终端未单独配置字体时字体组为空，使用编辑区的字体。
     let terminal = FontStack::monospaced(terminal).weight(FontWeight(terminal_font_weight(config)));
     let terminal = fonts.add(terminal);
-    let prose = fonts.add(FontStack::proportional(configured_fonts(
-        &config.markdown_font,
-    )));
+    let prose = FontStack::proportional(configured_fonts(&config.markdown_font))
+        .weight(FontWeight(markdown_font_weight(config)));
+    let prose = fonts.add(prose);
     debug_assert_eq!((terminal, prose), (TERMINAL_FONT, PROSE_FONT));
     fonts
 }

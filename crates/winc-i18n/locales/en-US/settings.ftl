@@ -173,6 +173,7 @@ settings-split-preview-position = Split Preview Position
 settings-markdown-font = Font
 settings-markdown-font-desc = Used for headings, paragraphs, lists, and table text in the preview. Leave blank to use the interface font. Inline code and code blocks use the editor font.
 settings-markdown-size = Font Size
+settings-markdown-font-weight = Font Weight
 settings-markdown-line-numbers = Code Block Line Numbers
 settings-markdown-minimap = Preview Minimap
 settings-markdown-toc = Floating Outline

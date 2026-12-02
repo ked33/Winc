@@ -631,6 +631,7 @@ fn round_trips_through_json() {
         split_preview_left: Some(true),
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
+        markdown_font_weight: Some(550),
         markdown_line_numbers: Some(false),
         markdown_minimap: Some(true),
         markdown_toc: Some(true),

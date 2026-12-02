@@ -34,7 +34,8 @@ impl App {
             || (old.markdown_font != new.markdown_font || old.markdown_size != new.markdown_size)
             || (old.ui_font_weight != new.ui_font_weight
                 || old.editor_font_weight != new.editor_font_weight
-                || old.terminal_font_weight != new.terminal_font_weight);
+                || old.terminal_font_weight != new.terminal_font_weight
+                || old.markdown_font_weight != new.markdown_font_weight);
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
             || old.light_theme != new.light_theme
             || old.theme_colors != new.theme_colors;

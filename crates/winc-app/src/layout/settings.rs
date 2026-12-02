@@ -182,6 +182,8 @@ pub enum Setting {
     MarkdownFont,
     /// Markdown 预览正文的字号（`markdown.size`）。
     MarkdownSize,
+    /// Markdown 预览正文的字重（`markdown.fontWeight`）。
+    MarkdownFontWeight,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
     /// Markdown 预览右侧的结构缩略图（`markdown.minimap`）。
@@ -455,6 +457,7 @@ impl Setting {
             S::SplitPreviewPosition => "markdown.splitPreviewPosition",
             S::MarkdownFont => "markdown.font",
             S::MarkdownSize => "markdown.size",
+            S::MarkdownFontWeight => "markdown.fontWeight",
             S::MarkdownLineNumbers => "markdown.lineNumbers",
             S::MarkdownMinimap => "markdown.minimap",
             S::MarkdownToc => "markdown.toc",
@@ -594,6 +597,7 @@ impl Setting {
             Setting::SplitPreviewPosition => t!("settings-split-preview-position"),
             Setting::MarkdownFont => t!("settings-markdown-font"),
             Setting::MarkdownSize => t!("settings-markdown-size"),
+            Setting::MarkdownFontWeight => t!("settings-markdown-font-weight"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownMinimap => t!("settings-markdown-minimap"),
             Setting::MarkdownToc => t!("settings-markdown-toc"),
@@ -853,6 +857,7 @@ impl Setting {
             | Setting::TerminalSize
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
+            | Setting::MarkdownFontWeight
             | Setting::TabWidth
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,

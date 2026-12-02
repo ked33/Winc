@@ -470,6 +470,7 @@ const MARKDOWN: &[Field] = &[
         },
         write: |config| config.markdown_size.map(number),
     },
+    weight_field!(markdown_font_weight),
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("minimap", markdown_minimap),
     bool_field!("toc", markdown_toc),

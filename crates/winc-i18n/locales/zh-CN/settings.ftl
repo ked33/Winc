@@ -173,6 +173,7 @@ settings-split-preview-position = 分栏预览位置
 settings-markdown-font = 字体
 settings-markdown-font-desc = 用于预览中的标题、段落、列表和表格正文。留空时跟随界面字体，行内代码和代码块使用编辑器字体。
 settings-markdown-size = 字号
+settings-markdown-font-weight = 字重
 settings-markdown-line-numbers = 代码块行号
 settings-markdown-minimap = 预览缩略图
 settings-markdown-toc = 浮动大纲

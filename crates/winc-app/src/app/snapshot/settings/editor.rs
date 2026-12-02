@@ -29,6 +29,23 @@ fn the_editor_font_weight_is_set_apart_from_the_interface() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn markdown_weight_can_follow_the_interface_or_be_set_independently() {
+    let mut app = blank_app(false);
+    let setting = Setting::MarkdownFontWeight;
+    app.config.ui_font_weight = Some(600);
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(app.setting_value(setting).0, "600");
+
+    app.settings_adjust(setting, false);
+    assert_eq!(app.config.markdown_font_weight, Some(500));
+    app.settings_adjust(Setting::FontWeight, true);
+    assert_eq!(app.setting_value(setting).0, "500");
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_font_weight, None);
+    assert_eq!(app.setting_value(setting).0, "700");
+}
+
 /// 长行参考线：设置中以逗号分隔的列号按从小到大保存，清空后不显示；无法识别时留在输入框中并
 /// 说明原因，配置不变。参考线画在第 N 列之后。
 #[test]

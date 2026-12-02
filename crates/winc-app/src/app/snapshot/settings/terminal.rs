@@ -415,7 +415,17 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
     assert!(ink(&mut app, TERMINAL_FONT) > terminal);
     assert_eq!(ink(&mut app, FontKind::Mono), mono);
 
-    // 界面字重只作用于界面文字；编辑区字重只作用于编辑区。
+    // 只修改 Markdown 字重时刷新正文渲染，等宽代码和界面文字仍使用各自的字重。
+    let prose = crate::theme::PROSE_FONT;
+    let regular = ink(&mut app, prose);
+    let mut config = app.config.clone();
+    config.markdown_font_weight = Some(800);
+    app.adopt_config(config);
+    assert!(ink(&mut app, prose) > regular);
+    assert_eq!(ink(&mut app, FontKind::Ui), ui);
+    assert_eq!(ink(&mut app, FontKind::Mono), mono);
+
+    // 界面和编辑区的字重可以分别调整。
     let mut config = app.config.clone();
     config.ui_font_weight = Some(800);
     app.adopt_config(config);

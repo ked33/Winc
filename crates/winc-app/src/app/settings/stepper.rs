@@ -64,6 +64,10 @@ impl App {
                 f32::from(terminal_font_weight(&self.config)),
                 Config::FONT_WEIGHT_RANGE,
             ),
+            Setting::MarkdownFontWeight => (
+                f32::from(markdown_font_weight(&self.config)),
+                Config::FONT_WEIGHT_RANGE,
+            ),
             Setting::MarkdownSize => (
                 crate::app::preview::markdown::laid::body_size(self),
                 Config::EDITOR_SIZE_RANGE,
@@ -135,6 +139,12 @@ impl App {
                 let current = ViewFonts::of(&self.config).terminal;
                 self.config.terminal_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
                 self.apply_font_sizes();
+            }
+            Setting::MarkdownFontWeight => {
+                let current = markdown_font_weight(&self.config);
+                let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
+                self.config.markdown_font_weight = Some(next);
+                self.apply_fonts().ok();
             }
             Setting::MarkdownSize => {
                 use crate::app::preview::markdown::laid::body_size;

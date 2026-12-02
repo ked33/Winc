@@ -259,7 +259,7 @@ impl SettingsPage {
             SettingsPage::Markdown => vec![
                 group(
                     t!("settings-group-font"),
-                    vec![S::MarkdownFont, S::MarkdownSize],
+                    vec![S::MarkdownFont, S::MarkdownSize, S::MarkdownFontWeight],
                 ),
                 group(
                     t!("settings-group-preview"),
@@ -482,6 +482,7 @@ impl Setting {
             S::AutoReveal => SettingsPage::Files,
             S::MarkdownFont
             | S::MarkdownSize
+            | S::MarkdownFontWeight
             | S::TextWidth
             | S::MarkdownLineNumbers
             | S::MarkdownDrag => SettingsPage::Markdown,

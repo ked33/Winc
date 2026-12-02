@@ -162,6 +162,11 @@ impl App {
             let Some(key) = setting.key().filter(|key| self.config.is_set(key)) else {
                 continue;
             };
+            // 显式字重即使与当前界面字重相同也能复位，之后才会继续跟随界面。
+            if setting == Setting::MarkdownFontWeight {
+                changed.push(setting);
+                continue;
+            }
             let now = self.setting_shown(setting);
             let mut plain = self.config.clone();
             plain.unset(key);

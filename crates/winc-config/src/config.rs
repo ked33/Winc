@@ -186,6 +186,10 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::EDITOR_SIZE_RANGE`]。
     pub markdown_size: Option<f32>,
+    /// Markdown 预览正文的字重，未设置时跟随界面字重（[`Config::ui_font_weight`]）。
+    ///
+    /// 可用范围见 [`Config::FONT_WEIGHT_RANGE`]。
+    pub markdown_font_weight: Option<u16>,
     /// Markdown 预览是否在代码块内显示从 1 起的行号，默认为是。
     pub markdown_line_numbers: Option<bool>,
     /// Markdown 预览右侧是否显示结构缩略图，默认为否；与编辑区缩略图独立。
