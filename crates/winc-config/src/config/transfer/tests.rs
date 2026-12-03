@@ -73,7 +73,7 @@ fn a_file_that_is_not_a_json_object_is_not_imported() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 导出后导入保留中键开关和灵敏度，也不影响独立的平滑滚动开关。
+/// 导出后导入保留中键开关、灵敏度和独立的滚轮距离，也不影响平滑滚动开关。
 #[test]
 fn middle_button_scroll_preferences_survive_export_and_import() {
     let dir = scratch("middle-button-autoscroll");
@@ -83,6 +83,7 @@ fn middle_button_scroll_preferences_survive_export_and_import() {
     let config = Config {
         middle_button_autoscroll: Some(false),
         middle_button_scroll_sensitivity: Some(160),
+        wheel_scroll_distance: Some(210),
         smooth_scrolling: Some(true),
         ..Config::default()
     };

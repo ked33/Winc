@@ -28,4 +28,5 @@ pub(super) mod paste;
 pub(super) mod scrollbar;
 pub(super) mod scrolling;
 mod vim;
+mod wheel_distance;
 pub(super) mod whitespace;

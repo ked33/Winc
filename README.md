@@ -48,7 +48,10 @@ Hold the middle button and move above or below the starting point to scroll cont
 stop. Turning it off restores middle-button column selection in text. Shift+Alt+left drag remains
 available for column selection. The adjacent Middle-button scroll sensitivity setting adjusts speed
 from 10% to 300% in steps of 10%; 100% keeps the default speed and the stationary area around the
-starting point stays the same. Settings → Markdown provides an
+starting point stays the same. Mouse wheel scroll distance independently adjusts each wheel notch in
+plain text, Markdown source and preview from 10% to 300% in steps of 10%. Its default of 100% keeps
+the original distance without changing animation duration or middle-button auto-scroll speed.
+Settings → Markdown provides an
 independent Preview Minimap switch (off by default). It preserves text, code and table outlines from
 the existing preview layout, with a fixed line scale and a moving overview for long documents.
 The vertical scrollbar sits to its right, matching source mode. Click and drag navigate the document;

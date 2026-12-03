@@ -396,6 +396,63 @@ fn middle_button_scroll_sensitivity_adjusts_within_its_range_and_resets() {
     assert!(!app.smooth_scrolling());
 }
 
+/// 滚轮单格距离与中键速度独立，百分比调整、范围和重置均使用同一个配置键。
+#[test]
+fn wheel_scroll_distance_adjusts_and_resets_independently() {
+    let mut app = blank_app(false);
+    let setting = Setting::WheelScrollDistance;
+    assert_eq!(app.config.wheel_scroll_distance, None);
+    assert_eq!(app.wheel_scroll_distance(), 100);
+    assert_eq!(setting.page(), SettingsPage::Editor);
+    assert_eq!(setting.key(), Some("editor.wheelScrollDistance"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Stepper);
+    assert_eq!(app.setting_value(setting), ("100%".into(), false, false));
+
+    app.config.middle_button_scroll_sensitivity = Some(170);
+    app.config.middle_button_autoscroll = Some(false);
+    app.config.smooth_scrolling = Some(true);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    let layout = app.settings_layout();
+    let at = layout
+        .rows
+        .iter()
+        .position(|row| row.setting == Setting::MiddleButtonScrollSensitivity)
+        .unwrap();
+    assert_eq!(layout.rows[at + 1].setting, setting);
+
+    app.settings_adjust(setting, true);
+    assert_eq!(app.config.wheel_scroll_distance, Some(110));
+    app.settings_adjust(setting, false);
+    assert_eq!(app.config.wheel_scroll_distance, None);
+    for (current, up, expected) in [
+        (295, true, 300),
+        (300, true, 300),
+        (15, false, 10),
+        (10, false, 10),
+    ] {
+        app.config.wheel_scroll_distance = Some(current);
+        app.settings_adjust(setting, up);
+        assert_eq!(app.wheel_scroll_distance(), expected);
+        assert_eq!(
+            app.setting_value(setting),
+            (format!("{expected}%"), expected == 10, expected == 300)
+        );
+    }
+    let mut config = app.config.clone();
+    config.wheel_scroll_distance = Some(220);
+    let (config, problems) = Config::parse(&config.to_json());
+    assert!(problems.is_empty());
+    app.adopt_config(config);
+    assert_eq!(app.setting_value(setting).0, "220%");
+    app.settings_reset(setting);
+    assert_eq!(app.config.wheel_scroll_distance, None);
+    assert_eq!(app.wheel_scroll_distance(), 100);
+    assert_eq!(app.middle_scroll_sensitivity(), 170);
+    assert!(!app.middle_button_autoscroll());
+    assert!(app.smooth_scrolling());
+}
+
 /// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
 #[test]
 fn smooth_caret_movement_lists_its_modes() {

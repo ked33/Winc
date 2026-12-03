@@ -201,6 +201,7 @@ impl SettingsPage {
                         S::StickyScroll,
                         S::MiddleButtonAutoScroll,
                         S::MiddleButtonScrollSensitivity,
+                        S::WheelScrollDistance,
                         S::UnsavedChanges,
                     ],
                 ),
@@ -458,7 +459,8 @@ impl Setting {
             | S::PreviewAnimations => SettingsPage::Appearance,
             S::SmoothCaretEnabled
             | S::MiddleButtonAutoScroll
-            | S::MiddleButtonScrollSensitivity => SettingsPage::Editor,
+            | S::MiddleButtonScrollSensitivity
+            | S::WheelScrollDistance => SettingsPage::Editor,
             S::MarkdownMinimap
             | S::MarkdownToc
             | S::MarkdownDiagnostics

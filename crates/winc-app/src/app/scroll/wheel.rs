@@ -204,6 +204,23 @@ impl App {
 
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
+        let factor = if line {
+            self.wheel_distance_factor(target)
+        } else {
+            1.0
+        };
+        // Windows 的精确触控板也可能发出 LineDelta；只在真实输入且需要倍率时查询来源。
+        #[cfg(windows)]
+        let factor = if factor != 1.0
+            && gesture
+            && self.window.handle.is_some()
+            && crate::windows::wheel_from_touchpad()
+        {
+            1.0
+        } else {
+            factor
+        };
+        let (dx, dy) = (dx * factor, dy * factor);
         // 滚轮和触控板由用户直接控制：该区域的跳转过渡停在屏幕上显示的位置，从该位置继续。
         self.settle_glide_of(target);
         self.scroll.fling = None;
@@ -221,6 +238,43 @@ impl App {
             }
         }
         self.pace_wheel_frame();
+    }
+
+    /// 鼠标每格滚动距离的百分比，与平滑动画时长及中键速度相互独立。
+    pub(in crate::app) fn wheel_scroll_distance(&self) -> u32 {
+        let range = Config::WHEEL_SCROLL_DISTANCE_RANGE;
+        self.config
+            .wheel_scroll_distance
+            .unwrap_or(Config::WHEEL_SCROLL_DISTANCE)
+            .clamp(*range.start() as u32, *range.end() as u32)
+    }
+
+    /// 正文滚轮的距离倍率；默认直接返回，浮层列表沿用自己的距离。
+    pub(in crate::app) fn wheel_distance_factor(&self, target: ScrollTarget) -> f32 {
+        let percent = self.wheel_scroll_distance();
+        if percent == Config::WHEEL_SCROLL_DISTANCE {
+            return 1.0;
+        }
+        let (x, y) = self.pointer.mouse;
+        if self
+            .hits
+            .suggest_card
+            .is_some_and(|card| card.contains(x, y))
+        {
+            return 1.0;
+        }
+        let body = match target {
+            ScrollTarget::Editor(id) => {
+                self.active_shows_text()
+                    && self
+                        .editor
+                        .active()
+                        .is_some_and(|doc| doc.id == id && doc.diff.is_none())
+            }
+            ScrollTarget::Markdown => !self.markdown_toc_scrolls_at(x, y),
+            _ => false,
+        };
+        if body { percent as f32 / 100.0 } else { 1.0 }
     }
 
     /// 是否把竖直滚动按横向处理：按住 `Shift` 转动鼠标滚轮。

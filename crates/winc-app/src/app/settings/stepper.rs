@@ -17,6 +17,9 @@ const IMAGE_BRIGHTNESS_STEP: u8 = 5;
 /// 设置页中中键滚动灵敏度每次调整的量（百分比）。
 const MIDDLE_SCROLL_SENSITIVITY_STEP: u32 = 10;
 
+/// 设置页中滚轮每格距离每次调整的量（百分比）。
+const WHEEL_SCROLL_DISTANCE_STEP: u32 = 10;
+
 /// 设置页中字重每次调整的量。
 const FONT_WEIGHT_STEP: u16 = 100;
 
@@ -91,6 +94,10 @@ impl App {
                 self.middle_scroll_sensitivity() as f32,
                 Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE,
             ),
+            Setting::WheelScrollDistance => (
+                self.wheel_scroll_distance() as f32,
+                Config::WHEEL_SCROLL_DISTANCE_RANGE,
+            ),
             Setting::MarkdownSize => (
                 crate::app::preview::markdown::laid::body_size(self),
                 Config::EDITOR_SIZE_RANGE,
@@ -112,7 +119,9 @@ impl App {
 
         let text = match setting {
             Setting::EditorSize | Setting::UiSize | Setting::MarkdownSize => value.to_string(),
-            Setting::MarkdownImageBrightness | Setting::MiddleButtonScrollSensitivity => {
+            Setting::MarkdownImageBrightness
+            | Setting::MiddleButtonScrollSensitivity
+            | Setting::WheelScrollDistance => {
                 format!("{value:.0}%")
             }
             _ => format!("{value:.0}"),
@@ -193,6 +202,18 @@ impl App {
                 let next = next.clamp(*range.start() as u32, *range.end() as u32);
                 self.config.middle_button_scroll_sensitivity =
                     (next != Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY).then_some(next);
+            }
+            Setting::WheelScrollDistance => {
+                let current = self.wheel_scroll_distance();
+                let next = if up {
+                    current.saturating_add(WHEEL_SCROLL_DISTANCE_STEP)
+                } else {
+                    current.saturating_sub(WHEEL_SCROLL_DISTANCE_STEP)
+                };
+                let range = Config::WHEEL_SCROLL_DISTANCE_RANGE;
+                let next = next.clamp(*range.start() as u32, *range.end() as u32);
+                self.config.wheel_scroll_distance =
+                    (next != Config::WHEEL_SCROLL_DISTANCE).then_some(next);
             }
             Setting::MarkdownSize => {
                 use crate::app::preview::markdown::laid::body_size;

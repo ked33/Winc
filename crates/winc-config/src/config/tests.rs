@@ -95,6 +95,38 @@ fn middle_button_scroll_sensitivity_validates_round_trips_and_unsets() {
     }
 }
 
+/// 滚轮距离独立持久化，范围检查和重置不改变中键速度或开关。
+#[test]
+fn wheel_scroll_distance_validates_round_trips_and_unsets() {
+    let key = "editor.wheelScrollDistance";
+    let defaults = Config::default();
+    assert_eq!(defaults.wheel_scroll_distance, None);
+    assert!(!defaults.is_set(key));
+    assert!(!defaults.to_json().contains("wheelScrollDistance"));
+    for (value, expected) in [("10", 10), ("100", 100), ("300", 300), ("149.5", 150)] {
+        let text = format!(
+            r#"{{"editor":{{"wheelScrollDistance":{value},"middleButtonAutoscroll":false,"middleButtonScrollSensitivity":170}}}}"#
+        );
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.wheel_scroll_distance, Some(expected));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset(key);
+        assert_eq!(config.wheel_scroll_distance, None);
+        assert_eq!(config.middle_button_autoscroll, Some(false));
+        assert_eq!(config.middle_button_scroll_sensitivity, Some(170));
+        assert!(!config.to_json().contains("wheelScrollDistance"));
+    }
+    for value in ["9", "301", "-1", "true", "null", r#""100""#] {
+        let text = format!(r#"{{"editor":{{"wheelScrollDistance":{value}}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert_eq!(config.wheel_scroll_distance, None, "{value}");
+        assert!(!problems.is_empty(), "{value}");
+    }
+}
+
 /// `editor.smoothCaretMovement` 读三个取值，其他值报告问题并忽略。
 #[test]
 fn smooth_caret_movement_reads_its_values() {
@@ -669,6 +701,7 @@ fn round_trips_through_json() {
         smooth_scrolling: Some(false),
         middle_button_autoscroll: Some(false),
         middle_button_scroll_sensitivity: Some(140),
+        wheel_scroll_distance: Some(180),
         smooth_caret_enabled: Some(false),
         smooth_caret_movement: Some(SmoothCaret::Gliding),
         ui_font_weight: Some(500),

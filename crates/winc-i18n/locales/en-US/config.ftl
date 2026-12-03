@@ -77,6 +77,7 @@ config-label-font-weight = font weight
 config-label-background-opacity = background opacity
 config-label-image-brightness = image brightness
 config-label-middle-button-scroll-sensitivity = middle-button scroll sensitivity
+config-label-wheel-scroll-distance = mouse wheel scroll distance
 config-label-zoom = zoom
 config-label-tab-width = tab width
 config-label-vim-scroll-off = lines kept around the cursor

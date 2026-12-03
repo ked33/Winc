@@ -1166,7 +1166,9 @@ impl App {
         if send && !loading {
             let text = self.layout.text;
             self.pointer.mouse = (text.x + text.w / 2.0, text.y + text.h / 2.0);
-            let lines = self.wheel_step().1 / self.fonts.line_height;
+            let target = self.scroll_target_at(self.pointer.mouse.0, self.pointer.mouse.1);
+            let lines =
+                self.wheel_step().1 * self.wheel_distance_factor(target) / self.fonts.line_height;
             self.frame.bench.wheel_sent(lines);
             self.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
         }

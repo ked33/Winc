@@ -129,6 +129,8 @@ pub struct Config {
     pub middle_button_autoscroll: Option<bool>,
     /// 中键滚动的速度比例（百分比），默认 100%，范围 10% 到 300%；不改变起点静止范围。
     pub middle_button_scroll_sensitivity: Option<u32>,
+    /// 普通文本和 Markdown 源码、预览的滚轮每格距离比例；默认 100%，独立于中键速度。
+    pub wheel_scroll_distance: Option<u32>,
     /// 是否播放光标移动动画；没写时沿用旧版样式配置，默认关闭。
     pub smooth_caret_enabled: Option<bool>,
     /// 光标移动动画的样式；未选择或旧版为关闭时，开启动画使用迅捷样式。
@@ -886,6 +888,10 @@ impl Config {
     pub const MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE: std::ops::RangeInclusive<f32> = 10.0..=300.0;
     /// 中键滚动的默认速度比例（百分比）。
     pub const MIDDLE_BUTTON_SCROLL_SENSITIVITY: u32 = 100;
+    /// 滚轮每格距离的合法范围（百分比）；超出范围的值忽略并报告，小数取整。
+    pub const WHEEL_SCROLL_DISTANCE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=300.0;
+    /// 滚轮每格距离的默认比例（百分比），沿用系统设置和原有滚动距离。
+    pub const WHEEL_SCROLL_DISTANCE: u32 = 100;
     /// Markdown 预览图片亮度的合法范围（百分比）；超出范围的值忽略并报告，小数取整。
     pub const MARKDOWN_IMAGE_BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
     /// Markdown 预览图片的默认亮度（百分比）。

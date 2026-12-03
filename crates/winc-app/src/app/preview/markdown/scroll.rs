@@ -91,17 +91,23 @@ impl App {
         }
     }
 
+    /// 浮动标题列表是否会接管此位置的滚动，供滚轮距离设置和实际分发共用。
+    pub(in crate::app) fn markdown_toc_scrolls_at(&self, x: f32, y: f32) -> bool {
+        let list = &self.preview.markdown.toc_list;
+        self.markdown_toc_on()
+            && list.rows < list.total
+            && list.row > 0.0
+            && list.card.contains(x, y)
+    }
+
     /// 按滚轮位移 `dy` 滚动标题列表，返回是否已处理。
     ///
     /// 鼠标 (`x`, `y`) 不在列表上，或全部标题都已列出时不处理。
     pub(crate) fn scroll_toc(&mut self, (x, y): (f32, f32), dy: f32) -> bool {
-        if !self.markdown_toc_on() {
+        if !self.markdown_toc_scrolls_at(x, y) {
             return false;
         }
         let list = &mut self.preview.markdown.toc_list;
-        if list.rows >= list.total || list.row <= 0.0 || !list.card.contains(x, y) {
-            return false;
-        }
         list.wheel -= dy;
         let steps = (list.wheel / list.row).trunc();
         list.wheel -= steps * list.row;

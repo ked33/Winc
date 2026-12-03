@@ -160,6 +160,8 @@ pub enum Setting {
     MiddleButtonAutoScroll,
     /// 中键滚动的速度比例（`editor.middleButtonScrollSensitivity`），默认 100%。
     MiddleButtonScrollSensitivity,
+    /// 普通文本及 Markdown 的滚轮每格距离（`editor.wheelScrollDistance`），默认 100%。
+    WheelScrollDistance,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
     /// 背景图片的显示方式（`ui.backgroundFit`）。
@@ -438,6 +440,7 @@ impl Setting {
             S::SmoothScrolling => "editor.smoothScrolling",
             S::MiddleButtonAutoScroll => "editor.middleButtonAutoscroll",
             S::MiddleButtonScrollSensitivity => "editor.middleButtonScrollSensitivity",
+            S::WheelScrollDistance => "editor.wheelScrollDistance",
             S::DropFolder => "editor.dropFolder",
             S::FindInFiles => "editor.findInFiles",
             S::VimMode => "vim.enabled",
@@ -599,6 +602,7 @@ impl Setting {
             Setting::MiddleButtonScrollSensitivity => {
                 t!("settings-middle-button-scroll-sensitivity")
             }
+            Setting::WheelScrollDistance => t!("settings-wheel-scroll-distance"),
             Setting::BackgroundImage => t!("settings-background-image"),
             Setting::BackgroundFit => t!("settings-background-fit"),
             Setting::BackgroundOpacity => t!("settings-background-opacity"),
@@ -780,6 +784,7 @@ impl Setting {
             Setting::MiddleButtonScrollSensitivity => {
                 Some(t!("settings-middle-button-scroll-sensitivity-desc"))
             }
+            Setting::WheelScrollDistance => Some(t!("settings-wheel-scroll-distance-desc")),
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
@@ -884,6 +889,7 @@ impl Setting {
             | Setting::MarkdownFontWeight
             | Setting::MarkdownImageBrightness
             | Setting::MiddleButtonScrollSensitivity
+            | Setting::WheelScrollDistance
             | Setting::TabWidth
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,

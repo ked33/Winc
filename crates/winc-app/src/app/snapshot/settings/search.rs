@@ -106,6 +106,7 @@ fn search_finds_settings_on_every_page() {
         Setting::MinimapMode,
         Setting::SmoothScrolling,
         Setting::MiddleButtonAutoScroll,
+        Setting::WheelScrollDistance,
         Setting::SmoothCaretEnabled,
     ]);
     all.extend(page.into_iter().flat_map(|section| section.items));
@@ -125,6 +126,8 @@ fn search_finds_settings_on_every_page() {
     );
     search(&mut app, "灵敏度");
     assert_eq!(listed(&app).0, [Setting::MiddleButtonScrollSensitivity]);
+    search(&mut app, "滚轮滚动距离");
+    assert_eq!(listed(&app).0, [Setting::WheelScrollDistance]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

@@ -258,6 +258,8 @@ fn sensitivity_scales_speed_but_keeps_the_dead_zone() {
     let mut default_travel = 0.0;
     for percent in [100, 10, 300] {
         app.config.middle_button_scroll_sensitivity = Some(percent);
+        // 滚轮距离故意设为另一个倍率，中键速度仍只由自己的灵敏度决定。
+        app.config.wheel_scroll_distance = Some(300 - percent / 2);
         app.set_active_scroll(0.0);
         let area = app.layout.text;
         let anchor = press_middle(&mut app, area);

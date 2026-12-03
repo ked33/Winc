@@ -324,6 +324,20 @@ const EDITOR: &[Field] = &[
                 .map(|value| number(value as f32))
         },
     },
+    Field {
+        key: "wheelScrollDistance",
+        read: |config, value, name, problems| {
+            let label = t!("config-label-wheel-scroll-distance");
+            let range = Config::WHEEL_SCROLL_DISTANCE_RANGE;
+            config.wheel_scroll_distance =
+                read_number(value, name, range, label, problems).map(|value| value.round() as u32);
+        },
+        write: |config| {
+            config
+                .wheel_scroll_distance
+                .map(|value| number(value as f32))
+        },
+    },
     bool_field!("smoothCaretEnabled", smooth_caret_enabled),
     Field {
         key: "smoothCaretMovement",
