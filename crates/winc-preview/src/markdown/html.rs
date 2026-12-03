@@ -5,6 +5,9 @@ use pulldown_cmark::TagEnd;
 
 use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
 
+#[cfg(test)]
+mod tests;
+
 impl Builder<'_> {
     /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
     pub(super) fn end_details(&mut self) {
@@ -29,6 +32,32 @@ impl Builder<'_> {
     ///
     /// 注释被移除；文字中的连续空白合并成一个空格，并解码 HTML 字符实体。
     pub(super) fn html(&mut self, html: &str, block: bool) {
+        let raw = self.source.get(self.start..self.end).unwrap_or_default();
+        let base = self.start;
+        // HTML 事件可能去掉引用、列表的逐行前缀；每行正文仍是原文行的后缀。
+        // 顺序对照标签的起止，不按 `<img` 字符串重搜，避免命中注释或属性中的伪标签。
+        let mut lines = html
+            .split_inclusive('\n')
+            .zip(raw.split_inclusive('\n'))
+            .scan((0, base), |(text_at, raw_at), (text, raw)| {
+                let prefix = raw
+                    .trim_end_matches(['\r', '\n'])
+                    .len()
+                    .saturating_sub(text.trim_end_matches(['\r', '\n']).len());
+                let line = (*text_at..*text_at + text.len(), *raw_at + prefix);
+                *text_at += text.len();
+                *raw_at += raw.len();
+                Some(line)
+            })
+            .peekable();
+        let mut source_at = |offset| {
+            while lines.peek().is_some_and(|(range, _)| range.end <= offset) {
+                lines.next();
+            }
+            lines
+                .peek()
+                .map_or(base, |(range, at)| at + offset - range.start)
+        };
         let mut rest = html;
         while !rest.is_empty() {
             if let Some(after) = rest.strip_prefix("<!--") {
@@ -40,9 +69,11 @@ impl Builder<'_> {
                 continue;
             }
             if rest.starts_with('<')
-                && let Some(end) = rest.find('>')
+                && let Some(end) = tag_end(rest)
             {
-                self.tag(&rest[1..end], block);
+                let at = html.len() - rest.len();
+                let source = source_at(at)..source_at(at + end) + 1;
+                self.tag(&rest[1..end], block, source);
                 rest = &rest[end + 1..];
                 continue;
             }
@@ -58,23 +89,8 @@ impl Builder<'_> {
         }
     }
 
-    /// 返回当前 HTML 块中下一个 `<img` 在原文中的位置；找不到时为块的开头。
-    fn html_image_at(&mut self) -> usize {
-        let n = self.html_images;
-        self.html_images += 1;
-        let block = self.source.get(self.start..self.end).unwrap_or_default();
-        let lower = block.to_ascii_lowercase();
-        let found = lower.match_indices("<img").filter(|(i, _)| {
-            lower[i + 4..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>')
-        });
-        found
-            .map(|(i, _)| i)
-            .nth(n)
-            .map_or(self.start, |i| self.start + i)
-    }
-
     /// 处理一个 HTML 标签，`tag` 是尖括号里的内容。
-    fn tag(&mut self, tag: &str, block: bool) {
+    fn tag(&mut self, tag: &str, block: bool, source: std::ops::Range<usize>) {
         let closing = tag.starts_with('/');
         let name: String = tag
             .trim_start_matches('/')
@@ -97,14 +113,9 @@ impl Builder<'_> {
                     height: style.1.or_else(|| attr("height").and_then(|v| pixels(&v))),
                     zoom: style.2,
                     dark: dark.take(),
-                    source_len: u32::try_from(tag.len()).unwrap_or(0),
+                    source_len: u32::try_from(source.len()).unwrap_or(0),
                 };
-                // HTML 块中的图片记录各自 `<img` 的位置。
-                let at = match block {
-                    true => self.html_image_at(),
-                    false => self.start,
-                };
-                self.push_image_at(image, at);
+                self.push_image_at(image, source.start);
             }
             ("a", false) => {
                 // 没有地址、带 `id` 或 `name` 的是锚点；`<a id="…"/>` 没有结束标签，不压样式。
@@ -391,6 +402,20 @@ impl Builder<'_> {
         }
         self.finish_inline();
     }
+}
+
+/// 标签里引号之外的第一个 `>` 的位置，属性中的 `>` 不结束标签。
+fn tag_end(tag: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, c) in tag.char_indices() {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(q), c) if c == q => quote = None,
+            (None, '>') => return Some(i),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn is_heading(name: &str) -> bool {

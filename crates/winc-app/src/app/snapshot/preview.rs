@@ -16,6 +16,7 @@ mod drag_drop;
 mod epub;
 mod format_boundaries;
 mod format_targets;
+mod image_delete;
 mod images;
 mod latex;
 mod live;

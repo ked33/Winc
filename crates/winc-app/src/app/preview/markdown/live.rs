@@ -4,6 +4,8 @@
 
 use super::*;
 
+mod image_delete;
+
 impl App {
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
     /// 正文里的回车、⇧ 回车见 [`App::live_enter`]。
@@ -982,13 +984,16 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        self.live_backspace_from(None)
+        self.live_image_backspace() || self.live_backspace_from(None)
     }
 
     /// 普通及按词退格共用：删除最后的可见文字时同步去掉空格式，避免留下标记残片。
     pub(in crate::app) fn live_format_backspace(&mut self, word: bool) -> bool {
         use winc_preview::markdown::format::{HiddenMarks, is_mark};
 
+        if self.live_image_backspace() {
+            return true;
+        }
         if !self.markdown_live() {
             return false;
         }

@@ -1,0 +1,150 @@
+//! 图片必须映射到完整原文写法，供预览中的选取与原子删除使用。
+
+use crate::markdown::{Block, IMAGE_MARK, Inline, parse};
+
+fn image_sources(source: &str) -> Vec<&str> {
+    fn inline<'a>(source: &'a str, base: usize, inline: &Inline, found: &mut Vec<&'a str>) {
+        for ((at, _), image) in inline.text.match_indices(IMAGE_MARK).zip(&inline.images) {
+            let start = base + inline.source_of(at).expect("图片必须有原文起点");
+            let end = start + image.source_len as usize;
+            found.push(
+                source
+                    .get(start..end)
+                    .expect("图片范围必须位于原文字节边界"),
+            );
+        }
+    }
+    fn block<'a>(source: &'a str, base: usize, node: &Block, found: &mut Vec<&'a str>) {
+        match node {
+            Block::Paragraph(text) | Block::Heading(_, text) => inline(source, base, text, found),
+            Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+                for node in blocks {
+                    block(source, base, node, found);
+                }
+            }
+            Block::List(_, items) => {
+                for item in items {
+                    for node in &item.blocks {
+                        block(source, base, node, found);
+                    }
+                }
+            }
+            Block::Table(_, rows, _) => {
+                for row in rows {
+                    for text in row {
+                        inline(source, base, text, found);
+                    }
+                }
+            }
+            Block::Details {
+                summary, blocks, ..
+            } => {
+                inline(source, base, summary, found);
+                for node in blocks {
+                    block(source, base, node, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let doc = parse(source);
+    let mut found = Vec::new();
+    for (node, range) in doc.blocks.iter().zip(&doc.ranges) {
+        block(source, range.start, node, &mut found);
+    }
+    found
+}
+
+#[test]
+fn html_image_source_contains_the_complete_tag() {
+    let image =
+        r#"<img src="./assets/image77.png" alt="image-20250428135113677" style="zoom:25%;"/>"#;
+    assert_eq!(image_sources(image), [image]);
+    assert_eq!(image_sources(&format!("前 {image} 后\n")), [image]);
+    let doc = parse(image);
+    let Block::Paragraph(inline) = &doc.blocks[0] else {
+        panic!("图片必须形成段落");
+    };
+    assert_eq!(inline.images[0].zoom, Some(25));
+}
+
+#[test]
+fn markdown_and_html_image_forms_keep_their_own_source_ranges() {
+    let cases = [
+        ("前 ![标志](logo.svg) 后", "![标志](logo.svg)"),
+        (
+            "前 ![标志](<logo.svg> \"标题\") 后",
+            "![标志](<logo.svg> \"标题\")",
+        ),
+        (
+            "前 ![标志](folder/logo(1).svg) 后",
+            "![标志](folder/logo(1).svg)",
+        ),
+        (
+            "前 ![标志|300x200](logo.svg) 后",
+            "![标志|300x200](logo.svg)",
+        ),
+        ("[![标志](logo.svg)](target.md)", "![标志](logo.svg)"),
+        ("![标志][图]\n\n[图]: logo.svg\n", "![标志][图]"),
+        ("![标志][]\n\n[标志]: logo.svg\n", "![标志][]"),
+        ("![标志]\n\n[标志]: logo.svg\n", "![标志]"),
+        ("前 <img src='logo.svg'> 后", "<img src='logo.svg'>"),
+        ("前 <IMG src='logo.svg' /> 后", "<IMG src='logo.svg' />"),
+        (
+            "| 图片 |\n|---|\n| <img src='logo.svg'/> |\n",
+            "<img src='logo.svg'/>",
+        ),
+        (
+            "<picture><source media='dark' srcset='dark.svg'><img src='logo.svg'></picture>\n",
+            "<img src='logo.svg'>",
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(image_sources(source), [expected], "{source}");
+    }
+}
+
+#[test]
+fn html_image_ranges_ignore_comments_and_quoted_fake_tags() {
+    let first = r#"<img alt="左 > 右" src='first.svg'/>"#;
+    let second = r#"<IMG alt='上 > 下' src="second.svg">"#;
+    let source = format!(
+        "<div data-note='<img hidden>'>\n<!-- <img src='ignored.svg'> -->\n{first}{second}\n</div>\n"
+    );
+    assert_eq!(image_sources(&source), [first, second]);
+    let doc = parse(&source);
+    let Block::Paragraph(inline) = &doc.blocks[0] else {
+        panic!("两张图片必须形成段落");
+    };
+    assert_eq!(inline.images[0].alt, "左 > 右");
+    assert_eq!(inline.images[1].alt, "上 > 下");
+    assert_eq!(inline.text, format!("{IMAGE_MARK}{IMAGE_MARK}"));
+}
+
+#[test]
+fn multiline_html_image_ranges_include_original_container_prefixes() {
+    for newline in ["\n", "\r\n"] {
+        let image = "<img\n src='logo.svg'\n alt='左 > 右'\n style='zoom:25%;' />";
+        for prefix in ["", "> ", "  "] {
+            let image = image.replace('\n', &format!("{newline}{prefix}"));
+            let (open, close) = if prefix == "  " {
+                ("- <div>", "  </div>")
+            } else if prefix == "> " {
+                ("> <div>", "> </div>")
+            } else {
+                ("<div>", "</div>")
+            };
+            let source = format!("{open}{newline}{prefix}{image}{newline}{close}{newline}");
+            assert_eq!(image_sources(&source), [image.as_str()], "{source}");
+
+            // 行内 HTML 由单个事件提供，折行时同样会省略引用和列表前缀。
+            let before = match prefix {
+                "> " => "> 前 ",
+                "  " => "- 前 ",
+                _ => "前 ",
+            };
+            let source = format!("{before}{image} 后{newline}");
+            assert_eq!(image_sources(&source), [image.as_str()], "{source}");
+        }
+    }
+}

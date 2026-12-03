@@ -663,8 +663,6 @@ struct Builder<'s> {
     code: Option<(String, String)>,
     /// 正在收集的 HTML 块。
     html: Option<String>,
-    /// 当前 HTML 块中已读到的 `<img>` 个数。
-    html_images: usize,
     /// 正文里引用过的脚注标签，按第一次引用的先后；编号是位置加 1。
     notes: Vec<String>,
     /// 脚注的内容和定义所在的原文范围，放到文档最后。
@@ -1082,7 +1080,6 @@ impl Builder<'_> {
                     self.finish_inline();
                 }
                 self.html = Some(String::new());
-                self.html_images = 0;
                 self.in_html = true;
             }
             Tag::List(start) => {
