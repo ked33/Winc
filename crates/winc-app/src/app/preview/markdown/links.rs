@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::NoticeKind;
+use std::collections::HashSet;
 use winc_preview::markdown::syntax::{CONTENTS, WIKI};
 
 /// 正文链接无法打开的原因。
@@ -29,6 +30,8 @@ impl Broken {
 pub(crate) struct LinkChecks {
     of: Option<(DocumentId, u64, Option<u64>)>,
     results: HashMap<String, Option<Broken>>,
+    /// 首次校验文内链接时收集一次；有效性不依赖目标是否已经排版或展开。
+    anchors: Option<HashSet<String>>,
 }
 
 /// 两个文件名是否相同，不区分大小写。
@@ -60,20 +63,27 @@ impl App {
         if self.preview.markdown.links.of != of {
             self.preview.markdown.links = LinkChecks {
                 of,
-                results: HashMap::new(),
+                ..Default::default()
             };
+        }
+        // 编辑后的解析尚未完成时不能根据旧文档否定文内链接，也不缓存这个未知结果。
+        let md = &self.preview.markdown;
+        if url.starts_with('#')
+            && (md.doc != Some(doc.id) || md.checked != Some(doc.revision) || md.parsed.is_none())
+        {
+            return None;
         }
         if let Some(&known) = self.preview.markdown.links.results.get(url) {
             return known;
         }
         let broken = match url.strip_prefix('#') {
             Some(anchor) if anchor.starts_with("fn-") || anchor.starts_with("fnref-") => None,
-            // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
             Some(anchor) => {
+                let md = &mut self.preview.markdown;
+                let parsed = md.parsed.as_ref()?;
                 let key = percent_decode(anchor).to_lowercase();
-                let parsed = self.preview.markdown.parsed.as_ref();
-                let titled = parsed.is_some_and(|p| p.heading_keys().contains(&Some(key)));
-                (laid::anchor_box(self, anchor).is_none() && !titled).then_some(Broken::Heading)
+                let anchors = md.links.anchors.get_or_insert_with(|| parsed.anchor_keys());
+                (!anchors.contains(&key)).then_some(Broken::Heading)
             }
             None if url.starts_with(WIKI) => {
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)

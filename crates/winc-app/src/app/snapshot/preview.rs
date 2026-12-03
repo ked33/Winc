@@ -5,6 +5,7 @@ use winc_editor::PreviewMode;
 
 use super::*;
 
+mod anchor_checks;
 mod appearance;
 mod background;
 mod backspace_boundaries;

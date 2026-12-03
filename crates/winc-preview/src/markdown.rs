@@ -1477,6 +1477,7 @@ fn align(align: Alignment) -> Align {
     }
 }
 
+mod anchors;
 mod autolink;
 mod blank;
 pub mod cells;
