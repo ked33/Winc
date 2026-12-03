@@ -410,13 +410,13 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     }
     assert!(appearance::shows_theme(&app, true, 0));
 
-    // 编辑器字号（「编辑器」页的第二项）：→ 加 1；到达上限后不再变化，对应一侧的按钮变淡。
+    // 编辑器字号（「编辑器」页的第二项）：→ 加 0.5；到达上限后不再变化，对应一侧的按钮变淡。
     app.settings_show_page(SettingsPage::Editor);
     app.settings_move(true);
     assert_eq!(app.settings.selected, Setting::EditorSize);
     let before = app.fonts.code;
     app.settings_step(true);
-    assert_eq!(app.fonts.code, before + 1.0);
+    assert_eq!(app.fonts.code, before + 0.5);
     for _ in 0..40 {
         app.settings_step(true);
     }
@@ -444,7 +444,7 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     assert_eq!(app.settings_layout().page, SettingsPage::Editor);
     let before = app.fonts.code;
     click_part(&mut app, SettingsPart::Increase(Setting::EditorSize));
-    assert_eq!(app.fonts.code, before + 1.0);
+    assert_eq!(app.fonts.code, before + 0.5);
     click_part(&mut app, SettingsPart::Decrease(Setting::EditorSize));
     assert_eq!(app.fonts.code, before);
 

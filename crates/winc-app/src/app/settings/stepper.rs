@@ -5,6 +5,9 @@ use std::ops::RangeInclusive;
 
 use super::*;
 
+/// 设置页中界面、编辑区和 Markdown 预览字号每次调整的量。
+const FONT_SIZE_STEP: f32 = 0.5;
+
 /// 设置页中背景图片不透明度每次调整的量（百分比）。
 const OPACITY_STEP: f32 = 5.0;
 
@@ -20,6 +23,12 @@ const AI_TIMEOUT_STEP: u64 = 10;
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
 pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
     let next = if up { value + 1.0 } else { value - 1.0 };
+    next.clamp(*range.start(), *range.end())
+}
+
+/// 设置页的字号按半点调整；保留手动配置的小数值，并限制在合法范围内。
+fn step_font_size(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
+    let next = value + if up { FONT_SIZE_STEP } else { -FONT_SIZE_STEP };
     next.clamp(*range.start(), *range.end())
 }
 
@@ -94,26 +103,27 @@ impl App {
             _ => return (String::new(), true, true),
         };
 
-        let text = if setting == Setting::MarkdownImageBrightness {
-            format!("{value:.0}%")
-        } else {
-            format!("{value:.0}")
+        let text = match setting {
+            Setting::EditorSize | Setting::UiSize | Setting::MarkdownSize => value.to_string(),
+            Setting::MarkdownImageBrightness => format!("{value:.0}%"),
+            _ => format!("{value:.0}"),
         };
         (text, value <= *range.start(), value >= *range.end())
     }
 
-    /// 对字号、Tab 宽度这类数值设置加一（`up` 为 `true`）或减一，并写回配置。
+    /// 对数值设置按各自步长增加（`up` 为 `true`）或减少，并写回配置。
     pub(in crate::app) fn settings_adjust(&mut self, setting: Setting, up: bool) {
         match setting {
             Setting::EditorSize => {
                 let current = self.config.editor_size.unwrap_or(CODE_FONT);
-                self.config.editor_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
-                self.apply_fonts().ok();
+                self.config.editor_size =
+                    Some(step_font_size(current, up, Config::EDITOR_SIZE_RANGE));
+                self.apply_font_sizes();
             }
             Setting::UiSize => {
                 let current = self.config.ui_size.unwrap_or(UI_FONT);
-                self.config.ui_size = Some(step(current, up, Config::UI_SIZE_RANGE));
-                self.apply_fonts().ok();
+                self.config.ui_size = Some(step_font_size(current, up, Config::UI_SIZE_RANGE));
+                self.apply_font_sizes();
             }
             // 配置中的值不在档位上时，移到该方向上最近的一档。
             Setting::FontWeight => {
@@ -166,7 +176,7 @@ impl App {
             Setting::MarkdownSize => {
                 use crate::app::preview::markdown::laid::body_size;
                 // 调回随编辑区变化的字号时清除设置，之后继续随编辑区字号变化。
-                let next = step(body_size(self), up, Config::EDITOR_SIZE_RANGE);
+                let next = step_font_size(body_size(self), up, Config::EDITOR_SIZE_RANGE);
                 self.config.markdown_size = (next != self.fonts.code).then_some(next);
                 self.request_redraw();
             }

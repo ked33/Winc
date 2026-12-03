@@ -702,11 +702,11 @@ fn the_preview_size_setting_overrides_the_editor_size() {
     assert_eq!(body(&mut app), app.fonts.code);
     // 设置页的步进按钮从当前显示的字号起调整。
     app.settings_adjust(Setting::MarkdownSize, true);
-    assert_eq!(app.config.markdown_size, Some(app.fonts.code + 1.0));
-    assert_eq!(body(&mut app), app.fonts.code + 1.0);
+    assert_eq!(app.config.markdown_size, Some(app.fonts.code + 0.5));
+    assert_eq!(body(&mut app), app.fonts.code + 0.5);
     // 调回编辑区字号时清除设置，之后继续跟随编辑区。
     let editor_size = app.fonts.code;
-    app.config.markdown_size = Some(editor_size - 1.0);
+    app.config.markdown_size = Some(editor_size - 0.5);
     app.settings_adjust(Setting::MarkdownSize, true);
     assert_eq!(app.config.markdown_size, None);
     assert_eq!(body(&mut app), editor_size);
