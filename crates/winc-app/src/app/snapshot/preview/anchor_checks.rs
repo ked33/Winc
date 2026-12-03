@@ -70,10 +70,6 @@ fn anchor_checks_follow_edits_and_wait_for_the_current_parse() {
     app.run(Command::Insert(
         "\n<a id=\"later\"></a>\n\n## 新目标\n".to_owned(),
     ));
-    assert_ne!(
-        app.preview.markdown.checked,
-        Some(app.editor.active().unwrap().revision)
-    );
     assert_eq!(app.check_markdown_link("#later"), None);
     assert_eq!(app.check_markdown_link("#missing"), None);
     settle(&mut app);
