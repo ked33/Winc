@@ -1,12 +1,12 @@
-//! 光标在行内代码正文中时，取消完整代码片段的反引号，而不是只处理当前词。
+//! 光标在已应用格式的正文中时，取消完整格式的两端标记，而不是只处理当前词。
 
-use winc_preview::markdown::format::{self, CodeSpan};
+use winc_preview::markdown::format::{self, InlineSpan};
 
 use super::*;
 
 impl App {
     /// 只解析当前段落或单元格的最新原文，菜单状态与实际修改共用相同的范围。
-    pub(in crate::app) fn live_code_span_at_caret(&self) -> Option<CodeSpan> {
+    pub(in crate::app) fn live_inline_span_at_caret(&self, mark: &str) -> Option<InlineSpan> {
         if !self.markdown_live() {
             return None;
         }
@@ -35,16 +35,16 @@ impl App {
             owned = slice.to_string();
             &owned
         };
-        let span = format::code_span_at(text, caret - scope.start)?;
-        Some(CodeSpan {
+        let span = format::inline_span_at(text, caret - scope.start, mark)?;
+        Some(InlineSpan {
             source: scope.start + span.source.start..scope.start + span.source.end,
             content: scope.start + span.content.start..scope.start + span.content.end,
         })
     }
 
     /// 一次事务移除两端标记，保留原始空白、换行和正文中的光标位置。
-    pub(super) fn live_unwrap_code(&mut self) -> bool {
-        let Some(span) = self.live_code_span_at_caret() else {
+    pub(super) fn live_unwrap_format(&mut self, mark: &str) -> bool {
+        let Some(span) = self.live_inline_span_at_caret(mark) else {
             return false;
         };
         let Some(doc) = self.editor.active() else {
@@ -54,7 +54,7 @@ impl App {
             return false;
         };
         let content = rope.byte_slice(span.content.clone()).to_string();
-        // 开标记全是 ASCII 反引号，字节长度就是移除的字符数。
+        // 开标记全是 ASCII 字符，字节长度就是移除的字符数。
         let after = winc_core::Selection::point(
             doc.selection.head.min(rope.len_chars()) - (span.content.start - span.source.start),
         );

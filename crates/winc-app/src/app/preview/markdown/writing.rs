@@ -80,6 +80,9 @@ impl App {
         if !block && rope.char_to_line(from) != rope.char_to_line(to) {
             return false;
         }
+        if action == Action::MarkdownCodeBlock && self.live_fenced_code_at_caret().is_some() {
+            return true;
+        }
         if self.markdown_live()
             && self.live_leaf().is_some_and(|leaf| {
                 !leaf.prose && (block || action == Action::MarkdownLink || !leaf.table)
@@ -111,9 +114,23 @@ impl App {
         }
     }
 
-    /// 选区已应用的行内格式，用于源代码和可编辑预览的菜单勾选。
+    /// 当前已应用的格式，用于源代码和可编辑预览的菜单勾选。
     pub(in crate::app) fn markdown_format_active(&self, action: Action) -> bool {
-        if action == Action::MarkdownCode && self.live_code_span_at_caret().is_some() {
+        if action == Action::MarkdownCodeBlock {
+            return self.live_fenced_code_at_caret().is_some();
+        }
+        let mark = match action {
+            Action::MarkdownBold => Some("**"),
+            Action::MarkdownItalic => Some("*"),
+            Action::MarkdownStrikethrough => Some("~~"),
+            Action::MarkdownHighlight => Some("=="),
+            Action::MarkdownCode => Some("`"),
+            Action::MarkdownLink => None,
+            _ => return false,
+        };
+        if let Some(mark) = mark
+            && self.live_inline_span_at_caret(mark).is_some()
+        {
             return true;
         }
         let Some(doc) = self.editor.active() else {
@@ -139,18 +156,10 @@ impl App {
         let start = rope.line_to_byte(line);
         let from = (rope.char_to_byte(from) - start).min(text.len());
         let to = (rope.char_to_byte(to) - start).min(text.len());
-        let mark = match action {
-            Action::MarkdownBold => "**",
-            Action::MarkdownItalic => "*",
-            Action::MarkdownStrikethrough => "~~",
-            Action::MarkdownHighlight => "==",
-            Action::MarkdownCode => "`",
-            Action::MarkdownLink => {
-                return text[..from].ends_with('[') && text[to..].starts_with("](");
-            }
-            _ => return false,
-        };
-        winc_preview::markdown::format::active(text, from..to, mark)
+        match mark {
+            Some(mark) => winc_preview::markdown::format::active(text, from..to, mark),
+            None => text[..from].ends_with('[') && text[to..].starts_with("]("),
+        }
     }
 
     /// 显式选区优先；预览中只有光标时，复用查找的完整取词范围，未命中则仍在光标处插入。
@@ -224,8 +233,11 @@ impl App {
     }
 
     /// 把选中的各行放进 `fence` 围起的块里（代码块、公式块）；光标在空行上、没有选区时插入
-    /// 一个空的块。预览中未选中文字时，先尝试把查找规则命中的词改为代码块。
+    /// 一个空的块。预览中光标位于已闭合代码块时取消围栏，否则尝试把当前词改为代码块。
     pub(in crate::app) fn markdown_fenced(&mut self, fence: &str) {
+        if fence == "```" && self.markdown_live() && self.live_unwrap_fenced_code() {
+            return;
+        }
         if self.in_raw_block() {
             return;
         }

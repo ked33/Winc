@@ -74,7 +74,7 @@ fn code_in<'a>(block: &'a Block, leaf: &Range<usize>) -> Option<(&'a str, Range<
 }
 
 impl App {
-    fn live_code_in(&self, leaf: &LeafRange) -> Option<(&str, Selection)> {
+    pub(super) fn live_code_in(&self, leaf: &LeafRange) -> Option<(&str, Selection)> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let parsed = self.preview.markdown.parsed.as_ref()?;

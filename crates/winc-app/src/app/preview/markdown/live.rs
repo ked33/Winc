@@ -4,8 +4,10 @@
 
 use super::*;
 
-mod code_format;
+mod fence_format;
 mod image_delete;
+mod inline_format;
+mod rule_complete;
 
 impl App {
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
@@ -1730,14 +1732,14 @@ impl App {
     /// `winc_preview::markdown::format::toggle`。
     ///
     /// 只处理一行之内的单个选区；选区跨行、有多个光标、或光标位于代码块、公式等按原文显示的
-    /// 块中时不修改。只有光标时，取消行内代码可覆盖同一段落内跨行的完整代码片段。
+    /// 块中时不修改。只有光标时，取消格式可覆盖同一段落内跨行的完整格式片段。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
         self.parse_markdown_inline();
         let live = self.markdown_live();
         if live && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
             return;
         }
-        if live && mark == "`" && self.live_unwrap_code() {
+        if live && self.live_unwrap_format(mark) {
             return;
         }
         let Some(selection) = self.markdown_format_selection() else {

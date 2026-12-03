@@ -796,7 +796,9 @@ impl App {
         let input = self.vim_input(&command);
         let preview_edit = match &command {
             Command::Backspace { word } => self.live_format_backspace(*word),
-            Command::Insert(text) => self.live_complete_list_marker(text, 0),
+            Command::Insert(text) => {
+                self.live_complete_rule(text) || self.live_complete_list_marker(text, 0)
+            }
             _ => false,
         };
         if preview_edit {

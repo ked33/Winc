@@ -1,13 +1,13 @@
 //! 可编辑的预览中行内格式的切换：为选中的文字添加或移除粗体、斜体、行内代码、删除线、高亮的标记。
 //!
-//! 常规格式切换只读取所在行；整段行内代码切换、预览输入和复制按解析后的标记定位边界。
+//! 常规格式切换只读取所在行；整段行内格式切换、预览输入和复制按解析后的标记定位边界。
 
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-mod code;
-pub use code::{CodeSpan, code_span_at};
+mod span;
+pub use span::{InlineSpan, inline_span_at};
 
 #[cfg(test)]
 mod tests;
