@@ -176,40 +176,37 @@ impl App {
         self.cursors_changed();
     }
 
-    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的（行，显示列），用于列选择。
+    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的（显示行，横向显示列），用于列选择。
     ///
     /// 列按鼠标横坐标计算，可以超过行尾；位置在最后一行之下时取最后一行。
-    /// 自动换行时按点击位置换算，列选择以整行为单位。
-    pub(in crate::app) fn line_cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
+    /// 自动换行时保留折行段号和横向列，不经普通光标的命中测试夹到行尾。
+    pub(in crate::app) fn visual_cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
         let doc = self.editor.active()?;
-        let tab_width = self.editor.active_tab_width();
-        if doc.is_wrapping() {
-            let pos = self.pos_at(x, y)?;
-            let (line, col) = doc.text().pos_to_line_col(pos);
-            return Some((line, doc.col_to_cell(line, col, tab_width)));
-        }
         let t = self.layout.text;
         let row = (f64::from((y - t.y) / self.fonts.line_height) + doc.scroll_line)
             .floor()
             .max(0.0) as usize;
-        let line = doc.line_of_row(row.min(doc.row_count().saturating_sub(1)));
-        let cell = ((x - (t.x + self.text_pad() - doc.scroll_x)) / self.metrics.cell)
-            .round()
-            .max(0.0) as usize;
-        Some((line, cell))
+        let row = row.min(doc.row_count().saturating_sub(1));
+        let scroll_x = if doc.is_wrapping() { 0.0 } else { doc.scroll_x };
+        let cell = ((f64::from(x) - f64::from(t.x + self.text_pad()) + f64::from(scroll_x))
+            / f64::from(self.metrics.cell))
+        .round()
+        .max(0.0) as usize;
+        Some((row, cell))
     }
 
-    /// 处理列选择的拖动：从按下处 `anchor`（行，显示列）选到鼠标所在处；拖出边缘时自动滚动。
+    /// 处理列选择的拖动：从按下处 `anchor`（显示行，横向显示列）选到鼠标所在处；拖出边缘时自动滚动。
     pub(in crate::app) fn drag_columns(&mut self, x: f32, y: f32, anchor: (usize, usize)) {
         let t = self.layout.text;
-        let scrolled = self.scroll_while_dragging(Some(x), y);
+        let horizontal = self.editor.active().is_some_and(|doc| !doc.is_wrapping());
+        let scrolled = self.scroll_while_dragging(horizontal.then_some(x), y);
         let tab_width = self.editor.active_tab_width();
-        if let Some(head) = self.line_cell_at(
+        if let Some(head) = self.visual_cell_at(
             x.clamp(t.x, t.right()),
             y.clamp(t.y, (t.bottom() - 1.0).max(t.y)),
         ) && let Some(doc) = self.editor.active_mut()
         {
-            doc.select_columns(anchor, head, tab_width);
+            doc.select_visual_columns(anchor, head, tab_width);
         }
         self.tell_cursors_capped();
         if scrolled {
@@ -220,7 +217,7 @@ impl App {
     }
 
     /// 当前文档的选区刚因超过 [`winc_editor::MAX_CURSORS`] 被舍弃一部分时，在状态栏显示提示。
-    fn tell_cursors_capped(&mut self) {
+    pub(in crate::app) fn tell_cursors_capped(&mut self) {
         if self
             .editor
             .active_mut()

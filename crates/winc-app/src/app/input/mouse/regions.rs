@@ -632,11 +632,12 @@ impl App {
         self.focus = Focus::Editor;
         self.ime.preedit.clear();
         let x = x.max(self.layout.text.x);
-        if let Some(anchor) = self.line_cell_at(x, y) {
-            if let Some(doc) = self.editor.active_mut() {
-                doc.record_cursors();
-            }
-            self.start_text_drag(Drag::Columns { anchor });
+        if let Some(anchor) = self.visual_cell_at(x, y)
+            && let Some(doc) = self.editor.active_mut()
+        {
+            doc.record_cursors();
+            let generation = doc.folds().generation();
+            self.start_text_drag(Drag::Columns { anchor, generation });
             self.drag_columns(x, y, anchor);
         }
     }
@@ -647,20 +648,26 @@ impl App {
         self.focus = Focus::Editor;
         self.ime.preedit.clear();
         let text_x = x.max(self.layout.text.x);
-        let Some(press) = self.line_cell_at(text_x, y) else {
+        let Some(press) = self.visual_cell_at(text_x, y) else {
             return;
         };
         let tab_width = self.editor.active_tab_width();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let anchor = doc.column_anchor(tab_width);
+        let anchor = doc.visual_column_anchor(tab_width);
         doc.record_cursors();
-        doc.select_columns(anchor, press, tab_width);
-        self.cursors_changed();
+        doc.select_visual_columns(anchor, press, tab_width);
+        let generation = doc.folds().generation();
+        // 鼠标已指向可见位置，不调用键盘光标的自动显露：其顶部留白可能在按下时移动视图，
+        // 使紧接着的拖动命中另一显示行。
+        self.tell_cursors_capped();
+        self.reset_blink();
+        self.request_redraw();
         self.start_text_drag(Drag::ColumnClick {
             origin: (x, y),
             anchor: press,
+            generation,
         });
     }
 }

@@ -282,7 +282,9 @@ impl App {
         };
         let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
         // 自动换行时按光标所在的显示行计算，且无需横向滚动。
-        let row = doc.row_at(doc.selection.head) as f64;
+        let row = doc
+            .visual_column_caret_row(doc.selection.head, tab_width)
+            .unwrap_or_else(|| doc.row_at(doc.selection.head)) as f64;
 
         let mut scroll = doc.scroll_line;
         if centered {

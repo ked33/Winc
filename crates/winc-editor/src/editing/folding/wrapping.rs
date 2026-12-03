@@ -591,6 +591,70 @@ impl Document {
         self.folds.row_of(line) + self.part_of(line, col)
     }
 
+    /// 返回文本位置对应的（显示行号，横向显示列），供列选择记录和恢复起点。
+    pub(crate) fn visual_line_cell(&self, pos: usize, tab_width: usize) -> (usize, usize) {
+        let (line, col) = self.text.pos_to_line_col(pos);
+        if !self.is_wrapping() {
+            return (self.row_of(line), self.col_to_cell(line, col, tab_width));
+        }
+        let row = self.row_at(pos);
+        (row, self.cell_in_display_row(row, pos, tab_width))
+    }
+
+    /// 把位置限制在指定显示行后换算横向显示列；段末尾归属于传入的行，不跳到下一段。
+    pub(crate) fn cell_in_display_row(&self, row: usize, pos: usize, tab_width: usize) -> usize {
+        let (line, part) = self.line_and_part(row);
+        let window = self.window_at(line, part);
+        let (range, indent) = window.row(part);
+        let start = self.text.line_start(line) + window.col;
+        let col = pos.saturating_sub(start).clamp(range.start, range.end);
+        winc_core::text::slice_cells(&window.chars[range.start..col], indent, tab_width)
+    }
+
+    /// 换算一段上的矩形选区两端，并返回该段文本的起止显示列。
+    ///
+    /// 与普通光标命中不同，选区允许到达非末段的末尾；续行缩进之前的位置夹到该段开头。
+    /// 调用者在相邻显示行之间保留 `cache`，避免反复读取同一逻辑行或超长行窗口。
+    pub(crate) fn column_range_in_row(
+        &self,
+        row: usize,
+        cells: (usize, usize),
+        tab_width: usize,
+        cache: &mut Option<(usize, Arc<LineWindow>)>,
+    ) -> (Selection, usize, usize) {
+        let (line, part) = self.line_and_part(row);
+        let reusable = cache.as_ref().is_some_and(|(cached_line, window)| {
+            *cached_line == line && part >= window.part && part < window.part + window.breaks.rows()
+        });
+        if !reusable {
+            *cache = Some((line, self.window_at(line, part)));
+        }
+        let (_, window) = cache.as_ref().expect("刚刚填入显示行窗口");
+        let (range, indent) = window.row(part);
+        let start = self.text.line_start(line) + window.col;
+        let at = |target: usize| {
+            let mut cell = indent;
+            let mut col = range.start;
+            let mut behind = winc_core::text::Behind::before(&window.chars, col);
+            while col < range.end && target >= cell {
+                let width = behind.cells(window.chars[col], cell, tab_width);
+                if cell + width > target {
+                    if target - cell > width / 2 {
+                        col += 1;
+                    }
+                    break;
+                }
+                cell += width;
+                col += 1;
+            }
+            // 组合字符可能不占显示列；字符偏移必须仍落在完整字素簇的边界。
+            winc_core::movement::snap_to_grapheme(&self.text, start + col)
+                .clamp(start + range.start, start + range.end)
+        };
+        let end = winc_core::text::slice_cells(&window.chars[range.clone()], indent, tab_width);
+        (Selection::new(at(cells.0), at(cells.1)), indent, end)
+    }
+
     /// 返回第 `row` 个显示行中距行首 `cell` 个显示列处的位置（字符偏移）；
     /// 落在一个字符中间时取较近的一侧。
     ///

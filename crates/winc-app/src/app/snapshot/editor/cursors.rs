@@ -19,13 +19,13 @@ fn cursors_app(name: &str, dark: bool) -> (App, PathBuf) {
     (app, dir)
 }
 
-/// 返回第 `line` 行第 `col` 列（均从 0 起）的窗口坐标：该格的左边缘、行的垂直中心。
-fn point(app: &App, line: usize, col: usize) -> (f32, f32) {
+/// 返回第 `row` 个显示行第 `col` 列（均从 0 起）的窗口坐标：该格的左边缘、行的垂直中心。
+fn point(app: &App, row: usize, col: usize) -> (f32, f32) {
     let t = app.layout.text;
     let doc = app.editor.active().unwrap();
     (
-        t.x + TEXT_PAD - doc.scroll_x + col as f32 * app.metrics.cell,
-        t.y + ((line as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
+        t.x + app.text_pad() - doc.scroll_x + col as f32 * app.metrics.cell,
+        t.y + ((row as f64 - doc.scroll_line) as f32 + 0.5) * app.fonts.line_height,
     )
 }
 
@@ -63,6 +63,213 @@ fn add_cursor_mods() -> &'static [&'static str] {
 /// 位置 `pos`（行，列）处的光标，起点与终点相同。
 fn caret(pos: (usize, usize)) -> ((usize, usize), (usize, usize)) {
     (pos, pos)
+}
+
+/// 使用实际排版宽度的自动换行编辑区；鼠标测试按显示行定位。
+fn wrapped_cursors_app(name: &str, content: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let path = dir.join("columns.txt");
+    std::fs::write(&path, content).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.word_wrap = Some(true);
+    app.focus = Focus::Editor;
+    app.window.focused = true;
+    paint(&mut app);
+    assert!(app.editor.active().unwrap().is_wrapping());
+    (app, dir)
+}
+
+fn column_drag(app: &mut App, from: (usize, usize), to: (usize, usize), button: MouseButton) {
+    app.pointer.modifiers = if button == MouseButton::Left {
+        ModifiersState::SHIFT | ModifiersState::ALT
+    } else {
+        ModifiersState::empty()
+    };
+    let (x, y) = point(app, from.0, from.1);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(button);
+    let (x, y) = point(app, to.0, to.1);
+    app.on_mouse_move(x, y);
+    app.on_mouse_up(button);
+    app.pointer.modifiers = ModifiersState::empty();
+}
+
+#[test]
+fn wrapped_column_drag_keeps_separate_ranges_on_each_display_row() {
+    let content = "0123456789".repeat(48);
+    let (mut app, dir) = wrapped_cursors_app("cursor-wrapped-drag", &content);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.rows_of(0) >= 3);
+    let breaks = doc.line_breaks(0);
+    let starts = [0, breaks.start_of(1), breaks.start_of(2)];
+
+    // 左键和中键、上下左右四个方向，都在同一逻辑行中保留三个不相连的选区。
+    for button in [MouseButton::Left, MouseButton::Middle] {
+        for (from, to) in [
+            ((0, 2), (2, 4)),
+            ((2, 2), (0, 4)),
+            ((0, 4), (2, 2)),
+            ((2, 4), (0, 2)),
+        ] {
+            column_drag(&mut app, from, to, button);
+            let expected: Vec<_> = starts
+                .iter()
+                .map(|start| Selection::new(start + from.1, start + to.1))
+                .collect();
+            let doc = app.editor.active().unwrap();
+            assert_eq!(doc.selections().0, expected);
+            assert_eq!(doc.selection, expected[to.0]);
+        }
+    }
+
+    // 复制的也是三段原文，不只是把错误的大选区画成矩形。
+    app.copy(false);
+    let copied = starts
+        .map(|start| &content[start + 2..start + 4])
+        .join("\n");
+    assert_eq!(app.clipboard.copied.as_deref(), Some(copied.as_str()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wrapped_column_drag_includes_short_lines_between_wrapped_lines() {
+    let long = "0123456789".repeat(48);
+    let content = format!("{long}\nabcdef\n{long}");
+    let (mut app, dir) = wrapped_cursors_app("cursor-wrapped-short-line", &content);
+    let doc = app.editor.active().unwrap();
+    let first_rows = doc.rows_of(0);
+    assert!(first_rows >= 2);
+    let short = doc.text().line_start(1);
+    let last = doc.text().line_start(2);
+    let end = first_rows + 2;
+
+    column_drag(&mut app, (1, 2), (end, 4), MouseButton::Left);
+    let all = app.editor.active().unwrap().selections().0;
+    assert_eq!(all.len(), first_rows + 2);
+    assert!(all.contains(&Selection::new(short + 2, short + 4)));
+    assert!(all.contains(&Selection::new(last + 2, last + 4)));
+    assert!(all.iter().all(|s| s.to() - s.from() == 2));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wrapped_column_drag_can_select_the_last_character_of_a_display_row() {
+    let content = "0123456789".repeat(48);
+    let (mut app, dir) = wrapped_cursors_app("cursor-wrapped-row-end", &content);
+    let doc = app.editor.active().unwrap();
+    let end = doc.line_breaks(0).start_of(1);
+    assert!(end > 4 && end < content.len());
+
+    // 普通光标仍停在折行内；矩形右边界则必须能越过该段最后一个字符。
+    let (x, y) = point(&app, 0, end);
+    assert_eq!(app.pos_at(x, y), Some(end - 1));
+    for button in [MouseButton::Left, MouseButton::Middle] {
+        column_drag(&mut app, (0, 0), (0, end), button);
+        assert_eq!(
+            app.editor.active().unwrap().selections().0,
+            [Selection::new(0, end)]
+        );
+        for style in winc_config::CursorStyle::ALL {
+            app.config.cursor_style = Some(style);
+            paint(&mut app);
+            let caret = app.ime.cursor.expect("列选择仍有输入法光标位置");
+            let (x, y) = point(&app, 0, end);
+            assert!((caret.x - x).abs() < 1.0);
+            assert!((caret.y + caret.h / 2.0 - y).abs() < 1.0);
+        }
+        app.copy(false);
+        assert_eq!(app.clipboard.copied.as_deref(), Some(&content[..end]));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wrapped_column_drag_preserves_the_viewport_and_stops_after_rewrapping() {
+    let content = "0123456789".repeat(300);
+    let (mut app, dir) = wrapped_cursors_app("cursor-wrapped-drag-layout", &content);
+    app.set_active_scroll(2.0);
+    paint(&mut app);
+    let before = app.editor.active().unwrap().scroll_line;
+    assert_eq!(before, 2.0);
+    let generation = app.editor.active().unwrap().folds().generation();
+
+    // 按在可见区第一行时，不应为了普通光标的顶部余量而滚动一行。
+    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
+    let (x, y) = point(&app, 2, 2);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.editor.active().unwrap().scroll_line, before);
+    let (x, y) = point(&app, 4, 4);
+    app.on_mouse_move(x, y);
+    let selections = app.editor.active().unwrap().selections();
+    assert_eq!(selections.0.len(), 3);
+
+    // 按住鼠标期间改变折行宽度，旧显示行坐标不能继续选择其他文字。
+    app.panels.sidebar.width += app.layout.text.w / 4.0;
+    paint(&mut app);
+    assert_ne!(
+        app.editor.active().unwrap().folds().generation(),
+        generation
+    );
+    app.on_mouse_move(x + 5.0, y);
+    assert_eq!(app.pointer.drag, Drag::None);
+    assert_eq!(app.editor.active().unwrap().selections(), selections);
+    app.on_mouse_up(MouseButton::Left);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wrapped_mixed_table_mouse_selection_matches_the_reported_text() {
+    let content = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../winc-editor/src/editing/cursors/fixtures/wrapped-mixed-table.txt"
+    ));
+    let (mut app, dir) = wrapped_cursors_app("cursor-wrapped-mixed-table", content);
+    // 使用实际编辑区布局把行宽设为 80 格；第三条原文折成三个含英文、汉字的显示行。
+    let width = 80.0 * app.metrics.cell + app.text_pad() + SCROLLBAR_HIT + 1.0;
+    app.panels.sidebar.width += app.layout.text.w - width;
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.wrap_width().unwrap().0, 80);
+    assert_eq!(doc.rows_of(2), 3);
+    let first = doc.row_of(2);
+    let start = doc.text().line_start(2);
+    let ranges = [(2, 8), (73, 76), (115, 118)];
+    assert_eq!(
+        ranges.map(|(a, b)| doc.text_range(start + a, start + b).unwrap()),
+        ["Enable", "容宽度", "值不是"]
+    );
+
+    for button in [MouseButton::Left, MouseButton::Middle] {
+        for reverse in [false, true] {
+            let (from, to) = if reverse {
+                ((first + 2, 8), (first, 2))
+            } else {
+                ((first, 2), (first + 2, 8))
+            };
+            column_drag(&mut app, from, to, button);
+            let expected: Vec<_> = ranges
+                .iter()
+                .map(|&(a, b)| {
+                    if reverse {
+                        Selection::new(start + b, start + a)
+                    } else {
+                        Selection::new(start + a, start + b)
+                    }
+                })
+                .collect();
+            let doc = app.editor.active().unwrap();
+            assert_eq!(doc.selections().0, expected);
+            assert_eq!(doc.selection, expected[if reverse { 0 } else { 2 }]);
+            paint(&mut app);
+            app.copy(false);
+            assert_eq!(
+                app.clipboard.copied.as_deref(),
+                Some("Enable\n容宽度\n值不是")
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

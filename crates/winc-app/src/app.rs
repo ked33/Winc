@@ -848,14 +848,17 @@ enum Drag {
     SelectLine {
         line: usize,
     },
-    /// 列选择：`⇧⌥` 拖动或中键拖动；`anchor` 是按下处的（行，显示列）。
+    /// 列选择：`⇧⌥` 拖动或中键拖动；`anchor` 是按下处的（显示行，横向显示列）。
     Columns {
         anchor: (usize, usize),
+        /// 折叠或断行布局改变后停止拖动，避免沿用已经指向其他文字的显示行号。
+        generation: u64,
     },
     /// `⇧⌥` 单击已框出列，若继续拖动则转为从按下处 `anchor` 开始框选一列。
     ColumnClick {
         origin: (f32, f32),
         anchor: (usize, usize),
+        generation: u64,
     },
     /// `⌥` 拖动：添加一个选区；`origin` 是按下处的位置（字符偏移）。
     AddSelect {

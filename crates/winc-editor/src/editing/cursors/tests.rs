@@ -552,3 +552,319 @@ fn extra_selected_chars_are_counted_when_set() {
     assert!(d.collapse_selections());
     assert_eq!(d.extra_selected_chars(), 0);
 }
+
+#[test]
+fn visual_columns_select_each_wrapped_row_and_undo_every_edit() {
+    let original = "abcdefghijklmnopqrstuvwxyzABCD";
+    let mut d = doc(original, &[0]);
+    d.ensure_wrap(Some(10), 4);
+    assert_eq!(d.row_count(), 3);
+    d.select_visual_columns((0, 2), (2, 4), 4);
+    let before = d.selections();
+    assert_eq!(
+        before.0,
+        vec![
+            Selection::new(2, 4),
+            Selection::new(12, 14),
+            Selection::new(22, 24)
+        ]
+    );
+    assert_eq!(d.selection, Selection::new(22, 24));
+    assert_eq!(d.visual_column_anchor(4), (0, 2));
+    // 旧 API 仍返回逻辑行坐标，不能把显示行编号误认为逻辑行编号。
+    assert_eq!(d.column_anchor(4), (0, 22));
+    run(&mut d, Command::Insert("!".into()));
+    assert_eq!(text(&d), "ab!efghijkl!opqrstuv!yzABCD");
+    run(&mut d, Command::Undo);
+    assert_eq!(text(&d), original);
+    assert_eq!(d.selections(), before);
+}
+
+#[test]
+fn visual_columns_keep_short_logical_lines_between_wrapped_lines() {
+    let mut d = doc("abcdefghijklmnopqrst\nabcdef\nABCDEFGHIJKLMNOPQRST", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    assert_eq!(d.row_count(), 5);
+    d.select_visual_columns((1, 2), (4, 4), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![
+            Selection::new(12, 14),
+            Selection::new(23, 25),
+            Selection::new(30, 32),
+            Selection::new(40, 42),
+        ]
+    );
+    // 反向拖动保留相同的四段文字，主选区在上方，所有方向反转。
+    d.select_visual_columns((4, 4), (1, 2), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![
+            Selection::new(14, 12),
+            Selection::new(25, 23),
+            Selection::new(32, 30),
+            Selection::new(42, 40),
+        ]
+    );
+    assert_eq!(d.selection, Selection::new(14, 12));
+}
+
+#[test]
+fn visual_columns_reach_wrap_boundaries_without_merging_adjacent_ranges() {
+    let mut d = doc("abcdefghijklmnopqrst", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 0), (0, 10), 4);
+    assert_eq!(d.selection, Selection::new(0, 10));
+    // 普通光标命中仍停在本段最后一个字符之前。
+    assert_eq!(d.pos_in_row(0, 10, 4), 9);
+    // 从段末继续向下扩展，沿用存下的显示行，不把起点跳到下一段。
+    d.extend_columns(0, 1, 4);
+    assert_eq!(
+        d.selections().0,
+        vec![Selection::new(0, 10), Selection::new(10, 20)]
+    );
+    d.select_visual_columns((1, 10), (0, 0), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![Selection::new(10, 0), Selection::new(20, 10)]
+    );
+    assert_eq!(d.selection, Selection::new(10, 0));
+}
+
+#[test]
+fn visual_columns_respect_tabs_wide_characters_and_continuation_indents() {
+    let mut d = doc("\tabcdefghijklmnop", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 4), (2, 6), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![
+            Selection::new(1, 3),
+            Selection::new(7, 9),
+            Selection::new(13, 15)
+        ]
+    );
+    // 框完全位于续行的虚拟缩进左侧时，不选到上一段的文字；终点行仍保留光标。
+    d.select_visual_columns((0, 0), (2, 2), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![Selection::point(0), Selection::point(13)]
+    );
+
+    let mut d = doc("\t中文甲乙丙丁戊己", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 4), (2, 6), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![
+            Selection::new(1, 2),
+            Selection::new(4, 5),
+            Selection::new(7, 8)
+        ]
+    );
+}
+
+#[test]
+fn visual_columns_keep_virtual_columns_and_the_existing_short_line_policy() {
+    for width in [None, Some(10)] {
+        let mut d = doc("abcdef\na\nabcdef", &[0]);
+        d.ensure_wrap(width, 4);
+        d.select_visual_columns((0, 3), (2, 3), 4);
+        assert_eq!(heads(&d), [3, 12]);
+        d.select_visual_columns((0, 8), (2, 9), 4);
+        assert_eq!(heads(&d), [15]);
+        assert_eq!(d.visual_column_anchor(4), (0, 8));
+    }
+}
+
+#[test]
+fn visual_columns_skip_hidden_rows_and_invalidate_stale_layout_coordinates() {
+    let mut d = doc("abc\nhidden\nabcdef", &[0]);
+    d.filter_lines(Some(&[0, 2]), usize::MAX);
+    d.select_visual_columns((0, 1), (1, 2), 4);
+    assert_eq!(
+        d.selections().0,
+        vec![Selection::new(1, 2), Selection::new(12, 13)]
+    );
+    assert_eq!(d.visual_column_anchor(4), (0, 1));
+
+    let mut d = doc("abcdefghijklmnopqrstuvwxyzABCD", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 2), (2, 4), 4);
+    d.extend_columns(1, -1, 4);
+    assert_eq!(
+        d.selections().0,
+        vec![Selection::new(2, 5), Selection::new(12, 15)]
+    );
+    d.ensure_wrap(Some(15), 4);
+    assert_eq!(d.visual_column_anchor(4), (0, 12));
+    d.extend_columns(0, 1, 4);
+    assert_eq!(d.visual_column_anchor(4), (0, 12));
+}
+
+#[test]
+fn visual_columns_cap_selections_in_a_fully_wrapped_long_line() {
+    let mut d = doc(&"abcdefghij".repeat(MAX_CURSORS + 3), &[0]);
+    d.show_whole_lines(true);
+    d.ensure_wrap(Some(10), 4);
+    assert_eq!(d.row_count(), MAX_CURSORS + 3);
+    d.select_visual_columns((0, 0), (MAX_CURSORS + 2, 1), 4);
+    assert_eq!(d.selections().0.len(), MAX_CURSORS);
+    assert_eq!(
+        d.selection,
+        Selection::new((MAX_CURSORS + 2) * 10, (MAX_CURSORS + 2) * 10 + 1)
+    );
+    assert!(d.take_cursors_capped());
+}
+
+#[test]
+fn visual_column_carets_keep_wrapped_row_affinity_in_both_directions() {
+    let mut d = doc("abcdefghijklmnopqrstuvwxyzABCD", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 3), (1, 10), 4);
+    assert_eq!(d.row_at(10), 1);
+    assert_eq!(d.row_at(20), 2);
+    assert_eq!(d.visual_column_caret_row(10, 4), Some(0));
+    assert_eq!(d.visual_column_caret_row(20, 4), Some(1));
+    assert_eq!(d.visual_column_caret_row(3, 4), None);
+    assert_eq!(d.visual_column_caret_row(15, 4), None);
+    assert_eq!(d.visual_column_caret_row(20, 8), None);
+
+    // 左向选区的 head 在本段开头，不应被归入上一段末尾。
+    d.select_visual_columns((1, 10), (0, 0), 4);
+    assert_eq!(d.visual_column_caret_row(0, 4), Some(0));
+    assert_eq!(d.visual_column_caret_row(10, 4), Some(1));
+    assert_eq!(d.visual_column_caret_row(20, 4), None);
+
+    // 零宽框的次光标也要保留上一段末尾的归属。
+    for (anchor, head) in [((0, 10), (1, 10)), ((1, 10), (0, 10))] {
+        d.select_visual_columns(anchor, head, 4);
+        assert_eq!(d.visual_column_caret_row(10, 4), Some(0));
+        assert_eq!(d.visual_column_caret_row(20, 4), Some(1));
+    }
+    d.ensure_wrap(Some(15), 4);
+    assert_eq!(d.visual_column_caret_row(d.selection.head, 4), None);
+    d.select_columns((0, 0), (0, 3), 4);
+    assert_eq!(d.visual_column_caret_row(3, 4), None);
+    d.ensure_wrap(None, 4);
+    d.select_visual_columns((0, 0), (0, 3), 4);
+    assert_eq!(d.visual_column_caret_row(3, 4), None);
+}
+
+#[test]
+fn visual_column_carets_at_continuation_indents_stay_on_their_own_rows() {
+    let mut d = doc("\tabcdefghijklmnop", &[0]);
+    d.ensure_wrap(Some(10), 4);
+    d.select_visual_columns((0, 4), (2, 4), 4);
+    assert_eq!(heads(&d), [1, 7, 13]);
+    assert_eq!(d.visual_column_caret_row(1, 4), Some(0));
+    assert_eq!(d.visual_column_caret_row(7, 4), Some(1));
+    assert_eq!(d.visual_column_caret_row(13, 4), Some(2));
+    d.select_visual_columns((2, 4), (0, 4), 4);
+    assert_eq!(d.visual_column_caret_row(1, 4), Some(0));
+    assert_eq!(d.visual_column_caret_row(7, 4), Some(1));
+    assert_eq!(d.visual_column_caret_row(13, 4), Some(2));
+}
+
+#[test]
+fn visual_columns_match_mixed_table_rows_at_several_wrap_widths() {
+    let original = include_str!("fixtures/wrapped-mixed-table.txt").trim_end_matches('\n');
+    assert_eq!(original.lines().count(), 7);
+    for width in [40, 80, 120] {
+        let mut d = doc(original, &[0]);
+        d.ensure_wrap(Some(width), 4);
+        // 独立的显示行参照：断点只取排版结果，横向映射不调用列选择的命中函数。
+        // 样本没有 Tab、组合字符或 emoji；ASCII 占 1 格，汉字及这四种全角标点占 2 格。
+        let mut rows = Vec::new();
+        for line in 0..d.text().line_count() {
+            let content = d.text().line_content(line);
+            let chars: Vec<char> = content.slice().chars().collect();
+            let breaks = d.line_breaks(line);
+            assert_eq!(breaks.indent, 0);
+            let start = d.text().line_start(line);
+            for part in 0..breaks.rows() {
+                let range = breaks.range(part, chars.len());
+                let mut positions = vec![0usize];
+                for &ch in &chars[range.clone()] {
+                    let cells = if ch.is_ascii() {
+                        assert!((' '..='~').contains(&ch));
+                        1
+                    } else {
+                        assert!(('\u{4e00}'..='\u{9fff}').contains(&ch) || "；，。、".contains(ch));
+                        2
+                    };
+                    positions.push(positions.last().copied().unwrap() + cells);
+                }
+                rows.push((start + range.start, start + range.end, positions));
+            }
+        }
+        assert_eq!(rows.len(), d.row_count());
+        assert!(rows.len() > 7, "每个宽度均应覆盖实际发生的软换行");
+        let last = rows.len() - 1;
+        for (left, right) in [(2, 8), (9, 15), (26, 34), (38, 45)] {
+            let mut forward = None;
+            for reverse in [false, true] {
+                let (anchor, head) = if reverse {
+                    ((last, right), (0, left))
+                } else {
+                    ((0, left), (last, right))
+                };
+                d.select_visual_columns(anchor, head, 4);
+                let mut expected = Vec::new();
+                let mut primary = 0;
+                for (row, (start, end, positions)) in rows.iter().enumerate() {
+                    let row_width = *positions.last().unwrap();
+                    if row != head.0 && row_width < left {
+                        continue;
+                    }
+                    // 取距离横向列最近的字符边界，等距时取左侧；与实现中的逐字扫描独立。
+                    let column = |cell: usize| {
+                        positions
+                            .iter()
+                            .enumerate()
+                            .min_by_key(|(_, at)| at.abs_diff(cell))
+                            .map(|(col, _)| col)
+                            .unwrap()
+                    };
+                    let (a, b) = (column(left), column(right));
+                    let selection = if reverse {
+                        Selection::new(start + b, start + a)
+                    } else {
+                        Selection::new(start + a, start + b)
+                    };
+                    assert!(selection.from() >= *start && selection.to() <= *end);
+                    assert!(
+                        !d.text_range(selection.from(), selection.to())
+                            .unwrap()
+                            .contains('\n')
+                    );
+                    if row_width >= left {
+                        assert!(positions[a].abs_diff(left) <= 1);
+                        assert!(positions[b].abs_diff(right.min(row_width)) <= 1);
+                    }
+                    if row == head.0 {
+                        primary = expected.len();
+                    }
+                    expected.push(selection);
+                }
+                assert_eq!(
+                    d.selections(),
+                    (expected, primary),
+                    "width={width}, columns={left}..{right}, reverse={reverse}"
+                );
+                let nonempty: Vec<_> = d
+                    .selections()
+                    .0
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .map(Selection::range)
+                    .collect();
+                if reverse {
+                    assert_eq!(Some(nonempty), forward);
+                } else {
+                    forward = Some(nonempty);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+| Default | 由 Chrome 默认及实验配置决定；独立功能源码默认关闭，但 Desktop Glow Up 总开关也能启用该布局。 |
+| Enabled | 启用简化布局；参数源码默认允许活动及非活动标签隐藏关闭按钮，非活动标签阈值为 100 个界面逻辑像素。仍受悬停、焦点和实际可用宽度限制。 |
+| Enabled max inactive close hide width 80, active close hide | 把非活动标签可用内容宽度的关闭按钮隐藏阈值设为 80 个界面逻辑像素，同时启用活动标签关闭按钮隐藏。阈值不是整个标签的外框宽度；仍受悬停及焦点条件限制。 |
+| Enabled max inactive close hide width 80, no active close hide | 把非活动标签可用内容宽度的关闭按钮隐藏阈值设为 80 个界面逻辑像素，同时不启用活动标签关闭按钮隐藏。阈值不是整个标签的外框宽度；仍受悬停及焦点条件限制。 |
+| Enabled max inactive close hide width 90, active close hide | 把非活动标签可用内容宽度的关闭按钮隐藏阈值设为 90 个界面逻辑像素，同时启用活动标签关闭按钮隐藏。阈值不是整个标签的外框宽度；仍受悬停及焦点条件限制。 |
+| Enabled max inactive close hide width 90, no active close hide | 把非活动标签可用内容宽度的关闭按钮隐藏阈值设为 90 个界面逻辑像素，同时不启用活动标签关闭按钮隐藏。阈值不是整个标签的外框宽度；仍受悬停及焦点条件限制。 |
+| Enabled max inactive close hide width 100, active close hide | 把非活动标签可用内容宽度的关闭按钮隐藏阈值设为 100 个界面逻辑像素，同时启用活动标签关闭按钮隐藏。阈值不是整个标签的外框宽度；仍受悬停及焦点条件限制。 |

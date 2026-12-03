@@ -573,3 +573,28 @@ fn showing_a_whole_line_refreshes_layout_without_an_extra_row() {
     d.show_whole_line(0);
     assert_eq!(d.folds().generation(), shown);
 }
+
+#[test]
+fn column_row_mapping_keeps_endpoints_and_complete_graphemes() {
+    let mut d = doc("abcdefghiJklmnopqrst");
+    d.ensure_wrap(Some(10), 4);
+    let mut window = None;
+    let (range, start, end) = d.column_range_in_row(0, (0, 10), 4, &mut window);
+    assert_eq!((range, start, end), (Selection::new(0, 10), 0, 10));
+    assert_eq!(d.cell_in_display_row(0, 10, 4), 10);
+    assert_eq!(d.cell_in_display_row(1, 10, 4), 0);
+    assert_eq!(d.pos_in_row(0, 10, 4), 9);
+    let first_window = window.as_ref().unwrap().1.clone();
+    assert_eq!(
+        d.column_range_in_row(1, (0, 2), 4, &mut window).0,
+        Selection::new(10, 12)
+    );
+    assert!(std::sync::Arc::ptr_eq(&first_window, &window.unwrap().1));
+
+    let mut d = doc("a\u{301}bcdefghijk");
+    d.ensure_wrap(Some(10), 4);
+    let (range, _, _) = d.column_range_in_row(0, (0, 1), 4, &mut None);
+    assert_eq!(range, Selection::new(0, 2));
+    let (range, _, _) = d.column_range_in_row(0, (1, 2), 4, &mut None);
+    assert_eq!(range, Selection::new(2, 3));
+}

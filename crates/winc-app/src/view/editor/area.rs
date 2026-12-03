@@ -664,10 +664,18 @@ impl Screen<'_> {
     /// 带选区的光标不绘制：整行底色叠在选区下方时，无法分辨选中的范围。其余光标已按位置排序，
     /// 落在同一段的光标相邻，只需与前一个比较；主光标所在的段已经绘制过。
     fn draw_current_lines(&self, frame: &mut Frame<'_>) {
-        let primary = (
-            self.caret_line,
-            self.doc.part_of(self.caret_line, self.caret_col),
-        );
+        let column_row = |pos| {
+            self.doc
+                .visual_column_caret_row(pos, self.tab_width)
+                .filter(|_| self.vim_caret.is_none())
+                .map(|row| self.doc.line_and_part(row))
+        };
+        let primary = column_row(self.selection.head).unwrap_or_else(|| {
+            (
+                self.caret_line,
+                self.doc.part_of(self.caret_line, self.caret_col),
+            )
+        });
         let drawn = self.selection.is_empty().then_some(primary);
         if let Some(row) = drawn {
             self.draw_current_line(frame, row);
@@ -686,9 +694,17 @@ impl Screen<'_> {
                 let whole = (!self.doc.is_long_line(line)).then(|| self.doc.line_breaks(line));
                 breaks = Some((line, whole));
             }
-            let part = match &breaks {
-                Some((_, Some(line_breaks))) => line_breaks.row_of(col),
-                _ => self.doc.part_of(line, col),
+            let (part, boundary) = match &breaks {
+                Some((_, Some(line_breaks))) => {
+                    let part = line_breaks.row_of(col);
+                    (part, part > 0 && line_breaks.start_of(part) == col)
+                }
+                _ => (self.doc.part_of(line, col), true),
+            };
+            let part = if boundary {
+                column_row(s.head).map_or(part, |(_, part)| part)
+            } else {
+                part
             };
             let row = (line, part);
             if Some(row) != drawn && Some(row) != previous {

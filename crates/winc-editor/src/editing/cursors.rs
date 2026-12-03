@@ -61,11 +61,19 @@ struct CursorState {
     revision: u64,
 }
 
-/// 键盘列选择（`⇧⌥⌘` 加方向键）正在框选的一块：起点和终点的（行号，显示列），均从 0 起。
+/// 列选择使用的坐标系；显示行布局改变后不能继续沿用旧的屏幕行号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnCoordinates {
+    Logical,
+    Visual { generation: u64, tab_width: usize },
+}
+
+/// 正在框选的一块：起点和终点的（行号，显示列），均从 0 起，行号的含义由 `coordinates` 决定。
 ///
 /// 与其余选区相同，只在主选区和 `revision` 仍是记录时的值时有效，否则从主光标重新开始框选。
 #[derive(Debug, Clone, Copy)]
 struct ColumnBox {
+    coordinates: ColumnCoordinates,
     anchor: (usize, usize),
     head: (usize, usize),
     primary: Selection,
@@ -334,6 +342,14 @@ impl Document {
     /// 第一次从主选区开始框选（起点是选区的起点，终点是光标端），之后沿用上一次的框，终点上下
     /// 移 `dy` 行、左右移 `dx` 个显示列（行尾之后同样按显示列移动）。
     pub fn extend_columns(&mut self, dx: isize, dy: isize, tab_width: usize) {
+        if self.is_wrapping()
+            || self
+                .current_column()
+                .is_some_and(|b| matches!(b.coordinates, ColumnCoordinates::Visual { .. }))
+        {
+            self.extend_visual_columns(dx, dy, tab_width);
+            return;
+        }
         let columns = self.columns(tab_width);
         let columns = columns.as_deref();
         let at = |doc: &Self, pos: usize| {
@@ -341,9 +357,8 @@ impl Document {
             (line, doc.col_to_cell_with(columns, line, col, tab_width))
         };
         let current = self
-            .cursor_memory
-            .column
-            .filter(|b| b.primary == self.selection && b.revision == self.revision);
+            .current_column()
+            .filter(|b| b.coordinates == ColumnCoordinates::Logical);
         let (anchor, mut head) = match current {
             Some(b) => (b.anchor, b.head),
             None => (
@@ -383,9 +398,8 @@ impl Document {
     /// 若当前主选区与上次记录的列选择一致且文本未改动，取上次的起点；否则取当前主选区锚点对应的（行，显示列）。
     pub fn column_anchor(&self, tab_width: usize) -> (usize, usize) {
         let current = self
-            .cursor_memory
-            .column
-            .filter(|b| b.primary == self.selection && b.revision == self.revision);
+            .current_column()
+            .filter(|b| b.coordinates == ColumnCoordinates::Logical);
         match current {
             Some(b) => b.anchor,
             None => {
@@ -603,11 +617,215 @@ impl Document {
         }
         self.set_selections(all, primary);
         self.cursor_memory.column = Some(ColumnBox {
+            coordinates: ColumnCoordinates::Logical,
             anchor,
             head: (head_line, head.1),
             primary: self.selection,
             revision: self.revision,
         });
+    }
+
+    /// 返回当前仍有效的列选择；可见行布局改变时，旧的显示行坐标自动作废。
+    fn current_column(&self) -> Option<ColumnBox> {
+        self.cursor_memory.column.filter(|b| {
+            b.primary == self.selection
+                && b.revision == self.revision
+                && match b.coordinates {
+                    ColumnCoordinates::Logical => true,
+                    ColumnCoordinates::Visual { generation, .. } => {
+                        generation == self.folds.generation()
+                    }
+                }
+        })
+    }
+
+    /// 返回当前列选择的起点（显示行号，横向显示列），均从 0 起。
+    ///
+    /// 自动换行的各段分别算一行，折叠隐藏的行不计入；布局或 Tab 宽度改变后从当前主选区重新定位。
+    pub fn visual_column_anchor(&self, tab_width: usize) -> (usize, usize) {
+        match self.current_column() {
+            Some(b)
+                if b.coordinates
+                    == (ColumnCoordinates::Visual {
+                        generation: self.folds.generation(),
+                        tab_width,
+                    }) =>
+            {
+                b.anchor
+            }
+            Some(b) if b.coordinates == ColumnCoordinates::Logical && !self.is_wrapping() => {
+                (self.row_of(b.anchor.0), b.anchor.1)
+            }
+            _ => self.visual_line_cell(self.selection.anchor, tab_width),
+        }
+    }
+
+    /// 返回有效视觉列选择中光标端 `pos` 所属的显示行，保留折行段末尾的归属。
+    ///
+    /// 只处理当前主光标或次光标；布局、Tab 宽度改变，或没有开启自动换行时返回 `None`。
+    /// 不增加持久的光标状态，其他位置仍按普通的 [`Document::row_at`] 定位。
+    pub fn visual_column_caret_row(&self, pos: usize, tab_width: usize) -> Option<usize> {
+        let column = self.current_column()?;
+        if !self.is_wrapping()
+            || column.coordinates
+                != (ColumnCoordinates::Visual {
+                    generation: self.folds.generation(),
+                    tab_width,
+                })
+        {
+            return None;
+        }
+        if pos == self.selection.head {
+            return Some(column.head.0);
+        }
+        // 互不重叠的选区按位置排序，其光标端也单调递增；只接受真实的次光标位置。
+        let extra = self.extra_selections();
+        let index = extra.partition_point(|selection| selection.head < pos);
+        let selection = extra.get(index).filter(|selection| selection.head == pos)?;
+        if !selection.is_empty() {
+            return Some(self.row_at(selection.from()));
+        }
+        let row = self.row_at(pos);
+        if let Some(previous) = row.checked_sub(1) {
+            let rows = column.anchor.0.min(column.head.0)..=column.anchor.0.max(column.head.0);
+            if rows.contains(&previous)
+                && self.row_bounds(previous).1 == pos
+                && self
+                    .column_range_in_row(
+                        previous,
+                        (column.head.1, column.head.1),
+                        tab_width,
+                        &mut None,
+                    )
+                    .0
+                    .head
+                    == pos
+            {
+                return Some(previous);
+            }
+        }
+        Some(row)
+    }
+
+    /// 按屏幕上的显示行框选：两端为（显示行号，横向显示列），均从 0 起。
+    ///
+    /// 每个可见折行分别生成选区，端点可以到达该段末尾；不包含换行符。短于框左边界、或文字
+    /// 起点在框右边界之外的行跳过，但终点行保留一个选区或光标。关闭换行时沿用逻辑行的选择规则。
+    pub fn select_visual_columns(
+        &mut self,
+        anchor: (usize, usize),
+        head: (usize, usize),
+        tab_width: usize,
+    ) {
+        let last = self.row_count().saturating_sub(1);
+        let anchor = (anchor.0.min(last), anchor.1);
+        let head = (head.0.min(last), head.1);
+        if !self.is_wrapping() {
+            self.select_columns(
+                (self.line_of_row(anchor.0), anchor.1),
+                (self.line_of_row(head.0), head.1),
+                tab_width,
+            );
+        } else {
+            let (left, right) = (anchor.1.min(head.1), anchor.1.max(head.1));
+            let mut all = Vec::new();
+            let mut primary = 0;
+            // 普通长行复用整行窗口；完整显示的超长行复用局部窗口，跨块后才重新读取。
+            let mut window = None;
+            let mut head_added = false;
+            for row in anchor.0.min(head.0)..=anchor.0.max(head.0) {
+                let (selection, start, end) =
+                    self.column_range_in_row(row, (anchor.1, head.1), tab_width, &mut window);
+                if row != head.0 && (end < left || start > right) {
+                    continue;
+                }
+                if row == head.0 {
+                    primary = all.len();
+                    head_added = true;
+                }
+                all.push(selection);
+                if all.len() > MAX_CURSORS {
+                    break;
+                }
+            }
+            if !head_added {
+                primary = all.len();
+                all.push(
+                    self.column_range_in_row(head.0, (anchor.1, head.1), tab_width, &mut window)
+                        .0,
+                );
+            }
+            self.set_selections(all, primary);
+        }
+        self.cursor_memory.column = Some(ColumnBox {
+            coordinates: ColumnCoordinates::Visual {
+                generation: self.folds.generation(),
+                tab_width,
+            },
+            anchor,
+            head,
+            primary: self.selection,
+            revision: self.revision,
+        });
+    }
+
+    /// 从当前可见列框继续按键盘扩展；宽字符、Tab 和字素簇一次跨过，行尾以外保留虚拟列。
+    fn extend_visual_columns(&mut self, dx: isize, dy: isize, tab_width: usize) {
+        let coordinates = ColumnCoordinates::Visual {
+            generation: self.folds.generation(),
+            tab_width,
+        };
+        let (anchor, mut head) = match self
+            .current_column()
+            .filter(|b| b.coordinates == coordinates)
+        {
+            Some(b) => (b.anchor, b.head),
+            None => (
+                self.visual_line_cell(self.selection.anchor, tab_width),
+                self.visual_line_cell(self.selection.head, tab_width),
+            ),
+        };
+        head.0 = head
+            .0
+            .saturating_add_signed(dy)
+            .min(self.row_count().saturating_sub(1));
+        if dx != 0 {
+            let target = head.1.saturating_add_signed(dx);
+            if self.is_wrapping() {
+                let (selection, start, end) =
+                    self.column_range_in_row(head.0, (head.1, target), tab_width, &mut None);
+                head.1 = if target.max(head.1) > end || target.min(head.1) < start {
+                    target
+                } else {
+                    let mut pos = selection.head;
+                    let mut cell = self.cell_in_display_row(head.0, pos, tab_width);
+                    if cell == head.1 {
+                        pos = if dx > 0 {
+                            movement::next_grapheme(&self.text, pos)
+                        } else {
+                            movement::prev_grapheme(&self.text, pos)
+                        };
+                        cell = self.cell_in_display_row(head.0, pos, tab_width);
+                    }
+                    cell
+                };
+            } else {
+                let line = self.line_of_row(head.0);
+                let len = self.text.line_len(line);
+                let end = self.col_to_cell(line, len, tab_width);
+                head.1 = if target.max(head.1) > end {
+                    target
+                } else {
+                    let mut col = self.cell_to_col(line, target, tab_width).min(len);
+                    if self.col_to_cell(line, col, tab_width) == head.1 {
+                        col = col.saturating_add_signed(dx).min(len);
+                    }
+                    self.col_to_cell(line, col, tab_width)
+                };
+            }
+        }
+        self.record_cursors();
+        self.select_visual_columns(anchor, head, tab_width);
     }
 
     /// 在多个选区上执行 `command`；调用方已确认有多个选区、命令不是撤销或重做。

@@ -214,6 +214,36 @@ impl Screen<'_> {
         (0, row.x0 + cells as f32 * cell)
     }
 
+    /// 列选择的光标保留所在显示行，段末端点绘制在该段右侧；其他光标沿用普通位置换算。
+    fn place_caret(&self, row: &Row<'_>, pos: usize) -> Option<(usize, f32)> {
+        // 只有折行边界有两种显示位置；行内光标复用本帧的断点，避免为每个次光标重算整行。
+        let col = pos - row.line_start;
+        let boundary = col == row.chars.len()
+            || col == 0 && row.first_part > 0
+            || row.breaks.starts.binary_search(&col).is_ok();
+        if self.vim_caret.is_none()
+            && boundary
+            && let Some(display_row) = self.doc.visual_column_caret_row(pos, self.tab_width)
+        {
+            let first = self.doc.row_of(row.line) + row.first_part;
+            let part = display_row.checked_sub(first)?;
+            if part >= row.breaks.rows() {
+                return None;
+            }
+            let range = row.breaks.range(part, row.chars.len());
+            let col = pos
+                .saturating_sub(row.line_start)
+                .clamp(range.start, range.end);
+            let cells = text::slice_cells(
+                &row.chars[range.start..col],
+                row.breaks.indent_of(part),
+                self.tab_width,
+            );
+            return Some((part, self.origin_x + cells as f32 * self.cell));
+        }
+        Some(self.place(row, pos))
+    }
+
     /// 对文本范围 `start..end` 在屏幕上占据的每一块调用 `f(y, x0, x1)`；跨段时每段一块。
     fn spans(&self, row: &Row<'_>, start: usize, end: usize, f: &mut dyn FnMut(f32, f32, f32)) {
         if row.breaks.rows() == 1 {
@@ -607,6 +637,19 @@ impl Screen<'_> {
             let pos = if row.ends { pos.min(end) } else { pos };
             (pos >= row.line_start && (pos < end || row.ends)).then_some(pos)
         };
+        // 局部窗口的末尾也可能是最后一段的矩形端点；由 place_caret 检查其显示行归属。
+        let column_caret_pos = |col: usize| {
+            caret_pos(col).or_else(|| {
+                let pos = row.origin + col;
+                (self.vim_caret.is_none()
+                    && pos == end
+                    && self
+                        .doc
+                        .visual_column_caret_row(pos, self.tab_width)
+                        .is_some())
+                .then_some(pos)
+            })
+        };
         // 空心的块状光标在编辑区没有焦点时仍然绘制。
         let shown = self.focused || self.vim_caret == Some(CaretShape::Hollow);
         if let Some(shape) = self.vim_caret
@@ -620,9 +663,9 @@ impl Screen<'_> {
         // 方块与下划线光标不播放移动动画；组字时改画竖线光标，标出输入法的光标位置。
         let styled = (self.styled_caret).filter(|_| self.app.preedit_at(Focus::Editor).is_empty());
         if let Some(pos) =
-            caret_pos(self.caret_col).filter(|_| row.line == self.caret_line && self.focused)
+            column_caret_pos(self.caret_col).filter(|_| row.line == self.caret_line && self.focused)
+            && let Some((part, x)) = self.place_caret(row, pos)
         {
-            let (part, x) = self.place(row, pos);
             let shift = part as f32 * lh;
             let target = caret_rect(x, row.y + shift, lh);
             if let Some(shape) = styled {
@@ -661,13 +704,14 @@ impl Screen<'_> {
         // 其余光标与主光标同步闪烁；输入法组字只显示在主光标处。
         if self.focused {
             let carets = self.extra_carets.iter().filter(|c| c.0 == row.line);
-            for pos in carets.filter_map(|&(_, col)| caret_pos(col)) {
+            for pos in carets.filter_map(|&(_, col)| column_caret_pos(col)) {
                 if let Some(shape) = self.styled_caret {
                     self.draw_shaped_caret(frame, row, pos, shape);
                     continue;
                 }
-                let (part, x) = self.place(row, pos);
-                caret_bar(app, frame, x, row.y + part as f32 * lh, text_rect);
+                if let Some((part, x)) = self.place_caret(row, pos) {
+                    caret_bar(app, frame, x, row.y + part as f32 * lh, text_rect);
+                }
             }
         }
     }
@@ -704,9 +748,16 @@ impl Screen<'_> {
         shape: CaretShape,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
-        let (part, x) = self.place(row, pos);
+        let Some((part, x)) = self.place_caret(row, pos) else {
+            return;
+        };
         let y = row.y + part as f32 * lh;
-        let c = row.chars.get(pos - row.line_start).copied();
+        let at_end = pos - row.line_start == row.breaks.range(part, row.chars.len()).end;
+        let c = row
+            .chars
+            .get(pos - row.line_start)
+            .copied()
+            .filter(|_| !at_end);
         let width = match c {
             Some(_) => match self.place(row, pos + 1) {
                 (next, right) if next == part && right > x => right - x,
@@ -715,7 +766,7 @@ impl Screen<'_> {
             None => self.cell,
         };
         let baseline = row.baseline + part as f32 * lh;
-        let under = Some((row.chars, pos - row.line_start));
+        let under = (!at_end).then_some((row.chars, pos - row.line_start));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
     }
 }

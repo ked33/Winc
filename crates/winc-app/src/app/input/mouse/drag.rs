@@ -128,11 +128,15 @@ impl App {
             Drag::None if self.terminal_group_focused_at(x, y) => self.terminal_mouse_hover(x, y),
             Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),
             Drag::SelectLine { line } => self.drag_select_line(x, y, line),
-            Drag::Columns { anchor } => self.drag_columns(x, y, anchor),
-            Drag::ColumnClick { origin, anchor } => {
+            Drag::Columns { anchor, .. } => self.drag_columns(x, y, anchor),
+            Drag::ColumnClick {
+                origin,
+                anchor,
+                generation,
+            } => {
                 let slop = self.repeat_slop();
                 if (x - origin.0).abs() >= slop || (y - origin.1).abs() >= slop {
-                    self.pointer.drag = Drag::Columns { anchor };
+                    self.pointer.drag = Drag::Columns { anchor, generation };
                     self.drag_columns(x, y, anchor);
                 }
             }
@@ -596,9 +600,19 @@ impl App {
 
     /// 文本拖动开始后当前文档被编辑（任何途径：输入、Vim、重新载入、格式化）或换成了其他文档
     /// 时结束拖动：拖动记下的偏移已不对应现在的文本，继续使用会选中无关的一段。
+    /// 列选择还需检查可见行布局，窗口宽度或折叠变化时不沿用旧的显示行号。
     pub(in crate::app) fn end_stale_text_drag(&mut self) {
         let now = self.editor.active().map(|d| (d.id, d.revision));
-        if !self.pointer.drag.on_text() || now.is_some() && now == self.pointer.text_drag_doc {
+        let same_layout = match self.pointer.drag {
+            Drag::Columns { generation, .. } | Drag::ColumnClick { generation, .. } => self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.folds().generation() == generation),
+            _ => true,
+        };
+        if !self.pointer.drag.on_text()
+            || now.is_some() && now == self.pointer.text_drag_doc && same_layout
+        {
             return;
         }
         self.pointer.drag = Drag::None;
