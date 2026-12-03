@@ -113,6 +113,9 @@ impl App {
 
     /// 选区已应用的行内格式，用于源代码和可编辑预览的菜单勾选。
     pub(in crate::app) fn markdown_format_active(&self, action: Action) -> bool {
+        if action == Action::MarkdownCode && self.live_code_span_at_caret().is_some() {
+            return true;
+        }
         let Some(doc) = self.editor.active() else {
             return false;
         };
