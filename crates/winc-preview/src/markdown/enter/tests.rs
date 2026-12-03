@@ -60,9 +60,9 @@ fn quotes_continue_and_end() {
     assert_eq!(press("> - 一\n> - |"), "> - 一\n>\n> |");
 }
 
-/// 在 `before` 末尾按删除键，返回修改后的行；按普通删除处理时返回 `None`。
+/// 在正文开头按删除键，返回修改后的前缀；按普通删除处理时返回 `None`。
 fn delete(before: &str) -> Option<String> {
-    let edit = backspace(before)?;
+    let edit = backspace(before, "正文")?;
     Some(format!(
         "{}{}",
         &before[..before.len() - edit.before],
@@ -90,6 +90,36 @@ fn backspace_removes_one_marker() {
     assert_eq!(delete("  "), None);
     assert_eq!(delete(""), None);
     assert_eq!(delete("**"), None);
+}
+
+#[test]
+fn backspace_on_an_empty_list_line_removes_the_marker_without_padding() {
+    for (source, expected) in [
+        ("- |", "|"),
+        ("* |", "|"),
+        ("+ |", "|"),
+        ("10. |", "|"),
+        ("12) |", "|"),
+        ("- \t| \t", "|"),
+        ("  - |", "  |"),
+        ("> - |", "> |"),
+        ("> >   10. |  ", "> >   |"),
+        ("- [ ] |", "|"),
+        ("- [x]|", "|"),
+        ("- [X]\t|", "|"),
+        ("- [ ]   | \t", "|"),
+        (">   2. [ ] |", ">   |"),
+    ] {
+        let (before, after) = source.split_once('|').unwrap();
+        let edit = backspace(before, after).unwrap();
+        let actual = format!(
+            "{}{}|{}",
+            &before[..before.len() - edit.before],
+            edit.text,
+            &after[edit.after..],
+        );
+        assert_eq!(actual, expected, "{source:?}");
+    }
 }
 
 /// 在 `text` 的最后一行上按 Tab（`outdent` 为真时为 ⇧Tab），返回修改后的文字。
@@ -217,6 +247,24 @@ fn items_after_a_new_one_are_renumbered() {
 }
 
 #[test]
+fn ordered_lists_continue_across_empty_lines_inside_the_same_quote() {
+    let below = ["> ", "> 11. 乙", ">  ", "> 12. 丙"];
+    assert_eq!(
+        renumber("> 9. 甲", below.iter()),
+        vec![(1, 2..4, 10), (3, 2..4, 11)]
+    );
+    assert_eq!(
+        renumber("> >   1) 甲", ["> >   ", "> >   3) 乙"].iter()),
+        vec![(1, 6..7, 2)]
+    );
+    // 引用层级变化或同层正文隔开时，后面的列表不属于当前编号序列。
+    for boundary in ["> > ", "正文", "> 正文"] {
+        assert!(renumber("> 1. 甲", [boundary, "> 3. 乙"].iter()).is_empty());
+    }
+    assert!(renumber("> > 1. 甲", ["> ", "> > 3. 乙"].iter()).is_empty());
+}
+
+#[test]
 fn task_shorthands_become_task_items_on_space() {
     let run = |before: &str, after: &str| {
         task(before, after).map(|e| {
@@ -319,6 +367,14 @@ fn lists_are_renumbered_from_the_nearest_item_above_an_edit() {
     assert_eq!(from("- 乙", &["- 甲"]), Vec::<usize>::new());
     assert_eq!(from("2. 乙", &["正文", "1. 甲"]), vec![0]);
     assert_eq!(from("> 3. 丙", &["> 1. 甲"]), vec![1]);
+    // 删除空有序项的记号后，从保留下来的引用空行仍能找到上一项。
+    assert_eq!(from("> ", &["> 9. 甲"]), vec![1]);
+    assert_eq!(from("> ", &["> ", "> 9. 甲"]), vec![2]);
+    assert_eq!(from("> 3. 丙", &["> ", "> 1. 甲"]), vec![2]);
+    assert_eq!(from("> >   ", &["> >   1) 甲", "> > 1. 外"]), vec![1, 2]);
+    assert!(from("> ", &["> > ", "> 9. 甲"]).is_empty());
+    assert!(from("> > ", &["> ", "> > 9. 甲"]).is_empty());
+    assert!(from("> ", &["> 正文", "> 9. 甲"]).is_empty());
     assert_eq!(from("3. 丙", &["> 1. 甲"]), vec![0]);
 }
 

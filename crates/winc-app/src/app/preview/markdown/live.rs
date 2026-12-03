@@ -1181,7 +1181,7 @@ impl App {
         if winc_preview::markdown::enter::quote_gap(&before, &after, prev) {
             return self.live_enter(false, false);
         }
-        let Some(edit) = winc_preview::markdown::enter::backspace(&before) else {
+        let Some(edit) = winc_preview::markdown::enter::backspace(&before, &after) else {
             // 光标位于块的开头：预览中看不到光标前的缩进和块之间的空行，逐个删除时光标
             // 看起来不动。一次删到上一行的末尾；隔着空行时与上一块合并。
             if line == 0 || !before.trim().is_empty() {
@@ -1257,16 +1257,22 @@ impl App {
             }
             return true;
         };
-        let (a, b) = (
-            rope.byte_to_char(caret - edit.before),
-            rope.byte_to_char(caret),
-        );
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::new(a, b);
+        let from = caret - edit.before;
+        let revision = doc.revision;
+        // 删除空有序项不改变行数，也需把后续序号并入本次撤销；其他退格无需扫描列表。
+        let ordered = edit.text.is_empty()
+            && after.trim().is_empty()
+            && rope.get_byte(from).is_some_and(|b| b.is_ascii_digit());
+        let selection =
+            winc_core::Selection::point(rope.byte_to_char(from) + edit.text.chars().count());
+        if self.apply_live_edit(from..caret + edit.after, edit.text, selection) {
+            if ordered {
+                self.renumber_markdown_lists(revision);
+            }
+            self.preview.markdown.goal = None;
+            self.preview.markdown.line_end = None;
+            self.start_live_editing();
         }
-        self.run(winc_editor::Command::Insert(edit.text));
-        self.preview.markdown.goal = None;
-        self.start_live_editing();
         true
     }
 

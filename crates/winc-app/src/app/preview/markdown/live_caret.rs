@@ -89,8 +89,43 @@ impl App {
         let prev = i.checked_sub(1).map(|k| &parsed.leaves[k]);
         let prev = prev.map(|l| (l, current(&l.range)));
         let next = parsed.leaves.get(i).map(|l| (l, current(&l.range)));
+        // 移除空列表项的记号后，原缩进或引用前缀仍属于空行，不能认领同一容器中的下一项。
+        // 真正的新空项有自己的零长度叶子，仍由下面第一个分支定位。
+        let container_gap = prev
+            .as_ref()
+            .filter(|(kind, p)| {
+                kind.prose
+                    && p.end <= line_start
+                    && caret > tail(p)
+                    && block_of(p.start).is_some()
+                    && block_of(p.start) == block_of(caret)
+            })
+            .and_then(|_| {
+                let line = rope.byte_slice(line_start..line_end);
+                let owned;
+                let text = if let Some(text) = line.as_str() {
+                    text
+                } else {
+                    owned = line.to_string();
+                    &owned
+                };
+                let (quote, indent) = winc_preview::markdown::enter::margins(text);
+                text[quote + indent..]
+                    .trim()
+                    .is_empty()
+                    .then_some(quote > 0)
+            });
         let (kind, found, leaf, gap) = match (prev, next) {
             (Some((l, p)), _) if caret <= tail(&p) => (l, p.clone(), p.start..tail(&p), false),
+            (Some((l, p)), _) if container_gap.is_some() => {
+                // 引用前缀不是正文；片段停在本行起点，让排版通过上一行的换行建立空行锚点。
+                let end = if container_gap == Some(true) {
+                    line_start
+                } else {
+                    line_end
+                };
+                (l, p.clone(), p.start..end, true)
+            }
             // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号），尚未到达其第一个
             // 叶子块：取该叶子块，从光标所在行显示原文。
             (_, Some((l, n)))
@@ -107,8 +142,9 @@ impl App {
         let prose = gap || kind.prose;
         let table = !gap && kind.table;
         let before = rope.byte_slice(line_start..caret.max(line_start));
-        let blank =
-            line_start > found.start && kind.prose && before.chars().all(char::is_whitespace);
+        let blank = line_start > found.start
+            && kind.prose
+            && (container_gap.is_some() || before.chars().all(char::is_whitespace));
         let block = block_of(found.start)?;
         let range = &parsed.ranges[block];
         let range = start(range.start)..end(range.end).max(leaf.end);

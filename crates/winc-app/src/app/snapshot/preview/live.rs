@@ -655,7 +655,7 @@ fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     settle(&mut app);
     assert!(app.markdown_key(&back, false));
     settle(&mut app);
-    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n    |\n\n后文\n");
+    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n  |\n\n后文\n");
     assert!(app.markdown_key(&back, false));
     settle(&mut app);
     assert_eq!(with_caret(&app), "- 甲\n  - 乙|\n\n后文\n");

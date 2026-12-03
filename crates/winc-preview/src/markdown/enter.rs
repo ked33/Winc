@@ -130,10 +130,11 @@ pub(super) fn parse(line: &str) -> Prefix<'_> {
         };
     }
     let after = &body[bullet_len + gap_len..];
-    let task = ["[ ] ", "[x] ", "[X] "]
-        .iter()
-        .any(|t| after.starts_with(t))
-        || ["[ ]", "[x]", "[X]"].contains(&after);
+    let task = matches!(after.as_bytes(), [b'[', b' ' | b'x' | b'X', b']'])
+        || matches!(
+            after.as_bytes(),
+            [b'[', b' ' | b'x' | b'X', b']', b' ' | b'\t', ..]
+        );
     let checked = task
         && after
             .as_bytes()
@@ -300,6 +301,10 @@ pub fn renumber<S: AsRef<str>>(
         if depth(q.quote) != depth(p.quote) {
             break;
         }
+        // 引用中的空行仍带 `>`，与普通空行一样不占列表序号。
+        if q.marker.is_none() && q.rest.trim().is_empty() {
+            continue;
+        }
         let indent = match &q.marker {
             Some(_) => q.indent.len(),
             None => q.rest.len() - q.rest.trim_start().len(),
@@ -342,6 +347,10 @@ pub fn renumber_from<'a>(line: &str, above: impl Iterator<Item = &'a str>) -> Ve
         let p = parse(text);
         if depth(p.quote) != quote {
             break;
+        }
+        // 松散引用列表的分隔行保留 `>`，仍应继续查找同层的上一项。
+        if p.marker.is_none() && p.rest.trim().is_empty() {
+            continue;
         }
         match &p.marker {
             Some(m) if p.indent.len() < limit => {
@@ -510,16 +519,26 @@ pub fn shorthand(before: &str, after: &str) -> Option<Edit> {
 /// 返回在光标紧跟块标记（光标前只有标记）时按删除键要做的修改；否则返回 `None`，按普通删除
 /// 处理。
 ///
-/// `before` 是光标所在行从行首到光标的文字。任务框移除 `[ ]`；列表记号替换为等宽的空格，该项
-/// 成为上一项中的另一段（第一项则成为段落）；引用移除最内层的 `>`；标题的 `#` 全部移除。预览中
-/// 不显示标记原文，按普通删除会删掉记号后的空格，使 `- 甲` 变为 `-甲`，列表变成段落。
-pub fn backspace(before: &str) -> Option<Edit> {
+/// `before` 是光标所在行从行首到光标的文字，`after` 是光标到行尾（不含换行符）的文字。
+/// 空列表行直接移除记号、任务框和尾部空白，保留原有缩进及引用前缀；有正文的任务项先移除
+/// `[ ]`，普通列表记号替换为等宽空格，该项成为上一项中的另一段（第一项则成为段落）；引用移除最内层的 `>`；
+/// 标题的 `#` 全部移除。预览中不显示标记原文，按普通删除会删掉记号后的空格，使 `- 甲` 变为
+/// `-甲`，列表变成段落。
+pub fn backspace(before: &str, after: &str) -> Option<Edit> {
     let p = parse(before);
     let replace = |len: usize, text: String| Edit {
         before: len,
         after: 0,
         text,
     };
+    if p.marker.is_some() && p.rest.trim().is_empty() && after.trim().is_empty() {
+        // 空项不需要正文的续段缩进，否则残留空格会让光标进入下一项的编辑范围。
+        return Some(Edit {
+            before: before.len() - p.quote.len() - p.indent.len(),
+            after: after.len(),
+            text: String::new(),
+        });
+    }
     // 标题：行首最多 3 个空格，1 到 6 个 `#`，再是空格。
     let body = p.rest.trim_start_matches(' ');
     let level = body.bytes().take_while(|&b| b == b'#').count();

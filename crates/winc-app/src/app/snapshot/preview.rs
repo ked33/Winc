@@ -13,6 +13,7 @@ mod blank_lines;
 mod cache;
 mod drag;
 mod drag_drop;
+mod empty_list_backspace;
 mod epub;
 mod format_boundaries;
 mod format_targets;
