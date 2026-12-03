@@ -84,9 +84,9 @@ fn pixels(size: u16, direction: i8) -> Vec<u8> {
                     white += u16::from(outer && !inner);
                 }
             }
-            if covered != 0 {
-                // winit 接收非预乘 RGBA：先求覆盖部分的颜色，再单独写入覆盖率。
-                let color = ((white * 255 + covered / 2) / covered) as u8;
+            // winit 接收非预乘 RGBA：先求覆盖部分的颜色，再单独写入覆盖率。
+            if let Some(color) = (white * 255 + covered / 2).checked_div(covered) {
+                let color = color as u8;
                 let alpha = ((covered * 255 + samples / 2) / samples) as u8;
                 let at = (usize::from(y) * usize::from(size) + usize::from(x)) * 4;
                 rgba[at..at + 4].copy_from_slice(&[color, color, color, alpha]);
