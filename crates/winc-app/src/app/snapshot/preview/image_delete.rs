@@ -148,12 +148,18 @@ fn source_mode_backspace_still_deletes_one_character_of_the_image_markup() {
 
 #[test]
 fn reference_images_delete_the_use_and_preserve_the_definition() {
-    let image = "![标志][logo]";
-    let source = "前文![标志][logo]后文\n\n[logo]: logo.svg \"标题\"\n";
-    let (mut app, dir) = open_images("md-image-backspace-reference", source);
-    put_caret(&mut app, image, true);
-    delete_and_undo(&mut app, source, "前文后文\n\n[logo]: logo.svg \"标题\"\n");
-    let _ = std::fs::remove_dir_all(dir);
+    for (image, label) in [
+        ("![标志][logo]", "logo"),
+        ("![标志][]", "标志"),
+        ("![标志]", "标志"),
+    ] {
+        let definition = format!("[{label}]: logo.svg \"标题\"\n");
+        let source = format!("前文{image}后文\n\n{definition}");
+        let (mut app, dir) = open_images("md-image-backspace-reference", &source);
+        put_caret(&mut app, image, true);
+        delete_and_undo(&mut app, &source, &format!("前文后文\n\n{definition}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[test]

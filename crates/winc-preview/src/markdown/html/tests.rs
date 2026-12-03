@@ -105,6 +105,35 @@ fn markdown_and_html_image_forms_keep_their_own_source_ranges() {
 }
 
 #[test]
+fn collapsed_image_references_include_only_the_consumed_brackets() {
+    let cases = [
+        ("![标志][] 后", "![标志][]", " 后"),
+        ("![标志][][] 后", "![标志][]", "[] 后"),
+        ("![标志][] [] 后", "![标志][]", " [] 后"),
+        ("![标志] [] 后", "![标志]", " [] 后"),
+        (r"![标志]\[] 后", "![标志]", "[] 后"),
+        ("![标志](logo.svg)[] 后", "![标志](logo.svg)", "[] 后"),
+        ("![标志][图][] 后", "![标志][图]", "[] 后"),
+    ];
+    for (body, image, trailing) in cases {
+        let source = format!("{body}\n\n[标志]: logo.svg\n[图]: logo.svg\n");
+        assert_eq!(image_sources(&source), [image], "{body}");
+        let doc = parse(&source);
+        let Block::Paragraph(inline) = &doc.blocks[0] else {
+            panic!("图片和后文必须形成段落");
+        };
+        assert_eq!(inline.text, format!("{IMAGE_MARK}{trailing}"), "{body}");
+        for shown in ["[]", "后"] {
+            if let Some(at) = inline.text.find(shown) {
+                let mapped = doc.ranges[0].start + inline.source_of(at).unwrap();
+                let expected = source[image.len()..].find(shown).unwrap() + image.len();
+                assert_eq!(mapped, expected, "{body}: {shown}");
+            }
+        }
+    }
+}
+
+#[test]
 fn html_image_ranges_ignore_comments_and_quoted_fake_tags() {
     let first = r#"<img alt="左 > 右" src='first.svg'/>"#;
     let second = r#"<IMG alt='上 > 下' src="second.svg">"#;

@@ -1110,10 +1110,25 @@ impl Builder<'_> {
                 dest_url,
                 ..
             } => self.start_link(link_url(link_type, &dest_url)),
-            Tag::Image { dest_url, .. } => {
+            Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                // pulldown-cmark 的折叠引用事件省略末尾 `[]` 的范围，但不会另发文字事件。
+                // 只补确实存在的折叠引用后缀，不能吞掉快捷引用之后的普通方括号。
+                let collapsed = matches!(
+                    link_type,
+                    pulldown_cmark::LinkType::Collapsed
+                        | pulldown_cmark::LinkType::CollapsedUnknown
+                ) && self
+                    .source
+                    .get(self.end..)
+                    .is_some_and(|s| s.starts_with("[]"));
+                let end = self.end + usize::from(collapsed) * 2;
                 self.image = Some(Image {
                     url: dest_url.to_string(),
-                    source_len: u32::try_from(self.end - self.start).unwrap_or(0),
+                    source_len: u32::try_from(end - self.start).unwrap_or(0),
                     ..Image::default()
                 });
             }
