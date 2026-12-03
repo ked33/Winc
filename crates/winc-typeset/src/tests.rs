@@ -3,6 +3,8 @@
 use super::*;
 use cpui_render::Renderer;
 
+mod code_background;
+
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);
 /// 语法标记的颜色：与正文不同，用于确认代码已着色。
@@ -29,6 +31,16 @@ fn lay_in(
     images: &HashMap<PathBuf, ImageSlot>,
     bleed: (f32, f32),
 ) -> Vec<(Out, f32)> {
+    lay_sized(markdown, width, images, bleed, 16.0)
+}
+
+fn lay_sized(
+    markdown: &str,
+    width: f32,
+    images: &HashMap<PathBuf, ImageSlot>,
+    bleed: (f32, f32),
+    base: f32,
+) -> Vec<(Out, f32)> {
     let parsed = winc_preview::markdown::parse(markdown);
     let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
     let toggled = HashSet::new();
@@ -38,7 +50,7 @@ fn lay_in(
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
             frame,
-            base: 16.0,
+            base,
             prose: FontKind::Ui,
             token: &|kind| if kind == TokenKind::Text { TEXT } else { TOKEN },
             surface: Color::hex(0xffffff),

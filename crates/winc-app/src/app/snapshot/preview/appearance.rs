@@ -51,7 +51,8 @@ fn markdown_theme_overrides_restyle_cached_content_and_paint_search_and_selectio
     for hex in [0x456ba5, 0xa24526, 0x195d71] {
         assert!(
             items().any(|item| matches!(item,
-                winc_typeset::Item::Fill { color, .. } if *color == Color::hex(hex)
+                winc_typeset::Item::Fill { color, .. }
+                    | winc_typeset::Item::Highlight { color, .. } if *color == Color::hex(hex)
             )),
             "{hex:06x}"
         );

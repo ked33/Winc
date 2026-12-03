@@ -658,17 +658,15 @@ impl Cx<'_, '_> {
             if st.flags & Style::CODE != 0 && end > start {
                 let m = self.frame.metrics(st.font);
                 let pad = st.font.size * 0.2;
-                let rect = Rect::new(
-                    start,
-                    baseline - m.ascent - pad,
-                    end - start,
-                    m.ascent + m.descent + pad * 2.0,
-                );
-                // 底色画在这一段的文字下面。
-                let fill = Item::Fill {
-                    rect,
+                // 背景的留白不能越过显示行，否则连续硬换行或折行会叠加半透明底色。
+                // 保留行的端点，平移和缩放后相邻背景仍共用同一个像素边界。
+                let top = (baseline - m.ascent - pad).clamp(line.y.start, line.y.end);
+                let bottom = (baseline + m.descent + pad).clamp(top, line.y.end);
+                let fill = Item::Highlight {
+                    x: start..end,
+                    y: top..bottom,
                     color: self.colors.code_inline,
-                    radius: 4.0,
+                    radii: [4.0; 4],
                 };
                 out.insert(group, fill);
             }
