@@ -252,6 +252,7 @@ impl TouchState {
 impl App {
     /// 处理一个触摸事件：坐标换算为逻辑像素后识别手势，转换为鼠标点击、滚动或拖动。
     pub(in crate::app) fn on_touch(&mut self, touch: Touch) {
+        self.stop_middle_scroll();
         let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
         let point = (
             touch.location.x as f32 / scale,

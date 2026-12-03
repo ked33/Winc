@@ -105,11 +105,26 @@ fn search_finds_settings_on_every_page() {
     all.extend([
         Setting::MinimapMode,
         Setting::SmoothScrolling,
+        Setting::MiddleButtonAutoScroll,
         Setting::SmoothCaretEnabled,
     ]);
     all.extend(page.into_iter().flat_map(|section| section.items));
     assert_eq!(rows, all);
     assert_eq!(titles, ["外观", "编辑器", "Markdown"]);
+
+    search(&mut app, "中键");
+    assert_eq!(
+        listed(&app),
+        (
+            vec![
+                Setting::MiddleButtonAutoScroll,
+                Setting::MiddleButtonScrollSensitivity,
+            ],
+            vec!["编辑器".into()]
+        )
+    );
+    search(&mut app, "灵敏度");
+    assert_eq!(listed(&app).0, [Setting::MiddleButtonScrollSensitivity]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

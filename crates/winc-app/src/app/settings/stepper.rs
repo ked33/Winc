@@ -14,6 +14,9 @@ const OPACITY_STEP: f32 = 5.0;
 /// 设置页中 Markdown 图片亮度每次调整的量（百分比）。
 const IMAGE_BRIGHTNESS_STEP: u8 = 5;
 
+/// 设置页中中键滚动灵敏度每次调整的量（百分比）。
+const MIDDLE_SCROLL_SENSITIVITY_STEP: u32 = 10;
+
 /// 设置页中字重每次调整的量。
 const FONT_WEIGHT_STEP: u16 = 100;
 
@@ -84,6 +87,10 @@ impl App {
                 f32::from(self.config.markdown_image_brightness()),
                 Config::MARKDOWN_IMAGE_BRIGHTNESS_RANGE,
             ),
+            Setting::MiddleButtonScrollSensitivity => (
+                self.middle_scroll_sensitivity() as f32,
+                Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE,
+            ),
             Setting::MarkdownSize => (
                 crate::app::preview::markdown::laid::body_size(self),
                 Config::EDITOR_SIZE_RANGE,
@@ -105,7 +112,9 @@ impl App {
 
         let text = match setting {
             Setting::EditorSize | Setting::UiSize | Setting::MarkdownSize => value.to_string(),
-            Setting::MarkdownImageBrightness => format!("{value:.0}%"),
+            Setting::MarkdownImageBrightness | Setting::MiddleButtonScrollSensitivity => {
+                format!("{value:.0}%")
+            }
             _ => format!("{value:.0}"),
         };
         (text, value <= *range.start(), value >= *range.end())
@@ -172,6 +181,18 @@ impl App {
                     current.saturating_sub(IMAGE_BRIGHTNESS_STEP)
                 };
                 self.config.markdown_image_brightness = Some(next);
+            }
+            Setting::MiddleButtonScrollSensitivity => {
+                let current = self.middle_scroll_sensitivity();
+                let next = if up {
+                    current.saturating_add(MIDDLE_SCROLL_SENSITIVITY_STEP)
+                } else {
+                    current.saturating_sub(MIDDLE_SCROLL_SENSITIVITY_STEP)
+                };
+                let range = Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE;
+                let next = next.clamp(*range.start() as u32, *range.end() as u32);
+                self.config.middle_button_scroll_sensitivity =
+                    (next != Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY).then_some(next);
             }
             Setting::MarkdownSize => {
                 use crate::app::preview::markdown::laid::body_size;

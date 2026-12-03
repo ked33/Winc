@@ -156,6 +156,9 @@ impl App {
                 outline: OutlineState::default(),
             },
             scroll: crate::app::scroll::ScrollState {
+                middle: None,
+                middle_cursors: Default::default(),
+                middle_cursor: None,
                 bars: Scrollbars::default(),
                 glide: None,
                 pane_glides: Vec::new(),

@@ -80,6 +80,9 @@ fn wrapped_cursors_app(name: &str, content: &str) -> (App, PathBuf) {
 }
 
 fn column_drag(app: &mut App, from: (usize, usize), to: (usize, usize), button: MouseButton) {
+    if button == MouseButton::Middle {
+        app.config.middle_button_autoscroll = Some(false);
+    }
     app.pointer.modifiers = if button == MouseButton::Left {
         ModifiersState::SHIFT | ModifiersState::ALT
     } else {
@@ -379,6 +382,7 @@ fn modified_click_adds_cursors_and_shift_alt_drag_selects_a_column() {
     assert_eq!(carets(&app), [caret((4, 30)), caret((6, 0))]);
 
     // 中键拖动同样框选一列；框超出行尾时，选区止于行尾。
+    app.config.middle_button_autoscroll = Some(false);
     let (x, y) = point(&app, 1, 4);
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Middle);

@@ -40,6 +40,7 @@ impl App {
             Setting::PreviewAnimations => self.config.ui_preview_animations != Some(false),
             Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close != Some(false),
             Setting::SmoothScrolling => self.smooth_scrolling(),
+            Setting::MiddleButtonAutoScroll => self.middle_button_autoscroll(),
             Setting::SmoothCaretEnabled => self.config.caret_animations_enabled(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::AutoReveal => self.auto_reveal(),
@@ -151,6 +152,12 @@ impl App {
             Setting::PreviewAnimations => self.config.ui_preview_animations = Some(on),
             Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
+            Setting::MiddleButtonAutoScroll => {
+                self.config.middle_button_autoscroll = Some(on);
+                if !on {
+                    self.stop_middle_scroll();
+                }
+            }
             Setting::SmoothCaretEnabled => {
                 self.config.smooth_caret_enabled = Some(on);
                 self.motion.caret_motion = None;

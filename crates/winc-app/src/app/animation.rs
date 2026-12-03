@@ -745,6 +745,7 @@ impl App {
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()
             || self.drag_autoscrolling()
+            || self.middle_scroll_running()
             || self.panels.global.rows_moving()
             || self.motion.fold_motion.is_some()
             || self.motion.diff_fold.is_some()

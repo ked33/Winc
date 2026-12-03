@@ -199,6 +199,8 @@ impl SettingsPage {
                         S::EditorRulers,
                         S::Minimap,
                         S::StickyScroll,
+                        S::MiddleButtonAutoScroll,
+                        S::MiddleButtonScrollSensitivity,
                         S::UnsavedChanges,
                     ],
                 ),
@@ -454,7 +456,9 @@ impl Setting {
             | S::LayoutAnimations
             | S::PopupAnimations
             | S::PreviewAnimations => SettingsPage::Appearance,
-            S::SmoothCaretEnabled => SettingsPage::Editor,
+            S::SmoothCaretEnabled
+            | S::MiddleButtonAutoScroll
+            | S::MiddleButtonScrollSensitivity => SettingsPage::Editor,
             S::MarkdownMinimap
             | S::MarkdownToc
             | S::MarkdownDiagnostics

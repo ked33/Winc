@@ -17,6 +17,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+/// 中键仍按下且窗口仍拥有捕获；只在中键滚动活动帧查询，捕获丢失时停止滚动。
+pub fn middle_mouse_held(window: &Window) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, GetCapture, VK_MBUTTON,
+    };
+    let Ok(handle) = window.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return false;
+    };
+    // SAFETY: 两个函数仅查询当前输入状态，无输出指针；句柄属于仍存活的窗口。
+    unsafe { GetAsyncKeyState(i32::from(VK_MBUTTON)) < 0 && GetCapture() == handle.hwnd.get() as _ }
+}
+
 /// 在处理滚轮消息时查询设备来源。winit 会将 Windows 的鼠标和触控板滚轮消息都转换为行位移。
 pub fn wheel_from_touchpad() -> bool {
     let mut source = INPUT_MESSAGE_SOURCE {

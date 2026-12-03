@@ -26,7 +26,7 @@ pub use drag::drag_files;
 pub use file_dialog::{DialogOwner, MainWindow, raise_file_dialog};
 pub(crate) use first_frame::FirstFrame;
 pub use jump_list::sync_jump_list;
-pub use pointer::{mouse_location, topmost_at_cursor, wheel_from_touchpad};
+pub use pointer::{middle_mouse_held, mouse_location, topmost_at_cursor, wheel_from_touchpad};
 pub use reveal::reveal_in_file_manager;
 pub use touch::{WindowHitTest, WindowInput};
 

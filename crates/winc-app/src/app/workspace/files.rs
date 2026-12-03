@@ -623,6 +623,7 @@ impl App {
     /// 切换到第 `index` 个文档；它只在其他窗格里打开时先成为前台窗格的标签。下标超出范围时不
     /// 处理。
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
+        self.stop_middle_scroll();
         if index >= self.editor.documents.len() {
             return;
         }

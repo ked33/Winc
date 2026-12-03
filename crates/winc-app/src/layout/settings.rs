@@ -156,6 +156,10 @@ pub enum Setting {
     PreviewAnimations,
     /// 文档的滚轮、翻页与查找跳转平滑滚动（`editor.smoothScrolling`），默认关闭。
     SmoothScrolling,
+    /// 按住中键上下偏移时连续滚动正文（`editor.middleButtonAutoscroll`），默认开启。
+    MiddleButtonAutoScroll,
+    /// 中键滚动的速度比例（`editor.middleButtonScrollSensitivity`），默认 100%。
+    MiddleButtonScrollSensitivity,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
     /// 背景图片的显示方式（`ui.backgroundFit`）。
@@ -432,6 +436,8 @@ impl Setting {
             S::FullTabNames => "editor.fullTabNames",
             S::RestoreWindow => "editor.restoreWindow",
             S::SmoothScrolling => "editor.smoothScrolling",
+            S::MiddleButtonAutoScroll => "editor.middleButtonAutoscroll",
+            S::MiddleButtonScrollSensitivity => "editor.middleButtonScrollSensitivity",
             S::DropFolder => "editor.dropFolder",
             S::FindInFiles => "editor.findInFiles",
             S::VimMode => "vim.enabled",
@@ -589,6 +595,10 @@ impl Setting {
             Setting::PreviewAnimations => t!("settings-preview-animations"),
             Setting::QuitOnLastTabClose => t!("settings-quit-on-last-tab-close"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
+            Setting::MiddleButtonAutoScroll => t!("settings-middle-button-autoscroll"),
+            Setting::MiddleButtonScrollSensitivity => {
+                t!("settings-middle-button-scroll-sensitivity")
+            }
             Setting::BackgroundImage => t!("settings-background-image"),
             Setting::BackgroundFit => t!("settings-background-fit"),
             Setting::BackgroundOpacity => t!("settings-background-opacity"),
@@ -766,6 +776,10 @@ impl Setting {
             Setting::PreviewAnimations => Some(t!("settings-preview-animations-desc")),
             Setting::QuitOnLastTabClose => Some(t!("settings-quit-on-last-tab-close-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
+            Setting::MiddleButtonAutoScroll => Some(t!("settings-middle-button-autoscroll-desc")),
+            Setting::MiddleButtonScrollSensitivity => {
+                Some(t!("settings-middle-button-scroll-sensitivity-desc"))
+            }
             Setting::BackgroundImage => Some(t!("settings-background-image-desc")),
             Setting::BackgroundFit => Some(t!("settings-background-fit-desc")),
             Setting::BackgroundOpacity => Some(t!("settings-background-opacity-desc")),
@@ -869,6 +883,7 @@ impl Setting {
             | Setting::MarkdownSize
             | Setting::MarkdownFontWeight
             | Setting::MarkdownImageBrightness
+            | Setting::MiddleButtonScrollSensitivity
             | Setting::TabWidth
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,
@@ -916,6 +931,7 @@ impl Setting {
             | Setting::RestoreWindow
             | Setting::Animations
             | Setting::SmoothScrolling
+            | Setting::MiddleButtonAutoScroll
             | Setting::RemoteImages
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownDrag

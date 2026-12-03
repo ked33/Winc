@@ -7,6 +7,7 @@ use crate::app::git::panel::PanelHit;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.stop_middle_scroll();
         self.pointer.markdown_picture_pressed = None;
         self.scroll.keyed = false;
         // 选择面板的动画期间高度还在变，而点击按最终的布局：先取消动画，使显示直接到位。
@@ -82,8 +83,13 @@ impl App {
             return;
         }
 
-        // 中键在编辑区的文字上拖动时进行列选择，效果等同于 `⇧⌥` 拖动。
+        if button == MouseButton::Middle && self.start_middle_scroll() {
+            return;
+        }
+
+        // 关闭中键自动滚动时，文字上的中键拖动仍进行列选择，效果等同于 `⇧⌥` 拖动。
         if button == MouseButton::Middle
+            && !self.middle_button_autoscroll()
             && !self.settings.open
             && self.overlays.form_dialog.is_none()
             && !self.overlays.picker.open

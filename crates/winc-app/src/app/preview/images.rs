@@ -470,6 +470,7 @@ impl App {
     }
 
     fn apply_preview_mode(&mut self, mode: PreviewMode, chosen: bool) {
+        self.stop_middle_scroll();
         let Some(doc) = self.editor.active() else {
             return;
         };

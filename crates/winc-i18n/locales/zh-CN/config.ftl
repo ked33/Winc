@@ -76,6 +76,7 @@ config-label-font-size = 字号
 config-label-font-weight = 字重
 config-label-background-opacity = 背景透明度
 config-label-image-brightness = 图片亮度
+config-label-middle-button-scroll-sensitivity = 中键滚动灵敏度
 config-label-zoom = 界面缩放
 config-label-tab-width = 制表符长度
 config-label-vim-scroll-off = 光标与窗口边缘之间保留的行数

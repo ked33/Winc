@@ -34,6 +34,67 @@ fn auto_save_reads_its_values_and_the_old_switch() {
     assert!(!problems.is_empty());
 }
 
+/// 中键连续滚动保留默认未设置状态，显式偏好可往返写入；恢复默认只移除此键。
+#[test]
+fn middle_button_autoscroll_round_trips_and_resets() {
+    let key = "editor.middleButtonAutoscroll";
+    let (defaults, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(defaults.middle_button_autoscroll, None);
+    assert!(!defaults.is_set(key));
+    assert!(!defaults.to_json().contains("middleButtonAutoscroll"));
+    for enabled in [false, true] {
+        let text = format!(
+            r#"{{"editor":{{"middleButtonAutoscroll":{enabled},"smoothScrolling":true}}}}"#
+        );
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.middle_button_autoscroll, Some(enabled));
+        assert!(config.is_set(key));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset(key);
+        assert_eq!(config.middle_button_autoscroll, None);
+        assert_eq!(config.smooth_scrolling, Some(true));
+        assert!(!config.to_json().contains("middleButtonAutoscroll"));
+    }
+    let (config, problems) = Config::parse(r#"{"editor":{"middleButtonAutoscroll":"true"}}"#);
+    assert_eq!(config.middle_button_autoscroll, None);
+    assert!(!problems.is_empty());
+}
+
+/// 灵敏度沿用数值配置的范围校验和小数取整，读写或恢复默认不改变独立开关。
+#[test]
+fn middle_button_scroll_sensitivity_validates_round_trips_and_unsets() {
+    let key = "editor.middleButtonScrollSensitivity";
+    let defaults = Config::default();
+    assert_eq!(defaults.middle_button_scroll_sensitivity, None);
+    assert!(!defaults.is_set(key));
+    assert!(!defaults.to_json().contains("middleButtonScrollSensitivity"));
+    for (value, expected) in [("10", 10), ("100", 100), ("300", 300), ("149.5", 150)] {
+        let text = format!(
+            r#"{{"editor":{{"middleButtonScrollSensitivity":{value},"middleButtonAutoscroll":false}}}}"#
+        );
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.middle_button_scroll_sensitivity, Some(expected));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset(key);
+        assert_eq!(config.middle_button_scroll_sensitivity, None);
+        assert_eq!(config.middle_button_autoscroll, Some(false));
+        assert!(!config.to_json().contains("middleButtonScrollSensitivity"));
+    }
+    for value in ["9", "301", "-1", "true", "null", r#""100""#] {
+        let text = format!(r#"{{"editor":{{"middleButtonScrollSensitivity":{value}}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert_eq!(config.middle_button_scroll_sensitivity, None, "{value}");
+        assert!(!problems.is_empty(), "{value}");
+    }
+}
+
 /// `editor.smoothCaretMovement` 读三个取值，其他值报告问题并忽略。
 #[test]
 fn smooth_caret_movement_reads_its_values() {
@@ -606,6 +667,8 @@ fn round_trips_through_json() {
         ui_preview_animations: Some(false),
         quit_on_last_tab_close: Some(false),
         smooth_scrolling: Some(false),
+        middle_button_autoscroll: Some(false),
+        middle_button_scroll_sensitivity: Some(140),
         smooth_caret_enabled: Some(false),
         smooth_caret_movement: Some(SmoothCaret::Gliding),
         ui_font_weight: Some(500),

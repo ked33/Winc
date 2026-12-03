@@ -42,7 +42,13 @@ last tab closes (enabled by default). Settings → Appearance provides separate 
 preview animation switches under the master animation switch. Settings → Editor → Cursor also provides
 an independent smooth cursor switch and Snappy/Gliding styles, shared by plain text, Markdown source,
 and editable Markdown preview. Turning it off preserves the style; existing cursor preferences are
-retained. UI animation switches do not affect smooth cursor movement. Settings → Markdown provides an
+retained. UI animation switches do not affect smooth cursor movement. Settings → Editor → Display
+provides Middle-button auto-scroll, enabled by default for plain text, Markdown source and preview.
+Hold the middle button and move above or below the starting point to scroll continuously; release to
+stop. Turning it off restores middle-button column selection in text. Shift+Alt+left drag remains
+available for column selection. The adjacent Middle-button scroll sensitivity setting adjusts speed
+from 10% to 300% in steps of 10%; 100% keeps the default speed and the stationary area around the
+starting point stays the same. Settings → Markdown provides an
 independent Preview Minimap switch (off by default). It preserves text, code and table outlines from
 the existing preview layout, with a fixed line scale and a moving overview for long documents.
 The vertical scrollbar sits to its right, matching source mode. Click and drag navigate the document;

@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod autoscroll;
 mod compare;
 mod control_keys;
 pub(super) mod cursors;

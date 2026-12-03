@@ -288,6 +288,114 @@ fn document_smooth_scrolling_is_off_by_default_and_independent() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 中键连续滚动默认开启，独立于滚轮平滑滚动和界面动画；重载和恢复默认沿用同一配置键。
+#[test]
+fn middle_button_autoscroll_is_on_by_default_and_independent() {
+    let dir = sample_folder("settings-middle-button-autoscroll");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let setting = Setting::MiddleButtonAutoScroll;
+    assert_eq!(app.config.middle_button_autoscroll, None);
+    assert!(app.middle_button_autoscroll() && app.switch_on(setting));
+    assert_eq!(setting.page(), SettingsPage::Editor);
+    assert_eq!(setting.key(), Some("editor.middleButtonAutoscroll"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.smooth_scrolling());
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(app.settings_layout().row(setting).is_some());
+    app.settings_toggle(Setting::Animations);
+    assert!(!app.animations_on());
+    assert!(app.middle_button_autoscroll());
+
+    app.settings_toggle(setting);
+    assert_eq!(app.config.middle_button_autoscroll, Some(false));
+    assert!(!app.middle_button_autoscroll() && !app.switch_on(setting));
+    assert!(!app.smooth_scrolling());
+    app.settings_toggle(Setting::SmoothScrolling);
+    assert!(app.smooth_scrolling());
+    assert!(!app.middle_button_autoscroll());
+    app.settings_toggle(setting);
+    assert_eq!(app.config.middle_button_autoscroll, Some(true));
+    assert!(app.middle_button_autoscroll());
+
+    let mut config = app.config.clone();
+    config.middle_button_autoscroll = Some(false);
+    let (config, problems) = Config::parse(&config.to_json());
+    assert!(problems.is_empty());
+    app.adopt_config(config);
+    assert!(!app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.middle_button_autoscroll, None);
+    assert!(app.middle_button_autoscroll() && app.switch_on(setting));
+    assert!(app.smooth_scrolling());
+    assert!(!app.animations_on());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 灵敏度按百分比显示，调整与重置都保留中键开关和其他动画偏好。
+#[test]
+fn middle_button_scroll_sensitivity_adjusts_within_its_range_and_resets() {
+    let mut app = blank_app(false);
+    let setting = Setting::MiddleButtonScrollSensitivity;
+    assert_eq!(app.config.middle_button_scroll_sensitivity, None);
+    assert_eq!(app.middle_scroll_sensitivity(), 100);
+    assert_eq!(setting.page(), SettingsPage::Editor);
+    assert_eq!(setting.key(), Some("editor.middleButtonScrollSensitivity"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Stepper);
+    assert_eq!(app.setting_value(setting), ("100%".into(), false, false));
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    let layout = app.settings_layout();
+    let at = layout
+        .rows
+        .iter()
+        .position(|row| row.setting == Setting::MiddleButtonAutoScroll)
+        .unwrap();
+    assert_eq!(layout.rows[at + 1].setting, setting);
+
+    app.settings_adjust(setting, true);
+    assert_eq!(app.config.middle_button_scroll_sensitivity, Some(110));
+    app.settings_adjust(setting, false);
+    assert_eq!(app.config.middle_button_scroll_sensitivity, None);
+    assert_eq!(app.setting_value(setting).0, "100%");
+    app.settings_toggle(Setting::MiddleButtonAutoScroll);
+    app.settings_adjust(setting, false);
+    assert_eq!(app.config.middle_button_scroll_sensitivity, Some(90));
+    assert!(!app.middle_button_autoscroll());
+    app.settings_toggle(Setting::MiddleButtonAutoScroll);
+    assert_eq!(app.middle_scroll_sensitivity(), 90);
+
+    // 导入非整档值后仍以 10% 增减，到端点时夹取而不溢出。
+    for (current, up, expected) in [
+        (295, true, 300),
+        (300, true, 300),
+        (15, false, 10),
+        (10, false, 10),
+    ] {
+        app.config.middle_button_scroll_sensitivity = Some(current);
+        app.settings_adjust(setting, up);
+        assert_eq!(app.middle_scroll_sensitivity(), expected);
+        assert_eq!(
+            app.setting_value(setting),
+            (format!("{expected}%"), expected == 10, expected == 300)
+        );
+    }
+    let mut config = app.config.clone();
+    config.middle_button_scroll_sensitivity = Some(170);
+    config.middle_button_autoscroll = Some(false);
+    let (config, problems) = Config::parse(&config.to_json());
+    assert!(problems.is_empty());
+    app.adopt_config(config);
+    assert_eq!(app.setting_value(setting).0, "170%");
+    app.settings_reset(setting);
+    assert_eq!(app.config.middle_button_scroll_sensitivity, None);
+    assert_eq!(app.middle_scroll_sensitivity(), 100);
+    assert!(!app.middle_button_autoscroll());
+    assert!(!app.smooth_scrolling());
+}
+
 /// 平滑光标有独立开关与样式选项：默认关闭，关闭后保留样式，再次开启即可恢复。
 #[test]
 fn smooth_caret_movement_lists_its_modes() {

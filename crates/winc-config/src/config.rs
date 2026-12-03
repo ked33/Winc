@@ -125,6 +125,10 @@ pub struct Config {
     pub minimap_mode: Option<MinimapMode>,
     /// 文档平滑滚动：鼠标滚轮、翻页和查找跳转平滑地到位，独立于界面和光标动画；默认关闭。
     pub smooth_scrolling: Option<bool>,
+    /// 按住鼠标中键上下偏移时连续滚动文本和 Markdown 预览，松开停止；默认开启。
+    pub middle_button_autoscroll: Option<bool>,
+    /// 中键滚动的速度比例（百分比），默认 100%，范围 10% 到 300%；不改变起点静止范围。
+    pub middle_button_scroll_sensitivity: Option<u32>,
     /// 是否播放光标移动动画；没写时沿用旧版样式配置，默认关闭。
     pub smooth_caret_enabled: Option<bool>,
     /// 光标移动动画的样式；未选择或旧版为关闭时，开启动画使用迅捷样式。
@@ -878,6 +882,10 @@ impl Config {
     pub const BACKGROUND_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
     /// 背景图片不透明度的默认值（百分比）。
     pub const BACKGROUND_OPACITY: f32 = 15.0;
+    /// 中键滚动灵敏度的合法范围（百分比）；超出范围的值忽略并报告，小数取整。
+    pub const MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE: std::ops::RangeInclusive<f32> = 10.0..=300.0;
+    /// 中键滚动的默认速度比例（百分比）。
+    pub const MIDDLE_BUTTON_SCROLL_SENSITIVITY: u32 = 100;
     /// Markdown 预览图片亮度的合法范围（百分比）；超出范围的值忽略并报告，小数取整。
     pub const MARKDOWN_IMAGE_BRIGHTNESS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
     /// Markdown 预览图片的默认亮度（百分比）。

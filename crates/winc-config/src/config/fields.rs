@@ -309,6 +309,21 @@ const EDITOR: &[Field] = &[
     bool_field!("markUnsavedChanges", mark_unsaved_changes),
     bool_field!("renderLineEndings", render_line_endings),
     bool_field!("smoothScrolling", smooth_scrolling),
+    bool_field!("middleButtonAutoscroll", middle_button_autoscroll),
+    Field {
+        key: "middleButtonScrollSensitivity",
+        read: |config, value, name, problems| {
+            let label = t!("config-label-middle-button-scroll-sensitivity");
+            let range = Config::MIDDLE_BUTTON_SCROLL_SENSITIVITY_RANGE;
+            config.middle_button_scroll_sensitivity =
+                read_number(value, name, range, label, problems).map(|value| value.round() as u32);
+        },
+        write: |config| {
+            config
+                .middle_button_scroll_sensitivity
+                .map(|value| number(value as f32))
+        },
+    },
     bool_field!("smoothCaretEnabled", smooth_caret_enabled),
     Field {
         key: "smoothCaretMovement",

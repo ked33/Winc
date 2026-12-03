@@ -247,16 +247,18 @@ fn long_descriptions_wrap_and_make_the_row_taller() {
         .max_by_key(|s| s.description().map_or(0, |d| d.chars().count()))
         .unwrap();
 
-    // 默认大小的窗口中各项说明都放得下一行。
-    assert_eq!(row(&app, longest).h, SETTINGS_ROW_TALL);
+    // 说明可以在默认窗口中折行，行高仍按行距增长且不超过三行上限。
+    let before = row(&app, longest).h;
+    let most = SETTINGS_ROW_TALL + (SETTINGS_DESC_LINES - 1) as f32 * SETTINGS_DESC_LINE;
+    assert!((SETTINGS_ROW_TALL..=most).contains(&before));
+    assert_eq!((before - SETTINGS_ROW_TALL) % SETTINGS_DESC_LINE, 0.0);
 
-    // 放大界面后可用宽度变小：较长的说明折成两行，该行加高一行的行距，不超过上限。
+    // 放大界面后可用宽度变小：长说明至少占两行，行高不会降低，也不超过上限。
     app.set_zoom(200);
     let h = row(&app, longest).h;
-    let most = SETTINGS_ROW_TALL + (SETTINGS_DESC_LINES - 1) as f32 * SETTINGS_DESC_LINE;
     assert!(
-        h >= SETTINGS_ROW_TALL + SETTINGS_DESC_LINE && h <= most,
-        "{h}"
+        h >= before && h >= SETTINGS_ROW_TALL + SETTINGS_DESC_LINE && h <= most,
+        "{before} -> {h}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

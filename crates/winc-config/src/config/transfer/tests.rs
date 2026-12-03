@@ -72,3 +72,27 @@ fn a_file_that_is_not_a_json_object_is_not_imported() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 导出后导入保留中键开关和灵敏度，也不影响独立的平滑滚动开关。
+#[test]
+fn middle_button_scroll_preferences_survive_export_and_import() {
+    let dir = scratch("middle-button-autoscroll");
+    let source = dir.join("source.json");
+    let exported = dir.join("exported.json");
+    let destination = dir.join("config.json");
+    let config = Config {
+        middle_button_autoscroll: Some(false),
+        middle_button_scroll_sensitivity: Some(160),
+        smooth_scrolling: Some(true),
+        ..Config::default()
+    };
+    std::fs::write(&source, config.to_json()).unwrap();
+    export_config(&source, &exported).unwrap();
+    let imported = import_config(&exported, &destination).unwrap();
+    assert!(imported.problems.is_empty());
+    assert_eq!(imported.config, config);
+    let (reloaded, problems) = Config::load_from(&destination);
+    assert!(problems.is_empty());
+    assert_eq!(reloaded, config);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

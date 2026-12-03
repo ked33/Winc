@@ -7,6 +7,7 @@
 
 use super::*;
 
+pub(crate) mod autoscroll;
 pub(crate) mod editor;
 pub(crate) mod fling;
 pub(crate) mod glide;
@@ -22,6 +23,12 @@ pub use wheel::Wheel;
 
 /// 滚动的状态：滚轮与触控板的输入、平滑滚动的过渡、惯性滚动和滚动条的显示。
 pub(crate) struct ScrollState {
+    /// 按住中键的正文自动滚动会话。
+    pub(in crate::app) middle: Option<autoscroll::Session>,
+    /// 按 DPI 缓存的原生自动滚动指针。
+    pub(in crate::app) middle_cursors: autoscroll::cursor::Cursors,
+    /// 当前已设置的自定义指针方向；恢复标准指针时清除。
+    pub(in crate::app) middle_cursor: Option<i8>,
     /// 各区域滚动条的状态：内容溢出时常驻显示，悬停或拖动时加深。
     pub(in crate::app) bars: Scrollbars,
     /// 编辑区跳转式滚动（翻页、跳到行、查找跳转）的平滑滚动状态。

@@ -34,6 +34,7 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         self.pointer.cursor_inside = false;
+        self.stop_middle_scroll();
         self.pointer.markdown_picture_pressed = None;
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
@@ -149,6 +150,7 @@ impl App {
 
     /// 窗口不可见时取消下一帧的唤醒；保留待重绘标记，恢复显示后再绘制。
     pub(in crate::app) fn pause_window_frames(&mut self) {
+        self.stop_middle_scroll();
         if let Some(diagnostics) = &mut self.frame.window_diagnostics {
             diagnostics.flush("window-paused");
         }
@@ -903,6 +905,7 @@ impl App {
         self.settle_animations();
         self.advance_wheel_glide();
         self.advance_fling(Instant::now());
+        self.advance_middle_scroll(Instant::now());
         self.continue_drag_scroll();
         self.track_modules();
         self.track_about_logo();

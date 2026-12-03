@@ -329,6 +329,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CloseRequested => self.request_close_window(),
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::Moved(_) => {
+                self.stop_middle_scroll();
                 // 窗口移动后，此前的按下不再参与顶栏双击的判定。触摸拖动窗口时系统接管输入，
                 // 抬手事件可能不再送达，因此在此结束触摸。
                 self.pointer.title_click = None;
@@ -337,6 +338,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.refresh_frame_interval();
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.stop_middle_scroll();
                 self.cancel_touch();
                 self.window_frame_changed();
                 #[cfg(windows)]
@@ -456,7 +458,19 @@ impl ApplicationHandler<UserEvent> for App {
                 state: ElementState::Pressed,
                 button,
                 ..
-            } => self.on_mouse_down(button),
+            } => {
+                self.on_mouse_down(button);
+                if self.scroll.middle.is_some() {
+                    let scale = self
+                        .window
+                        .handle
+                        .as_ref()
+                        .map_or(1.0, |w| w.scale_factor());
+                    self.scroll.middle_cursors.prepare(_event_loop, scale);
+                    self.scroll.middle_cursor = None;
+                    self.update_middle_scroll_cursor();
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button,

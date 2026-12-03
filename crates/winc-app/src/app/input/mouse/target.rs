@@ -173,6 +173,37 @@ impl App {
             || self.panels.name_input.is_some()
     }
 
+    /// 中键仅由最上层的普通正文接收；工具栏、目录、缩略图、滚动条与浮层不启动。
+    pub(in crate::app) fn middle_scroll_target(&self) -> Option<crate::app::scroll::ScrollTarget> {
+        use crate::app::scroll::ScrollTarget;
+        let (x, y) = self.pointer.mouse;
+        if self.modal_open()
+            || self.settings.open
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.picker.open
+            || self.preview.markdown.diagram.is_some()
+        {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        match self.target_at(x, y) {
+            Target::Editor
+                if self.active_shows_text()
+                    && doc.diff.is_none()
+                    && self.layout.text.contains(x, y) =>
+            {
+                Some(ScrollTarget::Editor(doc.id))
+            }
+            Target::MarkdownText(_) | Target::MarkdownLink(_) | Target::MarkdownPicture(_)
+                if self.preview.markdown.area.contains(x, y)
+                    && self.preview.markdown.doc == Some(doc.id) =>
+            {
+                Some(ScrollTarget::Markdown)
+            }
+            _ => None,
+        }
+    }
+
     /// 窗口内的提示框或菜单是否处于打开状态；二者位于最上层且为模态，打开期间下方的部件不响应鼠标。
     pub(in crate::app) fn modal_open(&self) -> bool {
         self.overlays.alert.is_some() || self.popup().is_some()
@@ -972,6 +1003,9 @@ impl App {
     /// 文字滚动）而鼠标未动时，原悬停目标可能已不存在或已换成其他部件；不重新判断时，下次打开
     /// 面板会高亮上次的行。判断依据刚绘制完的一帧记录的各矩形；悬停变化时再绘制一帧后即稳定。
     pub(in crate::app) fn refresh_hover(&mut self) {
+        if self.scroll.middle.is_some() {
+            return;
+        }
         if !self.pointer.cursor_inside || self.settings.open || self.overlays.form_dialog.is_some()
         {
             return;
@@ -1009,6 +1043,9 @@ impl App {
 
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
     pub(in crate::app) fn update_cursor_icon(&mut self) {
+        if self.update_middle_scroll_cursor() {
+            return;
+        }
         self.in_hovered_pane(Self::place_cursor_icon);
     }
 
@@ -1244,7 +1281,8 @@ impl App {
     }
 
     fn set_cursor_icon(&mut self, icon: CursorIcon) {
-        if icon != self.pointer.cursor_icon {
+        let was_middle = self.scroll.middle_cursor.take().is_some();
+        if was_middle || icon != self.pointer.cursor_icon {
             self.pointer.cursor_icon = icon;
 
             if let Some(window) = &self.window.handle {
