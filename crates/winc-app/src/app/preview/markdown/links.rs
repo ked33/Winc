@@ -77,13 +77,16 @@ impl App {
             return known;
         }
         let broken = match url.strip_prefix('#') {
-            Some(anchor) if anchor.starts_with("fn-") || anchor.starts_with("fnref-") => None,
             Some(anchor) => {
                 let md = &mut self.preview.markdown;
                 let parsed = md.parsed.as_ref()?;
                 let key = percent_decode(anchor).to_lowercase();
-                let anchors = md.links.anchors.get_or_insert_with(|| parsed.anchor_keys());
-                (!anchors.contains(&key)).then_some(Broken::Heading)
+                if key.starts_with("fn-") || key.starts_with("fnref-") {
+                    None
+                } else {
+                    let anchors = md.links.anchors.get_or_insert_with(|| parsed.anchor_keys());
+                    (!anchors.contains(&key)).then_some(Broken::Heading)
+                }
             }
             None if url.starts_with(WIKI) => {
                 (self.wiki_target(&url[WIKI.len()..]).is_none()).then_some(Broken::File)

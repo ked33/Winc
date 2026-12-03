@@ -24,6 +24,10 @@ fn custom_anchor_checks_do_not_need_layout_or_match_code_samples() {
         "#listed",
         "#%E7%AB%A0%E8%8A%82",
         "#第二类",
+        "#FN-1",
+        "#%66n-1",
+        "#FNREF-1",
+        "#%66nref-1",
     ] {
         assert_eq!(app.check_markdown_link(url), None, "{url}");
     }
