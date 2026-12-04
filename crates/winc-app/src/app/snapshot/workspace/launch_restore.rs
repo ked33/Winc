@@ -259,10 +259,7 @@ fn startup_restore_is_limited_to_normal_local_file_launches() {
             targets: vec![target(&dir.join("work.code-workspace"))],
             ..Args::default()
         },
-        Args {
-            targets: vec![target(Path::new("ssh://host/tmp/a.txt"))],
-            ..Args::default()
-        },
+        crate::cli::parse(["ssh://host/tmp/a.txt".into()]).unwrap(),
         Args {
             targets: vec![target(&file), target(&dir)],
             ..Args::default()
