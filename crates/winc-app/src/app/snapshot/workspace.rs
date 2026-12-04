@@ -5,6 +5,7 @@ use super::*;
 
 mod chosen;
 pub(super) mod folders;
+mod launch_restore;
 #[cfg(unix)]
 mod links;
 pub(super) mod loading;

@@ -95,11 +95,11 @@ impl Default for Loads {
 impl App {
     /// 为启动时显式指定的本机文件登记父目录加载；每个文件在成为当前标签并读好后执行。
     ///
-    /// 已读好的文件同样留到首次绘制前处理：窗口初始化仍没有目录，不会按父目录的旧现场恢复
-    /// 终端。只登记给出的文件，恢复的备份或内部标签不触发；首个目标不是文本时，切到后面的
-    /// 文本文件同样可加载其目录。
+    /// 已读好的文件同样留到首次绘制前、会话恢复后处理，仅切换浏览目录，保留恢复的标签。
+    /// 不恢复新父目录的旧现场或终端；项目和目录组保持各自根目录。只登记给出的文件，恢复的
+    /// 备份或内部标签不触发；首个目标不是文本时，切到后面的文本文件同样可加载其目录。
     pub(crate) fn open_file_parents_at_launch(&mut self, targets: &[crate::cli::Target]) {
-        if self.editor.workspace.is_some() || self.one_off.enabled || self.frame.bench.silent() {
+        if self.one_off.enabled || self.frame.bench.silent() {
             return;
         }
         let paths: HashSet<_> = targets
@@ -230,7 +230,7 @@ impl App {
         true
     }
 
-    /// 启动时没有读取的当前标签交给后台读取；`jumps` 中的文档读好以后跳到（行，列）。
+    /// 启动时未读取的当前标签交给后台读取；`jumps` 在读取和会话恢复后跳到显式（行，列）。
     pub(crate) fn load_at_launch(&mut self, jumps: Vec<(DocumentId, usize, usize)>) {
         for (id, line, col) in jumps {
             let then: Then = Box::new(move |app| app.jump_to(line, col, 0));
@@ -345,6 +345,10 @@ impl App {
     ///
     /// 读好时切走了的标签，动作在这里补上：切换标签的路径很多，因此在每帧绘制之前调用。
     pub(in crate::app) fn run_when_loaded(&mut self) {
+        // 项目会话在后台恢复；备份可能替换已读取的正文和光标，显式跳转须等它完成。
+        if self.restoring_tabs() {
+            return;
+        }
         let Some(id) = self
             .editor
             .active()

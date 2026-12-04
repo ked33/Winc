@@ -199,9 +199,9 @@ pub fn run() {
         );
         std::process::exit(1);
     }
-    // 没有命令行目标时恢复上次的现场；没有现场则显示开始页。上次打开的是项目时，窗口建好后按
-    // 项目文件打开（见 `App::open_folder_now`）。
-    let restore = args.targets.is_empty() && !args.one_off();
+    // 普通文件冷启动与已运行时打开文件一致：恢复旧现场并保留新文件为当前标签。
+    // 显式打开目录、项目及临时实例仍按各自目标启动；项目现场在窗口建好后恢复。
+    let restore = restore_previous(&args);
     let last_project =
         (state.last.clone()).filter(|last| restore && app::workspace::project::is_project(last));
     let session = (restore && last_project.is_none())
@@ -216,8 +216,8 @@ pub fn run() {
         app::restore_at_launch(&mut editor, session, backup_root.as_deref())
     };
     let silent = bench.silent();
-    // 上次退出时其他窗口开着的目录：没有命令行目标时与恢复上次的现场一样全部打开，各占一个窗口。
-    let others = if args.targets.is_empty() && !args.one_off() {
+    // 恢复上次的现场时，其余窗口仍各自恢复，启动时指定的新文件留在当前窗口。
+    let others = if restore {
         state.others.clone()
     } else {
         Vec::new()
@@ -341,7 +341,10 @@ pub fn run() {
         {
             app.open_folder_now(file);
         }
-        if !args.targets.is_empty() && opened.project.is_none() {
+        if !args.targets.is_empty()
+            && opened.project.is_none()
+            && (restore || app.editor.workspace.is_none())
+        {
             app.open_file_parents_at_launch(&args.targets);
         }
         // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
@@ -383,12 +386,31 @@ pub fn run() {
     updates::after_exit();
 }
 
+/// 普通文件启动继承上次现场；显式工作区、远端和有目标的独立实例保持原来的启动语义。
+pub(crate) fn restore_previous(args: &cli::Args) -> bool {
+    if args.one_off() {
+        return false;
+    }
+    // 无目标启动仍沿用已有行为，包括 --new-instance 和仅 --diff。
+    if args.targets.is_empty() {
+        return true;
+    }
+    !args.new_instance
+        && args.diffs.is_empty()
+        && args.targets.iter().all(|target| {
+            !winc_backend::is_remote(&target.path)
+                && !app::workspace::project::is_project(&target.path)
+                && !cli::names_folder(&target.path)
+                && !winc_backend::fs::is_dir(&target.path)
+        })
+}
+
 /// 按命令行参数打开目录和文件的结果。
 #[derive(Debug, Default)]
 pub(crate) struct Opened {
     /// 需要提示用户的问题。
     pub problems: Vec<String>,
-    /// 还没有读取的文档读好以后要跳到的（行，列），从 0 起。
+    /// 文档读取和会话恢复后要跳到的显式（行，列），从 0 起。
     pub jumps: Vec<(winc_editor::DocumentId, usize, usize)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
@@ -440,10 +462,11 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
+        // 会话、备份和旧浏览位置恢复后再落实显式行列，包括普通文件和第 1 行第 1 列。
+        if let Some(line) = target.line {
+            jumps.push((editor.documents[index].id, line, target.col.unwrap_or(0)));
+        }
         if winc_editor::opens_as_large(&target.path) {
-            if let Some(line) = target.line {
-                jumps.push((editor.documents[index].id, line, target.col.unwrap_or(0)));
-            }
             first_file.get_or_insert(index);
             continue;
         }

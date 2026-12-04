@@ -412,6 +412,19 @@ pub(crate) fn restore_prepared(
             .map(|(group, id)| (group.share, id))
             .collect();
     }
+    // 显式打开的文件可能已属于恢复出的其他窗格：聚焦它所在的窗格，不复制标签或改变拆分。
+    if let Some(id) = earlier_active
+        && editor
+            .index_of(id)
+            .is_some_and(|at| at >= editor.tab_count())
+        && let Some(pane) = editor
+            .panes
+            .others
+            .iter()
+            .find(|pane| pane.tabs.contains(&id))
+    {
+        editor.focus_pane(pane.id);
+    }
     // 恢复之前已打开的标签依次移到前台窗格的末尾，相对顺序不变。
     let tabs = editor.tab_count();
     for id in &earlier {

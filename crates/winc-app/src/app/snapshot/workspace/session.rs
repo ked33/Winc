@@ -272,6 +272,76 @@ fn restoring_a_session_whose_active_tab_is_outside_the_front_pane() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 显式文件在恢复出的后台窗格中时切到该窗格，保留所有标签的归属和原有拆分。
+#[test]
+fn an_explicit_launch_file_focuses_its_restored_pane_without_duplicating_tabs() {
+    use winc_editor::panes::PaneId;
+
+    let dir = sample_folder("session-explicit-file-pane");
+    let paths = ["left.txt", "right.txt", "new.txt"].map(|name| dir.join(name));
+    for path in &paths {
+        std::fs::write(path, "content\n").unwrap();
+    }
+    for (target, focused, wanted) in [(1, 0, 1), (2, 1, 0)] {
+        let session = Session {
+            folder: dir.clone(),
+            tabs: paths[..2].iter().cloned().map(Tab::File).collect(),
+            active: Some(focused),
+            panes: Some(winc_config::SessionPanes {
+                tree: winc_config::PaneNode::Split {
+                    column: false,
+                    share: 0.4,
+                    first: Box::new(winc_config::PaneNode::Pane(0)),
+                    second: Box::new(winc_config::PaneNode::Pane(1)),
+                },
+                panes: vec![
+                    winc_config::SessionPane {
+                        tabs: vec![0],
+                        active: Some(0),
+                    },
+                    winc_config::SessionPane {
+                        tabs: vec![1],
+                        active: Some(1),
+                    },
+                ],
+                focused,
+            }),
+            ..Session::default()
+        };
+        let mut editor = Editor::default();
+        editor.open(&paths[target]);
+        let requested = editor.active().unwrap().id;
+        assert!(crate::open_session_folder(&mut editor, &session));
+        crate::app::restore_at_launch(&mut editor, Some(&session), None);
+
+        assert_eq!(editor.active().unwrap().id, requested);
+        assert!(editor.active.unwrap() < editor.tab_count());
+        assert_eq!(editor.panes.focused, PaneId(wanted));
+        assert_eq!(editor.panes.tree.panes(), [PaneId(0), PaneId(1)]);
+        assert_eq!(editor.documents.len(), if target == 1 { 2 } else { 3 });
+        for (pane, expected) in [
+            (
+                PaneId(0),
+                if target == 2 {
+                    vec!["left.txt", "new.txt"]
+                } else {
+                    vec!["left.txt"]
+                },
+            ),
+            (PaneId(1), vec!["right.txt"]),
+        ] {
+            let names: Vec<_> = editor
+                .pane_tabs(pane)
+                .0
+                .into_iter()
+                .map(|id| editor.document(id).unwrap().name().into_owned())
+                .collect();
+            assert_eq!(names, expected);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 回归：没打开目录的窗口拆分以后再打开目录，当前标签落到前台窗格的标签之外，画标签栏时越界。
 #[test]
 fn opening_a_folder_from_a_split_window_keeps_the_active_tab_in_the_front_pane() {
