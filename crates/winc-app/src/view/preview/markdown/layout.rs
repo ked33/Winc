@@ -113,8 +113,9 @@ pub(super) fn resolve_layout(
             changed = false;
             laid
         }
-        // 只滚动或跳转到了保留的范围之外：就地刷新，选区、查找结果和光标位置保留。
-        Some(mut laid) if unchanged(&laid) => {
+        // 已测量全文时只需恢复绘制项。按需模式的新窗口仍有估高块，须走下方续排路径，
+        // 补偿视口上方预取块的高度变化，保持当前阅读位置。
+        Some(mut laid) if unchanged(&laid) && !laid.stop_offscreen => {
             laid.refresh_near(app, frame, parsed, live, near);
             laid
         }
