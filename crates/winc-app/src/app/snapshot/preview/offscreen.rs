@@ -505,6 +505,8 @@ fn measuring_idle_blocks_above_the_viewport_keeps_the_reading_position() {
     settle_window(&mut app);
     let waiting = layout(&app).unresolved.clone();
     let before = layout(&app).tops[block] + layout(&app).pad - app.preview.markdown.scroll();
+    let near = layout(&app).near.clone().unwrap();
+    let scroll = app.preview.markdown.scroll();
     let source_line = app.editor.active().unwrap().scroll_line;
     idle_once(&mut app, &mut clock);
     assert!(
@@ -520,6 +522,22 @@ fn measuring_idle_blocks_above_the_viewport_keeps_the_reading_position() {
         "上方预排不能挤走正在阅读的内容"
     );
     assert_eq!(app.editor.active().unwrap().scroll_line, source_line);
+    let shifted = layout(&app).near.as_ref().unwrap();
+    let delta = app.preview.markdown.scroll() - scroll;
+    assert!((shifted.rows.0 - near.rows.0 - delta).abs() < 1.0);
+    assert!((shifted.rows.1 - near.rows.1 - delta).abs() < 1.0);
+    assert_eq!(shifted.blocks, near.blocks);
+    assert!(!layout(&app).pending());
     assert!(!app.preview.markdown.catch_up.pending);
+    let remaining = layout(&app).remaining();
+    for _ in 0..3 {
+        draw_once(&mut app);
+        assert_eq!(layout(&app).remaining(), remaining);
+        assert!(!layout(&app).pending());
+        assert!(!app.preview.markdown.catch_up.pending);
+        let top = layout(&app).tops[block] + layout(&app).pad - app.preview.markdown.scroll();
+        assert!((top - before).abs() < 1.0);
+        assert_eq!(app.editor.active().unwrap().scroll_line, source_line);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

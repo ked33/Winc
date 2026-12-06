@@ -399,6 +399,8 @@ impl Laid {
             let top = crate::layout::drawn_scroll(md.scroll()) - self.pad;
             (top, top + md.area.h)
         };
+        // 空闲工作在保留范围外，阅读锚点块自身不重排；记录其位置以同步保留范围。
+        let idle_anchor = idle.and_then(|_| self.place_at(rows.0).map(|(i, _)| (i, self.tops[i])));
         let visible = self.blocks_in(rows.0, rows.1);
         // 按需补排只是在校正估高；分栏源码没有实际移动时不能重置预览的阅读锚点。
         let split_sync = self
@@ -553,6 +555,15 @@ impl Laid {
             }
             // 尺寸和字符数分别失效；同尺寸图片更新或恢复绘制项不重算未变的全文索引。
             self.update_positions(height_from, chars_from);
+            // 调用方会补偿阅读位置；在检查待办和释放绘制项前先同步坐标范围，
+            // 避免上方空闲块的高度校正把离屏内容误判为需要连续补排的窗口内容。
+            if let Some((i, top)) = idle_anchor
+                && let Some(near) = &mut self.near
+            {
+                let delta = self.tops[i] - top;
+                near.rows.0 += delta;
+                near.rows.1 += delta;
+            }
             if let Some(trace) = &mut trace {
                 trace.add_count(
                     Counter::HeightSuffix,
