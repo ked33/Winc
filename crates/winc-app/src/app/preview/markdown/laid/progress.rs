@@ -90,7 +90,7 @@ impl Laid {
     }
 
     /// 全文操作不能使用部分文字；请求后仍按每帧预算补齐，再恢复按需排版。
-    /// 调用方负责请求重绘，并将返回值写入 catch_up.pending。
+    /// 调用方负责请求重绘，并将返回值写入 `catch_up.pending`。
     pub(crate) fn request_full_layout(&mut self) -> bool {
         self.full_layout_requested |= self.incomplete();
         self.pending()
