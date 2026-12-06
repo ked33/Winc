@@ -156,19 +156,8 @@ fn the_first_preview_defers_distant_blocks_and_finishes_identically() {
 }
 
 #[test]
-fn a_long_toc_and_a_single_table_resume_without_changing_the_result() {
-    let toc = format!(
-        "[TOC]
-
-{}",
-        (0..700)
-            .map(|i| format!(
-                "## 第 {i} 个标题
-
-"
-            ))
-            .collect::<String>()
-    );
+fn a_long_list_and_a_single_table_resume_without_changing_the_result() {
+    let list = long_list(700);
     let table = format!(
         "<table><tr><th>序号</th><th>说明</th></tr>{}</table>
 ",
@@ -178,7 +167,7 @@ fn a_long_toc_and_a_single_table_resume_without_changing_the_result() {
             ))
             .collect::<String>()
     );
-    for (name, text) in [("toc", toc), ("table", table)] {
+    for (name, text) in [("list", list), ("table", table)] {
         let (mut app, dir) = open(&format!("md-progress-{name}"), &text, Some(Duration::ZERO));
         let laid = app.preview.markdown.layout.as_ref().unwrap();
         assert!(laid.pending() && laid.incomplete(), "{name}");
@@ -294,6 +283,18 @@ fn long_toc(marker: &str) -> String {
     )
 }
 
+fn long_list(count: usize) -> String {
+    (0..count)
+        .map(|i| {
+            format!(
+                "- Parent {i}: {}\n  - Child {i}: {}\n",
+                "用于检验折行和排版宽度。".repeat(6),
+                "嵌套内容保留分帧排版。".repeat(3)
+            )
+        })
+        .collect()
+}
+
 fn layout_buffers(laid: &laid::Laid) -> [*const (); 6] {
     [
         laid.blocks.as_ptr().cast(),
@@ -307,15 +308,15 @@ fn layout_buffers(laid: &laid::Laid) -> [*const (); 6] {
 
 #[test]
 fn unchanged_progress_reuses_document_buffers_and_finishes_identically() {
-    let toc = format!("{}\n{}", long_toc("[TOC]"), paragraphs());
-    for (name, text) in [("paragraphs", paragraphs()), ("toc", toc)] {
+    let list = format!("{}\n{}", long_list(180), paragraphs());
+    for (name, text) in [("paragraphs", paragraphs()), ("list", list)] {
         let (mut app, dir) = open(
             &format!("md-progress-buffers-{name}"),
             &text,
             Some(Duration::ZERO),
         );
         let buffers = layout_buffers(app.preview.markdown.layout.as_ref().unwrap());
-        // 普通段落每帧提交新块，长目录只推进内部步骤；两者均应沿用全文管理数据。
+        // 普通段落每帧提交新块，长列表只推进内部步骤；两者均应沿用全文管理数据。
         for _ in 0..12 {
             draw_once(&mut app);
             let laid = app.preview.markdown.layout.as_ref().unwrap();
@@ -337,19 +338,19 @@ fn unchanged_progress_reuses_document_buffers_and_finishes_identically() {
 }
 
 #[test]
-fn unrelated_image_results_preserve_unfinished_toc_progress() {
+fn unrelated_image_results_preserve_unfinished_list_progress() {
     use crate::app::preview::markdown::ImageSlot;
 
-    let text = format!("{}\n{}", long_toc("[TOC]"), paragraphs());
+    let text = format!("{}\n{}", long_list(180), paragraphs());
     let (mut app, dir) = open("md-progress-unrelated-image", &text, Some(Duration::ZERO));
     for _ in 0..8 {
         draw_once(&mut app);
     }
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     let mut completed = laid.work.get(&0).unwrap().1.memo_keys().len();
-    assert!(completed > 2, "先积累足以区分从头开始的目录进度");
+    assert!(completed > 2, "先积累足以区分从头开始的列表进度");
     let buffers = layout_buffers(laid);
-    // 成功和失败都会进入 loaded 队列；无关图片的任何结果都不能清空目录进度。
+    // 成功和失败都会进入 loaded 队列；无关图片的任何结果都不能清空列表进度。
     let ready = ImageSlot::Ready {
         width: 160,
         height: 640,
@@ -368,7 +369,7 @@ fn unrelated_image_results_preserve_unfinished_toc_progress() {
         assert!(laid.pending() && laid.incomplete());
         assert_eq!(layout_buffers(laid), buffers, "{name}");
         let continued = laid.work.get(&0).unwrap().1.memo_keys().len();
-        assert!(continued >= completed, "图片 {name} 后目录从头开始了");
+        assert!(continued >= completed, "图片 {name} 后列表从头开始了");
         completed = continued;
     }
     finish(&mut app);
@@ -861,7 +862,7 @@ fn choosing_preview_at_a_toc_marker_does_not_lay_out_a_discarded_directory() {
 
 #[test]
 fn changing_width_discards_the_unfinished_container_layout() {
-    let text = long_toc("[TOC]");
+    let text = long_list(180);
     let (mut app, dir) = open("md-progress-width", &text, Some(Duration::ZERO));
     for _ in 0..3 {
         draw_once(&mut app);
@@ -886,8 +887,8 @@ fn changing_width_discards_the_unfinished_container_layout() {
 }
 
 #[test]
-fn editing_during_a_staged_toc_does_not_reuse_the_old_contents() {
-    let text = long_toc("[TOC]");
+fn editing_during_a_staged_list_does_not_reuse_the_old_contents() {
+    let text = long_list(180);
     let (mut app, dir) = open("md-progress-edit", &text, Some(Duration::ZERO));
     for _ in 0..3 {
         draw_once(&mut app);
@@ -901,27 +902,30 @@ fn editing_during_a_staged_toc_does_not_reuse_the_old_contents() {
             .work
             .contains_key(&0)
     );
-    let inserted = "## 新增标题\n\n";
-    app.select(7, 7);
+    let inserted = "Changed first item";
+    let from = text.find("Parent 0").unwrap();
+    let to = from + "Parent 0".len();
+    app.select(from, to);
     app.run(winc_editor::Command::Insert(inserted.into()));
     app.wait_for_markdown();
     draw_once(&mut app);
     finish(&mut app);
 
     let mut changed = text;
-    changed.insert_str(7, inserted);
+    changed.replace_range(from..to, inserted);
     let (mut sync, sync_dir) = open("md-progress-edit-sync", &changed, None);
     finish(&mut sync);
     same_layout(&app, &sync);
     let all = laid::full_text(&app).unwrap();
-    assert_eq!(all.matches("新增标题").count(), 2, "正文和目录各出现一次");
+    assert_eq!(all.matches(inserted).count(), 1);
+    assert!(!all.contains("Parent 0:"), "未完成列表不能复用修改前的内容");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&sync_dir);
 }
 
 #[test]
 fn leaving_preview_cancels_unfinished_work_and_queued_select_all() {
-    let text = long_toc("[TOC]");
+    let text = long_list(180);
     let (mut app, dir) = open("md-progress-leave", &text, Some(Duration::ZERO));
     assert!(
         app.preview

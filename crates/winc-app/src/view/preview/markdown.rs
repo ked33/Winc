@@ -360,6 +360,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let dragging = drag_view::prepare(app);
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
+    // 模式/阅读位置恢复、查找和分栏同步都可能在 resolve 之后改变滚动位置。
+    // 在最终视口补齐目录，避免等下一次用户输入才出现目标条目。
+    if laid.refresh_tocs(app, frame, &parsed, pad) {
+        let extra = if app.markdown_live() && laid.height + pad * 2.0 > area.h {
+            area.h * crate::layout::OVERSCROLL
+        } else {
+            0.0
+        };
+        app.preview.markdown.height = laid.height + pad * 2.0 + extra;
+        if let Some(top) = app.outline_heading_top(&laid) {
+            app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
+        }
+    }
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewRestore);
     }

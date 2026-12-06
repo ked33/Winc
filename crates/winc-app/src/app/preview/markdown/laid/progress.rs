@@ -68,29 +68,64 @@ impl Progress {
 }
 
 impl Laid {
-    /// 后台标签不因全选等临时保留范围而留下全文绘制项，仍保留视口附近的正常工作集。
+    /// 保留已完成块和待办槽位，释放未完成工作的临时输出；后台标签仍只保留正常工作集。
     pub(in crate::app::preview::markdown) fn trim_for_cache(&mut self, memo: &mut super::Memo) {
-        let Some(near) = &mut self.near else { return };
-        near.blocks.clear();
-        // 活动编辑块必须保留：其绘制项含原文，与普通 shed 块的格式化恢复路径不同。
-        if let Some((i, ..)) = &self.live {
-            near.blocks.push(*i..i + 1);
+        let mut trimmed = self.pending() || !self.work.is_empty();
+        self.work.clear();
+        // 草稿没有准确文字和命中数据，不是已完成块；只保留原高度以稳定恢复位置。
+        // stale、unresolved 和 todo 原样保留，恢复时从对应块重新开始，已完成块不入队。
+        for (i, &unresolved) in self.unresolved.iter().enumerate() {
+            if unresolved {
+                let height = self.blocks[i].block.height;
+                self.blocks[i].block = Arc::new(LaidBlock::new(
+                    height,
+                    Vec::new(),
+                    Vec::new(),
+                    "".into(),
+                    0,
+                    Box::default(),
+                ));
+                self.progress.images.remove(&i);
+            }
         }
-        let mut trimmed = false;
-        for (i, entry) in self.blocks.iter_mut().enumerate() {
-            let block = &mut entry.block;
-            if !block.is_shed() && !near.holds(i, self.tops[i], block.height) {
-                *block = Arc::new(block.shed());
-                trimmed = true;
+        if let Some(near) = &mut self.near {
+            near.blocks.clear();
+            // 活动编辑块必须保留：其绘制项含原文，与普通 shed 块的格式化恢复路径不同。
+            if let Some((i, ..)) = &self.live {
+                near.blocks.push(*i..i + 1);
+            }
+            for (i, entry) in self.blocks.iter_mut().enumerate() {
+                let block = &mut entry.block;
+                if !self.unresolved.get(i).copied().unwrap_or(false)
+                    && !block.is_shed()
+                    && !near.holds(i, self.tops[i], block.height)
+                {
+                    *block = Arc::new(block.shed());
+                    if let Some(toc) = self.virtual_tocs.get_mut(&i) {
+                        toc.clear_items();
+                    }
+                    trimmed = true;
+                }
             }
         }
         if trimmed {
-            memo.keep_only(
-                self.blocks
-                    .iter()
-                    .map(|entry| &*entry.block.memo)
-                    .chain(self.work.values().map(|(_, staged)| staged.memo_keys())),
-            );
+            memo.keep_only(self.blocks.iter().map(|entry| &*entry.block.memo));
+            self.caret.set(None);
+        }
+    }
+
+    /// 高度校正后，原先屏外的正文可能进入保留区，不能留下不会再刷新的空白。
+    pub(super) fn queue_near_shed(&mut self) {
+        let Some(near) = &self.near else { return };
+        for i in self.near_blocks(near) {
+            if !self.progress.hidden[i]
+                && !self.virtual_tocs.contains_key(&i)
+                && self.blocks[i].block.is_shed()
+            {
+                self.stale.resize(self.blocks.len(), false);
+                self.stale[i] = true;
+                self.progress.queue(i);
+            }
         }
     }
 
@@ -108,7 +143,7 @@ impl Laid {
 
     /// 待排版块数；诊断无需再次扫描全文标记。
     pub(crate) fn remaining(&self) -> usize {
-        self.progress.todo.len()
+        self.progress.todo.len() + usize::from(self.toc_pending)
     }
 
     /// 文字、宽度、配色、活动原文叶段及折叠状态未变时续排；新图片只失效引用它的块。
@@ -180,7 +215,10 @@ impl Laid {
         // 只检查新保留范围内的块，滚到已释放的内容时加入待办；不扫描全文找候选。
         if let Some(near) = &near {
             for i in self.near_blocks(near) {
-                if !self.progress.hidden[i] && self.blocks[i].block.is_shed() {
+                if !self.progress.hidden[i]
+                    && !self.virtual_tocs.contains_key(&i)
+                    && self.blocks[i].block.is_shed()
+                {
                     self.stale.resize(self.blocks.len(), false);
                     self.stale[i] = true;
                     self.progress.queue(i);
@@ -308,7 +346,10 @@ impl Laid {
                 // 否则排版条件相同会直接复用布局，留下不会再补齐的空白。
                 if let Some(near) = &self.near {
                     for i in self.near_blocks(near) {
-                        if !self.progress.hidden[i] && self.blocks[i].block.is_shed() {
+                        if !self.progress.hidden[i]
+                            && !self.virtual_tocs.contains_key(&i)
+                            && self.blocks[i].block.is_shed()
+                        {
                             self.stale.resize(self.blocks.len(), false);
                             self.stale[i] = true;
                             self.progress.queue(i);
@@ -424,7 +465,11 @@ impl Laid {
         !completed.is_empty() || drafted
     }
 
-    fn update_positions(&mut self, height_from: Option<usize>, chars_from: Option<usize>) {
+    pub(super) fn update_positions(
+        &mut self,
+        height_from: Option<usize>,
+        chars_from: Option<usize>,
+    ) {
         if let Some(first) = height_from {
             let mut y = if first == 0 {
                 0.0

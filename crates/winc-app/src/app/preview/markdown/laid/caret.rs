@@ -87,6 +87,13 @@ pub(super) fn hit_in(laid: &Laid, x: f32, y: f32) -> Option<Hit> {
     {
         return None;
     }
+    if laid
+        .virtual_tocs
+        .get(&i)
+        .is_some_and(|toc| !toc.ready_at(y - laid.tops[i]))
+    {
+        return None;
+    }
     let blocks = i.saturating_sub(1)..(i + 2).min(laid.blocks.len());
     // 点击表格单元格时只在该单元格内查找文字，使光标不会进入相邻单元格；
     // 空单元格中有一段空的原文，可供定位。

@@ -61,15 +61,17 @@ impl Entry {
             return None;
         }
         let parsed = md.parsed.take()?;
-        // 未完成任务可能持有大表的临时测量/输出，切离时释放，不长期存进后台标签。
+        // 全文尚未排完时也保留已完成的块；trim_for_cache 释放续排工作和占位草稿，
+        // 只留下稳定槽位及待办，恢复后继续补齐，而不是重做已经完成的排版。
         let mut layout = md.layout.take().filter(|laid| {
-            !laid.pending()
-                && laid.source == md.parse_serial
-                && !md.refold
-                && md.toggled_now.is_none()
+            laid.source == md.parse_serial && !md.refold && md.toggled_now.is_none()
         });
         if let Some(laid) = &mut layout {
             laid.trim_for_cache(&mut md.memo);
+            // 未完成布局的摘要可能包含已释放草稿；恢复时从保留的完整块重新建立。
+            if laid.incomplete() {
+                md.minimap.clear();
+            }
         }
         let (memo, minimap) = if layout.is_some() {
             (

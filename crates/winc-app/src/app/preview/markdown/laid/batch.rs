@@ -19,6 +19,7 @@ pub(super) struct Batch {
     pub unresolved: Vec<bool>,
     pub repeats: Vec<u32>,
     pub gaps: Vec<f32>,
+    pub virtual_tocs: HashMap<usize, winc_typeset::VirtualToc>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -34,9 +35,11 @@ pub(super) fn build(
     restore: Option<&std::ops::Range<usize>>,
     hidden: &[bool],
     work: &mut Work,
+    mut retained_tocs: HashMap<usize, winc_typeset::VirtualToc>,
 ) -> Batch {
     let len = parsed.blocks.len();
     let mut blocks = Vec::with_capacity(len);
+    let mut virtual_tocs = HashMap::new();
     let mut hashes = Vec::with_capacity(len);
     let mut repeats = Vec::with_capacity(len);
     let mut stale = vec![false; len];
@@ -79,11 +82,26 @@ pub(super) fn build(
             .and_then(|l| l.old.get(i))
             .filter(|entry| entry.hash == hash);
         let reused = reuse.get(&hash);
-        let laid = reused
-            .or_else(|| old.map(|entry| &entry.block))
-            .cloned()
-            .unwrap_or_else(|| Arc::new(estimate::placeholder(block, key.width, key.base)));
-        unresolved[i] = reused.is_none()
+        let virtual_toc = (raw.is_none() && parsed.toc_blocks.binary_search(&i).is_ok())
+            .then(|| {
+                retained_tocs
+                    .remove(&i)
+                    .or_else(|| winc_typeset::VirtualToc::new(block, key.width, key.base))
+            })
+            .flatten();
+        let laid = if let Some(toc) = virtual_toc {
+            let laid = Arc::new(toc.snapshot());
+            virtual_tocs.insert(i, toc);
+            work.remove(&i);
+            laid
+        } else {
+            reused
+                .or_else(|| old.map(|entry| &entry.block))
+                .cloned()
+                .unwrap_or_else(|| Arc::new(estimate::placeholder(block, key.width, key.base)))
+        };
+        unresolved[i] = !virtual_tocs.contains_key(&i)
+            && reused.is_none()
             && (old.is_none()
                 || later.is_some_and(|l| l.unresolved.get(i).copied().unwrap_or(false)));
         let (before, after) = margins(block, key.base, false);
@@ -94,7 +112,8 @@ pub(super) fn build(
                 l.window.contains(&i) || (top < l.rows.1 && top + laid.height > l.rows.0)
             });
         let needs_items = near.is_none_or(|near| near.holds(i, top, laid.height));
-        stale[i] = reused.is_none() || (needs_items && laid.is_shed());
+        stale[i] =
+            !virtual_tocs.contains_key(&i) && (reused.is_none() || (needs_items && laid.is_shed()));
         y = top + laid.height;
         below = Some(after);
         blocks.push(BlockEntry {
@@ -198,5 +217,6 @@ pub(super) fn build(
         unresolved,
         repeats,
         gaps,
+        virtual_tocs,
     }
 }

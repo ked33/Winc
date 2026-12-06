@@ -48,6 +48,7 @@ mod toc;
 mod toc_links;
 mod underline;
 mod vim;
+mod virtual_toc;
 mod writing;
 
 /// 覆盖常用 Markdown 写法的 README 样本。

@@ -179,7 +179,7 @@ impl Minimap {
         }
         if let Some(kept) = self.cached.get_mut(&hash)
             && kept.height == block.height
-            && (block.is_shed() || kept.block.ptr_eq(&Arc::downgrade(block)))
+            && (block.is_shed() || block.virtualized || kept.block.ptr_eq(&Arc::downgrade(block)))
         {
             kept.generation = self.generation;
             Arc::clone(&kept.marks)
@@ -187,7 +187,7 @@ impl Minimap {
             let Some(key) = self.key else {
                 return Arc::from([]);
             };
-            let marks = if block.is_shed() {
+            let marks = if block.is_shed() || block.virtualized {
                 fallback::summarize(block, kind, key, quota)
             } else {
                 outline::summarize(block, kind, key, quota, |font, c| frame.advance(font, c))

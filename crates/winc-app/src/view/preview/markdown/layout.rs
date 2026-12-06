@@ -103,7 +103,7 @@ pub(super) fn resolve_layout(
         });
         diagnostics.begin_layout(source, key, parsed.blocks.len(), work_expected);
     }
-    let laid = match app.preview.markdown.layout.take() {
+    let mut laid = match app.preview.markdown.layout.take() {
         Some(laid)
             if unchanged(&laid)
                 && (laid.near.as_ref()).is_none_or(|kept| kept.covers(&near, area.h)) =>
@@ -251,6 +251,20 @@ pub(super) fn resolve_layout(
                     })
                     .map(|i| i..i + 1);
             }
+            // 未变化的目录保留已测条目高度，正文编辑不使整份目录回到初始估高。
+            let mut virtual_tocs = old
+                .as_mut()
+                .filter(|laid| laid.key == key)
+                .map(|laid| {
+                    let mut tocs = std::mem::take(&mut laid.virtual_tocs);
+                    tocs.retain(|&i, _| {
+                        laid.blocks
+                            .get(i)
+                            .is_some_and(|entry| parsed.hashes.get(i) == Some(&entry.content))
+                    });
+                    tocs
+                })
+                .unwrap_or_default();
             let deadline = app.preview.markdown.catch_up.deadline();
             // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
             let mut laid = loop {
@@ -273,6 +287,7 @@ pub(super) fn resolve_layout(
                     later,
                     Some(near.clone()),
                     work,
+                    virtual_tocs,
                 );
                 let y = held.map_or(top - pad, |(i, share)| {
                     laid.tops[i] + share.min(1.0) * room_below(&laid, i)
@@ -288,6 +303,7 @@ pub(super) fn resolve_layout(
                 (reuse, window) = (Some(laid.fresh()), Some(seen));
                 unresolved = laid.unresolved.clone();
                 work = std::mem::take(&mut laid.work);
+                virtual_tocs = std::mem::take(&mut laid.virtual_tocs);
                 kept = laid.blocks;
             };
             // 占位没有准确字符数；补齐期间不能沿用由部分文字构造的查找/选区索引。
@@ -321,6 +337,8 @@ pub(super) fn resolve_layout(
             laid
         }
     };
+    // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
+    changed |= laid.refresh_tocs(app, frame, parsed, pad);
     if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
         diagnostics.end_layout(crate::app::preview::markdown::diagnostics::LayoutSample {
             resumed: resumed_layout,

@@ -20,6 +20,7 @@ enum Position {
     Top,
     Before,
     Text,
+    Toc { chars: usize, content: u64 },
     Block,
     Gap,
 }
@@ -58,6 +59,17 @@ impl Anchor {
             anchor.share = (y - top - height) / (room(laid, block) - height).max(1.0);
             return Some(anchor);
         }
+        // 生成目录的文字没有原文字节位置；记录条目字符起点和项内偏移，不能按整块
+        // 高度比例恢复，否则新条目补排改变总高时会覆盖 refresh_tocs 的阅读锚点。
+        if let Some(toc) = laid.virtual_tocs.get(&block) {
+            let chars = toc.offset_at_y(y - top);
+            anchor.offset = y - top - toc.offset_top(chars);
+            anchor.kind = Position::Toc {
+                chars,
+                content: laid.blocks[block].content,
+            };
+            return Some(anchor);
+        }
         let mut best: Option<(f32, f32)> = None;
         for (top, _, x, baseline, size, span, _, text) in laid.spans(block..block + 1) {
             let Some(source) = span.source_of(text, 0) else {
@@ -89,6 +101,12 @@ impl Anchor {
         let block = self.block(&laid.ranges)?;
         let top = *laid.tops.get(block)?;
         let source = self.source.saturating_sub(laid.ranges[block].start);
+        if let Position::Toc { chars, content } = self.kind
+            && laid.blocks.get(block)?.content == content
+            && let Some(toc) = laid.virtual_tocs.get(&block)
+        {
+            return Some((laid.pad + top + toc.offset_top(chars) + self.offset).max(0.0));
+        }
         if self.kind == Position::Text {
             let mut before: Option<(usize, f32)> = None;
             let mut first: Option<(usize, f32)> = None;
@@ -249,6 +267,8 @@ mod tests {
             stale: Vec::new(),
             unresolved: Vec::new(),
             work: Default::default(),
+            virtual_tocs: Default::default(),
+            toc_pending: false,
             progress: Default::default(),
             near: None,
             sections: vec![None, None],
@@ -280,6 +300,56 @@ mod tests {
         // 前块变高后，20 像素块间距的中点仍在块间距里。
         let gap = Anchor::capture(&old, 122.0).unwrap();
         assert_eq!(gap.scroll(&new), Some(322.0));
+    }
+
+    fn toc_layout(width: f32) -> Laid {
+        let title = "用于验证目录条目在折行变化后仍保持阅读位置。".repeat(4);
+        let mut source = String::from("[TOC]\n\n");
+        for i in 0..160 {
+            source.push_str(&format!("## Entry {i}: {title}\n\n"));
+        }
+        let parsed = winc_preview::markdown::parse(&source);
+        let toc = winc_typeset::VirtualToc::new(&parsed.blocks[0], width, 16.0).unwrap();
+        let block = toc.placeholder();
+        let mut laid = layout(100.0, block.height, &[]);
+        laid.blocks[1].content = parsed.hashes[0];
+        laid.blocks[1].block = Arc::new(block);
+        laid.virtual_tocs.insert(1, toc);
+        laid
+    }
+
+    #[test]
+    fn virtual_toc_anchor_keeps_the_same_entry_and_its_inner_offset() {
+        let old = toc_layout(600.0);
+        let toc = &old.virtual_tocs[&1];
+        let chars = toc.offset_at_y(toc.height() * 0.65);
+        let within = 7.0;
+        let scroll = old.pad + old.tops[1] + toc.offset_top(chars) + within;
+        let place = Anchor::capture(&old, scroll).unwrap();
+        assert!(matches!(place.kind, Position::Toc { .. }));
+        assert!((place.scroll(&old).unwrap() - scroll).abs() < 0.001);
+
+        let new = toc_layout(240.0);
+        let expected = new.pad + new.tops[1] + new.virtual_tocs[&1].offset_top(chars) + within;
+        assert!((place.scroll(&new).unwrap() - expected).abs() < 0.001);
+        let by_share = new.pad + new.tops[1] + place.share * new.blocks[1].block.height;
+        assert!(
+            (expected - by_share).abs() > 1.0,
+            "条目定位不能退回整块比例"
+        );
+    }
+
+    #[test]
+    fn changed_or_replaced_toc_falls_back_to_the_saved_block_position() {
+        let old = toc_layout(600.0);
+        let scroll = old.pad + old.tops[1] + old.blocks[1].block.height * 0.4;
+        let place = Anchor::capture(&old, scroll).unwrap();
+        let mut new = toc_layout(240.0);
+        new.blocks[1].content ^= 1;
+        let expected = new.pad + new.tops[1] + place.share * new.blocks[1].block.height;
+        assert!((place.scroll(&new).unwrap() - expected).abs() < 0.001);
+        new.virtual_tocs.clear();
+        assert!((place.scroll(&new).unwrap() - expected).abs() < 0.001);
     }
 
     fn anchor(block: usize, block_start: usize, source: usize) -> Anchor {

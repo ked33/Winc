@@ -48,6 +48,7 @@ mod memo;
 mod raw;
 mod staged;
 mod table;
+mod toc;
 mod words;
 
 pub use code::{code_copy_button, token_font};
@@ -57,6 +58,7 @@ pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use staged::StagedBlock;
 pub use table::cell_content;
+pub use toc::VirtualToc;
 
 /// 一个排好版的顶层块：要画的项，坐标相对块的左上角。
 #[derive(Default)]
@@ -79,6 +81,8 @@ pub struct LaidBlock {
     pub text: Box<str>,
     /// `text` 有多少个字符。
     pub chars: usize,
+    /// 文字完整，但只保留可见目录条目的绘制项；不能把这些项当作全文缩略图。
+    pub virtualized: bool,
     /// 按高度找看得见的项用（见 [`LaidBlock::visible`]）。
     ///
     /// `tall` 是高的项（代码块的底色、引用的竖条、表格的竖线、大图）的序号，`short` 是矮的项
@@ -194,6 +198,7 @@ impl LaidBlock {
             anchors,
             text,
             chars,
+            virtualized: false,
             tall,
             short,
             memo,
@@ -219,6 +224,7 @@ impl LaidBlock {
             anchors: self.anchors.clone(),
             text: self.text.clone(),
             chars: self.chars,
+            virtualized: self.virtualized,
             shed: Some(Box::new(Shed {
                 images: images.collect(),
                 links: links.collect(),

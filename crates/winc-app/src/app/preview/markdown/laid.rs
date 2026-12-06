@@ -19,6 +19,7 @@ mod block;
 mod caret;
 mod estimate;
 mod progress;
+mod virtual_toc;
 pub(super) use block::rebind_memo_images;
 use block::{has_toggles, lay_block, live_raw, with_cx};
 use caret::hit_in;
@@ -101,6 +102,10 @@ pub(crate) struct Laid {
     pub(crate) unresolved: Vec<bool>,
     /// 大目录、表格已经完成的排版步骤；条件改变时丢弃。
     pub(crate) work: Work,
+    /// 生成目录的条目索引与有界视口排版；屏外条目不进入全文待办。
+    pub(crate) virtual_tocs: HashMap<usize, winc_typeset::VirtualToc>,
+    /// 仅表示当前目录视口尚有条目等待预算，不包含屏外估高条目。
+    pub(crate) toc_pending: bool,
     /// 稳定排版条件下的待办队列与块间距；续帧原位推进，不重建整篇数据。
     pub(crate) progress: Progress,
     /// 排版时保留了排版结果的范围（见 [`Near`]）；文档不长、全部保留时为 `None`。
@@ -588,6 +593,7 @@ pub(crate) fn lay_out(
     later: Option<Later<'_>>,
     near: Option<Near>,
     mut work: Work,
+    virtual_tocs: HashMap<usize, winc_typeset::VirtualToc>,
 ) -> Laid {
     let reuse: HashMap<u64, Arc<LaidBlock>> = reuse
         .into_iter()
@@ -622,6 +628,7 @@ pub(crate) fn lay_out(
             restore.as_ref(),
             &hidden,
             &mut work,
+            virtual_tocs,
         );
         for (i, entry) in batch.blocks.iter_mut().enumerate() {
             let laid = &mut entry.block;
@@ -665,6 +672,7 @@ pub(crate) fn lay_out(
         unresolved,
         repeats,
         gaps,
+        virtual_tocs,
     } = batch;
     let progress = Progress::new(&blocks, &stale, &unresolved, repeats, gaps, hidden);
     for (path, url) in wanted {
@@ -699,6 +707,8 @@ pub(crate) fn lay_out(
         stale,
         unresolved,
         work,
+        virtual_tocs,
+        toc_pending: false,
         progress,
         near,
         sections,
@@ -764,7 +774,9 @@ impl Laid {
             }
         }
         let entering: Vec<usize> = (self.near_blocks(&near).into_iter())
-            .filter(|&i| !hidden[i] && self.blocks[i].block.is_shed())
+            .filter(|&i| {
+                !hidden[i] && !self.virtual_tocs.contains_key(&i) && self.blocks[i].block.is_shed()
+            })
             .collect();
         if !entering.is_empty() {
             let key = self.key;
@@ -827,7 +839,7 @@ impl Laid {
 
     /// 是否仍有待完成的排版。
     pub(crate) fn pending(&self) -> bool {
-        !self.stale.is_empty()
+        !self.stale.is_empty() || self.toc_pending
     }
 
     /// 是否有尚未提交准确文字与几何的占位块。
@@ -1408,6 +1420,9 @@ pub(crate) fn offset_top(app: &App, offset: usize) -> Option<f32> {
         .partition_point(|&s| s <= offset)
         .saturating_sub(1);
     let block = &laid.blocks.get(i)?.block;
+    if let Some(toc) = laid.virtual_tocs.get(&i) {
+        return Some(laid.pad + laid.tops[i] + toc.offset_top(offset - laid.starts[i]));
+    }
     // 要画的项已经释放的块按字符在块中的比例估计，滚动到附近后重新排版。
     if block.is_shed() {
         let part = (offset - laid.starts[i]) as f32 / block.chars.max(1) as f32;

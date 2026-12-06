@@ -1,4 +1,4 @@
-//! 跨标签预览缓存：复用已完成排版，失效时保留正确性，图片重新读取且不保留后台工作。
+//! 跨标签预览缓存：复用完整或部分完成的排版，失效时保留正确性，不保留后台工作。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -401,7 +401,7 @@ fn cached_image_blocks_retry_failures_reload_changed_sizes_and_release_pixels() 
 }
 
 #[test]
-fn unfinished_layout_is_discarded_while_its_completed_parse_is_reused() {
+fn unfinished_layout_keeps_completed_blocks_and_resumes_its_remaining_work() {
     let dir = sample_folder("md-cache-incomplete");
     let path = dir.join("FIRST.md");
     std::fs::write(&path, paragraphs(600)).unwrap();
@@ -415,6 +415,10 @@ fn unfinished_layout_is_discarded_while_its_completed_parse_is_reused() {
     assert!(layout(&app).pending() && layout(&app).incomplete());
     let first = app.editor.active().unwrap().id;
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let kept = Arc::clone(&layout(&app).blocks[0].block);
+    assert!(layout(&app).resolved(0) && !kept.items.is_empty());
+    let before = fingerprint(&app);
+    let remaining = layout(&app).remaining();
     second_tab(&mut app, &dir);
     assert!(app.preview.markdown_cache.contains(first));
     switch_to(&mut app, first);
@@ -422,12 +426,85 @@ fn unfinished_layout_is_discarded_while_its_completed_parse_is_reused() {
         &parsed,
         app.preview.markdown.parsed.as_ref().unwrap()
     ));
-    assert!(app.preview.markdown.layout.is_none());
+    assert!(layout(&app).pending() && layout(&app).incomplete());
+    assert_eq!(layout(&app).remaining(), remaining);
+    assert_eq!(fingerprint(&app), before);
+    assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[0].block));
+    assert!(app.preview.markdown.catch_up.pending);
     assert!(app.preview.markdown.minimap.scene().is_empty());
-    assert_eq!(app.preview.markdown.memo.len(), 0);
     finish(&mut app);
+    assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[0].block));
     assert!(fingerprint(&app).3.contains("第 599 段"));
+    let resumed = fingerprint(&app);
+    app.preview.markdown.layout = None;
+    app.preview.markdown.memo = Default::default();
+    finish(&mut app);
+    assert_eq!(fingerprint(&app), resumed, "续排结果应与重新排版一致");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn caching_partial_containers_drops_temporary_work_and_drafts_but_keeps_finished_blocks() {
+    let list: String = (0..100)
+        .map(|i| format!("- Item {i} with unique text\n"))
+        .collect();
+    let table = format!(
+        "<table>{}</table>",
+        (0..100)
+            .map(|i| format!("<tr><td>Cell {i}</td><td>Unique value {i}</td></tr>"))
+            .collect::<String>()
+    );
+    for (name, container) in [("list", list), ("table", table)] {
+        let dir = sample_folder(&format!("md-cache-partial-{name}"));
+        let path = dir.join("FIRST.md");
+        let text = format!("Finished paragraph.\n\n{container}\n\nTail marker.\n");
+        std::fs::write(&path, &text).unwrap();
+        let mut app = app_with(&path, false);
+        app.config.ui_animations = Some(false);
+        app.config.markdown_minimap = Some(true);
+        paint(&mut app);
+        app.set_preview_mode(PreviewMode::Preview);
+        app.wait_for_markdown();
+        app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
+        for _ in 0..6 {
+            draw_once(&mut app);
+        }
+        let first = app.editor.active().unwrap().id;
+        let kept = Arc::clone(&layout(&app).blocks[0].block);
+        assert!(layout(&app).resolved(0) && !kept.items.is_empty());
+        let container = *layout(&app).work.keys().next().unwrap();
+        assert!(layout(&app).unresolved[container]);
+        assert!(!layout(&app).work[&container].1.memo_keys().is_empty());
+        let draft = Arc::downgrade(&layout(&app).blocks[container].block);
+        if name == "list" {
+            assert!(!draft.upgrade().unwrap().items.is_empty());
+        }
+        let remaining = layout(&app).remaining();
+        let before = fingerprint(&app);
+        let memo_count = app.preview.markdown.memo.len();
+
+        second_tab(&mut app, &dir);
+        assert!(draft.upgrade().is_none(), "缓存不持有未完成容器的草稿");
+        switch_to(&mut app, first);
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[0].block));
+        assert!(layout(&app).work.is_empty(), "不保留临时测量和绘制输出");
+        assert_eq!(layout(&app).remaining(), remaining);
+        assert_eq!(fingerprint(&app), before);
+        assert!(layout(&app).blocks[container].block.items.is_empty());
+        assert!(app.preview.markdown.memo.len() < memo_count);
+        assert!(app.preview.markdown.minimap.scene().is_empty());
+        assert!(app.preview.markdown.catch_up.pending);
+
+        finish(&mut app);
+        assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[0].block));
+        assert!(fingerprint(&app).3.contains("Tail marker."));
+        let resumed = fingerprint(&app);
+        app.preview.markdown.layout = None;
+        app.preview.markdown.memo = Default::default();
+        finish(&mut app);
+        assert_eq!(fingerprint(&app), resumed, "{name} 续排应与重新排版一致");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]
