@@ -305,6 +305,26 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // 闲时预排不抢用户操作；到期后、真正绘制前收到输入也撤销许可。
+        let interacting = matches!(
+            &event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Ime(_)
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::Touch(_)
+                | WindowEvent::PinchGesture { .. }
+                | WindowEvent::Focused(_)
+                | WindowEvent::Occluded(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Moved(_)
+                | WindowEvent::DroppedFile(_)
+        ) || (matches!(&event, WindowEvent::CursorMoved { .. })
+            && !matches!(self.pointer.drag, Drag::None));
+        if interacting {
+            self.pause_markdown_idle();
+        }
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }
@@ -796,6 +816,8 @@ impl App {
         .into_iter()
         .flatten()
         .min();
+
+        earliest(&mut wake, self.markdown_idle_tick(now));
 
         let resize = self.terminal_resize_tick(now);
         earliest(&mut wake, resize);

@@ -991,6 +991,8 @@ impl App {
             self.frame.dirty = false;
             return;
         }
+        // 空闲许可存在时计入准备、绘制和提交的总成本，避免排版预算掩盖额外整帧开销。
+        let idle_started = self.preview.markdown.idle.ready().then(Instant::now);
         self.prepare_frame();
 
         self.caches.highlight_pending = false;
@@ -1006,6 +1008,12 @@ impl App {
         self.declare_base(&mut renderer);
         let drawn = self.draw_scrolled(&mut renderer);
         let elapsed = started.elapsed();
+        if let Some(idle_started) = idle_started {
+            self.preview
+                .markdown
+                .idle
+                .finish_frame(Instant::now(), idle_started.elapsed());
+        }
         self.frame.renderer = Some(renderer);
         #[cfg(windows)]
         if let Some(mut first_frame) = self.window.first_frame.take() {

@@ -18,6 +18,7 @@ mod batch;
 mod block;
 mod caret;
 mod estimate;
+mod idle;
 mod progress;
 mod virtual_toc;
 pub(super) use block::rebind_memo_images;
@@ -680,7 +681,10 @@ pub(crate) fn lay_out(
         gaps,
         virtual_tocs,
     } = batch;
-    let progress = Progress::new(&blocks, &stale, &unresolved, repeats, gaps, hidden);
+    let mut progress = Progress::new(&blocks, &stale, &unresolved, repeats, gaps, hidden);
+    if stop_offscreen {
+        progress.prepare_idle(parsed);
+    }
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);
     }

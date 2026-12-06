@@ -38,6 +38,7 @@ mod deferred;
 pub(crate) mod diagnostics;
 pub(crate) mod drag;
 mod folds;
+pub(crate) mod idle;
 mod images;
 pub(crate) mod laid;
 pub(crate) mod links;
@@ -289,6 +290,8 @@ pub(crate) struct MarkdownPreview {
     pub toc_list: scroll::TocList,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
+    /// 离屏预排的低频许可与交互冷却。
+    pub(crate) idle: idle::IdleLayout,
     /// 仅在启用预览性能诊断时创建；关闭后立即释放日志与统计状态。
     pub(crate) diagnostics: Option<diagnostics::Diagnostics>,
     /// 图片任务独立于布局完成状态，关闭时撤销全部未回收诊断票据。
@@ -500,6 +503,7 @@ impl Default for MarkdownPreview {
             toc_current: None,
             toc_list: scroll::TocList::default(),
             catch_up: scroll::CatchUp::default(),
+            idle: idle::IdleLayout::default(),
             diagnostics: None,
             image_diagnostics: None,
             toc_flash: None,
@@ -665,6 +669,7 @@ impl MarkdownPreview {
         self.toggled_now = None;
         self.pending_select_all = false;
         self.deferred_selection = None;
+        self.idle = idle::IdleLayout::default();
         if self.pending_anchor == self.pending_anchor_jump {
             self.pending_anchor = None;
         }

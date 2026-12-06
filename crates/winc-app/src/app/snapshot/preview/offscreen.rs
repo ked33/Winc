@@ -1,6 +1,7 @@
-//! 可选停止离屏精排：静止时不推进远处块，导航和需要全文的操作仍可完成。
+//! 低负载离屏排版：交互时暂停，空闲定时准备安全文字，导航与全文操作仍可完成。
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::app::preview::markdown::laid;
@@ -65,7 +66,7 @@ fn open(name: &str, stop_offscreen: bool) -> (App, PathBuf) {
 }
 
 #[test]
-fn offscreen_blocks_stay_deferred_until_the_viewport_reaches_them() {
+fn offscreen_blocks_stay_deferred_without_an_idle_permit() {
     let (mut app, dir) = open("md-offscreen-idle", true);
     assert!(layout(&app).blocks.len() < laid::SHED_BLOCKS);
     assert!(layout(&app).incomplete());
@@ -251,6 +252,274 @@ fn returning_to_a_deferred_tab_reuses_finished_blocks_without_background_work() 
     assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[0].block));
     assert_eq!(layout(&app).remaining(), remaining);
     assert!(layout(&app).incomplete());
+    assert!(!app.preview.markdown.catch_up.pending);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn open_idle_text(name: &str, text: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let path = dir.join("IDLE.md");
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    app.config.ui_preview_animations = Some(false);
+    app.config.smooth_scrolling = Some(false);
+    app.config.markdown_stop_offscreen_layout = Some(true);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    settle_window(&mut app);
+    app.window.focused = true;
+    (app, dir)
+}
+
+fn grant_idle(app: &mut App, clock: &mut Instant) {
+    if let Some(due) = app.markdown_idle_tick(*clock) {
+        assert!(due > *clock, "空闲工作应等待定时唤醒，不能持续轮询");
+        *clock = due;
+        assert!(app.markdown_idle_tick(*clock).is_none());
+    }
+    assert!(
+        app.preview.markdown.idle.ready(),
+        "仍有安全候选时应得到一次空闲许可"
+    );
+}
+
+fn idle_once(app: &mut App, clock: &mut Instant) {
+    grant_idle(app, clock);
+    draw_once(app);
+    // 内存渲染绕过窗口提交；用可控时钟完成本次帧，不以真实等待制造空闲。
+    app.preview
+        .markdown
+        .idle
+        .finish_frame(*clock, Duration::from_millis(1));
+}
+
+#[test]
+fn idle_layout_prepares_distant_text_without_a_continuous_redraw_loop() {
+    let (mut app, dir) = open_idle_text("md-idle-text", &document());
+    assert!(layout(&app).has_idle_work());
+    let waiting = layout(&app).unresolved.clone();
+    let remaining = layout(&app).remaining();
+    let scroll = app.preview.markdown.scroll();
+    let mut clock = Instant::now();
+    idle_once(&mut app, &mut clock);
+    assert!(layout(&app).remaining() < remaining);
+    assert!(layout(&app).incomplete());
+    assert!(!layout(&app).pending());
+    assert!(!app.preview.markdown.catch_up.pending);
+    assert!((app.preview.markdown.scroll() - scroll).abs() < 1.0);
+    let prepared: Vec<_> = waiting
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &was_waiting)| (was_waiting && layout(&app).resolved(i)).then_some(i))
+        .collect();
+    assert!(!prepared.is_empty());
+    for &i in &prepared {
+        assert!(
+            layout(&app).blocks[i].block.is_shed(),
+            "远处完成块只保留测量和文字"
+        );
+        assert!(!layout(&app).blocks[i].block.text.is_empty());
+    }
+    let kept: Vec<_> = prepared
+        .iter()
+        .map(|&i| (i, Arc::clone(&layout(&app).blocks[i].block)))
+        .collect();
+    let after = layout(&app).remaining();
+    for _ in 0..3 {
+        draw_once(&mut app);
+        assert_eq!(
+            layout(&app).remaining(),
+            after,
+            "普通重绘不能隐式执行远处待办"
+        );
+        assert!(!app.preview.markdown.catch_up.pending);
+    }
+    idle_once(&mut app, &mut clock);
+    assert!(layout(&app).remaining() < after);
+    for (i, block) in kept {
+        assert!(Arc::ptr_eq(&block, &layout(&app).blocks[i].block));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn interaction_and_hidden_windows_cancel_scheduled_idle_work() {
+    let (mut app, dir) = open_idle_text("md-idle-pause", &document());
+    let mut clock = Instant::now();
+    let remaining = layout(&app).remaining();
+    grant_idle(&mut app, &mut clock);
+    app.pause_markdown_idle();
+    draw_once(&mut app);
+    assert_eq!(
+        layout(&app).remaining(),
+        remaining,
+        "交互应撤销尚未消费的空闲许可"
+    );
+    assert!(!app.preview.markdown.catch_up.pending);
+
+    for occluded in [false, true] {
+        app.window.focused = occluded;
+        app.window.occluded = occluded;
+        assert!(
+            app.markdown_idle_tick(clock + Duration::from_secs(10))
+                .is_none()
+        );
+        draw_once(&mut app);
+        assert_eq!(layout(&app).remaining(), remaining);
+    }
+    app.window.focused = true;
+    app.window.occluded = false;
+    clock += Duration::from_secs(20);
+    idle_once(&mut app, &mut clock);
+    assert!(layout(&app).remaining() < remaining);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn idle_layout_skips_new_images_and_uninterruptible_blocks_but_reaches_later_text() {
+    let mut text: String = (0..96)
+        .map(|i| {
+            format!(
+                "Gap {i}: {}
+
+",
+                "A paragraph with enough text to wrap. ".repeat(12)
+            )
+        })
+        .collect();
+    let image = text.len();
+    text.push_str(
+        "![Never fetch](https://example.invalid/idle-not-requested.png)
+
+",
+    );
+    let large = text.len();
+    text.push_str(&"uninterruptible ".repeat(1024));
+    text.push_str(
+        "
+
+",
+    );
+    let tail = text.len();
+    text.push_str(
+        "Safe text beyond the skipped blocks.
+",
+    );
+    let (mut app, dir) = open_idle_text("md-idle-skip-heavy", &text);
+    let index = |source| {
+        layout(&app)
+            .ranges
+            .iter()
+            .position(|r| r.contains(&source))
+            .unwrap()
+    };
+    let (image, large, tail) = (index(image), index(large), index(tail));
+    assert!(!layout(&app).resolved(image));
+    assert!(!layout(&app).resolved(large));
+    assert!(!layout(&app).resolved(tail));
+    assert!(app.preview.markdown.images.is_empty());
+    let mut clock = Instant::now();
+    for _ in 0..layout(&app).blocks.len() + 2 {
+        if !layout(&app).has_idle_work() {
+            break;
+        }
+        idle_once(&mut app, &mut clock);
+    }
+    assert!(
+        !layout(&app).has_idle_work(),
+        "没有安全候选后应停止定时预排"
+    );
+    assert!(layout(&app).resolved(tail));
+    assert!(!layout(&app).resolved(image));
+    assert!(!layout(&app).resolved(large));
+    assert!(layout(&app).incomplete());
+    assert!(
+        app.preview.markdown.images.is_empty(),
+        "空闲排版不得启动图片读取或下载"
+    );
+    assert!(app.preview.markdown.urls.is_empty());
+    assert!(!app.preview.markdown.catch_up.pending);
+    assert!(
+        app.markdown_idle_tick(clock + Duration::from_secs(5))
+            .is_none()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tab_cache_keeps_idle_results_but_never_reuses_an_old_idle_permit() {
+    let (mut app, dir) = open_idle_text("md-idle-cache-permit", &document());
+    let first = app.editor.active().unwrap().id;
+    let waiting = layout(&app).unresolved.clone();
+    let mut clock = Instant::now();
+    idle_once(&mut app, &mut clock);
+    let prepared = waiting
+        .iter()
+        .enumerate()
+        .find_map(|(i, &was_waiting)| (was_waiting && layout(&app).resolved(i)).then_some(i))
+        .unwrap();
+    let kept = Arc::clone(&layout(&app).blocks[prepared].block);
+    let remaining = layout(&app).remaining();
+    grant_idle(&mut app, &mut clock);
+    let second = dir.join("SECOND-IDLE.md");
+    std::fs::write(&second, document()).unwrap();
+    app.open_path(&second);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    settle_window(&mut app);
+    let second_remaining = layout(&app).remaining();
+    draw_once(&mut app);
+    assert_eq!(layout(&app).remaining(), second_remaining);
+    app.activate_tab(app.editor.index_of(first).unwrap());
+    app.advance_markdown();
+    settle_window(&mut app);
+    assert_eq!(layout(&app).remaining(), remaining);
+    assert!(Arc::ptr_eq(&kept, &layout(&app).blocks[prepared].block));
+    assert!(!app.preview.markdown.catch_up.pending);
+
+    grant_idle(&mut app, &mut clock);
+    let mut laid = app.preview.markdown.layout.take().unwrap();
+    laid.source = laid.source.wrapping_add(1);
+    assert!(
+        app.take_markdown_idle(&laid).is_none(),
+        "解析换代后不能消费旧许可"
+    );
+    app.preview.markdown.layout = Some(laid);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn measuring_idle_blocks_above_the_viewport_keeps_the_reading_position() {
+    let (mut app, dir) = open_idle_text("md-idle-reading-position", &document());
+    let block = layout(&app).blocks.len() / 2;
+    let below = layout(&app).tops[block + 20] + layout(&app).pad;
+    app.scroll_markdown_to(below);
+    settle_window(&mut app);
+    let mut clock = Instant::now();
+    // 先记录较下方的位置，再显式向上滚动，让预排优先选择视口上方。
+    assert!(app.markdown_idle_tick(clock).is_some());
+    let top = layout(&app).tops[block] + layout(&app).pad + 3.0;
+    app.preview.markdown.idle.interrupt(clock);
+    app.scroll_markdown_to(top);
+    settle_window(&mut app);
+    let waiting = layout(&app).unresolved.clone();
+    let before = layout(&app).tops[block] + layout(&app).pad - app.preview.markdown.scroll();
+    let source_line = app.editor.active().unwrap().scroll_line;
+    idle_once(&mut app, &mut clock);
+    assert!(
+        waiting[..block]
+            .iter()
+            .enumerate()
+            .any(|(i, &waiting)| { waiting && layout(&app).resolved(i) }),
+        "这次预排应完成视口上方的未测块"
+    );
+    let after = layout(&app).tops[block] + layout(&app).pad - app.preview.markdown.scroll();
+    assert!(
+        (after - before).abs() < 1.0,
+        "上方预排不能挤走正在阅读的内容"
+    );
+    assert_eq!(app.editor.active().unwrap().scroll_line, source_line);
     assert!(!app.preview.markdown.catch_up.pending);
     let _ = std::fs::remove_dir_all(&dir);
 }

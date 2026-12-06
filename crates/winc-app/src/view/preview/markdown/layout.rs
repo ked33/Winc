@@ -94,10 +94,12 @@ pub(super) fn resolve_layout(
             && !refold
             && !laid.pending()
     };
+    let idle_ready = app.preview.markdown.idle.ready();
     if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
         // 只在确实要推进排版时为已完成的会话建立新 CPU 基线；静止帧不查询 CPU。
         let work_expected = app.preview.markdown.layout.as_ref().is_none_or(|laid| {
-            !unchanged(laid)
+            idle_ready
+                || !unchanged(laid)
                 || laid
                     .near
                     .as_ref()
@@ -344,6 +346,20 @@ pub(super) fn resolve_layout(
     };
     // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
     changed |= laid.refresh_tocs(app, frame, parsed, pad);
+    // 空闲许可独立于逐帧续排队列。视口优先完成后，至多推进一个有界的离屏片段。
+    if let Some((deadline, backwards)) = app.take_markdown_idle(&laid) {
+        let top = drawn_scroll(app.preview.markdown.scroll());
+        let held = laid
+            .place_at(top - laid.pad)
+            .map(|(i, off)| (i, off / room_below(&laid, i).max(1.0)));
+        let advanced = laid.resume_idle(app, frame, parsed, live, deadline, backwards);
+        if advanced && let Some((i, share)) = held {
+            let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
+            app.preview.markdown.set_scroll(y);
+        }
+        changed |= advanced;
+        resumed_layout = true;
+    }
     if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
         diagnostics.end_layout(crate::app::preview::markdown::diagnostics::LayoutSample {
             resumed: resumed_layout,

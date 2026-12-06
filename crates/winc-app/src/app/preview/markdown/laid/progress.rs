@@ -24,6 +24,11 @@ pub(crate) struct Progress {
     gaps: Vec<f32>,
     hidden: Vec<bool>,
     unresolved: usize,
+    /// 安全的离屏候选在建布局时收集，定时唤醒不扫描整篇结构。
+    idle_candidates: BTreeSet<usize>,
+    idle_prepared: bool,
+    /// 至多保留一个离屏容器的分帧进度；普通滚动不会反复从头测量。
+    idle_work: Option<usize>,
 }
 
 impl Progress {
@@ -50,7 +55,23 @@ impl Progress {
             gaps,
             hidden,
             unresolved: unresolved.iter().filter(|&&waiting| waiting).count(),
+            idle_candidates: BTreeSet::new(),
+            idle_prepared: false,
+            idle_work: None,
         }
+    }
+
+    pub(super) fn prepare_idle(&mut self, parsed: &Markdown) {
+        if self.idle_prepared {
+            return;
+        }
+        self.idle_prepared = true;
+        self.idle_candidates = self
+            .todo
+            .iter()
+            .copied()
+            .filter(|&i| !self.hidden[i] && super::idle::eligible(&parsed.blocks[i]))
+            .collect();
     }
 
     pub(super) fn queue(&mut self, i: usize) {
@@ -89,6 +110,62 @@ impl Laid {
         }) && !self.progress.todo.is_empty()
     }
 
+    /// 是否存在可安全预排的离屏工作；不把这份队列加入逐帧续排标记。
+    pub(crate) fn has_idle_work(&self) -> bool {
+        self.stop_offscreen
+            && !self.full_layout_requested
+            && !self.pending()
+            && self.near.is_some()
+            && !self.progress.idle_candidates.is_empty()
+    }
+
+    /// 消费一次空闲许可，只推进一个安全块或容器片段。
+    pub(crate) fn resume_idle(
+        &mut self,
+        app: &mut App,
+        frame: &mut Frame<'_>,
+        parsed: &Markdown,
+        live: Option<&LiveLeaf>,
+        deadline: std::time::Instant,
+        backwards: bool,
+    ) -> bool {
+        if !self.has_idle_work() {
+            return false;
+        }
+        let Some(near) = self.near.clone() else {
+            return false;
+        };
+        let edge = self.blocks_in(near.rows.0, near.rows.1);
+        let after = || {
+            self.progress
+                .idle_candidates
+                .range(edge.end..)
+                .next()
+                .copied()
+        };
+        let before = || {
+            self.progress
+                .idle_candidates
+                .range(..edge.start)
+                .next_back()
+                .copied()
+        };
+        let selected = self
+            .progress
+            .idle_work
+            .filter(|i| self.progress.idle_candidates.contains(i))
+            .or_else(|| {
+                if backwards {
+                    before().or_else(after)
+                } else {
+                    after().or_else(before)
+                }
+            });
+        let Some(i) = selected else { return false };
+        self.progress.idle_work = Some(i);
+        self.resume_with_idle(app, frame, parsed, live, near, &[], Some((i, deadline)))
+    }
+
     /// 全文操作不能使用部分文字；请求后仍按每帧预算补齐，再恢复按需排版。
     /// 调用方负责请求重绘，并将返回值写入 `catch_up.pending`。
     pub(crate) fn request_full_layout(&mut self) -> bool {
@@ -100,6 +177,7 @@ impl Laid {
     pub(in crate::app::preview::markdown) fn trim_for_cache(&mut self, memo: &mut super::Memo) {
         let mut trimmed = self.pending() || !self.work.is_empty();
         self.work.clear();
+        self.progress.idle_work = None;
         self.full_layout_requested = false;
         // 草稿没有准确文字和命中数据，不是已完成块；只保留原高度以稳定恢复位置。
         // stale、unresolved 和 todo 原样保留，恢复时从对应块重新开始，已完成块不入队。
@@ -186,6 +264,20 @@ impl Laid {
         near: Near,
         loaded: &[PathBuf],
     ) -> bool {
+        self.resume_with_idle(app, frame, parsed, live, near, loaded, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resume_with_idle(
+        &mut self,
+        app: &mut App,
+        frame: &mut Frame<'_>,
+        parsed: &Markdown,
+        live: Option<&LiveLeaf>,
+        near: Near,
+        loaded: &[PathBuf],
+        idle: Option<(usize, std::time::Instant)>,
+    ) -> bool {
         // 本地样本不借用 App；关闭诊断时不新增诊断时钟，也不累计下面的阶段与计数。
         let mut trace = app
             .preview
@@ -195,6 +287,9 @@ impl Laid {
             .map(|_| Trace::new());
         let key = self.key;
         self.stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
+        if self.stop_offscreen {
+            self.progress.prepare_idle(parsed);
+        }
         let near = (self.stop_offscreen || self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
         let mut memo_refs_changed = false;
@@ -262,9 +357,10 @@ impl Laid {
                 .keys()
                 .copied()
                 .filter(|&i| {
-                    self.near.as_ref().is_some_and(|near| {
-                        !near.holds(i, self.tops[i], self.blocks[i].block.height)
-                    })
+                    Some(i) != self.progress.idle_work
+                        && self.near.as_ref().is_some_and(|near| {
+                            !near.holds(i, self.tops[i], self.blocks[i].block.height)
+                        })
                 })
                 .collect();
             for i in abandoned {
@@ -318,7 +414,8 @@ impl Laid {
                     .then_some((doc.id, old.1))
             })
             .flatten();
-        let deadline = app.preview.markdown.catch_up.deadline();
+        let deadline =
+            idle.map_or_else(|| app.preview.markdown.catch_up.deadline(), |(_, end)| end);
         let mut completed = Vec::new();
         let mut drafted = false;
         let mut text_changed = false;
@@ -332,37 +429,42 @@ impl Laid {
                 trace.mark(Phase::ResumeSetup);
             }
             while !self.progress.todo.is_empty() {
-                let selected = self
-                    .progress
-                    .todo
-                    .range(visible.clone())
-                    .next()
-                    .copied()
-                    .or_else(|| {
-                        self.near.as_ref().and_then(|near| {
-                            near.blocks.iter().find_map(|range| {
-                                self.progress.todo.range(range.clone()).next().copied()
-                            })
-                        })
-                    })
-                    .or_else(|| {
-                        self.stop_offscreen
-                            .then(|| {
-                                self.near.as_ref().and_then(|near| {
-                                    self.progress
-                                        .todo
-                                        .range(self.blocks_in(near.rows.0, near.rows.1))
-                                        .next()
-                                        .copied()
+                // 空闲许可至少推进一个已经限制成本的单元；准备上下文也计入外层退避，
+                // 不能因准备阶段用完预算而永远定时唤醒却没有进度。
+                let selected = idle.map(|(i, _)| i).or_else(|| {
+                    self.progress
+                        .todo
+                        .range(visible.clone())
+                        .next()
+                        .copied()
+                        .or_else(|| {
+                            self.near.as_ref().and_then(|near| {
+                                near.blocks.iter().find_map(|range| {
+                                    self.progress.todo.range(range.clone()).next().copied()
                                 })
                             })
-                            .flatten()
-                    })
-                    .or_else(|| {
-                        (!self.stop_offscreen || self.full_layout_requested || self.near.is_none())
+                        })
+                        .or_else(|| {
+                            self.stop_offscreen
+                                .then(|| {
+                                    self.near.as_ref().and_then(|near| {
+                                        self.progress
+                                            .todo
+                                            .range(self.blocks_in(near.rows.0, near.rows.1))
+                                            .next()
+                                            .copied()
+                                    })
+                                })
+                                .flatten()
+                        })
+                        .or_else(|| {
+                            (!self.stop_offscreen
+                                || self.full_layout_requested
+                                || self.near.is_none())
                             .then(|| self.progress.todo.first().copied())
                             .flatten()
-                    });
+                        })
+                });
                 let Some(i) = selected else { break };
                 if let Some(trace) = &mut trace {
                     trace.add_count(Counter::BlockAttempts, 1);
@@ -376,6 +478,7 @@ impl Laid {
                 {
                     self.work.insert(i, (self.blocks[i].hash, work));
                 }
+                let started = idle.map(|_| std::time::Instant::now());
                 let done = if let Some((_, work)) = self.work.get_mut(&i) {
                     cx.raw = None;
                     cx.cell = None;
@@ -383,7 +486,32 @@ impl Laid {
                 } else {
                     Some(lay_block(cx, block, key.width, env, raw))
                 };
-                let Some(done) = done else { break };
+                let Some(done) = done else {
+                    // 安全筛选仍不能保证每台机器的单元耗时；超长步骤交回前台按需路径。
+                    if started.is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(4))
+                    {
+                        self.progress.idle_candidates.remove(&i);
+                        self.progress.idle_work = None;
+                        if let Some((_, work)) = self.work.remove(&i) {
+                            memo_refs_changed |= !work.memo_keys().is_empty();
+                            discarded = true;
+                        }
+                        if self.unresolved.get(i).copied().unwrap_or(false) {
+                            let old = &self.blocks[i].block;
+                            memo_refs_changed |= !old.memo.is_empty();
+                            self.blocks[i].block = Arc::new(LaidBlock::new(
+                                old.height,
+                                Vec::new(),
+                                Vec::new(),
+                                "".into(),
+                                0,
+                                Box::default(),
+                            ));
+                            self.progress.images.remove(&i);
+                        }
+                    }
+                    break;
+                };
                 let old = &self.blocks[i].block;
                 text_changed |= old.text != done.text;
                 memo_refs_changed |= old.memo != done.memo;
@@ -409,8 +537,12 @@ impl Laid {
                     self.progress.unresolved -= 1;
                 }
                 self.progress.todo.remove(&i);
+                self.progress.idle_candidates.remove(&i);
+                if self.progress.idle_work == Some(i) {
+                    self.progress.idle_work = None;
+                }
                 completed.push(i);
-                if std::time::Instant::now() >= deadline {
+                if idle.is_some() || std::time::Instant::now() >= deadline {
                     break;
                 }
             }
@@ -455,7 +587,7 @@ impl Laid {
                 trace.mark(Phase::ResumePositions);
             }
             for (&i, (_, work)) in &self.work {
-                if self.unresolved.get(i).copied().unwrap_or(false) {
+                if idle.is_none() && self.unresolved.get(i).copied().unwrap_or(false) {
                     let old = &self.blocks[i].block;
                     let top = self.tops[i];
                     let draft = work.preview(old.height, rows.0 - top, rows.1 - top);
