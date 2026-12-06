@@ -581,7 +581,7 @@ fn full_preview_jumps_keep_visible_text_still_while_the_window_finishes() {
         }
         app.on_mouse_up(MouseButton::Left);
         assert!(app.preview.markdown.scroll() > app.preview.markdown.area.h * 3.0);
-        let mut held = None;
+        let mut held: Option<(usize, f32)> = None;
         let mut frames = 0;
         for _ in 0..160 {
             draw_once(&mut app);
