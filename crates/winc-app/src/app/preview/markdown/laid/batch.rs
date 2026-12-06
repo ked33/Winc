@@ -36,6 +36,7 @@ pub(super) fn build(
     hidden: &[bool],
     work: &mut Work,
     mut retained_tocs: HashMap<usize, winc_typeset::VirtualToc>,
+    stop_offscreen: bool,
 ) -> Batch {
     let len = parsed.blocks.len();
     let mut blocks = Vec::with_capacity(len);
@@ -45,6 +46,7 @@ pub(super) fn build(
     let mut stale = vec![false; len];
     let mut unresolved = vec![false; len];
     let mut priority = vec![false; len];
+    let mut scheduled = vec![true; len];
     let mut repeat_counts: HashMap<u64, u32> = HashMap::new();
     let (mut y, mut below) = (0.0, None);
     // 先建槽位与廉价高度估计，才能直接处理文档中间的视口/光标。
@@ -112,6 +114,10 @@ pub(super) fn build(
                 l.window.contains(&i) || (top < l.rows.1 && top + laid.height > l.rows.0)
             });
         let needs_items = near.is_none_or(|near| near.holds(i, top, laid.height));
+        scheduled[i] = !stop_offscreen
+            || needs_items
+            || raw.is_some()
+            || restore.is_some_and(|r| r.contains(&i));
         stale[i] =
             !virtual_tocs.contains_key(&i) && (reused.is_none() || (needs_items && laid.is_shed()));
         y = top + laid.height;
@@ -129,7 +135,7 @@ pub(super) fn build(
         .collect();
     let mut worked = false;
     for i in order {
-        if !stale[i] || hidden[i] {
+        if !stale[i] || hidden[i] || !scheduled[i] {
             continue;
         }
         let expired = later.is_some_and(|l| std::time::Instant::now() >= l.deadline);

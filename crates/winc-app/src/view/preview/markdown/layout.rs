@@ -82,9 +82,11 @@ pub(super) fn resolve_layout(
     let mut before = None;
     let mut toc_delta = 0.0;
     let mut changed = true;
+    let stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
     // 排版条件、文字和光标所在的叶子块都未变，也没有图片读好、块开合或未排完的块。
     let unchanged = |laid: &Laid| {
         laid.key == key
+            && laid.stop_offscreen == stop_offscreen
             && laid.source == source
             && laid.live.as_ref() == live_key
             && loaded.is_empty()
@@ -218,6 +220,7 @@ pub(super) fn resolve_layout(
             let mut kept = same.map(|l| l.blocks.clone()).unwrap_or_default();
             let mut unresolved = same.map(|l| l.unresolved.clone()).unwrap_or_default();
             let was_pending = same.is_some_and(Laid::pending);
+            let full_layout_requested = old.as_ref().is_some_and(|l| l.full_layout_requested);
             // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要重排；
             // 其余块沿用上次的结果。
             let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
@@ -306,6 +309,7 @@ pub(super) fn resolve_layout(
                 virtual_tocs = std::mem::take(&mut laid.virtual_tocs);
                 kept = laid.blocks;
             };
+            laid.full_layout_requested = full_layout_requested && laid.incomplete();
             // 占位没有准确字符数；补齐期间不能沿用由部分文字构造的查找/选区索引。
             if laid.incomplete() || old.as_ref().is_some_and(Laid::incomplete) {
                 app.preview.markdown.find_doc = None;

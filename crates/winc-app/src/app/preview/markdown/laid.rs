@@ -106,6 +106,10 @@ pub(crate) struct Laid {
     pub(crate) virtual_tocs: HashMap<usize, winc_typeset::VirtualToc>,
     /// 仅表示当前目录视口尚有条目等待预算，不包含屏外估高条目。
     pub(crate) toc_pending: bool,
+    /// 开启后只推进当前保留范围内的待办；离屏占位仍保留在队列中。
+    pub(crate) stop_offscreen: bool,
+    /// 查找、全选等需要准确全文文字时临时完成剩余占位。
+    pub(crate) full_layout_requested: bool,
     /// 稳定排版条件下的待办队列与块间距；续帧原位推进，不重建整篇数据。
     pub(crate) progress: Progress,
     /// 排版时保留了排版结果的范围（见 [`Near`]）；文档不长、全部保留时为 `None`。
@@ -614,7 +618,8 @@ pub(crate) fn lay_out(
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let restore = app.preview.markdown.place_blocks();
-    let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
+    let stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
+    let near = near.filter(|_| stop_offscreen || parsed.blocks.len() > SHED_BLOCKS);
     let (batch, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut batch = batch::build(
             cx,
@@ -629,6 +634,7 @@ pub(crate) fn lay_out(
             &hidden,
             &mut work,
             virtual_tocs,
+            stop_offscreen,
         );
         for (i, entry) in batch.blocks.iter_mut().enumerate() {
             let laid = &mut entry.block;
@@ -709,6 +715,8 @@ pub(crate) fn lay_out(
         work,
         virtual_tocs,
         toc_pending: false,
+        stop_offscreen,
+        full_layout_requested: false,
         progress,
         near,
         sections,
@@ -755,6 +763,10 @@ impl Laid {
         live: Option<&crate::app::preview::markdown::LiveLeaf>,
         near: Near,
     ) {
+        if self.stop_offscreen {
+            self.resume(app, frame, parsed, live, near, &[]);
+            return;
+        }
         if self.pending() {
             return;
         }
@@ -835,11 +847,6 @@ impl Laid {
         blocks.sort_unstable();
         blocks.dedup();
         blocks
-    }
-
-    /// 是否仍有待完成的排版。
-    pub(crate) fn pending(&self) -> bool {
-        !self.stale.is_empty() || self.toc_pending
     }
 
     /// 是否有尚未提交准确文字与几何的占位块。

@@ -269,6 +269,8 @@ mod tests {
             work: Default::default(),
             virtual_tocs: Default::default(),
             toc_pending: false,
+            stop_offscreen: false,
+            full_layout_requested: false,
             progress: Default::default(),
             near: None,
             sections: vec![None, None],

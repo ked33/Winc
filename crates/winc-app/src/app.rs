@@ -1456,6 +1456,10 @@ impl App {
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片；等待中的跳转已有结果时执行跳转，并按
     /// 搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
+        // 预览排版尚未补齐时保留操作，包括查找条关闭后的 F3；不能清掉这次定位请求。
+        if self.resume_markdown_find() {
+            return;
+        }
         // 查找条关闭时也可能有等待中的跳转：⌘G、F3 在大文件中一个时间片内没有搜到下一处；
         // Vim 层的查找在查找条关闭时同样高亮匹配。
         let searching =
@@ -1475,6 +1479,18 @@ impl App {
         // 焦点在预览上时查找预览的文字；未排版时不回退到另一套文本坐标。
         let preview = searching && self.markdown_focused();
         if preview {
+            // 空查询不需要完整预览文字，避免仅打开查找条就启动离屏精排。
+            if self.bars.search.query.is_empty()
+                && self
+                    .preview
+                    .markdown
+                    .layout
+                    .as_ref()
+                    .is_none_or(|laid| laid.incomplete())
+            {
+                self.clear_find_document();
+                return;
+            }
             self.markdown_find_doc();
         }
         let doc = if preview {

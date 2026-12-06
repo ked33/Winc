@@ -34,6 +34,7 @@ use crate::system;
 
 mod book;
 pub(crate) mod cache;
+mod deferred;
 pub(crate) mod diagnostics;
 pub(crate) mod drag;
 mod folds;
@@ -309,6 +310,8 @@ pub(crate) struct MarkdownPreview {
     pub selection: Option<(usize, usize)>,
     /// 首次排版未完成时收到的全文全选：文字偏移稳定后执行。
     pending_select_all: bool,
+    /// 按需补齐全文前，以块内偏移保存的鼠标选区。
+    deferred_selection: Option<deferred::DeferredSelection>,
     /// 最近一次局部全选的范围与发起位置，用于继续扩展或取消全选。
     pub(in crate::app) scoped_selection: Option<select_all::ScopedSelection>,
     /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
@@ -508,6 +511,7 @@ impl Default for MarkdownPreview {
             height: 0.0,
             selection: None,
             pending_select_all: false,
+            deferred_selection: None,
             scoped_selection: None,
             focused: false,
             menu_source: None,
@@ -660,6 +664,7 @@ impl MarkdownPreview {
         self.refold = false;
         self.toggled_now = None;
         self.pending_select_all = false;
+        self.deferred_selection = None;
         if self.pending_anchor == self.pending_anchor_jump {
             self.pending_anchor = None;
         }
@@ -1195,7 +1200,8 @@ impl App {
         }
         if *key == Key::Named(NamedKey::Escape) {
             let pending = std::mem::take(&mut self.preview.markdown.pending_select_all);
-            if self.preview.markdown.selection.take().is_some() || pending {
+            let deferred = self.preview.markdown.deferred_selection.take().is_some();
+            if self.preview.markdown.selection.take().is_some() || pending || deferred {
                 self.request_redraw();
                 return true;
             }
@@ -1213,6 +1219,7 @@ impl App {
             self.preview.markdown.focused = false;
             self.preview.markdown.selection = None;
             self.preview.markdown.pending_select_all = false;
+            self.preview.markdown.deferred_selection = None;
             return false;
         }
         let step = self.fonts.line_height * 2.0;
@@ -1330,8 +1337,10 @@ impl App {
         self.request_redraw();
         if !self.markdown_selection_ready() {
             self.preview.markdown.selection = None;
+            self.defer_markdown_click(x, y);
             return;
         }
+        self.preview.markdown.deferred_selection = None;
         let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y) else {
             self.preview.markdown.selection = None;
             return;
@@ -1490,7 +1499,9 @@ impl App {
         self.preview.markdown.focused = true;
         self.preview.markdown.pending_select_all = false;
         self.preview.markdown.menu_source = self.current_source_at(x, y);
+        self.preview.markdown.deferred_selection = None;
         if !self.markdown_selection_ready() {
+            self.request_markdown_full_layout();
             self.preview.markdown.selection = None;
             self.request_redraw();
             return true;
@@ -1559,6 +1570,7 @@ impl App {
         }
         if !self.markdown_selection_ready() {
             self.preview.markdown.selection = None;
+            self.defer_markdown_drag(x, y);
             return;
         }
         if let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y)
@@ -1596,6 +1608,11 @@ impl App {
     /// 全文排版完成后执行等待中的全选；由预览绘制在放回新排版后调用。
     pub(crate) fn finish_markdown_selection(&mut self) {
         if !self.markdown_selection_ready() {
+            if self.preview.markdown.pending_select_all
+                || self.preview.markdown.deferred_selection.is_some()
+            {
+                self.request_markdown_full_layout();
+            }
             self.preview.markdown.selection = None;
             return;
         }
@@ -1603,13 +1620,18 @@ impl App {
         if std::mem::take(&mut md.pending_select_all)
             && let Some(laid) = md.layout.as_ref()
         {
+            md.deferred_selection = None;
             md.selection = Some((0, laid.chars()));
+        } else {
+            self.finish_deferred_markdown_selection();
         }
     }
 
     /// 选中预览中的全部文字（⌘A）；首次排版尚未完成时等到全文可用。
     pub(crate) fn markdown_select_all(&mut self) {
+        self.preview.markdown.deferred_selection = None;
         self.preview.markdown.pending_select_all = true;
+        self.request_markdown_full_layout();
         self.finish_markdown_selection();
         self.request_redraw();
     }
@@ -1619,6 +1641,7 @@ impl App {
     /// 全文尚未排版完成时返回 `None`，不缓存部分文字。
     pub(crate) fn markdown_find_doc(&mut self) -> Option<&winc_editor::Document> {
         if !self.markdown_selection_ready() {
+            self.request_markdown_full_layout();
             self.preview.markdown.find_doc = None;
             return None;
         }
@@ -1640,6 +1663,7 @@ impl App {
             return;
         }
         self.preview.markdown.pending_select_all = false;
+        self.preview.markdown.deferred_selection = None;
         self.preview.markdown.selection = Some((from, to));
         if let Some(y) = crate::app::preview::markdown::laid::offset_top(self, from) {
             let md = &mut self.preview.markdown;

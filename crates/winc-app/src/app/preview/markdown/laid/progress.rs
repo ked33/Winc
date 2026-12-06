@@ -68,10 +68,39 @@ impl Progress {
 }
 
 impl Laid {
+    /// 是否有当前应推进的排版；主动延后的离屏工作不会保持重绘循环。
+    pub(crate) fn pending(&self) -> bool {
+        if self.toc_pending {
+            return true;
+        }
+        if !self.stop_offscreen || self.full_layout_requested {
+            return !self.stale.is_empty();
+        }
+        self.near.as_ref().is_none_or(|near| {
+            self.progress
+                .todo
+                .range(self.blocks_in(near.rows.0, near.rows.1))
+                .next()
+                .is_some()
+                || near
+                    .blocks
+                    .iter()
+                    .any(|range| self.progress.todo.range(range.clone()).next().is_some())
+        }) && !self.progress.todo.is_empty()
+    }
+
+    /// 全文操作不能使用部分文字；请求后仍按每帧预算补齐，再恢复按需排版。
+    /// 调用方负责请求重绘，并将返回值写入 catch_up.pending。
+    pub(crate) fn request_full_layout(&mut self) -> bool {
+        self.full_layout_requested |= self.incomplete();
+        self.pending()
+    }
+
     /// 保留已完成块和待办槽位，释放未完成工作的临时输出；后台标签仍只保留正常工作集。
     pub(in crate::app::preview::markdown) fn trim_for_cache(&mut self, memo: &mut super::Memo) {
         let mut trimmed = self.pending() || !self.work.is_empty();
         self.work.clear();
+        self.full_layout_requested = false;
         // 草稿没有准确文字和命中数据，不是已完成块；只保留原高度以稳定恢复位置。
         // stale、unresolved 和 todo 原样保留，恢复时从对应块重新开始，已完成块不入队。
         for (i, &unresolved) in self.unresolved.iter().enumerate() {
@@ -165,7 +194,8 @@ impl Laid {
             .as_ref()
             .map(|_| Trace::new());
         let key = self.key;
-        let near = (self.blocks.len() > SHED_BLOCKS).then_some(near);
+        self.stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
+        let near = (self.stop_offscreen || self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
         let mut memo_refs_changed = false;
         if !loaded.is_empty() {
@@ -226,6 +256,39 @@ impl Laid {
             }
         }
         let old_near = std::mem::replace(&mut self.near, near);
+        if self.stop_offscreen && !self.full_layout_requested {
+            let abandoned: Vec<_> = self
+                .work
+                .keys()
+                .copied()
+                .filter(|&i| {
+                    self.near.as_ref().is_some_and(|near| {
+                        !near.holds(i, self.tops[i], self.blocks[i].block.height)
+                    })
+                })
+                .collect();
+            for i in abandoned {
+                if let Some((_, work)) = self.work.remove(&i) {
+                    memo_refs_changed |= !work.memo_keys().is_empty();
+                    discarded = true;
+                }
+                if self.unresolved.get(i).copied().unwrap_or(false) {
+                    let height = self.blocks[i].block.height;
+                    self.blocks[i].block = Arc::new(LaidBlock::new(
+                        height,
+                        Vec::new(),
+                        Vec::new(),
+                        "".into(),
+                        0,
+                        Box::default(),
+                    ));
+                    self.progress.images.remove(&i);
+                }
+                if let Some(diagnostics) = &mut app.preview.markdown.diagnostics {
+                    diagnostics.record_work_resets(1);
+                }
+            }
+        }
         let leaving = old_near.as_ref().map(|near| self.near_blocks(near));
         let raw = live_raw(
             app,
@@ -241,6 +304,20 @@ impl Laid {
             (top, top + md.area.h)
         };
         let visible = self.blocks_in(rows.0, rows.1);
+        // 按需补排只是在校正估高；分栏源码没有实际移动时不能重置预览的阅读锚点。
+        let split_sync = self
+            .stop_offscreen
+            .then(|| {
+                let doc = app.editor.active()?;
+                let old = app.preview.markdown.synced?;
+                (doc.preview_mode() == winc_editor::PreviewMode::Split
+                    && old.0 == doc.id
+                    && crate::layout::drawn_scroll_line(old.1, app.fonts.line_height)
+                        == crate::layout::drawn_scroll_line(doc.scroll_line, app.fonts.line_height)
+                    && old.2 == self.height + self.pad * 2.0 - app.preview.markdown.area.h)
+                    .then_some((doc.id, old.1))
+            })
+            .flatten();
         let deadline = app.preview.markdown.catch_up.deadline();
         let mut completed = Vec::new();
         let mut drafted = false;
@@ -268,7 +345,24 @@ impl Laid {
                             })
                         })
                     })
-                    .or_else(|| self.progress.todo.first().copied());
+                    .or_else(|| {
+                        self.stop_offscreen
+                            .then(|| {
+                                self.near.as_ref().and_then(|near| {
+                                    self.progress
+                                        .todo
+                                        .range(self.blocks_in(near.rows.0, near.rows.1))
+                                        .next()
+                                        .copied()
+                                })
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        (!self.stop_offscreen || self.full_layout_requested || self.near.is_none())
+                            .then(|| self.progress.todo.first().copied())
+                            .flatten()
+                    });
                 let Some(i) = selected else { break };
                 if let Some(trace) = &mut trace {
                     trace.add_count(Counter::BlockAttempts, 1);
@@ -438,6 +532,15 @@ impl Laid {
             std::mem::take(&mut cx.wanted)
         });
         app.preview.markdown.minimap = overview;
+        if height_from.is_some()
+            && let Some((id, line)) = split_sync
+        {
+            app.preview.markdown.synced = Some((
+                id,
+                line,
+                self.height + self.pad * 2.0 - app.preview.markdown.area.h,
+            ));
+        }
         if text_changed {
             app.preview.markdown.find_doc = None;
             app.preview.markdown.selection = None;
@@ -454,6 +557,7 @@ impl Laid {
         }
         if self.progress.unresolved == 0 {
             self.unresolved.clear();
+            self.full_layout_requested = false;
         }
         app.preview.markdown.catch_up.pending = self.pending();
         if let Some(mut trace) = trace {

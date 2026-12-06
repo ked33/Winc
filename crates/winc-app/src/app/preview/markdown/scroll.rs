@@ -116,7 +116,32 @@ impl App {
         true
     }
 
-    /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。
+    fn markdown_anchor_block(&self, anchor: &str) -> Option<usize> {
+        let key = percent_decode(anchor).to_lowercase();
+        self.preview
+            .markdown
+            .parsed
+            .as_ref()?
+            .heading_keys()
+            .iter()
+            .position(|heading| heading.as_ref() == Some(&key))
+    }
+
+    fn markdown_anchor_ready(&self, anchor: &str) -> bool {
+        let Some(laid) = &self.preview.markdown.layout else {
+            return false;
+        };
+        !laid.incomplete()
+            || (self.config.markdown_stop_offscreen_layout == Some(true)
+                && laid.source == self.preview.markdown.parse_serial
+                && self.markdown_anchor_block(anchor).is_some_and(|block| {
+                    block < laid.blocks.len()
+                        && !laid.unresolved.get(block).copied().unwrap_or(false)
+                        && !laid.stale.get(block).copied().unwrap_or(false)
+                }))
+    }
+
+    /// 目标标题完成后执行待跳转；按需模式不等待无关的离屏正文。
     pub(crate) fn scroll_to_pending_anchor(&mut self) {
         let md = &self.preview.markdown;
         let Some((_, anchor)) = md
@@ -130,21 +155,16 @@ impl App {
             return;
         };
         let exact = crate::app::preview::markdown::laid::anchor_top(self, anchor);
-        if laid.incomplete() {
-            // 未排到的标题仍有解析位置：先把视口带到估计位置，下一帧优先排出目标，全文完成后
-            // 再按最终高度定位。未知锚点也要等全文排完后才能报告不存在。
-            let guessed = (|| {
-                let key = percent_decode(anchor).to_lowercase();
-                let block = md
-                    .parsed
-                    .as_ref()?
-                    .heading_keys()
-                    .iter()
-                    .position(|heading| heading.as_ref() == Some(&key))?;
-                laid.tops.get(block).copied()
-            })();
+        if !self.markdown_anchor_ready(anchor) {
+            // 标题在解析时已有块索引，先按估高把视口带到目标，目标完成即可定位。
+            let block = self.markdown_anchor_block(anchor);
+            let guessed = block.and_then(|block| laid.tops.get(block).copied());
             if let Some(y) = exact.or(guessed) {
                 self.scroll_markdown_to(y);
+            }
+            // 脚注引用或未知锚点需完整排版才能可靠判断，仍遵守逐帧预算。
+            if block.is_none() {
+                self.request_markdown_full_layout();
             }
             return;
         }
@@ -243,12 +263,8 @@ impl App {
     /// 点击标题列表一样铺一层逐渐淡出的底色，标示跳转的目标：脚注集中在文末，滚动到底之后
     /// 仅凭位置看不出是哪一条。
     pub(in crate::app) fn jump_to_anchor(&mut self, anchor: &str) {
-        if self
-            .preview
-            .markdown
-            .layout
-            .as_ref()
-            .is_some_and(laid::Laid::incomplete)
+        if !self.markdown_anchor_ready(anchor)
+            && self.preview.markdown.layout.is_some()
             && let Some(id) = self.preview.markdown.doc
         {
             self.preview.markdown.pending_anchor = Some((id, anchor.to_owned()));
@@ -410,7 +426,7 @@ impl App {
         let synced = self.preview.markdown.synced;
         // 绘制帧会把源码滚动临时对齐到像素。大型目录的许多条目只对应一行源码，
         // 不能把这次舍入当作用户滚动，再以源码行覆盖条目补排后的阅读位置。
-        let same_drawn_line = !laid.virtual_tocs.is_empty()
+        let same_drawn_line = (laid.stop_offscreen || !laid.virtual_tocs.is_empty())
             && synced.is_some_and(|old| {
                 old.0 == now.0
                     && old.2 == now.2

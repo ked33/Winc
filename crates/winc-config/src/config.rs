@@ -181,6 +181,8 @@ pub struct Config {
     pub markdown_image_brightness: Option<u8>,
     /// 切换标签时保留 Markdown 解析、排版和缩略图缓存，关闭标签时释放，默认为是。
     pub markdown_keep_preview_cache: Option<bool>,
+    /// Markdown 预览只精排视口附近的块，离屏保留估高或已有测量，默认为否。
+    pub markdown_stop_offscreen_layout: Option<bool>,
     /// Markdown 预览性能诊断日志，仅显式开启时记录耗时，默认为否。
     pub markdown_diagnostics: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。

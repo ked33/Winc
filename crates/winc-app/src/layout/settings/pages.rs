@@ -279,6 +279,7 @@ impl SettingsPage {
                         S::MarkdownMinimap,
                         S::MarkdownToc,
                         S::MarkdownKeepPreviewCache,
+                        S::MarkdownStopOffscreenLayout,
                         S::MarkdownDiagnostics,
                     ],
                 ),
@@ -465,6 +466,7 @@ impl Setting {
             | S::MarkdownToc
             | S::MarkdownDiagnostics
             | S::MarkdownKeepPreviewCache
+            | S::MarkdownStopOffscreenLayout
             | S::MarkdownImageBrightness => SettingsPage::Markdown,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance

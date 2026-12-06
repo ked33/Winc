@@ -356,13 +356,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.hold_book_place();
     app.align_outline_heading(align_outline);
     app.apply_live_find_match();
+    // 补齐全文后同帧续接查找；跳转后的视口由下面的窗口刷新处理。
+    app.resume_markdown_find();
     // 拖动的状态在取出 `layout` 之前推进：列表项的形状按当前排版计算。
     let dragging = drag_view::prepare(app);
     // `layout` 刚在上面放进去，取出时一定存在。
     let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
+    // 最终滚动位置可能已跨出本帧的排版窗口；补齐普通正文并排入后续预算。
+    let refreshed =
+        laid.stop_offscreen && app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     // 模式/阅读位置恢复、查找和分栏同步都可能在 resolve 之后改变滚动位置。
     // 在最终视口补齐目录，避免等下一次用户输入才出现目标条目。
-    if laid.refresh_tocs(app, frame, &parsed, pad) {
+    if laid.refresh_tocs(app, frame, &parsed, pad) || refreshed {
         let extra = if app.markdown_live() && laid.height + pad * 2.0 > area.h {
             area.h * crate::layout::OVERSCROLL
         } else {

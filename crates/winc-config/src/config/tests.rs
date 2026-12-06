@@ -249,6 +249,31 @@ fn markdown_preview_cache_round_trips_and_unsets() {
     assert!(!problems.is_empty());
 }
 
+/// 离屏精排默认继续；显式开关可持久化、重新加载和恢复默认，只接受布尔值。
+#[test]
+fn markdown_stop_offscreen_layout_is_opt_in_and_round_trips() {
+    let default = Config::default();
+    assert_eq!(default.markdown_stop_offscreen_layout, None);
+    assert!(!default.is_set("markdown.stopOffscreenLayout"));
+    assert!(!default.to_json().contains("stopOffscreenLayout"));
+    for enabled in [true, false] {
+        let source = format!(r#"{{"markdown":{{"stopOffscreenLayout":{enabled}}}}}"#);
+        let (mut config, problems) = Config::parse(&source);
+        assert!(problems.is_empty());
+        assert_eq!(config.markdown_stop_offscreen_layout, Some(enabled));
+        assert!(config.is_set("markdown.stopOffscreenLayout"));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset("markdown.stopOffscreenLayout");
+        assert_eq!(config.markdown_stop_offscreen_layout, None);
+        assert!(!config.to_json().contains("stopOffscreenLayout"));
+    }
+    let (config, problems) = Config::parse(r#"{"markdown":{"stopOffscreenLayout":"true"}}"#);
+    assert_eq!(config.markdown_stop_offscreen_layout, None);
+    assert!(!problems.is_empty());
+}
+
 /// 预览诊断默认不保存，显式开关按布尔值校验，写回与恢复默认保留其语义。
 #[test]
 fn markdown_diagnostics_is_opt_in_and_round_trips() {
@@ -754,6 +779,7 @@ fn round_trips_through_json() {
         markdown_remote_images: Some(false),
         markdown_image_brightness: Some(65),
         markdown_keep_preview_cache: Some(false),
+        markdown_stop_offscreen_layout: Some(true),
         markdown_diagnostics: Some(true),
         markdown_text_width: Some(TextWidth::Wide),
         split_preview_left: Some(true),

@@ -503,6 +503,7 @@ const MARKDOWN: &[Field] = &[
         },
     },
     bool_field!("keepPreviewCache", markdown_keep_preview_cache),
+    bool_field!("stopOffscreenLayout", markdown_stop_offscreen_layout),
     bool_field!("diagnostics", markdown_diagnostics),
     string_field!("font", markdown_font),
     Field {

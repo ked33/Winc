@@ -50,6 +50,9 @@ impl App {
             Setting::MarkdownKeepPreviewCache => {
                 self.config.markdown_keep_preview_cache != Some(false)
             }
+            Setting::MarkdownStopOffscreenLayout => {
+                self.config.markdown_stop_offscreen_layout == Some(true)
+            }
             Setting::MarkdownDiagnostics => self.config.markdown_diagnostics == Some(true),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
@@ -170,6 +173,9 @@ impl App {
             Setting::MarkdownKeepPreviewCache => {
                 self.config.markdown_keep_preview_cache = Some(on);
                 self.sync_markdown_preview_cache();
+            }
+            Setting::MarkdownStopOffscreenLayout => {
+                self.config.markdown_stop_offscreen_layout = Some(on);
             }
             Setting::MarkdownDiagnostics => {
                 self.config.markdown_diagnostics = Some(on);

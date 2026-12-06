@@ -1231,6 +1231,46 @@ fn markdown_preview_cache_is_listed_persisted_and_enabled_by_default() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 停止离屏精排默认关闭；设置页可持久化，重载和恢复默认立即更新开关。
+#[test]
+fn markdown_stop_offscreen_layout_is_listed_persisted_and_resettable() {
+    let dir = sample_folder("settings-markdown-stop-offscreen-layout");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::MarkdownStopOffscreenLayout;
+    assert_eq!(setting.page(), SettingsPage::Markdown);
+    assert_eq!(setting.key(), Some("markdown.stopOffscreenLayout"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.switch_on(setting));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    for enabled in [true, false] {
+        app.settings_toggle(setting);
+        assert_eq!(app.config.markdown_stop_offscreen_layout, Some(enabled));
+        assert_eq!(app.switch_on(setting), enabled);
+        let (saved, problems) = Config::load_from(&config_path);
+        assert!(problems.is_empty());
+        assert_eq!(saved.markdown_stop_offscreen_layout, Some(enabled));
+    }
+
+    let mut config = app.config.clone();
+    config.markdown_stop_offscreen_layout = Some(true);
+    app.adopt_config(config);
+    assert!(app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.markdown_stop_offscreen_layout, None);
+    assert!(!app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.markdown_stop_offscreen_layout, None);
+
+    drop(app);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 诊断日志默认关闭，设置页可开关并持久化，重载与恢复默认立即更新开关。
 #[test]
 fn markdown_diagnostics_is_listed_persisted_and_resettable() {

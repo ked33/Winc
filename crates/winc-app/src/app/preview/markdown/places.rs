@@ -175,18 +175,27 @@ impl App {
         laid: &mut Laid,
         parsed: &winc_preview::markdown::Markdown,
         live: Option<&super::LiveLeaf>,
-    ) {
+    ) -> bool {
         let md = &self.preview.markdown;
         let Some(near) = &laid.near else {
-            return;
+            return false;
         };
         let view = md.scroll() - laid.pad;
         let wanted = Near {
             rows: (view - md.area.h * 2.0, view + md.area.h * 3.0),
             blocks: near.blocks.clone(),
         };
-        if !near.covers(&wanted, md.area.h) {
-            laid.refresh_near(self, frame, parsed, live, wanted);
+        if near.covers(&wanted, md.area.h) {
+            return false;
         }
+        let anchor = laid
+            .stop_offscreen
+            .then(|| Anchor::capture(laid, md.scroll()))
+            .flatten();
+        laid.refresh_near(self, frame, parsed, live, wanted);
+        if let Some(y) = anchor.and_then(|anchor| anchor.scroll(laid)) {
+            self.preview.markdown.set_scroll(y);
+        }
+        true
     }
 }

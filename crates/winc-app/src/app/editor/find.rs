@@ -408,6 +408,7 @@ impl App {
 
     /// 处理查找内容的变化：沿用本轮输入的固定起点，优先选中包含起点的结果。
     pub(in crate::app) fn search_changed(&mut self) {
+        self.bars.find.pending_markdown = None;
         if let Some((_, selection)) = self.update_diff_find() {
             self.find_from_anchor(selection.from());
             self.request_redraw();
@@ -418,8 +419,20 @@ impl App {
             return;
         }
         if self.markdown_focused() {
-            if self.markdown_find_doc().is_none() {
+            if self.bars.search.query.is_empty()
+                && self
+                    .preview
+                    .markdown
+                    .layout
+                    .as_ref()
+                    .is_none_or(|laid| laid.incomplete())
+            {
                 self.clear_find_document();
+                self.request_redraw();
+                return;
+            }
+            if self.markdown_find_doc().is_none() {
+                self.defer_markdown_find(FindJump::Anchor);
                 return;
             }
             if let Some(doc) = &self.preview.markdown.find_doc {
@@ -503,12 +516,52 @@ impl App {
     pub(in crate::app) fn clear_find_position(&mut self) {
         self.bars.find.anchor = None;
         self.bars.find.pending_jump = None;
+        self.bars.find.pending_markdown = None;
     }
 
     /// 当前无可搜索文档时停止旧文档的扫描，避免每帧为空任务重绘。
     pub(in crate::app) fn clear_find_document(&mut self) {
         self.clear_find_position();
         self.bars.search.clear_document();
+    }
+
+    /// 排版前还没有稳定的预览文档标识；用真实文档记录请求，不能借用源码的字符坐标。
+    fn defer_markdown_find(&mut self, jump: FindJump) {
+        self.clear_find_document();
+        self.bars.find.pending_markdown = self.editor.active().map(|doc| DeferredMarkdownFind {
+            document: doc.id,
+            revision: doc.revision,
+            pane: self.editor.panes.focused,
+            query: self.bars.search.query.clone(),
+            jump,
+        });
+        self.request_redraw();
+    }
+
+    /// 补齐预览文字后重放首次定位或显式导航；返回 true 表示仍在等待排版。
+    pub(crate) fn resume_markdown_find(&mut self) -> bool {
+        let Some(pending) = self.bars.find.pending_markdown.take() else {
+            return false;
+        };
+        if !self.markdown_focused()
+            || self.editor.panes.focused != pending.pane
+            || self.bars.search.query != pending.query
+            || !self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.id == pending.document && doc.revision == pending.revision)
+        {
+            return false;
+        }
+        if self.markdown_find_doc().is_none() {
+            self.bars.find.pending_markdown = Some(pending);
+            return true;
+        }
+        match pending.jump {
+            FindJump::Anchor => self.search_changed(),
+            FindJump::Next(backwards) => self.find_next(backwards),
+        }
+        false
     }
 
     /// 明确导航仍按方向选取，成功后把新匹配的起点作为后续输入的基准。
@@ -623,6 +676,7 @@ impl App {
 
     /// 查找下一个匹配（`backwards` 为 `true` 时查找上一个）；查找内容为空时不处理。
     pub(in crate::app) fn find_next(&mut self, backwards: bool) {
+        self.bars.find.pending_markdown = None;
         if self.editable_diff_active() {
             self.in_diff_search(|app| app.find_next(backwards));
             return;
@@ -643,7 +697,7 @@ impl App {
 
         if self.markdown_focused() {
             if self.markdown_find_doc().is_none() {
-                self.clear_find_document();
+                self.defer_markdown_find(FindJump::Next(backwards));
                 return;
             }
             if let Some(doc) = &self.preview.markdown.find_doc {
@@ -866,6 +920,15 @@ pub(in crate::app) enum FindJump {
     Next(bool),
 }
 
+/// 首次预览排版期间等待的操作；不能用尚不存在的派生查找文档作为坐标系。
+struct DeferredMarkdownFind {
+    document: DocumentId,
+    revision: u64,
+    pane: winc_editor::panes::PaneId,
+    query: String,
+    jump: FindJump,
+}
+
 /// 查找条的界面状态：是否打开、输入框、只显示匹配行的筛选，以及等待执行的跳转。
 #[derive(Default)]
 pub struct FindBar {
@@ -881,6 +944,8 @@ pub struct FindBar {
     anchor: Option<(FindContext, usize)>,
     /// 大文件尚未搜索完时等待执行的跳转，包含坐标系、起点和定位方式。
     pub(in crate::app) pending_jump: Option<(FindContext, usize, FindJump)>,
+    /// 尚未产生完整预览文字时等待的定位；关闭查找、切换文档或改动原文后取消。
+    pending_markdown: Option<DeferredMarkdownFind>,
     /// 查找条中的查找输入；内容变化后同步到 `search.query`。
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。

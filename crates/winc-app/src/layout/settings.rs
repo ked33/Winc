@@ -182,6 +182,8 @@ pub enum Setting {
     MarkdownImageBrightness,
     /// 切换标签时保留 Markdown 预览缓存（`markdown.keepPreviewCache`），默认开启。
     MarkdownKeepPreviewCache,
+    /// 停止 Markdown 预览离屏精排（`markdown.stopOffscreenLayout`），默认关闭。
+    MarkdownStopOffscreenLayout,
     /// Markdown 预览性能诊断日志（`markdown.diagnostics`），默认关闭。
     MarkdownDiagnostics,
     /// Markdown 预览正文的最大宽度（`markdown.textWidth`）。
@@ -467,6 +469,7 @@ impl Setting {
             S::RemoteImages => "markdown.remoteImages",
             S::MarkdownImageBrightness => "markdown.imageBrightness",
             S::MarkdownKeepPreviewCache => "markdown.keepPreviewCache",
+            S::MarkdownStopOffscreenLayout => "markdown.stopOffscreenLayout",
             S::MarkdownDiagnostics => "markdown.diagnostics",
             S::TextWidth => "markdown.textWidth",
             S::SplitPreviewPosition => "markdown.splitPreviewPosition",
@@ -614,6 +617,7 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::MarkdownImageBrightness => t!("settings-markdown-image-brightness"),
             Setting::MarkdownKeepPreviewCache => t!("settings-markdown-keep-preview-cache"),
+            Setting::MarkdownStopOffscreenLayout => t!("settings-markdown-stop-offscreen-layout"),
             Setting::MarkdownDiagnostics => t!("settings-markdown-diagnostics"),
             Setting::TextWidth => t!("settings-text-width"),
             Setting::SplitPreviewPosition => t!("settings-split-preview-position"),
@@ -793,6 +797,9 @@ impl Setting {
             Setting::MarkdownKeepPreviewCache => {
                 Some(t!("settings-markdown-keep-preview-cache-desc"))
             }
+            Setting::MarkdownStopOffscreenLayout => {
+                Some(t!("settings-markdown-stop-offscreen-layout-desc"))
+            }
             Setting::MarkdownDiagnostics => Some(t!("settings-markdown-diagnostics-desc")),
             Setting::CursorStyle => Some(t!("settings-cursor-style-desc")),
             Setting::SmoothCaretEnabled => Some(t!("settings-smooth-caret-enabled-desc")),
@@ -904,6 +911,7 @@ impl Setting {
             | Setting::MarkdownToc
             | Setting::MarkdownDiagnostics
             | Setting::MarkdownKeepPreviewCache
+            | Setting::MarkdownStopOffscreenLayout
             | Setting::SystemTitleBar
             | Setting::HotExit
             | Setting::ConfirmClose

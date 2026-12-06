@@ -372,6 +372,151 @@ fn command_f_searches_the_rendered_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn draw_deferred_find(app: &mut App) {
+    app.prepare_frame();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    assert!(app.draw_scrolled(&mut renderer));
+    app.frame.renderer = Some(renderer);
+}
+
+fn deferred_find_preview(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let path = dir.join("WAITING.md");
+    let text = format!(
+        "First **needle**.
+
+{}Last **needle**.
+",
+        "A paragraph with enough words to occupy several wrapped lines. ".repeat(20)
+            + &"
+
+Repeated paragraph content for offscreen layout.
+
+"
+            .repeat(300),
+    );
+    std::fs::write(&path, text).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    app.config.smooth_scrolling = Some(false);
+    app.config.markdown_stop_offscreen_layout = Some(true);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    app.wait_for_markdown();
+    app.preview.markdown.catch_up.budget = None;
+    for _ in 0..8 {
+        draw_deferred_find(&mut app);
+    }
+    assert!(app.preview.markdown.layout.as_ref().unwrap().incomplete());
+    app.preview.markdown.focused = true;
+    assert!(app.markdown_focused());
+    (app, dir)
+}
+
+fn finish_deferred_find(app: &mut App, expect_jump: bool) {
+    for _ in 0..32 {
+        draw_deferred_find(app);
+        if !app.preview.markdown.layout.as_ref().unwrap().incomplete() {
+            if expect_jump {
+                assert!(
+                    app.bars.search.current_match().is_some()
+                        || app.bars.find.pending_jump.is_some(),
+                    "补齐全文的同一帧应重放定位，或交给已有的分帧搜索继续"
+                );
+                if app.bars.search.current_match().is_none()
+                    || (app.bars.find.open && !app.bars.search.is_complete())
+                {
+                    continue;
+                }
+            }
+            return;
+        }
+    }
+    panic!("查找请求应按分帧预算补齐完整预览文字并恢复导航");
+}
+
+#[test]
+fn rendered_query_waits_for_complete_text_and_then_selects_its_first_match() {
+    let (mut app, dir) = deferred_find_preview("md-find-deferred-query");
+    app.open_search(false);
+    draw_deferred_find(&mut app);
+    assert!(
+        app.preview.markdown.layout.as_ref().unwrap().incomplete(),
+        "空查询不应精排全文"
+    );
+    app.bars.find.input.set_text("needle");
+    app.bars.search.query = "needle".into();
+    app.search_changed();
+    assert!(app.preview.markdown.selection.is_none());
+    assert!(app.preview.markdown.find_doc.is_none());
+    finish_deferred_find(&mut app, true);
+    assert_eq!(app.markdown_selected_text().as_deref(), Some("needle"));
+    let text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    let start = text[..text.find("needle").unwrap()].chars().count();
+    assert_eq!(app.preview.markdown.selection, Some((start, start + 6)));
+    assert_eq!(app.bars.search.total_matches(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn closed_find_bar_replays_deferred_f3_in_the_requested_direction() {
+    for backwards in [false, true] {
+        let (mut app, dir) = deferred_find_preview(&format!("md-find-deferred-f3-{backwards}"));
+        app.bars.search.query = "needle".into();
+        assert!(!app.bars.find.open);
+        app.find_again(backwards);
+        assert!(app.preview.markdown.find_doc.is_none());
+        finish_deferred_find(&mut app, true);
+        assert!(!app.bars.find.open);
+        let text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        let byte = if backwards {
+            text.rfind("needle").unwrap()
+        } else {
+            text.find("needle").unwrap()
+        };
+        let start = text[..byte].chars().count();
+        assert_eq!(app.preview.markdown.selection, Some((start, start + 6)));
+        assert_eq!(app.markdown_selected_text().as_deref(), Some("needle"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn closing_find_or_switching_documents_cancels_deferred_preview_navigation() {
+    for switch in [false, true] {
+        let (mut app, dir) = deferred_find_preview(&format!("md-find-deferred-cancel-{switch}"));
+        app.open_search(false);
+        app.bars.search.query = "needle".into();
+        app.search_changed();
+        assert!(app.preview.markdown.find_doc.is_none());
+        if switch {
+            let other = dir.join("OTHER.md");
+            std::fs::write(
+                &other,
+                "Unrelated document.
+",
+            )
+            .unwrap();
+            app.open_path(&other);
+            app.advance_search();
+            app.open_path(&dir.join("WAITING.md"));
+            app.set_preview_mode(PreviewMode::Split);
+            app.wait_for_markdown();
+            app.preview.markdown.focused = true;
+            draw_deferred_find(&mut app);
+            // 仅补齐全文，不发出新的导航请求，确认旧请求已经取消。
+            app.markdown_find_doc();
+        } else {
+            app.close_search();
+        }
+        finish_deferred_find(&mut app, false);
+        assert!(app.preview.markdown.selection.is_none());
+        assert!(app.bars.find.pending_jump.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// 输入扩展后仍按打开查找时的预览位置定位，不跟随短查询临时选中的后继。
 #[test]
 fn rendered_find_keeps_its_original_anchor_while_the_query_grows() {
