@@ -6,7 +6,7 @@ use super::super::laid::{Laid, line_box};
 
 /// 一处文字行及其屏幕偏移；没有文字的位置按所在块的相对位置恢复。
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Anchor {
+pub(in crate::app::preview::markdown) struct Anchor {
     pub(super) source: usize,
     block_start: usize,
     block: usize,
@@ -27,7 +27,7 @@ enum Position {
 
 impl Anchor {
     /// 记录自然排版中的顶行，不把吸顶表头或动画插值当作正文位置。
-    pub(super) fn capture(laid: &Laid, scroll: f32) -> Option<Self> {
+    pub(in crate::app::preview::markdown) fn capture(laid: &Laid, scroll: f32) -> Option<Self> {
         if !scroll.is_finite() {
             return None;
         }
@@ -94,7 +94,7 @@ impl Anchor {
     }
 
     /// 按当前排版恢复位置，不读写供文字光标使用的单项缓存。
-    pub(super) fn scroll(&self, laid: &Laid) -> Option<f32> {
+    pub(in crate::app::preview::markdown) fn scroll(&self, laid: &Laid) -> Option<f32> {
         if self.kind == Position::Top {
             return Some(0.0);
         }
@@ -289,6 +289,32 @@ mod tests {
         new.caret.set(Some((77, None)));
         assert!((place.scroll(&new).unwrap() - scroll - 240.0).abs() < 0.001);
         assert_eq!(new.caret.get(), Some((77, None)));
+    }
+
+    #[test]
+    fn only_an_applied_place_from_the_checked_revision_guides_layout() {
+        use super::super::{DocumentId, MarkdownPreview, Saved};
+
+        let old = layout(100.0, 100.0, &[]);
+        let new = layout(300.0, 200.0, &[(40, 80.0, 0.0)]);
+        // 占位时保存的是块比例，完成后的新锚点是文字；持续补排必须沿用已应用的前者。
+        let saved = Anchor::capture(&old, 182.0).unwrap();
+        let mut md = MarkdownPreview {
+            doc: Some(DocumentId(1)),
+            checked: Some(1),
+            ..MarkdownPreview::default()
+        };
+        md.set_scroll(452.0);
+        md.places.hold = Some(Saved {
+            anchor: saved,
+            revision: 1,
+            editing: false,
+        });
+        assert!((md.layout_anchor(&new).unwrap().scroll(&new).unwrap() - 452.0).abs() < 0.001);
+        md.places.applied = true;
+        assert_eq!(md.layout_anchor(&new).unwrap().scroll(&new), Some(432.0));
+        md.checked = Some(2);
+        assert!((md.layout_anchor(&new).unwrap().scroll(&new).unwrap() - 452.0).abs() < 0.001);
     }
 
     #[test]

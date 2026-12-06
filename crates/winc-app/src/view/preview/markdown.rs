@@ -342,7 +342,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let full = area == app.layout.markdown_content();
     let aligned = full && app.align_markdown_mode(&laid, changed);
-    if app.restore_markdown_place(&laid, changed) || compensated || aligned {
+    if app.restore_markdown_place(&mut laid, changed) || compensated || aligned {
         app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     }
     app.preview.markdown.layout = Some(laid);

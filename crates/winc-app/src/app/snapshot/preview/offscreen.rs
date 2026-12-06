@@ -541,3 +541,113 @@ fn measuring_idle_blocks_above_the_viewport_keeps_the_reading_position() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn full_preview_jumps_keep_visible_text_still_while_the_window_finishes() {
+    for minimap in [false, true] {
+        let (mut app, dir) = open_idle_text(
+            &format!("md-offscreen-jump-{}", if minimap { "map" } else { "bar" }),
+            &document(),
+        );
+        app.config.markdown_minimap = Some(true);
+        app.config.minimap_mode = Some(winc_config::MinimapMode::Fit);
+        app.set_preview_mode(PreviewMode::Preview);
+        settle_window(&mut app);
+        assert!(app.layout.markdown_minimap.w > 0.0);
+        // 使用真实入口跳到尚未测量的远处，然后强制每帧让出，检查中间帧而非仅最终结果。
+        app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
+        if minimap {
+            let map = app.layout.markdown_minimap;
+            app.press_markdown_minimap(map.y + map.h * 0.65);
+        } else {
+            let track = app.layout.markdown_scrollbar(app.preview.markdown.area);
+            let thumb = crate::layout::scrollbar_thumb(
+                track,
+                app.preview.markdown.scroll(),
+                app.preview.markdown.height,
+            )
+            .unwrap();
+            let x = thumb.x + thumb.w / 2.0;
+            app.on_mouse_move(x, thumb.y + thumb.h / 2.0);
+            app.on_mouse_down(MouseButton::Left);
+            assert!(matches!(
+                app.pointer.drag,
+                crate::app::Drag::Scrollbar {
+                    bar: Scrollbar::Markdown,
+                    ..
+                }
+            ));
+            app.on_mouse_move(x, track.y + track.h * 0.65);
+        }
+        app.on_mouse_up(MouseButton::Left);
+        assert!(app.preview.markdown.scroll() > app.preview.markdown.area.h * 3.0);
+        let mut held = None;
+        let mut frames = 0;
+        for _ in 0..160 {
+            draw_once(&mut app);
+            let laid = layout(&app);
+            let scroll = app.preview.markdown.scroll();
+            if let Some((source, before)) = held {
+                let (_, y, _) = laid
+                    .caret_point(source)
+                    .expect("已呈现的阅读文字不能在后续补排中被释放");
+                assert!(
+                    (y - scroll - before).abs() < 1.0,
+                    "跳转后的文字随补排抖动：minimap={minimap}, frame={frames}, before={before}, now={}",
+                    y - scroll
+                );
+                frames += 1;
+            } else {
+                let top = scroll - laid.pad;
+                held = laid
+                    .blocks_in(top, top + app.preview.markdown.area.h)
+                    .filter(|&i| laid.resolved(i))
+                    .find_map(|i| {
+                        let source = laid.ranges[i].start;
+                        let (_, y, _) = laid.caret_point(source)?;
+                        (y >= scroll && y < scroll + app.preview.markdown.area.h)
+                            .then_some((source, y - scroll))
+                    });
+            }
+            if !laid.pending() && !app.preview.markdown.catch_up.pending {
+                break;
+            }
+        }
+        assert!(held.is_some() && frames > 0);
+        assert!(!layout(&app).pending());
+        assert!(!app.preview.markdown.catch_up.pending);
+        assert!(layout(&app).incomplete());
+        let (source, before) = held.unwrap();
+        let mut clock = Instant::now();
+        idle_once(&mut app, &mut clock);
+        let (_, y, _) = layout(&app).caret_point(source).unwrap();
+        assert!((y - app.preview.markdown.scroll() - before).abs() < 1.0);
+        assert!(!app.preview.markdown.catch_up.pending);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn idle_batches_share_the_budget_and_stop_after_bounded_work() {
+    let (mut app, dir) = open_idle_text("md-idle-batch", &document());
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    for (budget, expected) in [(Duration::from_secs(60), 16), (Duration::ZERO, 1)] {
+        let before = layout(&app).remaining();
+        let mut laid = app.preview.markdown.layout.take().unwrap();
+        let mut renderer = app.frame.renderer.take().unwrap();
+        let deadline = Instant::now() + budget;
+        assert!(renderer.draw(|frame| {
+            assert!(laid.resume_idle(&mut app, frame, &parsed, None, deadline, false));
+        }));
+        app.frame.renderer = Some(renderer);
+        app.preview.markdown.layout = Some(laid);
+        assert_eq!(before - layout(&app).remaining(), expected);
+        assert!(layout(&app).incomplete());
+        assert!(!layout(&app).pending());
+        assert!(!app.preview.markdown.catch_up.pending);
+        let remaining = layout(&app).remaining();
+        draw_once(&mut app);
+        assert_eq!(layout(&app).remaining(), remaining);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

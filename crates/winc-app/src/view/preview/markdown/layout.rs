@@ -143,7 +143,10 @@ pub(super) fn resolve_layout(
                 app.preview.markdown.find_doc = None;
                 app.preview.markdown.selection = None;
             }
-            if changed && let Some((i, share)) = held {
+            if !laid.stop_offscreen
+                && changed
+                && let Some((i, share)) = held
+            {
                 let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
                 app.preview.markdown.set_scroll(y);
             }
@@ -346,17 +349,9 @@ pub(super) fn resolve_layout(
     };
     // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
     changed |= laid.refresh_tocs(app, frame, parsed, pad);
-    // 空闲许可独立于逐帧续排队列。视口优先完成后，至多推进一个有界的离屏片段。
+    // 空闲许可独立于逐帧续排队列。视口优先完成后，在预算内推进有界的离屏批次。
     if let Some((deadline, backwards)) = app.take_markdown_idle(&laid) {
-        let top = drawn_scroll(app.preview.markdown.scroll());
-        let held = laid
-            .place_at(top - laid.pad)
-            .map(|(i, off)| (i, off / room_below(&laid, i).max(1.0)));
         let advanced = laid.resume_idle(app, frame, parsed, live, deadline, backwards);
-        if advanced && let Some((i, share)) = held {
-            let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
-            app.preview.markdown.set_scroll(y);
-        }
         changed |= advanced;
         resumed_layout = true;
     }

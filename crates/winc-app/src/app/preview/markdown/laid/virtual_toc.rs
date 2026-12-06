@@ -106,9 +106,9 @@ impl Laid {
                 let corrected = self.tops[i] + offset + pad;
                 if (corrected - scroll).abs() >= 0.5 {
                     let current = app.preview.markdown.scroll();
-                    app.preview
-                        .markdown
-                        .set_scroll(current + corrected - scroll);
+                    let delta = corrected - scroll;
+                    self.shift_near(delta);
+                    app.preview.markdown.set_scroll(current + delta);
                 }
             }
             if let Some((id, line)) = split_sync {

@@ -7,7 +7,7 @@ use super::laid::{Key, Laid, LiveKey, NEAR_BLOCKS, Near};
 use super::{App, DocumentId, MarkdownPreview};
 
 mod anchor;
-use anchor::Anchor;
+pub(in crate::app::preview::markdown) use anchor::Anchor;
 
 #[derive(Clone, Copy)]
 struct Saved {
@@ -90,6 +90,27 @@ impl MarkdownPreview {
     pub(crate) fn holds_place(&self) -> bool {
         self.places.hold.is_some()
     }
+
+    /// 已恢复的位置贯穿后续补排；首次标签恢复仍是导航，不能提前取代当前窗口锚点。
+    pub(in crate::app::preview::markdown) fn layout_anchor(&self, laid: &Laid) -> Option<Anchor> {
+        self.places
+            .hold
+            .filter(|saved| self.places.applied && self.checked == Some(saved.revision))
+            .map(|saved| saved.anchor)
+            .or_else(|| Anchor::capture(laid, self.scroll()))
+    }
+}
+
+impl Laid {
+    /// 估高校正保持阅读内容时，保留窗口必须跟随相同位移，随后再决定待办与绘制项回收。
+    pub(in crate::app::preview::markdown) fn shift_near(&mut self, delta: f32) {
+        if self.stop_offscreen
+            && let Some(near) = &mut self.near
+        {
+            near.rows.0 += delta;
+            near.rows.1 += delta;
+        }
+    }
 }
 
 impl App {
@@ -151,7 +172,7 @@ impl App {
     }
 
     /// 排版完成后按内容恢复；未变化的普通帧不扫描文字，也不修改滚动位置。
-    pub(crate) fn restore_markdown_place(&mut self, laid: &Laid, changed: bool) -> bool {
+    pub(crate) fn restore_markdown_place(&mut self, laid: &mut Laid, changed: bool) -> bool {
         let md = &mut self.preview.markdown;
         let Some(saved) = md.places.hold else {
             return false;
@@ -162,8 +183,13 @@ impl App {
         let Some(y) = saved.anchor.scroll(laid) else {
             return false;
         };
+        // 首次恢复是导航，必须刷新目标窗口；后续估高校正才让保留范围跟随内容。
+        let y = y.clamp(0.0, md.max_scroll());
+        if md.places.applied {
+            laid.shift_near(y - md.scroll());
+        }
         // 恢复本身不取消锚点，后续图片加载和分帧排版仍需跟随同一内容。
-        md.set_scroll(y.clamp(0.0, md.max_scroll()));
+        md.set_scroll(y);
         md.places.applied = true;
         true
     }
@@ -188,14 +214,8 @@ impl App {
         if near.covers(&wanted, md.area.h) {
             return false;
         }
-        let anchor = laid
-            .stop_offscreen
-            .then(|| Anchor::capture(laid, md.scroll()))
-            .flatten();
+        // 按需续排内部同时恢复阅读锚点和保留范围，外层不能再次改变定位。
         laid.refresh_near(self, frame, parsed, live, wanted);
-        if let Some(y) = anchor.and_then(|anchor| anchor.scroll(laid)) {
-            self.preview.markdown.set_scroll(y);
-        }
         true
     }
 }

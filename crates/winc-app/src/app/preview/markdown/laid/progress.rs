@@ -14,6 +14,9 @@ use crate::app::App;
 use crate::app::preview::markdown::LiveLeaf;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
 
+/// 空闲批次同时受时间和工作量限制，短块共享上下文、索引和缩略图更新。
+const IDLE_BATCH: usize = 16;
+
 /// 当前块槽位的稳定元数据；重新解析或排版条件变化时随整篇排版替换。
 #[derive(Default)]
 pub(crate) struct Progress {
@@ -119,7 +122,7 @@ impl Laid {
             && !self.progress.idle_candidates.is_empty()
     }
 
-    /// 消费一次空闲许可，只推进一个安全块或容器片段。
+    /// 消费一次空闲许可，在预算内推进有界批次，未完成的容器片段立即让出。
     pub(crate) fn resume_idle(
         &mut self,
         app: &mut App,
@@ -136,34 +139,41 @@ impl Laid {
             return false;
         };
         let edge = self.blocks_in(near.rows.0, near.rows.1);
-        let after = || {
-            self.progress
-                .idle_candidates
-                .range(edge.end..)
-                .next()
-                .copied()
-        };
-        let before = || {
-            self.progress
-                .idle_candidates
-                .range(..edge.start)
-                .next_back()
-                .copied()
-        };
-        let selected = self
+        let resumed = self.progress.idle_work.filter(|i| {
+            self.progress.idle_candidates.contains(i)
+                && !edge.contains(i)
+                && !near.blocks.iter().any(|range| range.contains(i))
+        });
+        let before = self
             .progress
-            .idle_work
-            .filter(|i| self.progress.idle_candidates.contains(i))
-            .or_else(|| {
-                if backwards {
-                    before().or_else(after)
-                } else {
-                    after().or_else(before)
-                }
-            });
-        let Some(i) = selected else { return false };
-        self.progress.idle_work = Some(i);
-        self.resume_with_idle(app, frame, parsed, live, near, &[], Some((i, deadline)))
+            .idle_candidates
+            .range(..edge.start)
+            .rev()
+            .copied();
+        let after = self.progress.idle_candidates.range(edge.end..).copied();
+        let wanted =
+            |i: &usize| Some(*i) != resumed && !near.blocks.iter().any(|range| range.contains(i));
+        let mut selected = Vec::with_capacity(IDLE_BATCH);
+        selected.extend(resumed);
+        let room = IDLE_BATCH - selected.len();
+        if backwards {
+            selected.extend(before.chain(after).filter(wanted).take(room));
+        } else {
+            selected.extend(after.chain(before).filter(wanted).take(room));
+        }
+        if selected.is_empty() {
+            return false;
+        }
+        self.progress.idle_work = selected.first().copied();
+        self.resume_with_idle(
+            app,
+            frame,
+            parsed,
+            live,
+            near,
+            &[],
+            Some((&selected, deadline)),
+        )
     }
 
     /// 全文操作不能使用部分文字；请求后仍按每帧预算补齐，再恢复按需排版。
@@ -276,7 +286,7 @@ impl Laid {
         live: Option<&LiveLeaf>,
         near: Near,
         loaded: &[PathBuf],
-        idle: Option<(usize, std::time::Instant)>,
+        idle: Option<(&[usize], std::time::Instant)>,
     ) -> bool {
         // 本地样本不借用 App；关闭诊断时不新增诊断时钟，也不累计下面的阶段与计数。
         let mut trace = app
@@ -399,8 +409,13 @@ impl Laid {
             let top = crate::layout::drawn_scroll(md.scroll()) - self.pad;
             (top, top + md.area.h)
         };
-        // 空闲工作在保留范围外，阅读锚点块自身不重排；记录其位置以同步保留范围。
-        let idle_anchor = idle.and_then(|_| self.place_at(rows.0).map(|(i, _)| (i, self.tops[i])));
+        // 前台补排与空闲预排使用同一内容锚点；大块本身变高时不能只按整块比例定位。
+        let scroll = app.preview.markdown.scroll();
+        let anchor = self
+            .stop_offscreen
+            .then(|| app.preview.markdown.layout_anchor(self))
+            .flatten();
+        let mut corrected_scroll = None;
         let visible = self.blocks_in(rows.0, rows.1);
         // 按需补排只是在校正估高；分栏源码没有实际移动时不能重置预览的阅读锚点。
         let split_sync = self
@@ -424,6 +439,9 @@ impl Laid {
         let mut height_from = None;
         let mut chars_from = None;
         let wanted = with_cx(app, frame, key, |cx, env| {
+            let mut idle_indices = idle
+                .into_iter()
+                .flat_map(|(indices, _)| indices.iter().copied());
             // 在 prepare 之后取基线。纯图片更新可能不增删任何排版缓存或其引用。
             let memo_len = cx.memo.len();
             if let Some(trace) = &mut trace {
@@ -433,7 +451,9 @@ impl Laid {
             while !self.progress.todo.is_empty() {
                 // 空闲许可至少推进一个已经限制成本的单元；准备上下文也计入外层退避，
                 // 不能因准备阶段用完预算而永远定时唤醒却没有进度。
-                let selected = idle.map(|(i, _)| i).or_else(|| {
+                let selected = if idle.is_some() {
+                    idle_indices.next()
+                } else {
                     self.progress
                         .todo
                         .range(visible.clone())
@@ -466,8 +486,11 @@ impl Laid {
                             .then(|| self.progress.todo.first().copied())
                             .flatten()
                         })
-                });
+                };
                 let Some(i) = selected else { break };
+                if idle.is_some() {
+                    self.progress.idle_work = Some(i);
+                }
                 if let Some(trace) = &mut trace {
                     trace.add_count(Counter::BlockAttempts, 1);
                 }
@@ -544,7 +567,7 @@ impl Laid {
                     self.progress.idle_work = None;
                 }
                 completed.push(i);
-                if idle.is_some() || std::time::Instant::now() >= deadline {
+                if std::time::Instant::now() >= deadline {
                     break;
                 }
             }
@@ -555,14 +578,13 @@ impl Laid {
             }
             // 尺寸和字符数分别失效；同尺寸图片更新或恢复绘制项不重算未变的全文索引。
             self.update_positions(height_from, chars_from);
-            // 调用方会补偿阅读位置；在检查待办和释放绘制项前先同步坐标范围，
-            // 避免上方空闲块的高度校正把离屏内容误判为需要连续补排的窗口内容。
-            if let Some((i, top)) = idle_anchor
-                && let Some(near) = &mut self.near
+            // 在检查待办和释放绘制项前同步内容锚点与保留范围，不能按旧坐标
+            // 回收仍在阅读的块，或把远处内容误判为需要连续补排的窗口内容。
+            if !completed.is_empty()
+                && let Some(y) = anchor.and_then(|anchor| anchor.scroll(self))
             {
-                let delta = self.tops[i] - top;
-                near.rows.0 += delta;
-                near.rows.1 += delta;
+                self.shift_near(y - scroll);
+                corrected_scroll = Some(y);
             }
             if let Some(trace) = &mut trace {
                 trace.add_count(
@@ -597,11 +619,14 @@ impl Laid {
             if let Some(trace) = &mut trace {
                 trace.mark(Phase::ResumePositions);
             }
+            // 上方块校正后，草稿也应裁剪补偿后的视口，不能沿用校正前的内容坐标。
+            let delta = corrected_scroll.map_or(0.0, |y| y - scroll);
+            let draft_rows = (rows.0 + delta, rows.1 + delta);
             for (&i, (_, work)) in &self.work {
                 if idle.is_none() && self.unresolved.get(i).copied().unwrap_or(false) {
                     let old = &self.blocks[i].block;
                     let top = self.tops[i];
-                    let draft = work.preview(old.height, rows.0 - top, rows.1 - top);
+                    let draft = work.preview(old.height, draft_rows.0 - top, draft_rows.1 - top);
                     drafted |= !old.items.is_empty() || !draft.items.is_empty();
                     memo_refs_changed |= old.memo != draft.memo;
                     self.progress.track_images(i, &draft);
@@ -675,6 +700,9 @@ impl Laid {
             std::mem::take(&mut cx.wanted)
         });
         app.preview.markdown.minimap = overview;
+        if let Some(y) = corrected_scroll {
+            app.preview.markdown.set_scroll(y);
+        }
         if height_from.is_some()
             && let Some((id, line)) = split_sync
         {

@@ -29,6 +29,7 @@ mod minimap;
 mod motion;
 mod navigation;
 mod offscreen;
+mod offscreen_minimap;
 mod options;
 mod pdf;
 #[cfg(any(target_os = "macos", windows))]
