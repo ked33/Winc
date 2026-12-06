@@ -205,7 +205,12 @@ fn measuring_distant_contents_rows_preserves_split_preview_position() {
     assert_ne!(layout(&app).blocks[0].block.height, before);
     assert_eq!(app.editor.active().unwrap().scroll_line, source_line);
     let corrected = layout(&app).virtual_tocs[&0].offset_top(offset) + layout(&app).pad;
-    assert!((app.preview.markdown.scroll() - corrected - 3.0).abs() < 1.0);
+    assert!(
+        (app.preview.markdown.scroll() - corrected - 3.0).abs() < 1.0,
+        "条目补排后应保持项内偏移：scroll={} corrected={corrected} source_line={source_line} synced={:?}",
+        app.preview.markdown.scroll(),
+        app.preview.markdown.synced,
+    );
     let synced = app.preview.markdown.synced.unwrap();
     assert_eq!(synced.1, source_line);
     assert_eq!(

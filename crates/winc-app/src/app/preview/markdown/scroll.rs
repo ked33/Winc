@@ -407,7 +407,17 @@ impl App {
         // 内容或预览区域的高度变化后同样重新对齐。
         let bottom = laid.height() - self.preview.markdown.area.h;
         let now = (doc.id, doc.scroll_line, bottom);
-        if self.preview.markdown.synced == Some(now) {
+        let synced = self.preview.markdown.synced;
+        // 绘制帧会把源码滚动临时对齐到像素。大型目录的许多条目只对应一行源码，
+        // 不能把这次舍入当作用户滚动，再以源码行覆盖条目补排后的阅读位置。
+        let same_drawn_line = !laid.virtual_tocs.is_empty()
+            && synced.is_some_and(|old| {
+                old.0 == now.0
+                    && old.2 == now.2
+                    && crate::layout::drawn_scroll_line(old.1, self.fonts.line_height)
+                        == crate::layout::drawn_scroll_line(now.1, self.fonts.line_height)
+            });
+        if synced == Some(now) || same_drawn_line {
             return;
         }
         let lines = self.preview.markdown.lines.as_deref();

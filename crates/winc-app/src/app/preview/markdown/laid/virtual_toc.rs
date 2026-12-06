@@ -52,9 +52,10 @@ impl Laid {
             let old = app.preview.markdown.synced?;
             (doc.preview_mode() == winc_editor::PreviewMode::Split
                 && old.0 == doc.id
-                && old.1 == doc.scroll_line
+                && crate::layout::drawn_scroll_line(old.1, app.fonts.line_height)
+                    == crate::layout::drawn_scroll_line(doc.scroll_line, app.fonts.line_height)
                 && old.2 == self.height + pad * 2.0 - app.preview.markdown.area.h)
-                .then_some((doc.id, doc.scroll_line))
+                .then_some((doc.id, old.1))
         });
         let anchor = self.place_at(rows.0).map(|(i, offset)| {
             let entry = self.virtual_tocs.get(&i).map(|toc| {
