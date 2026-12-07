@@ -630,6 +630,7 @@ impl Cx<'_, '_> {
     }
 
     /// 绘制一行：同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。
+    #[allow(clippy::too_many_arguments)]
     fn emit_line(
         &mut self,
         atoms: &[Atom],

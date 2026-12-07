@@ -441,7 +441,7 @@ mod rebind_tests {
         assert_eq!(memo.len(), 4);
         assert!(Arc::ptr_eq(&memo.flows[&11], &piece));
         assert!(Arc::ptr_eq(&memo.lines[&12].0, &piece));
-        assert_eq!(memo.measures[&13], (8.0, 40.0));
+        assert_eq!(memo.measures[&13], (8.0, 40.0, 8.0));
         assert!(memo.math.contains_key(&14));
         assert_eq!(&*memo.take_touched(), &[11]);
     }
