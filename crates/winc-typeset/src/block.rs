@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// 引用的开头和收尾共享同一几何，子块可在两者之间逐段续排。
+pub(super) struct QuoteLayout {
+    pub x: f32,
+    pub top: f32,
+    pub width: f32,
+    pub env: Env,
+    left: f32,
+    y: f32,
+    bar: f32,
+    color: Color,
+}
+
+impl QuoteLayout {
+    pub(super) fn finish(self, inner: Flow, out: &mut Out) -> Flow {
+        let height = self.top + inner.height - self.y;
+        out.items.push(Item::Fill {
+            rect: Rect::new(self.left, self.y, self.bar, height),
+            color: self.color,
+            radius: 0.0,
+        });
+        Flow {
+            height,
+            first_baseline: inner.first_baseline,
+        }
+    }
+}
+
+/// 标题只排一次；收起的 details 不进入正文，展开的正文可逐段续排。
+pub(super) struct DetailsLayout {
+    pub open: bool,
+    pub top: f32,
+    pub heading: Flow,
+    y: f32,
+}
+
+impl DetailsLayout {
+    pub(super) fn finish(self, inner: Flow) -> Flow {
+        Flow {
+            height: self.top + inner.height - self.y,
+            first_baseline: self.heading.first_baseline,
+        }
+    }
+}
+
 impl Cx<'_, '_> {
     /// 排一个 `level` 级标题，并在 `out` 中记下标题的锚点。
     #[allow(clippy::too_many_arguments)]
@@ -47,6 +91,21 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
+        let layout = self.quote_start(alert, x, y, width, env, out);
+        let flow = self.blocks(blocks, layout.x, layout.top, layout.width, layout.env, out);
+        layout.finish(flow, out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn quote_start(
+        &mut self,
+        alert: Option<Alert>,
+        x: f32,
+        y: f32,
+        width: f32,
+        env: Env,
+        out: &mut Out,
+    ) -> QuoteLayout {
         let base = self.base;
         let para = self.body_para(env);
         let bar = (base * 0.25).round();
@@ -87,16 +146,15 @@ impl Cx<'_, '_> {
             let flow = self.flow(&inline, inner, top, room, para, &mut out.items);
             top += flow.height + base * 0.25;
         }
-        let flow = self.blocks(blocks, inner, top, room, env, out);
-        let height = top + flow.height - y;
-        out.items.push(Item::Fill {
-            rect: Rect::new(x, y, bar, height),
+        QuoteLayout {
+            x: inner,
+            top,
+            width: room,
+            env,
+            left: x,
+            y,
+            bar,
             color: bar_color,
-            radius: 0.0,
-        });
-        Flow {
-            height,
-            first_baseline: flow.first_baseline,
         }
     }
 
@@ -155,6 +213,26 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
+        let layout = self.details_start(id, open, summary, x, y, width, env, out);
+        if !layout.open {
+            return layout.heading;
+        }
+        let inner = self.blocks(blocks, x, layout.top, width, env, out);
+        layout.finish(inner)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn details_start(
+        &mut self,
+        id: u64,
+        open: bool,
+        summary: &Inline,
+        x: f32,
+        y: f32,
+        width: f32,
+        env: Env,
+        out: &mut Out,
+    ) -> DetailsLayout {
         let base = self.base;
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
@@ -175,14 +253,11 @@ impl Cx<'_, '_> {
             rect: Rect::new(x, y, width, flow.height),
             url: format!("{DETAILS}{id:x}").into(),
         });
-        if !open {
-            return flow;
-        }
-        let top = y + flow.height + base * 0.5;
-        let inner = self.blocks(blocks, x, top, width, env, out);
-        Flow {
-            height: top + inner.height - y,
-            first_baseline: flow.first_baseline,
+        DetailsLayout {
+            open,
+            top: y + flow.height + base * 0.5,
+            heading: flow,
+            y,
         }
     }
 

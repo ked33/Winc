@@ -683,7 +683,7 @@ pub(crate) fn lay_out(
     } = batch;
     let mut progress = Progress::new(&blocks, &stale, &unresolved, repeats, gaps, hidden);
     if stop_offscreen {
-        progress.prepare_idle(parsed);
+        progress.prepare_idle(parsed, &app.preview.markdown.toggled);
     }
     for (path, url) in wanted {
         app.request_markdown_image(&path, &url);

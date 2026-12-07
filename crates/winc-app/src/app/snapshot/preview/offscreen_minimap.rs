@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::app::preview::markdown::laid::Laid;
+use crate::app::preview::markdown::minimap::Kind;
 use winc_config::MinimapMode;
+use winc_preview::markdown::Block;
 
 fn draw_once(app: &mut App) {
     app.prepare_frame();
@@ -43,18 +45,9 @@ fn pixels(app: &App) -> Vec<u8> {
         .clone()
 }
 
-#[test]
-fn idle_text_updates_the_full_preview_minimap_before_offscreen_drawing_is_released() {
-    let dir = sample_folder("md-idle-full-preview-minimap");
+fn open_full_preview(name: &str, text: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
     let path = dir.join("IDLE-MINIMAP.md");
-    let text: String = (0..480)
-        .map(|i| {
-            format!(
-                "Paragraph {i:03}: {}\n\n",
-                "Readable text gradually fills the distant preview. ".repeat(3)
-            )
-        })
-        .collect();
     std::fs::write(&path, text).unwrap();
     let mut app = app_with(&path, false);
     app.config.ui_animations = Some(false);
@@ -78,6 +71,36 @@ fn idle_text_updates_the_full_preview_minimap_before_offscreen_drawing_is_releas
     assert!(app.layout.markdown_minimap.w > 0.0);
     assert!(layout(&app).has_idle_work());
     app.window.focused = true;
+    (app, dir)
+}
+
+fn ordinary_frames_keep_idle_progress(app: &mut App) {
+    let remaining = layout(app).remaining();
+    let revision = app.preview.markdown.minimap.revision;
+    for _ in 0..3 {
+        draw_once(app);
+        assert_eq!(layout(app).remaining(), remaining);
+        assert_eq!(app.preview.markdown.minimap.revision, revision);
+        assert!(!layout(app).pending());
+        assert!(!app.preview.markdown.catch_up.pending);
+        assert!(!app.preview.markdown.idle.ready());
+    }
+}
+
+fn paragraphs(from: usize, count: usize) -> String {
+    (from..from + count)
+        .map(|i| {
+            format!(
+                "Paragraph {i:03}: {}\n\n",
+                "Readable text gradually fills the distant preview. ".repeat(3)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn idle_text_updates_the_full_preview_minimap_before_offscreen_drawing_is_released() {
+    let (mut app, dir) = open_full_preview("md-idle-full-preview-minimap", &paragraphs(0, 480));
     let initial_pixels = pixels(&app);
     let mut clock = Instant::now();
     for _ in 0..3 {
@@ -110,15 +133,130 @@ fn idle_text_updates_the_full_preview_minimap_before_offscreen_drawing_is_releas
     // 内存测试推进的是空闲许可时钟；显式读取最新位图，避免受真实 50 ms 刷新节流影响。
     let completed_pixels = pixels(&app);
     assert_ne!(completed_pixels, initial_pixels);
-    let remaining = layout(&app).remaining();
-    let revision = app.preview.markdown.minimap.revision;
-    for _ in 0..3 {
-        draw_once(&mut app);
-        assert_eq!(layout(&app).remaining(), remaining);
-        assert_eq!(app.preview.markdown.minimap.revision, revision);
+    ordinary_frames_keep_idle_progress(&mut app);
+    assert_eq!(pixels(&app), completed_pixels);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn idle_markdown_and_html_tables_fill_the_minimap_without_scrolling_near_them() {
+    let mut text = paragraphs(0, 160);
+    text.push_str("| Markdown key | Markdown value |\n|---|---|\n");
+    for row in 0..9 {
+        text.push_str(&format!("| Entry {row} | Readable value {row} |\n"));
+    }
+    text.push_str("\n\n");
+    text.push_str(&paragraphs(160, 160));
+    let long_cell = "Idle HTML text fills a distant table cell. ".repeat(40);
+    assert!((1025..=2048).contains(&long_cell.len()));
+    text.push_str(&format!(
+        "<table>\n<tr><th>HTML key</th><th>HTML value</th></tr>\n<tr><td>Long cell</td><td>{long_cell}</td></tr>\n</table>\n\n"
+    ));
+    text.push_str(&paragraphs(320, 160));
+    let (mut app, dir) = open_full_preview("md-idle-table-minimap", &text);
+    let tables: Vec<_> = app
+        .preview
+        .markdown
+        .parsed
+        .as_ref()
+        .unwrap()
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, block)| match block {
+            Block::Table(_, rows, _) => {
+                let cells = rows.iter().flatten().count();
+                let bytes: usize = rows.iter().flatten().map(|cell| cell.text.len()).sum();
+                let longest = rows.iter().flatten().map(|cell| cell.text.len()).max();
+                assert!(bytes < 16 * 1024);
+                Some((i, cells, longest.unwrap()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tables.len(), 2);
+    assert!((16..64).contains(&tables[0].1));
+    assert!(tables[0].2 < 1024);
+    assert!(tables[1].1 < 16);
+    assert!((1025..=2048).contains(&tables[1].2));
+    for &(i, ..) in &tables {
+        assert!(!layout(&app).resolved(i));
+        assert!(layout(&app).tops[i] > app.preview.markdown.area.h * 4.0);
+    }
+    assert!(
+        app.preview
+            .markdown
+            .minimap
+            .scene()
+            .iter()
+            .all(|mark| mark.kind != Kind::Table)
+    );
+    let initial_pixels = pixels(&app);
+    let initial_scroll = app.preview.markdown.scroll();
+    let mut clock = Instant::now();
+    let mut checked = [false; 2];
+    // 每个许可只承诺推进有界工作，不要求两毫秒内完成整张表格或整个批次。
+    // 上限覆盖逐段/逐格让出的慢执行环境；正常批量推进会提前退出。
+    for _ in 0..1024 {
+        if checked.iter().all(|&done| done) {
+            break;
+        }
+        assert!(
+            layout(&app).has_idle_work(),
+            "未完成的安全表格不能被永久跳过"
+        );
+        let revision = app.preview.markdown.minimap.revision;
+        let before_pixels = pixels(&app);
+        idle_once(&mut app, &mut clock);
         assert!(!layout(&app).pending());
         assert!(!app.preview.markdown.catch_up.pending);
+        assert!(!app.preview.markdown.idle.ready());
+        assert_eq!(app.preview.markdown.scroll(), initial_scroll);
+        for (table, &(i, ..)) in tables.iter().enumerate() {
+            if checked[table] || !layout(&app).resolved(i) {
+                continue;
+            }
+            let laid = layout(&app);
+            let block = &laid.blocks[i].block;
+            assert!(block.is_shed());
+            assert!(
+                block
+                    .text
+                    .contains(if table == 0 { "Markdown" } else { "Idle HTML" })
+            );
+            let marks: Vec<_> = app
+                .preview
+                .markdown
+                .minimap
+                .scene()
+                .iter()
+                .filter(|mark| {
+                    mark.kind == Kind::Table
+                        && mark.rect.y >= laid.tops[i]
+                        && mark.rect.y < laid.tops[i] + block.height
+                })
+                .collect();
+            // 细线以外还必须有文字；外框证明摘要来自释放前的真实绘制项。
+            assert!(marks.iter().any(|mark| {
+                !mark.outline
+                    && mark.rect.w > laid.key.base * 0.25
+                    && mark.rect.h > laid.key.base * 0.25
+            }));
+            assert!(marks.iter().any(|mark| mark.outline));
+            assert!(app.preview.markdown.minimap.revision > revision);
+            assert_ne!(pixels(&app), before_pixels);
+            checked[table] = true;
+        }
+        // 分片进度也不能通过普通重绘偷偷推进，只有下一次空闲许可可继续。
+        ordinary_frames_keep_idle_progress(&mut app);
     }
+    assert!(
+        checked.iter().all(|&done| done),
+        "安全表格必须最终完成并出现在缩略图中"
+    );
+    let completed_pixels = pixels(&app);
+    assert_ne!(completed_pixels, initial_pixels);
+    ordinary_frames_keep_idle_progress(&mut app);
     assert_eq!(pixels(&app), completed_pixels);
     let _ = std::fs::remove_dir_all(&dir);
 }

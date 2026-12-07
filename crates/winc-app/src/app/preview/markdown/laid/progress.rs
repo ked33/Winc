@@ -1,6 +1,6 @@
 //! 排版条件不变时原位续排；只更新完成的块以及受其高度、字符数影响的位置。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,6 +29,8 @@ pub(crate) struct Progress {
     unresolved: usize,
     /// 安全的离屏候选在建布局时收集，定时唤醒不扫描整篇结构。
     idle_candidates: BTreeSet<usize>,
+    /// 代码与小公式在普通文字、容器和表格之后，每次许可只推进一个块。
+    idle_deferred: BTreeSet<usize>,
     idle_prepared: bool,
     /// 至多保留一个离屏容器的分帧进度；普通滚动不会反复从头测量。
     idle_work: Option<usize>,
@@ -59,22 +61,31 @@ impl Progress {
             hidden,
             unresolved: unresolved.iter().filter(|&&waiting| waiting).count(),
             idle_candidates: BTreeSet::new(),
+            idle_deferred: BTreeSet::new(),
             idle_prepared: false,
             idle_work: None,
         }
     }
 
-    pub(super) fn prepare_idle(&mut self, parsed: &Markdown) {
+    pub(super) fn prepare_idle(&mut self, parsed: &Markdown, toggled: &HashSet<u64>) {
         if self.idle_prepared {
             return;
         }
         self.idle_prepared = true;
-        self.idle_candidates = self
-            .todo
-            .iter()
-            .copied()
-            .filter(|&i| !self.hidden[i] && super::idle::eligible(&parsed.blocks[i]))
-            .collect();
+        for &i in &self.todo {
+            if self.hidden[i] {
+                continue;
+            }
+            match super::idle::priority(&parsed.blocks[i], self.repeats[i], toggled) {
+                Some(super::idle::Priority::Normal) => {
+                    self.idle_candidates.insert(i);
+                }
+                Some(super::idle::Priority::Deferred) => {
+                    self.idle_deferred.insert(i);
+                }
+                None => {}
+            }
+        }
     }
 
     pub(super) fn queue(&mut self, i: usize) {
@@ -119,7 +130,8 @@ impl Laid {
             && !self.full_layout_requested
             && !self.pending()
             && self.near.is_some()
-            && !self.progress.idle_candidates.is_empty()
+            && (!self.progress.idle_candidates.is_empty()
+                || !self.progress.idle_deferred.is_empty())
     }
 
     /// 消费一次空闲许可，在预算内推进有界批次，未完成的容器片段立即让出。
@@ -139,23 +151,25 @@ impl Laid {
             return false;
         };
         let edge = self.blocks_in(near.rows.0, near.rows.1);
+        let deferred = self.progress.idle_candidates.is_empty();
+        let candidates = if deferred {
+            &self.progress.idle_deferred
+        } else {
+            &self.progress.idle_candidates
+        };
         let resumed = self.progress.idle_work.filter(|i| {
-            self.progress.idle_candidates.contains(i)
+            candidates.contains(i)
                 && !edge.contains(i)
                 && !near.blocks.iter().any(|range| range.contains(i))
         });
-        let before = self
-            .progress
-            .idle_candidates
-            .range(..edge.start)
-            .rev()
-            .copied();
-        let after = self.progress.idle_candidates.range(edge.end..).copied();
+        let before = candidates.range(..edge.start).rev().copied();
+        let after = candidates.range(edge.end..).copied();
         let wanted =
             |i: &usize| Some(*i) != resumed && !near.blocks.iter().any(|range| range.contains(i));
         let mut selected = Vec::with_capacity(IDLE_BATCH);
         selected.extend(resumed);
-        let room = IDLE_BATCH - selected.len();
+        let limit = if deferred { 1 } else { IDLE_BATCH };
+        let room = limit - selected.len();
         if backwards {
             selected.extend(before.chain(after).filter(wanted).take(room));
         } else {
@@ -298,7 +312,8 @@ impl Laid {
         let key = self.key;
         self.stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
         if self.stop_offscreen {
-            self.progress.prepare_idle(parsed);
+            self.progress
+                .prepare_idle(parsed, &app.preview.markdown.toggled);
         }
         let near = (self.stop_offscreen || self.blocks.len() > SHED_BLOCKS).then_some(near);
         let mut discarded = false;
@@ -501,11 +516,14 @@ impl Laid {
                 cx.repeat = self.progress.repeats[i];
                 if raw.is_none()
                     && !self.work.contains_key(&i)
-                    && let Some(work) = winc_typeset::StagedBlock::new(block)
+                    && let Some(work) = if idle.is_some() {
+                        winc_typeset::StagedBlock::for_idle(block)
+                    } else {
+                        winc_typeset::StagedBlock::new(block)
+                    }
                 {
                     self.work.insert(i, (self.blocks[i].hash, work));
                 }
-                let started = idle.map(|_| std::time::Instant::now());
                 let done = if let Some((_, work)) = self.work.get_mut(&i) {
                     cx.raw = None;
                     cx.cell = None;
@@ -514,29 +532,8 @@ impl Laid {
                     Some(lay_block(cx, block, key.width, env, raw))
                 };
                 let Some(done) = done else {
-                    // 安全筛选仍不能保证每台机器的单元耗时；超长步骤交回前台按需路径。
-                    if started.is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(4))
-                    {
-                        self.progress.idle_candidates.remove(&i);
-                        self.progress.idle_work = None;
-                        if let Some((_, work)) = self.work.remove(&i) {
-                            memo_refs_changed |= !work.memo_keys().is_empty();
-                            discarded = true;
-                        }
-                        if self.unresolved.get(i).copied().unwrap_or(false) {
-                            let old = &self.blocks[i].block;
-                            memo_refs_changed |= !old.memo.is_empty();
-                            self.blocks[i].block = Arc::new(LaidBlock::new(
-                                old.height,
-                                Vec::new(),
-                                Vec::new(),
-                                "".into(),
-                                0,
-                                Box::default(),
-                            ));
-                            self.progress.images.remove(&i);
-                        }
-                    }
+                    // 保留有界分片的进度。偶发慢片由整帧耗时退避处理，不能因一次
+                    // 冷字体测量或线程被抢占就永久放弃该块，导致缩略图一直缺失。
                     break;
                 };
                 let old = &self.blocks[i].block;
@@ -565,6 +562,7 @@ impl Laid {
                 }
                 self.progress.todo.remove(&i);
                 self.progress.idle_candidates.remove(&i);
+                self.progress.idle_deferred.remove(&i);
                 if self.progress.idle_work == Some(i) {
                     self.progress.idle_work = None;
                 }

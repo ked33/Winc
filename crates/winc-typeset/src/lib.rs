@@ -54,6 +54,7 @@ mod words;
 pub use code::{code_copy_button, token_font};
 pub use colors::Colors;
 pub use diagram::{DiagramColors, DiagramOverrides};
+pub use math::idle_math;
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use staged::StagedBlock;
@@ -1262,39 +1263,18 @@ impl Cx<'_, '_> {
             let flow = self.blocks(&item.blocks, item_x, top, item_room, inner, out);
             first_baseline = first_baseline.or(flow.first_baseline);
             let baseline = flow.first_baseline;
-            match (item.task, start) {
-                _ if item.bare => {}
-                (Some(checked), _) => {
-                    let size = (base * 0.85).round();
-                    let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-                    out.items.push(Item::Check {
-                        rect: Rect::new(
-                            content_x - size - base * 0.45,
-                            line_mid - size / 2.0,
-                            size,
-                            size,
-                        ),
-                        checked,
-                        source: u32::try_from(self.drift().moved(item.task_source))
-                            .unwrap_or(u32::MAX),
-                    });
-                }
-                (None, Some(start)) => {
-                    let marker = format!("{}.", start + i as u64);
-                    let color = self.colors.list_marker.unwrap_or(env.color);
-                    self.marker(&marker, marker_right, top, baseline, color, &mut out.items);
-                }
-                (None, None) => {
-                    // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
-                    let left = *bullet_left.get_or_insert_with(|| {
-                        let x = self.number_marker_x("1.", marker_right);
-                        x + self
-                            .frame
-                            .glyph_left_bearing(Font::new(self.prose, base), '1')
-                    });
-                    self.bullet(left, top, baseline, env, &mut out.items);
-                }
-            }
+            self.list_marker(
+                item,
+                start,
+                i,
+                content_x,
+                marker_right,
+                top,
+                baseline,
+                env,
+                &mut bullet_left,
+                out,
+            );
             // 空的一项也占一行。
             top += flow.height.max(if item.blocks.is_empty() {
                 base * 1.5
@@ -1305,6 +1285,56 @@ impl Cx<'_, '_> {
         Flow {
             height: top - y,
             first_baseline,
+        }
+    }
+
+    /// 同步列表与分帧列表共用标记，尤其保留任务框源位置及 bare 空项语义。
+    #[allow(clippy::too_many_arguments)]
+    fn list_marker(
+        &mut self,
+        item: &ListItem,
+        start: Option<u64>,
+        index: usize,
+        content_x: f32,
+        marker_right: f32,
+        top: f32,
+        baseline: Option<f32>,
+        env: Env,
+        bullet_left: &mut Option<f32>,
+        out: &mut Out,
+    ) {
+        let base = self.base;
+        match (item.task, start) {
+            _ if item.bare => {}
+            (Some(checked), _) => {
+                let size = (base * 0.85).round();
+                let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
+                out.items.push(Item::Check {
+                    rect: Rect::new(
+                        content_x - size - base * 0.45,
+                        line_mid - size / 2.0,
+                        size,
+                        size,
+                    ),
+                    checked,
+                    source: u32::try_from(self.drift().moved(item.task_source)).unwrap_or(u32::MAX),
+                });
+            }
+            (None, Some(start)) => {
+                let marker = format!("{}.", start + index as u64);
+                let color = self.colors.list_marker.unwrap_or(env.color);
+                self.marker(&marker, marker_right, top, baseline, color, &mut out.items);
+            }
+            (None, None) => {
+                // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
+                let left = *bullet_left.get_or_insert_with(|| {
+                    let x = self.number_marker_x("1.", marker_right);
+                    x + self
+                        .frame
+                        .glyph_left_bearing(Font::new(self.prose, base), '1')
+                });
+                self.bullet(left, top, baseline, env, &mut out.items);
+            }
         }
     }
 
@@ -1383,12 +1413,25 @@ fn details_id(block: &Block) -> u64 {
     memo::key(|h| block.hash(h))
 }
 
+/// 查询 details 的实际展开状态；occurrence 是当前顶层块中此前可见的相同 details 数量。
+/// 与排版生成的开合标识共用算法，后台分类无需生成绘制项。
+pub fn details_open(block: &Block, repeat: u32, occurrence: u32, toggled: &HashSet<u64>) -> bool {
+    let Block::Details { open, .. } = block else {
+        return false;
+    };
+    *open != toggled.contains(&toggle_key(details_id(block), repeat, occurrence))
+}
+
+fn toggle_key(base: u64, repeat: u32, occurrence: u32) -> u64 {
+    memo::key(|h| (base, repeat, occurrence).hash(h))
+}
+
 impl Cx<'_, '_> {
     /// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号和块中的出现次数得出。
     pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
         let repeat = self.repeat;
         let n = self.toggles.entry(base).or_default();
-        let id = memo::key(|h| (base, repeat, *n).hash(h));
+        let id = toggle_key(base, repeat, *n);
         *n += 1;
         id
     }

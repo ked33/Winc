@@ -16,6 +16,164 @@ pub fn token_font(kind: TokenKind, size: f32) -> Font {
     }
 }
 
+/// 普通代码块的逐行进度；原文和排版条件由调用方在整个续排期间保持不变。
+/// 词法状态和字节位置随进度保存，缓存被回收也不会从头处理已完成的行。
+#[derive(Default)]
+pub(super) struct CodeWork {
+    layout: Option<CodeLayout>,
+    finished: bool,
+}
+
+struct CodeLayout {
+    pad: f32,
+    gutter: f32,
+    cell: f32,
+    row: Row,
+    language: Option<&'static winc_syntax::Language>,
+    state: winc_syntax::LineState,
+    background: usize,
+    top: f32,
+    first_baseline: Option<f32>,
+    next: Option<usize>,
+    number: usize,
+}
+
+impl CodeWork {
+    pub(super) fn new() -> Self {
+        Self::default()
+    }
+
+    /// 至多排一行；行已全部排完后的下一步提交底色、语言名和复制范围。
+    /// 不能发布中间结果；背景最终插入本叶段的开头，与同步代码框的绘制顺序相同。
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn step(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        block: &Block,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Out,
+    ) -> Option<Flow> {
+        let Block::Code { lang, text, map } = block else {
+            unreachable!("代码续排始终使用同一个代码块");
+        };
+        debug_assert_ne!(lang, "mermaid");
+        self.step_parts(cx, lang, text, map, x, y, width, &mut out.items)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step_parts(
+        &mut self,
+        cx: &mut Cx<'_, '_>,
+        lang: &str,
+        text: &str,
+        map: &SourceMap,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Vec<Item>,
+    ) -> Option<Flow> {
+        if self.finished {
+            return None;
+        }
+        let layout = self.layout.get_or_insert_with(|| {
+            let pad = cx.base;
+            let size = cx.base * 0.95;
+            let line_h = (size * 1.45).round();
+            let metrics = cx.frame.metrics(Font::mono(size));
+            // 行号栏按完整行数定宽；末尾空行与空代码均沿用 split 的语义。
+            let gutter = if cx.line_numbers {
+                (text.split('\n').count().to_string().len() + 1) as f32 * metrics.cell
+            } else {
+                0.0
+            };
+            let language = winc_syntax::fence_language(lang);
+            CodeLayout {
+                pad,
+                gutter,
+                cell: metrics.cell,
+                row: Row {
+                    room: (width - pad * 2.0 - gutter).max(size),
+                    size,
+                    line_h,
+                    ascent: metrics.ascent,
+                    descent: metrics.descent,
+                },
+                language,
+                state: language.map_or(winc_syntax::LineState::Normal, |l| l.start_state()),
+                background: out.len(),
+                top: y + pad,
+                first_baseline: None,
+                next: Some(0),
+                number: 1,
+            }
+        });
+        if let Some(start) = layout.next {
+            let rest = &text[start..];
+            let line = if let Some(end) = rest.find('\n') {
+                layout.next = Some(start + end + 1);
+                &rest[..end]
+            } else {
+                layout.next = None;
+                rest
+            };
+            let source = map
+                .source(start)
+                .and_then(|source| u32::try_from(source).ok())
+                .unwrap_or(0);
+            let piece = cx.code_piece(line, source, layout.language, &mut layout.state, layout.row);
+            let baseline = layout.top + piece.first_baseline.unwrap_or(0.0);
+            layout.first_baseline.get_or_insert(baseline);
+            if cx.line_numbers {
+                cx.code_number(
+                    layout.number,
+                    x + layout.pad + layout.gutter - layout.cell,
+                    baseline,
+                    layout.row.size,
+                    layout.cell,
+                    out,
+                );
+            }
+            cx.paste(
+                &piece,
+                x + layout.pad + layout.gutter,
+                layout.top,
+                source,
+                out,
+            );
+            layout.top += piece.height;
+            layout.number += 1;
+            return None;
+        }
+        let rect = cx.code_footer(
+            lang,
+            layout.language,
+            Rect::new(x, y, width, layout.top - y),
+            out,
+        );
+        out.insert(
+            layout.background,
+            Item::Fill {
+                rect,
+                color: cx.colors.code_block,
+                radius: 6.0,
+            },
+        );
+        // 放在代码后面：按钮盖在文字上。
+        out.push(Item::Code {
+            rect,
+            text: text.into(),
+            diagram: false,
+        });
+        self.finished = true;
+        Some(Flow {
+            height: rect.h,
+            first_baseline: layout.first_baseline,
+        })
+    }
+}
+
 impl Cx<'_, '_> {
     /// 代码块内的行号右对齐，不属于可选择、复制的正文；静态和编辑中的代码框共用。
     pub(super) fn code_number(
@@ -50,68 +208,11 @@ impl Cx<'_, '_> {
         width: f32,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let pad = self.base;
-        let size = self.base * 0.95;
-        let line_h = (size * 1.45).round();
-        let m = self.frame.metrics(Font::mono(size));
-        // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
-        let count = text.split('\n').count();
-        let gutter = match self.line_numbers {
-            true => (count.to_string().len() + 1) as f32 * m.cell,
-            false => 0.0,
-        };
-        let room = (width - pad * 2.0 - gutter).max(size);
-        let language = winc_syntax::fence_language(lang);
-        let mut state = language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
-        let bg_at = out.len();
-        let mut top = y + pad;
-        let mut first_baseline = None;
-        let row = Row {
-            room,
-            size,
-            line_h,
-            ascent: m.ascent,
-            descent: m.descent,
-        };
-        let mut line_start = 0;
-        for (n, line) in text.split('\n').enumerate() {
-            let source = map.source(line_start).and_then(|s| u32::try_from(s).ok());
-            line_start += line.len() + 1;
-            let source = source.unwrap_or(0);
-            let piece = self.code_piece(line, source, language, &mut state, row);
-            let baseline = top + piece.first_baseline.unwrap_or(0.0);
-            first_baseline.get_or_insert(baseline);
-            if self.line_numbers {
-                self.code_number(
-                    n + 1,
-                    x + pad + gutter - m.cell,
-                    baseline,
-                    size,
-                    m.cell,
-                    out,
-                );
+        let mut work = CodeWork::new();
+        loop {
+            if let Some(flow) = work.step_parts(self, lang, text, map, x, y, width, out) {
+                return flow;
             }
-            self.paste(&piece, x + pad + gutter, top, source, out);
-            top += piece.height;
-        }
-        let rect = self.code_footer(lang, language, Rect::new(x, y, width, top - y), out);
-        out.insert(
-            bg_at,
-            Item::Fill {
-                rect,
-                color: self.colors.code_block,
-                radius: 6.0,
-            },
-        );
-        // 放在代码后面：按钮盖在文字上。
-        out.push(Item::Code {
-            rect,
-            text: text.into(),
-            diagram: false,
-        });
-        Flow {
-            height: rect.h,
-            first_baseline,
         }
     }
 

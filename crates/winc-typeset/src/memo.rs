@@ -1,4 +1,4 @@
-//! 排版缓存：段落、单元格（不含图片的行内文字）、代码块的一行和单元格的测量宽度，按内容和
+//! 排版缓存：段落、单元格（不含图片的行内文字）、代码行、测量宽度及有界的小公式，按内容和
 //! 排版条件的哈希保存排版结果，跨次排版保留。
 //!
 //! 长列表、长表格、长代码块各是一个顶层块，修改一个字符即需重排整块；缓存使未修改的项、行和单元格
@@ -13,12 +13,13 @@ use std::sync::Arc;
 use cpui_render::{Rect, Stroke};
 use winc_preview::markdown::Inline;
 
+use super::math::MathBox;
 use super::{Cx, Flow, Item, Para, Span};
 
 /// 清理前允许保留的旧条目数（条）。
 ///
-/// 缓存条目超过当前排版使用的条目数加上该值时清理。每条平均约 0.6 KB（观测值），旧条目
-/// 最多占用约 0.6 MB。
+/// 缓存条目超过当前排版使用的条目数加上该值时清理。普通条目平均约 0.6 KB（观测值）；
+/// 小公式输出较大，另由 math 模块限制条目数和每份绘制项数。
 const SLACK: usize = 1024;
 
 /// 跨次排版留着的排版缓存，见模块说明。
@@ -32,14 +33,16 @@ pub struct Memo {
     pub(crate) lines: HashMap<u64, (Arc<Piece>, winc_syntax::LineState)>,
     /// 量出的（最长词宽，整段宽），都是逻辑像素。
     pub(crate) measures: HashMap<u64, (f32, f32)>,
+    /// 小公式的完整几何；按源码、字号、显示样式与颜色缓存，由 math 模块限制容量。
+    pub(crate) math: HashMap<u64, Arc<MathBox>>,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
     touched: Vec<u64>,
 }
 
 impl Memo {
-    /// 返回三项缓存的条目总数。
+    /// 返回各类缓存的条目总数。
     pub fn len(&self) -> usize {
-        self.flows.len() + self.lines.len() + self.measures.len()
+        self.flows.len() + self.lines.len() + self.measures.len() + self.math.len()
     }
 
     /// 是否没有任何缓存条目。
@@ -107,9 +110,11 @@ impl Memo {
         self.flows.retain(|k, _| live.contains(k));
         self.lines.retain(|k, _| live.contains(k));
         self.measures.retain(|k, _| live.contains(k));
+        self.math.retain(|k, _| live.contains(k));
         self.flows.shrink_to_fit();
         self.lines.shrink_to_fit();
         self.measures.shrink_to_fit();
+        self.math.shrink_to_fit();
     }
 }
 
@@ -420,6 +425,7 @@ mod rebind_tests {
         memo.lines
             .insert(12, (Arc::clone(&piece), winc_syntax::LineState::Normal));
         memo.measures.insert(13, (8.0, 40.0));
+        memo.math.insert(14, Arc::new(MathBox::default()));
         memo.touch(11);
         (memo, piece)
     }
@@ -429,10 +435,11 @@ mod rebind_tests {
         let (mut memo, piece) = populated(10);
         assert!(memo.rebind_key(10, 20));
         memo.prepare(20);
-        assert_eq!(memo.len(), 3);
+        assert_eq!(memo.len(), 4);
         assert!(Arc::ptr_eq(&memo.flows[&11], &piece));
         assert!(Arc::ptr_eq(&memo.lines[&12].0, &piece));
         assert_eq!(memo.measures[&13], (8.0, 40.0));
+        assert!(memo.math.contains_key(&14));
         assert_eq!(&*memo.take_touched(), &[11]);
     }
 

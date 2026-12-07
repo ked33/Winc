@@ -7,21 +7,33 @@
 //!
 //! 坐标和尺寸都是逻辑像素。
 
+use std::hash::Hash;
+use std::sync::Arc;
+
 use cpui_render::{Color, FontKind, Rect, Stroke};
 use winc_preview::markdown::math::{self, Accent, Class, Font, Grid, Node};
 
 use super::{Cx, Item};
 
+mod idle;
 mod support;
+
+#[cfg(test)]
+mod tests;
+
+pub use idle::idle_math;
 
 pub(crate) use support::polyline;
 use support::{drawn_delimiter, italic_letter, letter, named_color, single_glyph, spacing};
 
 /// 括号用放大的字绘制时的最大放大倍数（无量纲，相对于字的自然高度）；更高的括号画出来。
 const GLYPH_STRETCH: f32 = 2.2;
+/// 只缓存通过空闲成本筛选的小公式；条目和单份输出同时有界。
+const CACHE_ENTRIES: usize = 256;
+const CACHE_ITEMS: usize = 256;
 
 /// 排好的一块公式：项的坐标以左端、基线为原点（y 向下）。
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct MathBox {
     /// 宽度（逻辑像素）。
     pub(crate) w: f32,
@@ -112,13 +124,39 @@ impl Cx<'_, '_> {
     /// 正上下方）。
     pub(crate) fn math(&mut self, tex: &str, size: f32, display: bool, color: Color) -> MathBox {
         let color = self.colors.math.unwrap_or(color);
+        let key = (tex.len() <= idle::SOURCE_BYTES).then(|| {
+            super::memo::key(|h| {
+                ("math", tex, size.to_bits(), display, self.prose).hash(h);
+                for color in [color, self.colors.math_error] {
+                    [color.r, color.g, color.b, color.a]
+                        .map(f32::to_bits)
+                        .hash(h);
+                }
+            })
+        });
+        if let Some(key) = key
+            && let Some(cached) = self.memo.math.get(&key).cloned()
+        {
+            self.memo.touch(key);
+            return (*cached).clone();
+        }
         let node = math::parse(tex);
+        let cacheable = key.is_some() && idle::bounded(&node);
         let level = if display { Level::Display } else { Level::Text };
         let mut m = Math {
             cx: self,
             size: size * SCALE,
         };
-        m.node(&node, Env { level, color }).b
+        let laid = m.node(&node, Env { level, color }).b;
+        if cacheable
+            && laid.items.len() <= CACHE_ITEMS
+            && self.memo.math.len() < CACHE_ENTRIES
+            && let Some(key) = key
+        {
+            self.memo.touch(key);
+            self.memo.math.insert(key, Arc::new(laid.clone()));
+        }
+        laid
     }
 }
 

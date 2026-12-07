@@ -20,6 +20,7 @@ mod fence_toggle;
 mod format_boundaries;
 mod format_targets;
 mod format_toggle;
+mod idle_content;
 mod image_delete;
 mod images;
 mod latex;

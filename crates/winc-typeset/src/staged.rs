@@ -1,9 +1,11 @@
-//! 大列表和表格的分帧排版。进度拥有已完成的内容，整块完成前不发布文字或交互范围。
+//! 大列表、表格以及空闲容器的分帧排版。进度拥有已完成内容，整块完成前不发布文字或交互范围。
 
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::*;
+use crate::block::{DetailsLayout, QuoteLayout};
+use crate::code::CodeWork;
 use crate::table::{TableLayout, TableRow};
 
 /// 叶段、表格行或单元格数量的分帧阈值；普通小块仍走同步路径。
@@ -25,6 +27,7 @@ pub struct StagedBlock {
     out: Out,
     text: String,
     chars: usize,
+    toggles: HashMap<u64, u32>,
     memo: Vec<u64>,
     images: Option<HashSet<PathBuf>>,
     draft: BTreeMap<(u32, usize), ()>,
@@ -34,6 +37,7 @@ pub struct StagedBlock {
 enum Work {
     List(ListWork),
     Table(TableWork),
+    Container(ListWork),
 }
 
 impl StagedBlock {
@@ -41,11 +45,31 @@ impl StagedBlock {
     ///
     /// 列表允许段落、标题和嵌套列表。这里仅检查结构，不复制原文或生成绘制项。
     pub fn new(block: &Block) -> Option<Self> {
+        Self::with_idle_tables(block, false)
+    }
+
+    /// 空闲预排按叶段、代码行或单元格让出；调用方先限制单个叶段与整体输出的成本。
+    /// 收起的 details 只排标题，未完成容器不会发布文字、草稿或交互范围。
+    pub fn for_idle(block: &Block) -> Option<Self> {
+        let work = match block {
+            Block::List(..) | Block::Quote(..) | Block::Footnote(..) | Block::Details { .. } => {
+                Work::Container(ListWork::default())
+            }
+            Block::Code { lang, .. } if lang != "mermaid" => Work::Container(ListWork::default()),
+            Block::Table(..) => return Self::with_idle_tables(block, true),
+            _ => return None,
+        };
+        Some(Self::from_work(work))
+    }
+
+    fn with_idle_tables(block: &Block, idle_tables: bool) -> Option<Self> {
         let work = match block {
             Block::List(..) if list_size(block).is_some_and(|n| n > STAGED_MIN) => {
                 Work::List(ListWork::default())
             }
-            Block::Table(aligns, rows, _) if large_table(rows) => {
+            Block::Table(aligns, rows, _)
+                if large_table(rows) || idle_tables && rows.iter().any(|row| !row.is_empty()) =>
+            {
                 let cols = rows
                     .iter()
                     .map(Vec::len)
@@ -59,16 +83,21 @@ impl StagedBlock {
             }
             _ => return None,
         };
-        Some(Self {
+        Some(Self::from_work(work))
+    }
+
+    fn from_work(work: Work) -> Self {
+        Self {
             work,
             out: Out::default(),
             text: String::new(),
             chars: 0,
+            toggles: HashMap::new(),
             memo: Vec::new(),
             images: None,
             draft: BTreeMap::new(),
             finished: false,
-        })
+        }
     }
 
     /// 此进度使用过的缓存键。进度本身拥有完成的绘制项，缓存被回收也不会丢失完成的工作。
@@ -78,7 +107,8 @@ impl StagedBlock {
 
     /// 是否依赖任一已变化的图片，包括尚未排到的列表项或表格单元格。
     ///
-    /// 第一次有效续排时解析整块的图片地址，此后不重扫；尚未开始的进度返回 `false`。
+    /// 第一次有效续排时解析可见内容的图片地址，跳过收起的正文；此后不重扫。
+    /// 尚未开始的进度返回 `false`。
     pub fn uses_any(&self, paths: &[PathBuf]) -> bool {
         self.images
             .as_ref()
@@ -147,12 +177,17 @@ impl StagedBlock {
         // Cx 由同一帧里的其他块共用；只交换缓冲，不复制已完成的文字或绘制项。
         std::mem::swap(&mut cx.text, &mut self.text);
         std::mem::swap(&mut cx.chars, &mut self.chars);
+        std::mem::swap(&mut cx.toggles, &mut self.toggles);
         let previous = cx.memo.take_touched();
         let height = loop {
             let first = self.out.items.len();
             let done = match &mut self.work {
-                Work::List(work) => work.step(cx, block, width, env, &mut self.out),
-                Work::Table(work) => work.step(cx, block, width, env, &mut self.out),
+                Work::List(work) | Work::Container(work) => {
+                    work.step(cx, block, width, env, &mut self.out)
+                }
+                Work::Table(work) => work
+                    .step(cx, block, 0.0, 0.0, width, env, &mut self.out)
+                    .map(|flow| flow.height),
             };
             if matches!(&self.work, Work::List(_)) {
                 // 叶段内部的底色插入只移动本次新增项；已有前缀的序号始终稳定。
@@ -176,6 +211,7 @@ impl StagedBlock {
         }
         std::mem::swap(&mut cx.text, &mut self.text);
         std::mem::swap(&mut cx.chars, &mut self.chars);
+        std::mem::swap(&mut cx.toggles, &mut self.toggles);
         let height = height?;
         self.finished = true;
         self.draft.clear();
@@ -210,18 +246,35 @@ fn image_dependencies(root: &Block, cx: &Cx<'_, '_>) -> HashSet<PathBuf> {
         }
     };
     let mut blocks = vec![root];
+    let mut toggles = HashMap::<u64, u32>::new();
     while let Some(block) = blocks.pop() {
         match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => add(inline),
             Block::List(_, items) => {
-                blocks.extend(items.iter().flat_map(|item| &item.blocks));
+                blocks.extend(items.iter().rev().flat_map(|item| item.blocks.iter().rev()));
             }
             Block::Table(_, rows, _) => {
                 for cell in rows.iter().flatten() {
                     add(cell);
                 }
             }
-            _ => unreachable!("分帧块只包含已检查过的列表或表格内容"),
+            Block::Quote(_, inner) | Block::Footnote(_, inner) => {
+                blocks.extend(inner.iter().rev());
+            }
+            Block::Details {
+                summary,
+                blocks: inner,
+                ..
+            } => {
+                add(summary);
+                let occurrence = toggles.entry(details_id(block)).or_default();
+                let open = details_open(block, cx.repeat, *occurrence, cx.toggled);
+                *occurrence += 1;
+                if open {
+                    blocks.extend(inner.iter().rev());
+                }
+            }
+            Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
         }
     }
     paths
@@ -284,13 +337,23 @@ fn list_size(block: &Block) -> Option<usize> {
     }
 }
 
-/// 路径的每一对下标是（列表项，该项中的块）；首个空路径就是顶层列表。
-fn at_path<'a>(mut block: &'a Block, path: &[usize]) -> &'a Block {
-    for pair in path.as_chunks::<2>().0 {
-        let Block::List(_, items) = block else {
-            unreachable!("分帧列表的结构在续排期间不变");
+/// 子块路径只保存下标，不持有 AST 引用，也不复制尚未排版的原文。
+#[derive(Clone)]
+enum Edge {
+    Item(usize, usize),
+    Child(usize),
+}
+
+type Path = Vec<Edge>;
+
+fn at_path<'a>(mut block: &'a Block, path: &[Edge]) -> &'a Block {
+    for edge in path {
+        block = match (edge, block) {
+            (Edge::Item(item, child), Block::List(_, items)) => &items[*item].blocks[*child],
+            (Edge::Child(child), Block::Quote(_, blocks) | Block::Footnote(_, blocks))
+            | (Edge::Child(child), Block::Details { blocks, .. }) => &blocks[*child],
+            _ => unreachable!("分帧容器的结构在续排期间不变"),
         };
-        block = &items[pair[0]].blocks[pair[1]];
     }
     block
 }
@@ -304,7 +367,7 @@ struct ListWork {
 
 enum Node {
     Block {
-        path: Vec<usize>,
+        path: Path,
         x: f32,
         y: f32,
         width: f32,
@@ -312,10 +375,37 @@ enum Node {
     },
     List(ListCursor),
     Blocks(BlocksCursor),
+    Finish(Finish),
+    Table {
+        path: Path,
+        x: f32,
+        y: f32,
+        width: f32,
+        env: Env,
+        work: TableWork,
+    },
+    Code {
+        path: Path,
+        x: f32,
+        y: f32,
+        width: f32,
+        work: CodeWork,
+    },
+}
+
+enum Finish {
+    Quote(QuoteLayout),
+    Details(DetailsLayout),
+    Footnote {
+        label: String,
+        x: f32,
+        y: f32,
+        env: Env,
+    },
 }
 
 struct ListCursor {
-    path: Vec<usize>,
+    path: Path,
     x: f32,
     y: f32,
     width: f32,
@@ -328,8 +418,8 @@ struct ListCursor {
 }
 
 struct BlocksCursor {
-    path: Vec<usize>,
-    item: usize,
+    path: Path,
+    item: Option<usize>,
     x: f32,
     y: f32,
     width: f32,
@@ -339,6 +429,24 @@ struct BlocksCursor {
     below: Option<f32>,
     waiting: bool,
     first_baseline: Option<f32>,
+}
+
+impl BlocksCursor {
+    fn container(path: Path, x: f32, y: f32, width: f32, env: Env) -> Self {
+        Self {
+            path,
+            item: None,
+            x,
+            y,
+            width,
+            env,
+            top: y,
+            next: 0,
+            below: None,
+            waiting: false,
+            first_baseline: None,
+        }
+    }
 }
 
 impl ListWork {
@@ -374,23 +482,171 @@ impl ListWork {
                     env,
                 } => {
                     let block = at_path(root, &path);
-                    if matches!(block, Block::List(..)) {
-                        self.stack.push(Node::List(ListCursor {
+                    match block {
+                        Block::List(..) => {
+                            self.stack.push(Node::List(ListCursor {
+                                path,
+                                x,
+                                y,
+                                width,
+                                env,
+                                top: y,
+                                next: 0,
+                                waiting: false,
+                                first_baseline: None,
+                                bullet_left: None,
+                            }));
+                        }
+                        Block::Quote(alert, _) => {
+                            let layout = cx.quote_start(*alert, x, y, width, env, out);
+                            let children = BlocksCursor::container(
+                                path,
+                                layout.x,
+                                layout.top,
+                                layout.width,
+                                layout.env,
+                            );
+                            self.stack.push(Node::Finish(Finish::Quote(layout)));
+                            self.stack.push(Node::Blocks(children));
+                            // 提示标题本身也是一个叶段，之后再继续正文。
+                            if alert.is_some() {
+                                return None;
+                            }
+                        }
+                        Block::Footnote(label, _) => {
+                            let env = Env {
+                                color: cx.colors.footnote,
+                                ..env
+                            };
+                            let indent = cx.base * 2.0;
+                            out.anchors.push((format!("fn-{label}"), y));
+                            self.stack.push(Node::Finish(Finish::Footnote {
+                                label: label.clone(),
+                                x,
+                                y,
+                                env,
+                            }));
+                            self.stack.push(Node::Blocks(BlocksCursor::container(
+                                path,
+                                x + indent,
+                                y,
+                                (width - indent).max(1.0),
+                                env,
+                            )));
+                        }
+                        Block::Details { open, summary, .. } => {
+                            let id = cx.toggle_id(details_id(block));
+                            let layout =
+                                cx.details_start(id, *open, summary, x, y, width, env, out);
+                            if layout.open {
+                                let children =
+                                    BlocksCursor::container(path, x, layout.top, width, env);
+                                self.stack.push(Node::Finish(Finish::Details(layout)));
+                                self.stack.push(Node::Blocks(children));
+                            } else {
+                                self.last = Some(layout.heading);
+                            }
+                            return None;
+                        }
+                        Block::Table(aligns, rows, _) => {
+                            let cols = rows
+                                .iter()
+                                .map(Vec::len)
+                                .max()
+                                .unwrap_or(0)
+                                .max(aligns.len());
+                            if cols == 0 {
+                                self.last = Some(Flow {
+                                    height: 0.0,
+                                    first_baseline: None,
+                                });
+                            } else {
+                                self.stack.push(Node::Table {
+                                    path,
+                                    x,
+                                    y,
+                                    width,
+                                    env,
+                                    work: TableWork::new(cols),
+                                });
+                            }
+                        }
+                        Block::Code { lang, .. } if lang != "mermaid" => {
+                            self.stack.push(Node::Code {
+                                path,
+                                x,
+                                y,
+                                width,
+                                work: CodeWork::new(),
+                            });
+                        }
+                        _ => {
+                            self.last = Some(cx.block(block, x, y, width, env, out));
+                            return None;
+                        }
+                    }
+                }
+                Node::Finish(finish) => {
+                    let flow = self.last.take().expect("容器正文已排好");
+                    self.last = Some(match finish {
+                        Finish::Quote(layout) => layout.finish(flow, out),
+                        Finish::Details(layout) => layout.finish(flow),
+                        Finish::Footnote { label, x, y, env } => {
+                            cx.marker(
+                                &format!("{label}."),
+                                x + cx.base * 2.0 - cx.base * 0.40,
+                                y,
+                                flow.first_baseline,
+                                env.color,
+                                &mut out.items,
+                            );
+                            flow
+                        }
+                    });
+                }
+                Node::Table {
+                    path,
+                    x,
+                    y,
+                    width,
+                    env,
+                    mut work,
+                } => {
+                    let done = work.step(cx, at_path(root, &path), x, y, width, env, out);
+                    if let Some(flow) = done {
+                        self.last = Some(flow);
+                    } else {
+                        self.stack.push(Node::Table {
                             path,
                             x,
                             y,
                             width,
                             env,
-                            top: y,
-                            next: 0,
-                            waiting: false,
-                            first_baseline: None,
-                            bullet_left: None,
-                        }));
-                    } else {
-                        self.last = Some(cx.block(block, x, y, width, env, out));
-                        return None;
+                            work,
+                        });
                     }
+                    return None;
+                }
+                Node::Code {
+                    path,
+                    x,
+                    y,
+                    width,
+                    mut work,
+                } => {
+                    let done = work.step(cx, at_path(root, &path), x, y, width, out);
+                    if let Some(flow) = done {
+                        self.last = Some(flow);
+                    } else {
+                        self.stack.push(Node::Code {
+                            path,
+                            x,
+                            y,
+                            width,
+                            work,
+                        });
+                    }
+                    return None;
                 }
                 Node::List(mut state) => {
                     let Block::List(start, items) = at_path(root, &state.path) else {
@@ -402,35 +658,18 @@ impl ListWork {
                     if state.waiting {
                         let flow = self.last.take().expect("列表项已排好");
                         state.first_baseline = state.first_baseline.or(flow.first_baseline);
-                        match start {
-                            Some(start) => {
-                                let marker = format!("{}.", start + state.next as u64);
-                                let color = cx.colors.list_marker.unwrap_or(state.env.color);
-                                cx.marker(
-                                    &marker,
-                                    marker_right,
-                                    state.top,
-                                    flow.first_baseline,
-                                    color,
-                                    &mut out.items,
-                                );
-                            }
-                            None => {
-                                let left = *state.bullet_left.get_or_insert_with(|| {
-                                    let x = cx.number_marker_x("1.", marker_right);
-                                    x + cx
-                                        .frame
-                                        .glyph_left_bearing(Font::new(cx.prose, cx.base), '1')
-                                });
-                                cx.bullet(
-                                    left,
-                                    state.top,
-                                    flow.first_baseline,
-                                    state.env,
-                                    &mut out.items,
-                                );
-                            }
-                        }
+                        cx.list_marker(
+                            &items[state.next],
+                            *start,
+                            state.next,
+                            content_x,
+                            marker_right,
+                            state.top,
+                            flow.first_baseline,
+                            state.env,
+                            &mut state.bullet_left,
+                            out,
+                        );
                         let empty = items[state.next].blocks.is_empty();
                         state.top += flow.height.max(if empty { cx.base * 1.5 } else { 0.0 });
                         state.next += 1;
@@ -454,11 +693,19 @@ impl ListWork {
                     }
                     let child = BlocksCursor {
                         path: state.path.clone(),
-                        item: state.next,
-                        x: content_x,
+                        item: Some(state.next),
+                        x: if items[state.next].bare {
+                            state.x
+                        } else {
+                            content_x
+                        },
                         y: state.top,
                         top: state.top,
-                        width: (state.width - indent).max(1.0),
+                        width: if items[state.next].bare {
+                            state.width
+                        } else {
+                            (state.width - indent).max(1.0)
+                        },
                         env: Env {
                             depth: state.env.depth + 1,
                             ..state.env
@@ -473,10 +720,12 @@ impl ListWork {
                     self.stack.push(Node::Blocks(child));
                 }
                 Node::Blocks(mut state) => {
-                    let Block::List(_, items) = at_path(root, &state.path) else {
-                        unreachable!("分帧列表项始终属于列表");
+                    let blocks = match (at_path(root, &state.path), state.item) {
+                        (Block::List(_, items), Some(item)) => &items[item].blocks,
+                        (Block::Quote(_, blocks) | Block::Footnote(_, blocks), None)
+                        | (Block::Details { blocks, .. }, None) => blocks,
+                        _ => unreachable!("子块始终属于原容器"),
                     };
-                    let blocks = &items[state.item].blocks;
                     if state.waiting {
                         let flow = self.last.take().expect("列表内的块已排好");
                         state.first_baseline = state.first_baseline.or(flow.first_baseline);
@@ -498,7 +747,10 @@ impl ListWork {
                         state.top += below.max(margin);
                     }
                     let mut path = state.path.clone();
-                    path.extend([state.item, state.next]);
+                    path.push(match state.item {
+                        Some(item) => Edge::Item(item, state.next),
+                        None => Edge::Child(state.next),
+                    });
                     let child = Node::Block {
                         path,
                         x: state.x,
@@ -540,14 +792,17 @@ impl TableWork {
     }
 
     /// 先逐格测量并冻结列宽，再逐格排版、整行提交；行高和表头范围与同步路径共用。
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         cx: &mut Cx<'_, '_>,
         block: &Block,
+        x: f32,
+        y: f32,
         width: f32,
         env: Env,
         out: &mut Out,
-    ) -> Option<f32> {
+    ) -> Option<Flow> {
         let Block::Table(aligns, rows, head) = block else {
             unreachable!("分帧表格的结构在续排期间不变");
         };
@@ -582,7 +837,7 @@ impl TableWork {
                 self.row += 1;
                 self.cell = 0;
             }
-            self.layout = Some(cx.table_layout(&self.min, &self.max, 0.0, 0.0, width, 0));
+            self.layout = Some(cx.table_layout(&self.min, &self.max, x, y, width, out.items.len()));
             self.row = 0;
         }
         let layout = self.layout.as_mut().expect("测量结束后列宽已冻结");
@@ -610,10 +865,7 @@ impl TableWork {
             }
         }
         let layout = self.layout.take().expect("所有行属于同一个表格");
-        Some(
-            cx.table_finish(layout, aligns, &None, &mut out.items, &mut out.scrolls)
-                .height,
-        )
+        Some(cx.table_finish(layout, aligns, &None, &mut out.items, &mut out.scrolls))
     }
 }
 
@@ -625,12 +877,21 @@ mod tests {
         bleed: (f32, f32),
         dark: bool,
         image_path: &dyn Fn(&str) -> Option<PathBuf>,
+        check: impl FnMut(&mut Cx<'_, '_>),
+    ) {
+        with_toggled_cx(bleed, dark, image_path, &HashSet::new(), check);
+    }
+
+    fn with_toggled_cx(
+        bleed: (f32, f32),
+        dark: bool,
+        image_path: &dyn Fn(&str) -> Option<PathBuf>,
+        toggled: &HashSet<u64>,
         mut check: impl FnMut(&mut Cx<'_, '_>),
     ) {
         let mut renderer =
             cpui_render::Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
         let images = HashMap::new();
-        let toggled = HashSet::new();
         let mut memo = Memo::default();
         renderer.draw(|frame| {
             let color = Color::hex(0x202020);
@@ -648,7 +909,7 @@ mod tests {
                 image_path,
                 wanted: Vec::new(),
                 memo: &mut memo,
-                toggled: &toggled,
+                toggled,
                 text: String::new(),
                 chars: 0,
                 raw: None,
@@ -671,8 +932,28 @@ mod tests {
     }
 
     fn compare_block(block: &Block, width: f32, bleed: (f32, f32)) {
-        let mut work = StagedBlock::new(block).expect("测试块应分帧");
-        with_cx(bleed, false, &|_| None, |cx| {
+        let work = StagedBlock::new(block).expect("测试块应分帧");
+        compare_work(block, width, bleed, work);
+    }
+
+    fn compare_work(block: &Block, width: f32, bleed: (f32, f32), work: StagedBlock) {
+        compare_configured(block, width, bleed, work, false, 0, &HashSet::new(), 3);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compare_configured(
+        block: &Block,
+        width: f32,
+        bleed: (f32, f32),
+        mut work: StagedBlock,
+        line_numbers: bool,
+        repeat: u32,
+        toggled: &HashSet<u64>,
+        minimum_steps: usize,
+    ) {
+        with_toggled_cx(bleed, false, &|_| None, toggled, |cx| {
+            cx.repeat = repeat;
+            cx.line_numbers = line_numbers;
             let color = Color::hex(0x202020);
             let env = Env { color, depth: 0 };
             let mut out = Out::default();
@@ -683,6 +964,7 @@ mod tests {
             // 模拟同一帧中的其他块留下的上下文；续排不得覆盖它。
             cx.text = "其他块".into();
             cx.chars = 3;
+            cx.toggles = HashMap::from([(u64::MAX, 17)]);
             let mut finished = None;
             for step in 0..20_000 {
                 // 已过期的时限强制每次只做一步；即使缓存完全被回收，进度也不重走前缀。
@@ -690,9 +972,10 @@ mod tests {
                 cx.memo.touch(u64::MAX);
                 let next = work.advance(cx, block, width, env, Instant::now());
                 assert_eq!((&*cx.text, cx.chars), ("其他块", 3));
+                assert_eq!(cx.toggles, HashMap::from([(u64::MAX, 17)]));
                 assert_eq!(&*cx.memo.take_touched(), &[u64::MAX]);
                 if let Some(laid) = next {
-                    assert!(step > 2, "不能首帧同步排完整个大块");
+                    assert!(step >= minimum_steps, "必须在叶段或单元格之间让出");
                     finished = Some(laid);
                     break;
                 }
@@ -830,6 +1113,33 @@ mod tests {
             }
             (Item::Link { rect: ar, url: au }, Item::Link { rect: br, url: bu }) => {
                 assert_eq!((ar, au), (br, bu));
+            }
+            (
+                Item::Check {
+                    rect: ar,
+                    checked: ac,
+                    source: ast,
+                },
+                Item::Check {
+                    rect: br,
+                    checked: bc,
+                    source: bst,
+                },
+            ) => assert_eq!((ar, ac, ast), (br, bc, bst)),
+            (
+                Item::Code {
+                    rect: ar,
+                    text: at,
+                    diagram: ad,
+                },
+                Item::Code {
+                    rect: br,
+                    text: bt,
+                    diagram: bd,
+                },
+            ) => assert_eq!((ar, at, ad), (br, bt, bd)),
+            (Item::Spot { rect: ar, at: aa }, Item::Spot { rect: br, at: ba }) => {
+                assert_eq!((ar, aa), (br, ba));
             }
             (
                 Item::Table {
@@ -1067,6 +1377,256 @@ mod tests {
         }
         html.push_str("</table>");
         compare(&html, 600.0, (0.0, 0.0));
+    }
+
+    #[test]
+    fn idle_tables_below_foreground_thresholds_match_synchronous_layout() {
+        let mut sources = Vec::new();
+        for (cols, rows) in [(2, 8), (3, 21)] {
+            let mut table = format!("|{}\n|{}\n", " 标题 |".repeat(cols), " --- |".repeat(cols));
+            for row in 1..rows {
+                table.push_str(&format!(
+                    "|{}\n",
+                    format!(" {row} 中文 **粗体**<br>折行 |").repeat(cols)
+                ));
+            }
+            sources.push((table, cols * rows));
+        }
+        sources.push((
+            format!(
+                "<table><tr><td>{}</td><td>{}</td></tr></table>",
+                "word 中文 ".repeat(128),
+                "下一格 text ".repeat(96)
+            ),
+            2,
+        ));
+        for (source, expected_cells) in sources {
+            let parsed = winc_preview::markdown::parse(&source);
+            let block = &parsed.blocks[0];
+            let Block::Table(_, rows, _) = block else {
+                panic!("空闲预排测试必须解析为表格");
+            };
+            assert_eq!(rows.iter().map(Vec::len).sum::<usize>(), expected_cells);
+            if expected_cells == 2 {
+                assert!(
+                    rows.iter()
+                        .flatten()
+                        .all(|cell| (1024..2048).contains(&cell.text.len())),
+                    "短 HTML 表格的每个单元格应包含 1–2 KB 文字"
+                );
+            }
+            assert!(StagedBlock::new(block).is_none(), "前台分帧阈值应保持不变");
+            let work = StagedBlock::for_idle(block).expect("空闲预排应允许逐格处理短表格");
+            // compare_work 每次传入已过期的时限，验证持续推进及最终几何、文字和源映射。
+            compare_work(block, 170.0, (10.0, 20.0), work);
+        }
+    }
+
+    #[test]
+    fn idle_containers_keep_nested_geometry_markers_and_source_maps() {
+        for source in [
+            "- first\n- second\n  - nested\n- last\n",
+            "- [ ] first\n\n  > [!TIP]\n  > quoted\n  >\n  > | left | right |\n  > |---|---|\n  > | A | B |\n\n- [x] final\n",
+            "> [!NOTE]\n> heading\n>\n> - [ ] task\n> - ordinary\n>\n> | left | right |\n> |---|---|\n> | long value | second |\n",
+            "<details open><summary>Summary</summary>\n\n- [x] checked\n- second\n\n| left | right |\n|---|---|\n| value | next |\n\n</details>",
+        ] {
+            let parsed = winc_preview::markdown::parse(source);
+            let block = &parsed.blocks[0];
+            assert!(StagedBlock::new(block).is_none());
+            compare_configured(
+                block,
+                150.0,
+                (10.0, 20.0),
+                StagedBlock::for_idle(block).unwrap(),
+                false,
+                0,
+                &HashSet::new(),
+                3,
+            );
+        }
+        let parsed = winc_preview::markdown::parse(
+            "Reference[^1].\n\n[^1]: First\n\n    > Quote\n    >\n    > - [x] nested\n    > - last\n",
+        );
+        let block = parsed
+            .blocks
+            .iter()
+            .find(|block| matches!(block, Block::Footnote(..)))
+            .unwrap();
+        compare_work(
+            block,
+            130.0,
+            (10.0, 20.0),
+            StagedBlock::for_idle(block).unwrap(),
+        );
+        // bare 项没有缩进和圆点；它与后续普通项的几何也必须保持。
+        let bare = winc_preview::markdown::parse("-").blocks.remove(0);
+        let Block::List(_, mut items) = bare else {
+            panic!("bare fixture");
+        };
+        assert!(items[0].bare);
+        items.extend((0..3).map(|_| {
+            list_item(vec![Block::Paragraph(Inline {
+                text: "ordinary".into(),
+                ..Inline::default()
+            })])
+        }));
+        let block = Block::List(None, items);
+        compare_work(
+            &block,
+            140.0,
+            (0.0, 0.0),
+            StagedBlock::for_idle(&block).unwrap(),
+        );
+    }
+
+    #[test]
+    fn idle_details_keep_occurrences_and_skip_closed_image_dependencies() {
+        let detail = winc_preview::markdown::parse(
+            "<details open><summary>same</summary>\n\nvisible body\n\n</details>",
+        )
+        .blocks
+        .remove(0);
+        let root = Block::Quote(None, vec![detail.clone(), detail.clone(), detail.clone()]);
+        let repeat = 2;
+        let toggled = HashSet::from([toggle_key(details_id(&detail), repeat, 1)]);
+        assert!(details_open(&detail, repeat, 0, &toggled));
+        assert!(!details_open(&detail, repeat, 1, &toggled));
+        compare_configured(
+            &root,
+            200.0,
+            (0.0, 0.0),
+            StagedBlock::for_idle(&root).unwrap(),
+            false,
+            repeat,
+            &toggled,
+            3,
+        );
+        let closed = winc_preview::markdown::parse(
+            "<details><summary>closed</summary>\n\n![hidden](hidden.png)\n\n</details>",
+        )
+        .blocks
+        .remove(0);
+        let opened = winc_preview::markdown::parse(
+            "<details open><summary>open</summary>\n\n![shown](shown.png)\n\n</details>",
+        )
+        .blocks
+        .remove(0);
+        let root = Block::Quote(None, vec![closed, opened.clone()]);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let image_path = |url: &str| {
+            calls.borrow_mut().push(url.to_owned());
+            Some(PathBuf::from(url))
+        };
+        // 打开的后代才收集依赖，但收集本身不请求图片。
+        with_cx((0.0, 0.0), false, &image_path, |cx| {
+            let dependencies = image_dependencies(&root, cx);
+            assert_eq!(dependencies, HashSet::from([PathBuf::from("shown.png")]));
+            assert_eq!(&*calls.borrow(), &["shown.png"]);
+            assert!(cx.wanted.is_empty());
+        });
+        calls.borrow_mut().clear();
+        let toggled = HashSet::from([toggle_key(details_id(&opened), 0, 0)]);
+        with_toggled_cx((0.0, 0.0), false, &image_path, &toggled, |cx| {
+            assert!(image_dependencies(&root, cx).is_empty());
+            assert!(calls.borrow().is_empty());
+            let mut work = StagedBlock::for_idle(&root).unwrap();
+            let env = Env {
+                color: Color::hex(0x202020),
+                depth: 0,
+            };
+            let mut completed = None;
+            for _ in 0..10 {
+                if let Some(laid) = work.advance(cx, &root, 200.0, env, Instant::now()) {
+                    completed = Some(laid);
+                    break;
+                }
+            }
+            let laid = completed.expect("收起的正文不应阻塞标题预排");
+            assert_eq!(&*laid.text, "closed\nopen\n");
+            assert!(cx.wanted.is_empty());
+            assert!(calls.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    fn idle_code_resumes_lines_and_preserves_nested_frames() {
+        for source in [
+            "```rust\n/* first\nsecond */\n\tlet s = \"中文😀\";\n\n```",
+            "```bash\ncat <<-'END'\n\tEND\n# outside\n```",
+            "```unknown\nlast without newline",
+            "```\n```",
+            "> before\n>\n> ```rust\n> /* first\n> second */\n> let x = 1;\n> ```\n>\n> - [x] after\n",
+            "- [ ] before\n\n  ```rust\n  let x = 1;\n  let y = 2;\n  ```\n\n- [x] after\n",
+        ] {
+            let parsed = winc_preview::markdown::parse(source);
+            let block = &parsed.blocks[0];
+            for numbers in [false, true] {
+                compare_configured(
+                    block,
+                    140.0,
+                    (10.0, 20.0),
+                    StagedBlock::for_idle(block).unwrap(),
+                    numbers,
+                    0,
+                    &HashSet::new(),
+                    1,
+                );
+            }
+        }
+        // 不只对比共享核心：过期预算一次只新增一行，末尾空行和复制原文有固定预期。
+        let block = winc_preview::markdown::parse("```rust\na\n\n```")
+            .blocks
+            .remove(0);
+        let Block::Code { text, .. } = &block else {
+            panic!("代码 fixture");
+        };
+        assert_eq!(text, "a\n");
+        with_cx((0.0, 0.0), false, &|_| None, |cx| {
+            let mut work = StagedBlock::for_idle(&block).unwrap();
+            let env = Env {
+                color: Color::hex(0x202020),
+                depth: 0,
+            };
+            for (expected, source) in [("a\n", 8), ("a\n\n", 10)] {
+                assert!(
+                    work.advance(cx, &block, 200.0, env, Instant::now())
+                        .is_none()
+                );
+                assert_eq!(work.text, expected);
+                assert_eq!(work.chars, expected.chars().count());
+                let span = work
+                    .out
+                    .items
+                    .iter()
+                    .rev()
+                    .find_map(|item| match item {
+                        Item::Text {
+                            span: Some(span), ..
+                        } => Some(span),
+                        _ => None,
+                    })
+                    .expect("空代码行也保留原文位置");
+                assert_eq!(span.source, Some(source));
+                assert!(
+                    !work
+                        .out
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, Item::Code { .. }))
+                );
+            }
+            assert!(
+                work.advance(cx, &block, 200.0, env, Instant::now())
+                    .is_none()
+            );
+            let laid = work
+                .advance(cx, &block, 200.0, env, Instant::now())
+                .unwrap();
+            assert_eq!(&*laid.text, "a\n\n");
+            assert!(laid.items.iter().any(
+                |item| matches!(item, Item::Code { text, diagram: false, .. } if &**text == "a\n")
+            ));
+        });
     }
 
     #[test]
