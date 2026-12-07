@@ -3,8 +3,6 @@
 
 use super::*;
 
-pub(crate) use winc_preview::markdown::slug;
-
 /// 快照中的拖动把手与实际折叠箭头之间的距离使用界面相同的列宽和箭头大小。
 pub(crate) fn fold_arrow_center(left: f32, area: Rect) -> f32 {
     overlay::fold_arrow(heading_fold_column(left, area)).0

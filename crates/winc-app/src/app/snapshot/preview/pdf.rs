@@ -1,6 +1,5 @@
 //! PDF 预览的测试：翻页、缩放、查找和位置的记录。
 
-#[cfg(any(target_os = "macos", windows))]
 use super::*;
 
 #[test]
@@ -99,6 +98,43 @@ fn table_edits_do_not_scroll_the_page() {
     assert_eq!(app.preview.markdown.scroll(), scroll, "删表格");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 宽度超过一行的流程图：多个子图并排，节点文字较长，结构来自实际的架构图。
+const WIDE_DIAGRAM: &str = "```mermaid
+flowchart TD
+  subgraph FE[前端构建]
+    Next[Next.js 16 / React 19<br/>Chat UI / Admin Console]
+  end
+  User[用户 / 管理员浏览器]
+  subgraph Go[Go 单运行时]
+    Static[静态资源托管]
+    Gin[Gin HTTP API]
+    App[Application<br/>权限 / 路由 / 文件 / 计费 / 审计]
+    Infra[Infra Adapters<br/>协议 / 数据 / 缓存 / 存储]
+  end
+  subgraph Ext[外部能力]
+    Models[模型服务商<br/>OpenAI / Anthropic / Google / xAI / OpenRouter]
+    Tools[工具服务<br/>MCP / 官方原生工具]
+    Extractors[可选文件处理<br/>Tika / Docling / OCR]
+  end
+  subgraph Data[数据与存储]
+    DB[PostgreSQL + pgvector<br/>或 SQLite + sqlite-vec]
+    Cache[Redis 或进程内缓存]
+    Storage[本地文件 / S3 兼容存储]
+  end
+  Next --> Static
+  User --> Static
+  User --> Gin
+  Gin --> App
+  App --> Infra
+  Infra --> Models
+  Infra --> Tools
+  Infra --> Extractors
+  Infra --> DB
+  Infra --> Cache
+  Infra --> Storage
+```
+";
 
 #[test]
 fn wide_diagrams_shrink_to_fit_the_page() {

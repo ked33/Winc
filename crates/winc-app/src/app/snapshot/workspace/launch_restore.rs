@@ -1,16 +1,13 @@
 //! 显式打开普通文件的冷启动同样恢复旧现场，新目标保持当前标签。
 
 use winc_config::{Session, State, Tab};
+use winc_editor::goto::TargetPos;
 
 use super::*;
 use crate::cli::{Args, Diff, Target};
 
 fn target(path: &Path) -> Target {
-    Target {
-        path: path.to_path_buf(),
-        line: None,
-        col: None,
-    }
+    Target::path(path.to_path_buf())
 }
 
 fn state_with_tabs(folder: &Path, paths: &[PathBuf]) -> State {
@@ -86,8 +83,7 @@ fn opening_a_restored_file_reuses_its_tab_and_keeps_the_requested_position() {
     let state = state_with_tabs(&dir, &paths);
     let args = Args {
         targets: vec![Target {
-            line: Some(1),
-            col: Some(4),
+            pos: Some(TargetPos::point(2, Some(5))),
             ..target(&paths[1])
         }],
         ..Args::default()
@@ -188,8 +184,7 @@ fn explicit_first_line_wins_over_previous_place_and_dirty_backup_caret() {
         );
         let args = Args {
             targets: vec![Target {
-                line: Some(0),
-                col: Some(0),
+                pos: Some(TargetPos::point(1, Some(1))),
                 ..target(&path)
             }],
             ..Args::default()

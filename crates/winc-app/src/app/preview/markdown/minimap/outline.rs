@@ -247,6 +247,7 @@ mod tests {
             Item::Table {
                 rect,
                 align: None,
+                caret_prefix: None,
                 cols: Arc::from([]),
                 rows: Arc::from([]),
                 head: None,

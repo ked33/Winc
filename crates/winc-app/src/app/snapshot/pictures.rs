@@ -7,6 +7,9 @@ use winit::event::TouchPhase;
 
 mod copy;
 
+/// 图片四周的留白（逻辑像素），与图片视口保持一致。
+const MARGIN: f32 = 24.0;
+
 /// 打开一张 8 × 8 的位图：按原大小显示，远小于预览区域。
 fn small_image(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);

@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::app::workspace::outline::OUTLINE_DELAY;
+use crate::app::workspace::outline::{OUTLINE_DELAY, OUTLINE_HEADER};
 use crate::app::{OutlineEmpty, OutlineTarget};
 use crate::keymap::Action;
 

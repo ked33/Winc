@@ -2,7 +2,8 @@
 //! 行」、结果菜单、滚动条，以及悬停与按下的目标一致。
 
 use super::*;
-use crate::keymap::Action;
+use crate::keymap::{Action, Context};
+use winit::keyboard::{Key, NamedKey};
 
 #[test]
 fn the_exclude_field_toggles_searching_ignored_files() {

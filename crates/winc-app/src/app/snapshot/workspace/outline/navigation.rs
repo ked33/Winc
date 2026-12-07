@@ -2,6 +2,7 @@
 
 use super::*;
 use winc_editor::PreviewMode;
+use winit::keyboard::{Key, NamedKey};
 
 fn settle(app: &mut App) {
     for _ in 0..4 {

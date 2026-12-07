@@ -5,6 +5,7 @@ use winc_editor::EntryKind;
 
 use super::*;
 use crate::app::status::breadcrumb::{FolderEntry, folder_entries};
+use crate::app::status::motion::STATUS_SLIDE;
 
 #[test]
 fn every_crumb_opens_the_folder_it_names() {
