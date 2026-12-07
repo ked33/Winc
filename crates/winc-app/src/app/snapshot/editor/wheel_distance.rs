@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::Clock;
+use crate::app::animation::ease_out;
 use crate::app::scroll::ScrollTarget;
 use winc_editor::PreviewMode;
 use winit::event::TouchPhase;
@@ -158,12 +158,21 @@ fn different_distances_finish_in_the_same_animation_duration() {
         app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
         let distance = pixels(&app, false) as f32;
         reset(&mut app, false);
-        let half = Clock::stopped(LENGTH, LENGTH / 2);
-        app.start_wheel_glide((0.0, -distance), half);
-        assert_eq!(app.scroll.wheel.glide.as_ref().unwrap().clock.linear(), 0.5);
+        app.start_wheel_glide((0.0, -distance));
+        app.scroll
+            .wheel
+            .glide
+            .as_mut()
+            .unwrap()
+            .freeze(LENGTH, LENGTH / 2);
         app.advance_wheel_glide();
-        assert!((pixels(&app, false) - f64::from(distance * half.progress())).abs() < 0.01);
-        app.scroll.wheel.glide.as_mut().unwrap().clock = Clock::stopped(LENGTH, LENGTH);
+        assert!((pixels(&app, false) - f64::from(distance * ease_out(0.5))).abs() < 0.01);
+        app.scroll
+            .wheel
+            .glide
+            .as_mut()
+            .unwrap()
+            .freeze(LENGTH, LENGTH);
         app.advance_wheel_glide();
         assert!((pixels(&app, false) - f64::from(distance)).abs() < 0.01);
         assert!(app.scroll.wheel.glide.is_none());

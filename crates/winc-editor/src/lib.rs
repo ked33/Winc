@@ -31,6 +31,7 @@ pub use document::disk::{
 };
 pub use document::encoding::Encoding;
 pub use document::large::LargeText;
+pub use document::lsp::ProblemLines;
 pub use document::progress::ReadProgress;
 pub use document::{
     ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE, OpenError,
@@ -46,19 +47,22 @@ pub use editing::modal::ModalPattern;
 pub use editing::search::{MAX_MATCHES, Search, TextSearch};
 pub use editing::{paste, scopes};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
-pub use navigation::{bookmarks, definition, keypath, links, symbols, usages};
+pub use navigation::{bookmarks, definition, goto, keypath, links, symbols, usages};
 pub use tools::{ai, format, host, http, latex, remote_env, shell, wsl};
+pub use winc_search::{DEFAULT_EXCLUDE, rules_for, set_exclude};
 pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, Untitled, replace_in_document, replace_in_file, untitled_id, untitled_key,
 };
-pub use workspace::prompt::{MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt};
+pub use workspace::prompt::{
+    MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
+};
 pub use workspace::tree::{
     DirEntry, DirFetch, DirFetched, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Expansion,
-    FolderLinks, Workspace, copy_entry, create_at, list_dir, move_at, natural_cmp, rename_at,
-    segment_name,
+    FolderLinks, Workspace, copy_entry, create_at, list_dir, list_dir_sorted, move_at, natural_cmp,
+    rename_at, segment_name, sort_entries,
 };
 pub use workspace::watch::{Changes, Watcher};
 
@@ -375,7 +379,7 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_output(&mut self, title: &str, text: &str) -> usize {
-        self.show_readonly(title, |id| Document::output(id, title, text))
+        self.show_readonly(title, None, |id| Document::output(id, title, text))
     }
 
     /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
@@ -402,7 +406,7 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_reading(&mut self, title: &str, reading: Reading) -> usize {
-        self.show_readonly(title, |id| Document::reading(id, title, reading))
+        self.show_readonly(title, None, |id| Document::reading(id, title, reading))
     }
 
     /// 新建终端标签并切换过去，返回标签序号；同名终端仍各占一个标签。
@@ -429,23 +433,23 @@ impl Editor {
 
     /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）。
     ///
-    /// `slot` 已经关闭或不是差异标签时按 [`Editor::show_diff`] 查找或新建。逐个预览多个文件的
-    /// 改动时只占一个标签。
+    /// `slot` 不可用时按标题查找或新建。查找标签时跳过 `except`。
     pub fn show_diff_in(
         &mut self,
         slot: Option<DocumentId>,
         title: &str,
         mut view: diff_view::DiffView,
+        except: Option<DocumentId>,
     ) -> usize {
         view.set_unified(self.diff_unified);
         view.set_collapse(self.diff_collapse, 0);
-        let index = slot.and_then(|id| {
+        let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
             self.documents
                 .iter()
                 .position(|d| d.id == id && d.diff.is_some())
         });
         let Some(index) = index else {
-            return self.show_diff(title, view);
+            return self.show_readonly(title, except, |id| Document::diff(id, title, view));
         };
         let doc = &mut self.documents[index];
         let fresh = Document::diff(doc.id, title, view);
@@ -484,20 +488,25 @@ impl Editor {
     /// 在只读标签中显示并排差异，标签标题为 `title`，并切换到该标签。
     ///
     /// 已存在标题相同、没有对应文件的标签时，替换为新的差异而不新开标签。返回标签序号（从 0 起）。
-    pub fn show_diff(&mut self, title: &str, mut view: diff_view::DiffView) -> usize {
-        view.set_unified(self.diff_unified);
-        view.set_collapse(self.diff_collapse, 0);
-        self.show_readonly(title, |id| Document::diff(id, title, view))
+    pub fn show_diff(&mut self, title: &str, view: diff_view::DiffView) -> usize {
+        self.show_diff_in(None, title, view, None)
     }
 
     /// 在没有对应文件、标题为 `title` 的标签中显示 `make` 创建的文档并切换到该标签。
     ///
     /// 已有这样的标签时替换内容、保留文档标识，没有时新建。返回标签序号（从 0 起）。
-    fn show_readonly(&mut self, title: &str, make: impl FnOnce(DocumentId) -> Document) -> usize {
-        let existing = self
-            .documents
-            .iter()
-            .position(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
+    fn show_readonly(
+        &mut self,
+        title: &str,
+        except: Option<DocumentId>,
+        make: impl FnOnce(DocumentId) -> Document,
+    ) -> usize {
+        let existing = self.documents.iter().position(|d| {
+            Some(d.id) != except
+                && !d.terminal
+                && d.path.is_none()
+                && d.title.as_deref() == Some(title)
+        });
         let index = match existing {
             Some(index) => {
                 let slot = &mut self.documents[index];
@@ -539,6 +548,17 @@ impl Editor {
         let index = self.insert_tab(document);
         self.active = Some(index);
         index
+    }
+
+    /// 接过另一个窗口交来的文档 `document`（由 [`Self::close_everywhere`] 取出）：重新编号，丢掉
+    /// 它在原窗口各窗格里的视图状态和语言服务器的同步状态，再按 [`Self::insert_document`] 放入。
+    ///
+    /// 文本、未保存的修改、撤销记录、光标和书签随文档保留。
+    pub fn adopt_document(&mut self, mut document: Document) -> usize {
+        document.id = self.allocate_id();
+        document.parked = document::Parked::default();
+        document.detach_lsp();
+        self.insert_document(document)
     }
 
     /// 把新文档作为前台窗格的最后一个标签，沿用窗口的只读状态，返回它的标签序号（从 0 起）。
@@ -588,25 +608,27 @@ impl Editor {
 
     /// 关闭第 `index` 个标签并返回其文档；`index` 越界时返回 `None`。
     ///
-    /// 关闭活动标签后，活动标签切换到右侧相邻的标签；右侧没有标签时切换到左侧。文档的书签
-    /// 存入 [`Self::bookmarks`]，折叠的块存入 [`Self::folds`]。
+    /// 关闭活动标签后返回打开它的来源标签（见 [`Self::set_tab_opener`]）；没有来源时切换到右侧
+    /// 相邻的标签，右侧没有时切换到左侧。文档的书签存入 [`Self::bookmarks`]，折叠的块存入
+    /// [`Self::folds`]。
     pub fn close(&mut self, index: usize) -> Option<Document> {
         if index >= self.panes.shown {
             return None;
         }
+        let id = self.documents[index].id;
+        let opener = self.panes.take_opener(self.panes.focused, id);
         self.panes.shown -= 1;
         // 其他窗格里还开着：只从前台窗格去掉，文档留着。
-        if self.panes.elsewhere(self.documents[index].id) {
+        let closed = if self.panes.elsewhere(id) {
             let mut document = self.documents.remove(index);
             document.forget_view(self.panes.focused);
             self.documents.push(document);
-            self.after_close(index);
-            return None;
-        }
-
-        let document = self.forget(index);
-        self.after_close(index);
-        Some(document)
+            None
+        } else {
+            Some(self.forget(index))
+        };
+        self.after_close(index, opener);
+        closed
     }
 
     /// 关闭文档 `id`，不管它是哪些窗格的标签。其他窗格因此没有标签时连窗格一起去掉；前台窗格
@@ -644,13 +666,16 @@ impl Editor {
         document
     }
 
-    /// 前台窗格的第 `index` 个标签去掉以后，活动标签换到右侧相邻的，右侧没有时换到左侧。
-    fn after_close(&mut self, index: usize) {
+    /// 前台窗格的第 `index` 个标签去掉以后调整活动标签：去掉的是活动标签时换到来源标签
+    /// `opener`，没有来源时换到右侧相邻的，右侧没有时换到左侧。
+    fn after_close(&mut self, index: usize, opener: Option<DocumentId>) {
         let shown = self.panes.shown;
         self.active = match self.active {
             _ if shown == 0 => None,
             Some(active) if active > index => Some(active - 1),
-            Some(active) if active == index => Some(index.min(shown - 1)),
+            Some(active) if active == index => opener
+                .and_then(|id| self.tabs().iter().position(|d| d.id == id))
+                .or(Some(index.min(shown - 1))),
             other => other,
         };
     }

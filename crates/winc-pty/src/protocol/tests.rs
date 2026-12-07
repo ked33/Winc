@@ -190,6 +190,24 @@ fn from_helper() -> Vec<FromHelper> {
             tab: 1,
             event: Event::Command(CommandMark::Output),
         },
+        FromHelper::Event {
+            tab: 2,
+            event: Event::Open {
+                path: b"/srv/\xff.rs".to_vec(),
+                directory: false,
+                line: 1 << 40,
+                col: 5,
+            },
+        },
+        FromHelper::Event {
+            tab: 3,
+            event: Event::Open {
+                path: b"/srv/src".to_vec(),
+                directory: true,
+                line: 0,
+                col: 0,
+            },
+        },
         FromHelper::Process {
             tab: 1,
             name: "cargo".into(),

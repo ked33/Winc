@@ -6,6 +6,7 @@ mod background;
 #[cfg_attr(test, allow(dead_code))]
 mod clipboard;
 mod cloak;
+mod corners;
 mod display_link;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
@@ -20,6 +21,7 @@ mod touch;
 pub(crate) use background::WindowBackground;
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use clipboard::{clipboard_bitmap, clipboard_has_image};
+pub(crate) use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;

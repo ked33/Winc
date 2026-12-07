@@ -31,6 +31,7 @@ mod macos;
 mod portal;
 #[cfg(any(windows, target_os = "macos", test))]
 mod recents;
+mod relaunch;
 mod release_notes;
 mod shell_command;
 mod shell_integration;
@@ -57,8 +58,6 @@ static ALLOC: large_alloc::LargeAlloc = large_alloc::LargeAlloc;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-use winc_core::Lines;
 
 use winc_config::{Config, Session, State};
 use winc_editor::Editor;
@@ -129,6 +128,7 @@ pub fn run() {
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
     problems.extend(keymap::install_from(&config));
+    app::install_extension_languages(&config);
     for problem in &problems {
         eprintln!("winc: {problem}");
     }
@@ -161,7 +161,7 @@ pub fn run() {
     // 闭或读标准输入，总是自己打开；测量时、指定了 `--new-instance` 时也不交出去。读不了的目标现在
     // 就报告：之后可能交给其他进程，错误不再回到这个终端。
     let mut args = args;
-    if let Err(message) = cli::check_diffs(&args) {
+    if let Err(message) = cli::check_inputs(&args) {
         eprintln!("winc: {message}");
         std::process::exit(1);
     }
@@ -317,6 +317,7 @@ pub fn run() {
     (app.editor).set_align_columns(app.config.align_columns != Some(false));
     app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
     app.state = state;
+    app.vim_restore_history();
     if restored_folder {
         app.restore_launch_group();
     }
@@ -331,6 +332,7 @@ pub fn run() {
     if args.one_off() {
         app.start_one_off(&args);
         app.open_diffs(&args.diffs);
+        app.start_merges(&args.merges);
     } else {
         app.store.state_path = state_path;
         app.backup.root = backup_root;
@@ -366,6 +368,7 @@ pub fn run() {
             None => {}
         }
         app.open_diffs(&args.diffs);
+        app.start_merges(&args.merges);
     }
 
     winc.add(key, app);
@@ -382,13 +385,19 @@ pub fn run() {
     if winc.fails_on_exit() {
         std::process::exit(1);
     }
+    // 更新程序启动新版本时不再重复启动。
     #[cfg(not(target_os = "macos"))]
-    updates::after_exit();
+    let relaunched = updates::after_exit();
+    #[cfg(target_os = "macos")]
+    let relaunched = false;
+    if !relaunched {
+        relaunch::after_exit();
+    }
 }
 
 /// 普通文件启动继承上次现场；显式工作区、远端和有目标的独立实例保持原来的启动语义。
 pub(crate) fn restore_previous(args: &cli::Args) -> bool {
-    if args.one_off() {
+    if args.one_off() || !args.merges.is_empty() {
         return false;
     }
     // 无目标启动仍沿用已有行为，包括 --new-instance 和仅 --diff。
@@ -410,8 +419,8 @@ pub(crate) fn restore_previous(args: &cli::Args) -> bool {
 pub(crate) struct Opened {
     /// 需要提示用户的问题。
     pub problems: Vec<String>,
-    /// 文档读取和会话恢复后要跳到的显式（行，列），从 0 起。
-    pub jumps: Vec<(winc_editor::DocumentId, usize, usize)>,
+    /// 文档读取和会话恢复后要跳到的显式位置。
+    pub jumps: Vec<(winc_editor::DocumentId, winc_editor::goto::TargetPos)>,
     /// 要打开的项目文件，在窗口建好后打开（见 [`App::open_folder_now`]）。
     pub project: Option<PathBuf>,
 }
@@ -463,20 +472,19 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
         }
         let index = editor.open_tab_or_new(&target.path);
         // 会话、备份和旧浏览位置恢复后再落实显式行列，包括普通文件和第 1 行第 1 列。
-        if let Some(line) = target.line {
-            jumps.push((editor.documents[index].id, line, target.col.unwrap_or(0)));
+        if let Some(pos) = target.pos {
+            jumps.push((editor.documents[index].id, pos));
         }
         if winc_editor::opens_as_large(&target.path) {
             first_file.get_or_insert(index);
             continue;
         }
         editor.load(index);
-        if let Some(line) = target.line {
+        if let Some(pos) = target.pos {
+            // 光标停在起点，范围比窗口高时显示起点（同 `App::go_to_target`）。
             let doc = &mut editor.documents[index];
-            let text = doc.text();
-            let line = line.min(text.line_count().saturating_sub(1));
-            let pos = text.line_col_to_pos(line, target.col.unwrap_or(0));
-            doc.selection = winc_core::Selection::point(pos);
+            let (start, end) = pos.resolve(doc.text());
+            doc.selection = winc_core::Selection::new(end, start);
         }
         first_file.get_or_insert(index);
     }
@@ -502,9 +510,16 @@ fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens) -> bool {
         left: instance::absolute(&d.left),
         right: instance::absolute(&d.right),
     });
+    let merges = args.merges.iter().map(|m| cli::Merge {
+        ours: instance::absolute(&m.ours),
+        theirs: instance::absolute(&m.theirs),
+        base: instance::absolute(&m.base),
+        result: instance::absolute(&m.result),
+    });
     instance::forward_to_app(&instance::Launch {
         targets: targets.collect(),
         diffs: diffs.collect(),
+        merges: merges.collect(),
         token: tokens.forwarded().map(str::to_owned),
     })
 }

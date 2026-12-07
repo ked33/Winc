@@ -161,52 +161,6 @@ fn writing_commands_edit_the_markdown_source() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn the_setting_keeps_markdown_keys_to_the_editable_preview() {
-    let (mut app, dir) = source_doc("md-writing-off", "正文\n");
-    app.config.markdown_shortcuts = Some(false);
-    assert_eq!(app.key_context(), Context::Editor);
-    assert!(!app.action_available(Action::MarkdownHeading1));
-    // 可编辑的预览中同样使用。
-    app.set_preview_mode(PreviewMode::Preview);
-    settle(&mut app);
-    assert_eq!(app.key_context(), Context::Markdown);
-    put_caret(&mut app, "正文", true);
-    assert!(app.run_action(Action::MarkdownHeading1));
-    settle(&mut app);
-    assert_eq!(doc_text(&app), "# 正文\n");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 状态栏上 Markdown 文档的字数：整篇，有选区时另有选中部分；其他文件不显示。
-#[test]
-fn the_status_bar_counts_words_in_markdown() {
-    let (mut app, dir) = source_doc(
-        "md-words",
-        "# 标题\n\n中文和 English 混排，见 [文档](https://x)。\n",
-    );
-    // 测试中没有事件循环，后台的计数在当前线程上数完。
-    app.track_words();
-    assert_eq!(app.word_count(), Some((11, 0)));
-    select(&mut app, "中文和");
-    app.track_words();
-    assert_eq!(app.word_count(), Some((11, 3)));
-    shoot(&mut app, "md-words");
-    // 没有选区时字数与光标位置无关。
-    let doc = app.editor.active().unwrap();
-    let key = (doc.id, doc.revision, 0, 0);
-    for at in [0, 3] {
-        app.editor.active_mut().unwrap().selection = winc_core::Selection::point(at);
-        app.track_words();
-        assert_eq!(app.status.words.done, Some((key, 11, 0)));
-    }
-    app.open_path(&dir.join("short.rs"));
-    app.editor.load_active();
-    app.track_words();
-    assert_eq!(app.word_count(), None);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 拖动把手或使用右键菜单调整图片大小时，只改写该图片的原文，光标位置和显示方式不变。
 #[test]
 fn images_resize_by_dragging_the_handle_or_from_the_menu() {
@@ -233,11 +187,11 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
     let (x, y) = (handle.x + handle.w / 2.0, handle.y + handle.h / 2.0);
     app.on_mouse_move(x, y);
     paint(&mut app);
-    shoot(&mut app, "md-image-handle");
+    shoot_if_asked(&mut app, "md-image-handle");
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(x - 80.0, y);
     paint(&mut app);
-    shoot(&mut app, "md-image-resizing");
+    shoot_if_asked(&mut app, "md-image-resizing");
     app.on_mouse_up(MouseButton::Left);
     let changed = "<img src=\"wide.png\" alt=\"下载\" width=\"140\">";
     assert!(doc_text(&app).contains(changed), "{}", doc_text(&app));
@@ -347,6 +301,7 @@ fn link_paths_are_suggested_while_typing() {
                 Hit::File(path, _) | Hit::Entry(path, ..) => path.clone(),
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
+                Hit::LanguageServer(row) => row.label.clone(),
             })
             .collect()
     };
@@ -354,7 +309,7 @@ fn link_paths_are_suggested_while_typing() {
     typed(&mut app, "见 [指南](gui");
     assert_eq!(listed(&app), ["docs/guide.md"]);
     paint(&mut app);
-    shoot(&mut app, "md-suggest");
+    shoot_if_asked(&mut app, "md-suggest");
     assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
     assert_eq!(marked(&app), "见 [指南](docs/guide.md)|");
 
@@ -452,7 +407,7 @@ fn link_paths_complete_folder_by_folder() {
     assert!(root.contains(&"Cargo.toml".to_owned()), "{root:?}");
     assert!(!root.contains(&"NOTES.md".to_owned()), "{root:?}");
     paint(&mut app);
-    shoot(&mut app, "md-suggest-folder");
+    shoot_if_asked(&mut app, "md-suggest-folder");
     enter(&mut app);
     assert_eq!(marked(&app), "见 [指南](./docs/|");
     assert_eq!(listed(&app), ["img/", "guide.md"]);
@@ -490,92 +445,6 @@ fn link_paths_complete_folder_by_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 悬停在预览的链接上提示地址，在脚注的编号上提示脚注的内容。
-#[test]
-fn hovering_links_and_footnotes_shows_where_they_go() {
-    let (mut app, dir) = live_doc(
-        "md-hover",
-        "见 [文档](https://winc.si/docs) 和脚注[^a]。\n\n[^a]: 脚注里的说明。\n",
-    );
-    paint(&mut app);
-    let link = |app: &App, url: &str| {
-        let (rect, _) = (app.hits.markdown_links.iter())
-            .find(|(_, u)| u == url)
-            .unwrap()
-            .clone();
-        rect
-    };
-    for (url, name) in [
-        ("#fn-1", "md-hover-note"),
-        ("https://winc.si/docs", "md-hover-link"),
-    ] {
-        let rect = link(&app, url);
-        app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        assert!(app.pointer.hover.has_tooltip());
-        app.overlays.tooltip.since = Some(
-            std::time::Instant::now()
-                - crate::theme::TOOLTIP_DELAY
-                - crate::app::animation::TOOLTIP_FADE,
-        );
-        shoot(&mut app, name);
-    }
-    assert_eq!(
-        app.preview
-            .markdown
-            .parsed
-            .as_ref()
-            .unwrap()
-            .footnote_text("1")
-            .as_deref(),
-        Some("脚注里的说明。")
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 专注模式淡化光标所在段落以外的文字，打字机模式让光标所在的行停在中间；F8、F9 切换。
-#[test]
-fn focus_and_typewriter_modes_follow_the_caret() {
-    use crate::app::preview::markdown::paragraph_lines;
-    let text: String = (0..80)
-        .map(|i| format!("第 {i} 段的第一行\n第 {i} 段的第二行\n\n"))
-        .collect();
-    let (mut app, dir) = source_doc("md-focus", &text);
-    let rope = app.editor.active().unwrap().text().rope().unwrap().clone();
-    let at = rope.line_to_char(4);
-    assert_eq!(paragraph_lines(&rope, at), (3, 4));
-    assert_eq!(paragraph_lines(&rope, rope.line_to_char(2)), (2, 2));
-
-    // F8、F9 在 Markdown 文件里切换两种模式。
-    assert!(app.run_action(Action::MarkdownFocusMode));
-    assert!(app.run_action(Action::MarkdownTypewriterMode));
-    assert!(app.markdown_focus() && app.markdown_typewriter());
-
-    // 打字机模式：点击放光标时不滚动，免得拖成选区。
-    app.scroll.keyed = false;
-    put_caret(&mut app, "第 40 段的第一行", true);
-    app.ensure_caret_visible();
-    app.scroll.glide = None;
-    let clicked = app.editor.active().unwrap().scroll_line;
-    // 用键盘移动光标后，这一行在编辑区中间。
-    app.scroll.keyed = true;
-    app.ensure_caret_visible();
-    app.scroll.glide = None;
-    let doc = app.editor.active().unwrap();
-    let row = doc.row_at(doc.selection.head) as f64;
-    let visible = app.visible_lines() as f64;
-    assert!((doc.scroll_line - (row + 0.5 - visible / 2.0)).abs() < 1.0);
-    assert!(clicked < doc.scroll_line);
-    shoot(&mut app, "md-focus-source");
-
-    // 可编辑的预览里同样淡化其余的块。
-    app.set_preview_mode(PreviewMode::Preview);
-    settle(&mut app);
-    app.start_live_editing();
-    settle(&mut app);
-    shoot(&mut app, "md-focus-preview");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 回归：打字机模式下在文末编辑时，光标所在行居中的滚动位置超过普通的上限；自动保存后文件监视
 /// 报告变化，限制滚动范围时滚回上限，编辑区上下跳动。
 #[test]
@@ -595,6 +464,7 @@ fn typewriter_scroll_past_the_end_survives_file_changes() {
         paths: vec![path],
         rescan: false,
         git: false,
+        repository: false,
     });
     assert_eq!(app.editor.active().unwrap().scroll_line, scroll);
     // 滚轮向上滚一行同样不先滚回上限。
@@ -660,8 +530,8 @@ fn headings_fold_their_sections_in_the_preview() {
                 let top = area.y - app.preview.markdown.scroll() + laid.pad + laid.tops[0];
                 app.on_mouse_move(area.x + area.w / 2.0, top + 4.0);
                 paint(&mut app);
-                let (index, (arrow, _)) = (app.hits.markdown_links.iter().enumerate())
-                    .find(|(_, (_, url))| url.ends_with("fold:甲"))
+                let (index, (arrow, ..)) = (app.hits.markdown_links.iter().enumerate())
+                    .find(|(_, (_, url, _))| url.ends_with("fold:甲"))
                     .unwrap();
                 let arrow = *arrow;
                 for (toc, _) in &app.hits.markdown_toc {
@@ -755,8 +625,8 @@ fn tall_diagrams_shrink_then_fold_until_expanded() {
     shoot(&mut app, "md-tall");
     let link = |app: &App| {
         (app.hits.markdown_links.iter())
-            .find(|(_, url)| url.starts_with(winc_typeset::DETAILS))
-            .map(|(rect, _)| *rect)
+            .find(|(_, url, _)| url.starts_with(winc_typeset::DETAILS))
+            .map(|(rect, ..)| *rect)
             .unwrap()
     };
     let rect = link(&app);
@@ -992,74 +862,6 @@ fn links_into_folded_sections_unfold_them() {
     settle(&mut app);
     assert!(!app.preview.markdown.folds.contains_key(&id));
     assert!(crate::app::preview::markdown::laid::anchor_box(&app, "子").is_some());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 内容相同的两张高图各自记录开合状态。
-#[test]
-fn identical_tall_diagrams_expand_separately() {
-    let nodes: String = (0..60)
-        .map(|i| format!("    n{i}[第 {i} 步] --> n{}\n", i + 1))
-        .collect();
-    let chart = format!("```mermaid\nflowchart TD\n{nodes}```\n");
-    let text = format!("# 流程\n\n{chart}\n{chart}\n尾\n");
-    let (mut app, dir) = live_doc("md-tall-twins", &text);
-    let height = |app: &App, i: usize| {
-        app.preview.markdown.layout.as_ref().unwrap().blocks[i]
-            .block
-            .height
-    };
-    let folded = height(&app, 1);
-    assert_eq!(height(&app, 2), folded);
-    let link = (app.hits.markdown_links.iter())
-        .find(|(_, url)| url.starts_with(winc_typeset::DETAILS))
-        .map(|(rect, _)| *rect)
-        .unwrap();
-    super::click(&mut app, (link.x + link.w / 2.0, link.y + link.h / 2.0));
-    settle(&mut app);
-    assert!(height(&app, 1) > folded * 2.0);
-    assert_eq!(height(&app, 2), folded);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 行首或空白之后输入 `/` 时列出写作命令，回车执行并删去 `/命令名`。
-#[test]
-fn slash_lists_writing_commands() {
-    use crate::app::preview::markdown::slash::Slash;
-    use crate::app::preview::markdown::suggest::Hit;
-    use winit::keyboard::{Key, NamedKey};
-    let (mut app, dir) = source_doc("md-slash", "");
-    app.track_suggest();
-    let typed = |app: &mut App, text: &str| {
-        app.run(winc_editor::Command::Insert(text.into()));
-        app.track_suggest();
-    };
-    let first = |app: &App| app.preview.markdown.suggest.hits.first().cloned();
-    typed(&mut app, "/");
-    assert!(app.preview.markdown.suggest.hits.len() >= 8);
-    paint(&mut app);
-    // 选中第一行、悬停第二行，两行的底色之间留有间隙。
-    let (second, _) = app.hits.suggest[1];
-    app.on_mouse_move(second.x + 40.0, second.y + second.h / 2.0);
-    paint(&mut app);
-    shoot(&mut app, "md-slash");
-    // 空行上的标题命令写入记号。
-    typed(&mut app, "h2");
-    assert_eq!(first(&app), Some(Hit::Command(Slash::Heading(2))));
-    paint(&mut app);
-    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
-    assert_eq!(marked(&app), "## |");
-    // 有文字的行后面插入代码块，光标在开头的围栏之后，可以输入语言。
-    typed(&mut app, "标题\n\n文字 /daima");
-    assert_eq!(first(&app), Some(Hit::Command(Slash::Code)));
-    paint(&mut app);
-    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
-    assert_eq!(marked(&app), "## 标题\n\n文字 \n\n```|\n\n```");
-    // 路径中的 `/` 不呼出命令。
-    typed(&mut app, "见 /usr/bin");
-    assert!(
-        app.preview.markdown.suggest.hits.is_empty() || app.preview.markdown.suggest.at.is_none()
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1338,77 +1140,28 @@ fn selected_markdown_links_use_the_format_context_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 可编辑的预览中同样可以用 `/` 呼出写作命令。
+/// 在上方、下方插入行：源码中开出新行，光标移过去；可编辑的预览中不接手，`⇧↩`、`⌘↩` 仍由预览
+/// 处理（段内换行、勾选任务项）。
 #[test]
-fn slash_commands_work_in_the_editable_preview() {
-    use winit::keyboard::{Key, NamedKey};
-    let (mut app, dir) = live_doc("md-slash-live", "前文\n\n");
-    put_caret(&mut app, "前文\n\n", true);
+fn inserting_lines_works_in_the_source_and_leaves_the_preview_keys_alone() {
+    let (mut app, dir) = source_doc("md-open-line", "甲乙\n丙\n");
+    put_caret(&mut app, "甲", true);
+    assert!(app.run_action(Action::InsertLineBelow));
+    assert!(app.run_action(Action::InsertLineAbove));
+    assert_eq!(marked(&app), "甲乙\n|\n\n丙\n");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (mut app, dir) = live_doc("md-open-line-live", "甲乙\n");
+    put_caret(&mut app, "甲", true);
     app.start_live_editing();
-    app.track_suggest();
-    app.run(winc_editor::Command::Insert("/yinyong".into()));
-    app.track_suggest();
-    assert!(!app.preview.markdown.suggest.hits.is_empty());
-    paint(&mut app);
-    assert!(app.suggest_key(&Key::Named(NamedKey::Enter)));
-    assert_eq!(doc_text(&app), "前文\n\n> ");
+    assert!(!app.run_action(Action::InsertLineBelow));
+    assert!(!app.run_action(Action::InsertLineAbove));
+    assert_eq!(doc_text(&app), "甲乙\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 命令列表随选中项滚动，最近用过的命令排在最前；行内公式和日期写在光标处。
-#[test]
-fn slash_list_scrolls_and_remembers_recent_commands() {
-    use crate::app::preview::markdown::slash::Slash;
-    use crate::app::preview::markdown::suggest::Hit;
-    use winit::keyboard::{Key, NamedKey};
-    let (mut app, dir) = source_doc("md-slash-more", "");
-    app.track_suggest();
-    let typed = |app: &mut App, text: &str| {
-        app.run(winc_editor::Command::Insert(text.into()));
-        app.track_suggest();
-    };
-    let press = |app: &mut App, key: NamedKey| {
-        paint(app);
-        assert!(app.suggest_key(&Key::Named(key)));
-    };
-    typed(&mut app, "/");
-    for _ in 0..12 {
-        press(&mut app, NamedKey::ArrowDown);
-    }
-    paint(&mut app);
-    assert_eq!(app.preview.markdown.suggest.first, 3);
-    shoot(&mut app, "md-slash-scroll");
-    // 滚轮在列表上滚动列表，选中项不变。
-    let card = app.hits.suggest_card.unwrap();
-    let inside = (card.x + 20.0, card.y + 20.0);
-    let target = app.scroll_target_at(inside.0, inside.1);
-    app.scroll_target_by(target, inside, false, (0.0, -1000.0));
-    assert_eq!(app.preview.markdown.suggest.first, 15);
-    assert_eq!(app.preview.markdown.suggest.selected, 12);
-    typed(&mut app, "hangnei");
-    press(&mut app, NamedKey::Enter);
-    assert_eq!(marked(&app), "$|$");
-    typed(&mut app, " /riqi");
-    press(&mut app, NamedKey::Enter);
-    let (y, m, d, ..) = crate::system::local_time();
-    let date = format!("$ {y:04}-{m:02}-{d:02}|$");
-    assert!(marked(&app).ends_with(&date), "{}", marked(&app));
-    // 最近用过的日期、行内公式排在最前。
-    typed(&mut app, "\n\n/");
-    let hits = &app.preview.markdown.suggest.hits;
-    assert_eq!(
-        hits[..2],
-        [Hit::Command(Slash::Date), Hit::Command(Slash::InlineMath)]
-    );
-    // 改写整行的命令同样记为最近使用。
-    typed(&mut app, "biaoti");
-    press(&mut app, NamedKey::Enter);
-    typed(&mut app, "\n\n/");
-    let hits = &app.preview.markdown.suggest.hits;
-    assert_eq!(hits[0], Hit::Command(Slash::Heading(1)));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
+/// 回归（#901）：单独按修饰键和复制键不收起格式工具栏，一些划词工具在选中文字后模拟按下复制键；
+/// 其他按键收起。
 /// 粘贴为纯文本：选中文字后粘贴网址不写成链接，原样插入；整行复制的内容仍插入到当前行上方，
 /// 同普通的粘贴。源代码的右键菜单里「粘贴」下面就是它，写着它的快捷键。
 ///

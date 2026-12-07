@@ -14,6 +14,10 @@ pub(crate) use apple::Presenter;
 ///
 /// iOS uses the whole screen, as `inner_size` is only the safe area; the UI handles the insets.
 pub(crate) fn surface_size(window: &winit::window::Window) -> winit::dpi::PhysicalSize<u32> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(size) = web::surface_size(window) {
+        return size;
+    }
     if cfg!(target_os = "ios") {
         window.outer_size()
     } else {

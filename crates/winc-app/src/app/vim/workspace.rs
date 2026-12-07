@@ -9,7 +9,7 @@ use winc_editor::DocumentId;
 use winc_i18n::t;
 use winc_vim::command::ENTRIES;
 use winc_vim::{Focusing, Kind, Mode, Support};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::shared;
 use crate::app::{App, Focus};
@@ -173,6 +173,9 @@ impl App {
             _ => return false,
         };
         let key = Key::Named(named);
+        // 换成的方向键不带原按键的修饰键（例如 `G` 带来的 `Shift` 不应扩选，
+        // `Ctrl-D` 带来的 `Ctrl` 不应算作组合键）。
+        self.pointer.modifiers = ModifiersState::empty();
         match listed {
             Listed::Tree => self.on_key_tree(&key),
             Listed::Results => self.results_key(&key),
@@ -188,6 +191,7 @@ impl App {
                 self.on_key_editor(&event, false);
             }
         }
+        self.pointer.modifiers = modifiers;
         self.request_redraw();
         true
     }
@@ -212,6 +216,8 @@ impl App {
 
     /// 把焦点移到侧栏、编辑区或终端。
     pub(super) fn vim_focus(&mut self, focusing: Focusing) {
+        use crate::app::terminal::Dock;
+
         let editor = self.editor.active.is_some();
         let to_editor = |app: &mut App| {
             if editor {
@@ -229,9 +235,16 @@ impl App {
                 self.run_action(Action::ToggleTerminal);
             }
             Focusing::Down => {}
-            // 依次轮换：侧栏、编辑区、已打开的终端。
-            Focusing::Next if in_editor && self.terminal.open => {
+            // 依次轮换：侧栏、编辑区、可见的默认面板和另一侧面板。
+            Focusing::Next if in_editor && self.terminal.dock_visible(Dock::Primary) => {
                 self.run_action(Action::ToggleTerminal);
+            }
+            Focusing::Next
+                if self.terminal.dock_visible(Dock::Other)
+                    && (in_editor
+                        || (in_terminal && self.terminal_action_dock() == Dock::Primary)) =>
+            {
+                self.focus_terminal_dock(Dock::Other);
             }
             Focusing::Next if in_editor || in_terminal => {
                 self.run_action(Action::FocusSidebar);
@@ -305,8 +318,11 @@ impl App {
         true
     }
 
-    /// 各窗口共用的历史为空时，读入状态文件中的命令行历史与查找历史。
-    pub(super) fn vim_restore_history(&mut self) {
+    /// 各窗口共用的历史为空时，读入状态文件中的命令行历史与查找历史；Vim 模式关闭时不做任何事。
+    pub(crate) fn vim_restore_history(&mut self) {
+        if self.vim.is_none() {
+            return;
+        }
         let mut shared = shared();
         if shared.search_history().is_empty() && shared.command_history().is_empty() {
             let (searches, commands) = (&self.state.vim_searches, &self.state.vim_commands);

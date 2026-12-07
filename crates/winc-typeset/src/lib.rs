@@ -46,6 +46,7 @@ mod inline;
 mod math;
 mod memo;
 mod raw;
+mod slice;
 mod staged;
 mod table;
 mod toc;
@@ -57,6 +58,7 @@ pub use diagram::{DiagramColors, DiagramOverrides};
 pub use math::idle_math;
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
+pub use slice::TextSlice;
 pub use staged::StagedBlock;
 pub use table::cell_content;
 pub use toc::VirtualToc;
@@ -217,7 +219,7 @@ impl LaidBlock {
     pub fn shed(&self) -> LaidBlock {
         let images = self.image_paths().cloned();
         let links = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url } => Some((Arc::clone(url), rect.y, rect.h)),
+            Item::Link { rect, url, .. } => Some((Arc::clone(url), rect.y, rect.h)),
             _ => None,
         });
         LaidBlock {
@@ -244,7 +246,7 @@ impl LaidBlock {
         let kept = self.shed.iter().flat_map(|shed| shed.links.iter());
         let kept = kept.map(|(u, y, h)| (&**u, *y, *h));
         let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url } => Some((&**url, rect.y, rect.h)),
+            Item::Link { rect, url, .. } => Some((&**url, rect.y, rect.h)),
             _ => None,
         });
         let mut links = kept.chain(drawn);
@@ -468,8 +470,8 @@ pub enum Item {
         x: f32,
         /// 基线相对顶层块左上角的纵坐标。
         baseline: f32,
-        /// 文字内容。
-        text: Arc<str>,
+        /// 文字内容：段落中的文字共享整段，绘制时用 [`TextSlice::draw`]。
+        text: TextSlice,
         /// 字体：种类、字号（逻辑像素）与粗体、斜体。
         font: Font,
         /// 颜色。
@@ -527,6 +529,8 @@ pub enum Item {
         rect: Rect,
         /// 链接的地址。
         url: Arc<str>,
+        /// 跨越所有折行的链接文字。预览控件为 `None`。
+        text: Option<Arc<str>>,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -567,6 +571,8 @@ pub enum Item {
         rect: Rect,
         /// 光标所在列的对齐方式。
         align: Option<Align>,
+        /// 光标位于隐藏的单元格前缀时的原文位置和内容起点，均为相对顶层块的字节偏移。
+        caret_prefix: Option<(usize, usize)>,
         /// 各列的宽度。
         cols: Arc<[f32]>,
         /// 各行的高度。
@@ -1254,8 +1260,10 @@ impl Cx<'_, '_> {
             if i > 0 {
                 top += base * LIST_GAP;
             }
-            // 记号之后没有空格的空项：记号按文字排在列表的左边缘，不画圆点和序号。
-            let (item_x, item_room) = if item.bare {
+            // 记号后面没有空格的空项，或光标在记号上、记号随正文显示为原文时：按文字排在列表的
+            // 左边缘，不画圆点、序号和勾选框。
+            let raw_marker = item.bare || self.shows_list_marker(item);
+            let (item_x, item_room) = if raw_marker {
                 (x, width)
             } else {
                 (content_x, room)
@@ -1263,18 +1271,20 @@ impl Cx<'_, '_> {
             let flow = self.blocks(&item.blocks, item_x, top, item_room, inner, out);
             first_baseline = first_baseline.or(flow.first_baseline);
             let baseline = flow.first_baseline;
-            self.list_marker(
-                item,
-                start,
-                i,
-                content_x,
-                marker_right,
-                top,
-                baseline,
-                env,
-                &mut bullet_left,
-                out,
-            );
+            if !raw_marker {
+                self.list_marker(
+                    item,
+                    start,
+                    i,
+                    content_x,
+                    marker_right,
+                    top,
+                    baseline,
+                    env,
+                    &mut bullet_left,
+                    out,
+                );
+            }
             // 空的一项也占一行。
             top += flow.height.max(if item.blocks.is_empty() {
                 base * 1.5

@@ -1,7 +1,5 @@
 //! 很小的窗口的测试：窗口比界面的各部分还小时仍然布局、绘制和处理输入，不因几何退化而 panic。
 
-use cpui_render::Renderer;
-
 use super::*;
 use crate::keymap::Action;
 
@@ -22,8 +20,8 @@ fn log_stays_inside_the_editor() {
             app.panels.sidebar.view = SidebarView::Commit;
             app.config.terminal_enabled = Some(true);
             app.config.terminal_right = Some(right);
-            app.terminal.open = true;
-            app.terminal.maximized = true;
+            app.terminal.primary.open = true;
+            app.terminal.primary.maximized = true;
             paint(&mut app);
             let toolbar = app.commit_parts().header;
             let pixels = |app: &App| {
@@ -255,7 +253,7 @@ fn exercise(app: &mut App, size: (f32, f32)) {
 /// 回归：菜单打开时窗口缩到比菜单还小（最小化时窗口尺寸为 0）。
 #[test]
 fn an_open_menu_survives_a_window_smaller_than_itself() {
-    let dir = sample_folder("tiny-menu");
+    let dir = sample_folder("tiny-open-menu");
     let mut app = app_with(&dir.join("short.rs"), false);
     paint(&mut app);
     let at = tree_row_center(&app, 1);

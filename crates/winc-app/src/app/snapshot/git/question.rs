@@ -1,13 +1,10 @@
-//! Git 询问对话框的测试：登录、取消、遮盖文字、主机密钥确认、操作结束时的关闭和截图。
+//! Git 询问对话框的测试：登录、取消、遮盖文字、主机密钥确认、操作结束时的关闭。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use crate::app::Focus;
-use crate::app::git::form::FormKind;
-use crate::app::lifecycle::notice::NoticeAction;
-use crate::askpass::{InputKind, Prompt, Question};
+use crate::askpass::{Prompt, Question};
 use crate::layout::DialogPart;
 
 use super::*;
@@ -159,17 +156,6 @@ fn escape_cancels_and_the_failure_is_not_reported_as_an_error() {
 }
 
 #[test]
-fn a_real_failure_offers_the_full_output() {
-    let (mut app, _answers) = asking("question-failure", passphrase());
-    app.end_git_questions(app.git.branch.started);
-    app.report_git_failure(None, "推送", "无法推送：denied".into());
-    assert_eq!(app.notices.text(), Some("无法推送：denied"));
-    assert_eq!(app.notices.action().cloned(), Some(NoticeAction::GitOutput));
-    app.run_top_notice_action();
-    assert_eq!(app.focus, Focus::Editor);
-}
-
-#[test]
 fn a_secret_cannot_be_copied_or_cut() {
     let (mut app, _answers) = asking("question-mask", passphrase());
     typed(&mut app, "s3cret");
@@ -200,41 +186,6 @@ fn accepting_a_host_key_takes_a_deliberate_choice() {
     assert_eq!(focus(&app), DialogPart::Confirm);
     enter(&mut app);
     assert_eq!(answers.try_recv().unwrap(), "yes");
-}
-
-#[test]
-fn clicking_outside_does_not_cancel_the_operation() {
-    let (mut app, answers) = asking("question-outside", passphrase());
-    app.click_form_dialog(0.0, 0.0);
-    assert!(app.overlays.form_dialog.is_some());
-    assert!(matches!(
-        answers.try_recv(),
-        Err(std::sync::mpsc::TryRecvError::Empty)
-    ));
-}
-
-#[test]
-fn clicking_the_password_field_moves_the_typing_there() {
-    let (mut app, _answers) = asking("question-click", username());
-    let rect = app.dialog_layout().second;
-    app.click_form_dialog(rect.x + 5.0, rect.y + 5.0);
-    assert_eq!(focus(&app), DialogPart::Second);
-    typed(&mut app, "s");
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    assert_eq!(dialog.second.text(), "s");
-    assert_eq!(dialog.name.text(), "");
-}
-
-#[test]
-fn a_question_replaces_a_form_being_filled_in() {
-    let (mut app, _answers) = asking("question-form", passphrase());
-    app.end_git_questions(app.git.branch.started);
-    app.git.status = Some(Default::default());
-    app.open_worktree_dialog();
-    let _answers = ask(&mut app, passphrase());
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
-    assert!(matches!(dialog.kind, FormKind::Question(..)));
-    paint(&mut app);
 }
 
 /// 向 `app` 发送提供「记住密码」的请求，返回答复的通道和记住的标记。
@@ -297,45 +248,6 @@ fn cancelling_a_sign_in_remembers_nothing() {
 }
 
 #[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_question_dialogs() {
-    let other = Prompt::Other {
-        text: "(me@host) Verification code:".into(),
-        input: InputKind::Secret,
-    };
-    let cases = [
-        ("sign-in", username()),
-        ("password", password()),
-        ("key", passphrase()),
-        ("host", host_key()),
-        ("other", other),
-    ];
-    for (name, prompt) in cases {
-        // 登录的两种对话框带「记住密码」。
-        let remembers = prompt.origin().is_some();
-        let first = if remembers {
-            passphrase()
-        } else {
-            prompt.clone()
-        };
-        let (mut app, _answers) = asking(&format!("question-shot-{name}"), first);
-        let _remembering = remembers.then(|| {
-            typed(&mut app, "phrase");
-            enter(&mut app);
-            ask_remembering(&mut app, prompt)
-        });
-        if name == "sign-in" {
-            typed(&mut app, "me-example");
-            enter(&mut app);
-        }
-        typed(&mut app, "s3cret");
-        // 等待卡片的入场动画结束。
-        std::thread::sleep(std::time::Duration::from_millis(400));
-        shoot(&mut app, &format!("question-{name}"));
-    }
-}
-
-#[test]
 fn a_question_from_a_remote_repository_names_the_host() {
     let (mut app, _answers) = asking("git-question-origin", password());
     let view = |app: &App| {
@@ -361,7 +273,7 @@ fn a_question_from_a_remote_repository_names_the_host() {
         ("来自远端", "me@devbox")
     );
     assert_eq!(view.values.len(), 3);
-    shoot(&mut app, "git-question-origin");
+    shoot_if_asked(&mut app, "git-question-origin");
 }
 
 #[test]

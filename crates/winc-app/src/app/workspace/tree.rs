@@ -357,6 +357,26 @@ impl App {
         if !ws.set_hide_non_text_files(self.config.tree_hide_non_text_files == Some(true)) {
             return;
         }
+        self.tree_display_changed();
+    }
+
+    /// 自定义扩展名语言变化后，重新判定缓存中的文件是否属于支持的文本类型。
+    pub(in crate::app) fn refresh_tree_file_types(&mut self) {
+        if self
+            .editor
+            .workspace
+            .as_mut()
+            .is_some_and(Workspace::refresh_file_types)
+        {
+            self.tree_display_changed();
+        }
+    }
+
+    /// 行顺序或过滤结果变化后，按路径重定位输入框，清理旧行号关联的界面状态。
+    fn tree_display_changed(&mut self) {
+        let Some(ws) = &self.editor.workspace else {
+            return;
+        };
         self.panels.tree.motion = None;
         self.panels.tree.overflow = None;
         self.hits.tree_segments.clear();
@@ -375,6 +395,22 @@ impl App {
         self.cancel_tree_drag();
         self.clamp_tree_scroll();
         self.request_redraw();
+    }
+
+    /// 让文件树按设置排序（`tree.sortOrder`）；需要补齐修改时间时在后台重读已缓存的目录。
+    pub(in crate::app) fn apply_tree_sort_order(&mut self) {
+        let order = self.config.tree_sort_order.unwrap_or_default();
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
+        if ws.sort_order() == order {
+            return;
+        }
+        let needs_rescan = ws.set_sort_order(order);
+        if needs_rescan {
+            self.rescan_tree(|_| {});
+        }
+        self.tree_display_changed();
     }
 
     /// 返回第 `index` 行里横坐标 `x` 处合并显示的目录；不在其中时返回 `None`。
@@ -402,17 +438,19 @@ impl App {
         }
     }
 
-    /// 切换侧栏的显示（`⌘B`、`⌘1` 和顶栏按钮）。
+    /// 通过命令或顶栏按钮切换侧栏的显示。
     ///
-    /// 显示时焦点交给文件树或搜索输入框，隐藏时还给编辑区；焦点在终端里时保持不变。
+    /// 显示或隐藏时保留终端及其输入框的焦点。其他情况下，显示时焦点交给当前侧栏视图，
+    /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.panels.sidebar.visible);
+        if self.focus.in_terminal() {
+            return;
+        }
         self.focus = match (self.panels.sidebar.visible, self.panels.sidebar.view) {
             (true, SidebarView::Files) => Focus::Tree,
-            (true, SidebarView::Search) if self.editor.workspace.is_some() => Focus::GlobalQuery,
-            (true, SidebarView::Search) => self.focus,
+            (true, SidebarView::Search) => Focus::GlobalQuery,
             (true, SidebarView::Commit) => self.commit_view_focus(),
-            (false, _) if self.focus == Focus::Terminal => Focus::Terminal,
             (false, _) => Focus::Editor,
         };
     }

@@ -253,7 +253,11 @@ impl App {
     /// 处理一个触摸事件：坐标换算为逻辑像素后识别手势，转换为鼠标点击、滚动或拖动。
     pub(in crate::app) fn on_touch(&mut self, touch: Touch) {
         self.stop_middle_scroll();
-        let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
         let point = (
             touch.location.x as f32 / scale,
             touch.location.y as f32 / scale,
@@ -318,14 +322,16 @@ impl App {
     }
 
     fn start_touch_window(&mut self, (x, y): Point, operation: WindowTouch) {
+        // 双击标签区的空白处新建未命名文件，全屏时同样可用。
+        let double = operation == WindowTouch::Move && self.title_bar_pressed(x, y);
+        if double && self.title_bar_new_file(x, y) {
+            return;
+        }
         // 全屏的窗口不能移动、改变大小，也不响应顶栏的双击。
         if self.window.fullscreen {
             return;
         }
-        if operation == WindowTouch::Move
-            && self.title_bar_pressed(x, y)
-            && self.title_bar_zooms_at(x)
-        {
+        if double && self.title_bar_zooms_at(x) {
             self.title_bar_double_click();
             return;
         }
@@ -386,7 +392,11 @@ impl App {
                 // 始终滚动落指处的区域：手指越过侧栏、终端等区域的边界时不切换滚动对象。
                 let mouse = self.pointer.mouse;
                 self.pointer.mouse = origin;
-                let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+                let scale = self
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .map_or(1.0, |renderer| renderer.scale());
                 self.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
                     f64::from(delta.0 * scale),
                     f64::from(delta.1 * scale),

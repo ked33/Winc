@@ -31,8 +31,8 @@ pub struct Memo {
     pub(crate) flows: HashMap<u64, Arc<Piece>>,
     /// 代码块每一行的排版结果和行末的词法状态。
     pub(crate) lines: HashMap<u64, (Arc<Piece>, winc_syntax::LineState)>,
-    /// 量出的（最长词宽，整段宽），都是逻辑像素。
-    pub(crate) measures: HashMap<u64, (f32, f32)>,
+    /// 量出的（最长词宽，整段宽，最宽的不可拆分单元宽），都是逻辑像素。
+    pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
     /// 小公式的完整几何；按源码、字号、显示样式与颜色缓存，由 math 模块限制容量。
     pub(crate) math: HashMap<u64, Arc<MathBox>>,
     /// 上次调用 [`Memo::take_touched`] 之后读取或写入的条目。
@@ -164,7 +164,7 @@ impl Item {
             } => Item::Text {
                 x: x + dx,
                 baseline: baseline + dy,
-                text: Arc::clone(text),
+                text: text.clone(),
                 font: *font,
                 color: *color,
                 span: span.as_ref().map(|s| Span {
@@ -211,9 +211,10 @@ impl Item {
                 source_end: *source_end,
                 caret: (caret.0 + dy, caret.1),
             },
-            Item::Link { rect: r, url } => Item::Link {
+            Item::Link { rect: r, url, text } => Item::Link {
                 rect: rect(r),
                 url: Arc::clone(url),
+                text: text.clone(),
             },
             Item::Spot { rect: r, at } => Item::Spot {
                 rect: rect(r),
@@ -231,12 +232,14 @@ impl Item {
             Item::Table {
                 rect: r,
                 align,
+                caret_prefix,
                 cols,
                 rows,
                 head,
             } => Item::Table {
                 rect: rect(r),
                 align: *align,
+                caret_prefix: *caret_prefix,
                 cols: Arc::clone(cols),
                 rows: Arc::clone(rows),
                 head: head.clone(),
@@ -385,7 +388,7 @@ impl Cx<'_, '_> {
     }
 
     /// 量一段行内文字（见 [`Cx::measure_raw`]），没有图片的按内容缓存。
-    pub(crate) fn measure(&mut self, inline: &Inline, para: Para) -> (f32, f32) {
+    pub(crate) fn measure(&mut self, inline: &Inline, para: Para) -> (f32, f32, f32) {
         if !inline.images.is_empty() {
             return self.measure_raw(inline, para);
         }
@@ -424,7 +427,7 @@ mod rebind_tests {
         memo.flows.insert(11, Arc::clone(&piece));
         memo.lines
             .insert(12, (Arc::clone(&piece), winc_syntax::LineState::Normal));
-        memo.measures.insert(13, (8.0, 40.0));
+        memo.measures.insert(13, (8.0, 40.0, 8.0));
         memo.math.insert(14, Arc::new(MathBox::default()));
         memo.touch(11);
         (memo, piece)

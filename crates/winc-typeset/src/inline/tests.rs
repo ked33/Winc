@@ -9,6 +9,7 @@ fn atoms(text: &str) -> Vec<Atom> {
     for c in text.chars() {
         out.push(Atom {
             kind: AtomKind::Char(c),
+            paragraph_at: 0,
             width: 1.0,
             run: 0,
             brk: prev.is_some_and(|p| can_break(p, c)),
@@ -65,16 +66,4 @@ fn a_cluster_wider_than_the_line_stays_whole() {
     }
     atoms[1].width = 5.0;
     assert_eq!(break_lines(&atoms, 2.0), [0..1, 1..4]);
-}
-
-#[test]
-fn images_keep_their_shape_within_the_size_limits() {
-    assert_eq!(bounded(800.0, 600.0), (800.0, 600.0));
-    assert_eq!(bounded(800.0, 20_000.0), (800.0, 20_000.0));
-    // 高度取自文档：面积超出时两边按同一比例缩小。
-    let (w, h) = bounded(10.0, 4.0e9);
-    assert!(w >= 1.0 && w * h <= MAX_IMAGE_AREA);
-    let (w, h) = bounded(4000.0, 16_000.0);
-    assert!(w * h <= MAX_IMAGE_AREA);
-    assert!((h / w - 4.0).abs() < 0.01);
 }

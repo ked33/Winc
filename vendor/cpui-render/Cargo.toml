@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "cpui-render"
-version = "0.1.1"
+version = "0.1.2"
 authors = [
     "Chenyme",
     "DEEIX AI",
@@ -71,8 +71,10 @@ version = "0.2"
 version = "0.3"
 features = [
     "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
     "HtmlCanvasElement",
     "ImageData",
+    "Window",
 ]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-time]

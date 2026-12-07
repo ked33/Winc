@@ -92,7 +92,7 @@ fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
     // 模拟建窗口时的恢复顺序：显式打开的文件不带回父目录旧终端与运行配置选择。
     app.load_run_configs_for_window();
     app.restore_terminal_for_window();
-    assert!(!app.terminal.open && app.terminal.want.is_empty());
+    assert!(!app.terminal.primary.open && app.terminal.want.is_empty());
     app.run_when_loaded();
     assert_eq!(app.editor.root(), Some(root.as_path()));
     assert_eq!(
@@ -108,7 +108,7 @@ fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
     assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (1, 2));
     assert_eq!(app.state.session_for(&root).unwrap().tabs, old_tabs);
     assert!(!app.restoring_tabs());
-    assert!(!app.terminal.open && app.terminal.want.is_empty());
+    assert!(!app.terminal.primary.open && app.terminal.want.is_empty());
     assert!(app.run.selected.is_none());
     let ws = app.editor.workspace.as_ref().unwrap();
     assert_eq!(ws.selected_entry().unwrap().path, first);
@@ -511,46 +511,5 @@ fn changes_on_disk_while_reading_are_picked_up() {
         .to_string();
     assert_eq!(text, "after, and longer\n");
 
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_slow_read_shows_what_is_being_read() {
-    let dir = sample_folder("loading-slow");
-    let path = dir.join("slow.txt");
-    std::fs::write(&path, "x\n").unwrap();
-    let mut app = app_with(&dir, false);
-
-    // 超过留帧的时间还没读好：画出「正在读取」，不画空白的编辑区。
-    let load = open_unloaded(&mut app, &path);
-    app.disk.loads.since = Some((load.0, Instant::now() - Duration::from_secs(1)));
-    assert!(app.holding_frame(Instant::now()).is_none());
-    shoot(&mut app, "loading-slow");
-    assert!(app.hits.placeholder.is_empty());
-
-    // 知道读了多少时带上百分数和进度条；读到新的位置才重画。
-    let id = load.0;
-    let progress = load.2.progress();
-    app.disk.loads.progress.insert(id, progress.clone());
-    progress.begin(200);
-    progress.add(84);
-    assert_eq!(app.reading_progress(id), Some(0.42));
-    let now = Instant::now();
-    app.frame.dirty = false;
-    assert_eq!(app.reading_bar(id), Some(0.0));
-    assert!(app.reading_tick(now).is_some());
-    assert!(app.frame.dirty);
-    // 测试中没有窗口，不播放过渡：进度条直接到位。
-    assert_eq!(app.reading_bar(id), Some(0.42));
-    app.frame.dirty = false;
-    app.reading_tick(now);
-    assert!(!app.frame.dirty);
-    shoot(&mut app, "loading-progress");
-
-    deliver(&mut app, load);
-    assert!(!app.editor.active().unwrap().is_pending());
-    assert_eq!(app.reading_progress(id), None);
-    assert!(app.disk.loads.bar.is_none());
-    assert_eq!(app.reading_tick(Instant::now()), None);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,5 +1,6 @@
-//! Markdown 预览中的拖动排序：指针停在顶层块或顶层列表项上时，正文左侧显示把手；按住把手
-//! 上下拖动调整先后，松开后按新顺序改写一次原文，撤销一次即恢复原来的顺序。
+//! Markdown 预览中的块把手：指针停在顶层块或顶层列表项上时，正文左侧显示把手；按住把手
+//! 上下拖动调整先后，松开后按新顺序改写一次原文，撤销一次即恢复原来的顺序。指针移到把手上时
+//! 其上下各有一个插入按钮，点击在该处插入新块（见 `insert.rs`）。
 //!
 //! 只看预览和分栏预览的右栏支持拖动。嵌套列表项随父项移动，有序列表重新编号。docx、EPUB、
 //! LaTeX 的预览由转换得到，块与原文的位置不对应，不支持拖动。拖动期间只改变绘制，放下后
@@ -25,6 +26,9 @@ pub(crate) const HANDLE: f32 = 12.0;
 pub(crate) const HANDLE_HEIGHT: f32 = 20.0;
 /// 正文左侧放置折叠箭头和标题等级的列宽（逻辑像素）。
 pub(crate) const HEADING_FOLD_ROOM: f32 = 28.0;
+/// 把手上方和下方插入块按钮的高度（逻辑像素，取自调参）：紧贴把手上下边缘，指针上下移动时
+/// 不断开悬停。
+pub(crate) const INSERT_HEIGHT: f32 = 12.0;
 /// 把手相对预留槽位再向左移的距离（逻辑像素，取自调参）：折叠箭头的位置不变，把手与箭头
 /// 之间的空隙加大，指针在两者之间移动时不易按错。
 pub(crate) const HANDLE_LEFT_OFFSET: f32 = 8.0;
@@ -77,11 +81,26 @@ pub(crate) enum Boundary {
     Item(usize),
 }
 
+/// 指针停在左侧操作列时的位置：拖动把手，或把手上方/下方的插入块按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GutterHover {
+    /// 停在拖动把手上。
+    Handle,
+    /// 停在上方或下方的插入块按钮上。
+    Insert(InsertSide),
+}
+
 /// 预览中的拖动状态：指针下的单元、进行中的拖动、左侧留白的宽度和放下后的过渡。
 #[derive(Default)]
 pub(crate) struct DragState {
     /// 指针下的可拖动单元，用于判断悬停的单元是否改变；改变时重绘。
     pub(crate) hover: Option<Element>,
+    /// 指针停在当前单元左侧操作列上的具体部位；改变时重绘，用于显示目标块高亮、上下插入
+    /// 提示或加号，并控制操作列热区锁定。
+    pub(crate) gutter: Option<GutterHover>,
+    /// 点击插入块后记下的指针坐标：指针尚未明显移动前不重新显示把手，避免正文下移后把手
+    /// 立即跳到上方块残留。
+    pub(crate) dismissed_at: Option<(f32, f32)>,
     /// 正在拖动的单元。
     pub(crate) session: Option<BlockDrag>,
     /// 顶层块放下后等待按新解析结果滑到新位置时，放下所得的文档版本；文档此后再修改时
@@ -136,6 +155,26 @@ struct ListCache {
 }
 
 impl DragState {
+    /// 清除悬停的单元与左侧操作列状态；此前处于悬停时返回 `true`。
+    pub(crate) fn clear_hover(&mut self) -> bool {
+        let had_hover = self.hover.take().is_some();
+        let had_gutter = self.gutter.take().is_some();
+        had_hover || had_gutter
+    }
+
+    /// 指针 `(x, y)` 是否仍停在点击插入块后记录的原位置附近（未移动超过 1 像素）。
+    fn is_dismissed(&self, x: f32, y: f32) -> bool {
+        self.dismissed_at
+            .is_some_and(|(dx, dy)| (dx - x).hypot(dy - y) < 1.0)
+    }
+
+    /// 指针 `(x, y)` 明显移动后解除点击插入块后的把手抑制。
+    fn clear_dismissed_if_moved(&mut self, x: f32, y: f32) {
+        if self.dismissed_at.is_some() && !self.is_dismissed(x, y) {
+            self.dismissed_at = None;
+        }
+    }
+
     /// 返回 `block` 的列表拆分结果；同一份解析结果只复制、拆分一次。
     ///
     /// 拆分取自该解析结果对应的原文：放下后原文已改写、新解析尚未到达时，返回的仍是与旧排版
@@ -403,12 +442,6 @@ impl ItemSlide {
         offset.unwrap_or(0.0)
     }
 
-    /// 各列表项这一帧的纵向偏移（测试用）。
-    #[cfg(test)]
-    pub(crate) fn offsets(&self, md: &MarkdownPreview) -> Vec<f32> {
-        (0..self.shapes.len()).map(|i| self.at(md, i)).collect()
-    }
-
     /// 返回内容坐标 `y` 所在列表项这一帧的纵向偏移（逻辑像素）。
     pub(crate) fn offset(&self, md: &MarkdownPreview, y: f32) -> f32 {
         let i = self.shapes.partition_point(|shape| shape.top <= y);
@@ -435,18 +468,32 @@ struct ElementGeometry {
 }
 
 impl MarkdownPreview {
+    /// 指针 `(x, y)` 是否处于允许显示和响应左侧把手的预览区域内。
+    fn gutter_active(&self, app: &App, x: f32, y: f32) -> bool {
+        self.drag.session.is_none()
+            && drag_ready(app)
+            && self.area.contains(x, y)
+            && !self.toc_list.card.contains(x, y)
+            && !self.toc_list.track.contains(x, y)
+            && !self.drag.is_dismissed(x, y)
+    }
+
     /// 返回窗口坐标 `(x, y)` 处可以拖动的单元。
+    ///
+    /// 仅当指针已进入当前悬停单元的左侧操作列（把手或上下插入按钮）时保持该单元不变：
+    /// 上下插入按钮贴着把手上下边缘，可能探入相邻块或紧凑列表相邻项的纵向范围，既防止从
+    /// 把手移向插入按钮时跳走，也避免从正文斜向移向相邻项把手时被不可见的插入热区截获。
     pub(crate) fn element_at(&self, app: &App, x: f32, y: f32) -> Option<Element> {
-        if self.drag.session.is_some() || !drag_ready(app) {
+        if !self.gutter_active(app, x, y) {
             return None;
         }
         let laid = self.layout.as_ref()?;
         let area = self.area;
-        if !area.contains(x, y)
-            || self.toc_list.card.contains(x, y)
-            || self.toc_list.track.contains(x, y)
+        if let Some(current) = self.drag.hover
+            && self.drag.gutter.is_some()
+            && self.gutter_part_at(app, current, x, y).is_some()
         {
-            return None;
+            return Some(current);
         }
         // 左侧留白中的把手、标题折叠箭头和行号同样算在内；右侧只到正文一栏的右边缘。
         let left = handle_left(laid.left, app.hits.markdown_numbers).max(area.x);
@@ -549,6 +596,50 @@ impl MarkdownPreview {
             HANDLE,
             HANDLE_HEIGHT,
         ))
+    }
+
+    /// 返回单元的上方或下方插入块按钮在当前帧的矩形（窗口坐标）；单元在该侧不可插入时为 `None`。
+    pub(crate) fn insert_rect(
+        &self,
+        app: &App,
+        element: Element,
+        side: InsertSide,
+    ) -> Option<Rect> {
+        if !can_insert(app, element, side) {
+            return None;
+        }
+        Some(insert_rect_from_handle(
+            self.handle_rect(app, element)?,
+            side,
+        ))
+    }
+
+    /// 返回单元内容区域在当前帧的矩形（窗口坐标），悬停把手或插入按钮时据此绘制目标块高亮。
+    pub(crate) fn element_highlight_rect(&self, app: &App, element: Element) -> Option<Rect> {
+        let laid = self.layout.as_ref()?;
+        let geometry = self.geometry(app, element)?;
+        Some(Rect::new(
+            laid.left,
+            geometry.top,
+            laid.width(),
+            geometry.height,
+        ))
+    }
+
+    /// 返回指针 `(x, y)` 停在 `element` 左侧操作列上的具体部位；不在操作列上时为 `None`。
+    fn gutter_part_at(&self, app: &App, element: Element, x: f32, y: f32) -> Option<GutterHover> {
+        let handle = self.handle_rect(app, element)?;
+        if handle.contains(x, y) {
+            return Some(GutterHover::Handle);
+        }
+        for side in [InsertSide::Above, InsertSide::Below] {
+            if can_insert(app, element, side)
+                && insert_rect_from_handle(handle, side).contains(x, y)
+            {
+                return Some(GutterHover::Insert(side));
+            }
+        }
+        None
     }
 
     /// 返回列表项放下后的滑动；动画已结束、块不匹配、文档已修改或新解析尚未到达时为 `None`。
@@ -699,6 +790,38 @@ fn block_movable(laid: &Laid, parsed: &Markdown, len: usize, block: usize) -> bo
     drop::visible_block(laid, parsed, len, block) && !drop::folded_heading(laid, block)
 }
 
+/// 按拖动把手的矩形计算其上方或下方插入块按钮的矩形（窗口坐标）。
+pub(crate) fn insert_rect_from_handle(handle: Rect, side: InsertSide) -> Rect {
+    let y = match side {
+        InsertSide::Above => handle.y - INSERT_HEIGHT,
+        InsertSide::Below => handle.bottom(),
+    };
+    Rect::new(handle.x, y, handle.w, INSERT_HEIGHT)
+}
+
+/// 单元在 `side` 侧是否允许插入新块。
+///
+/// 不可拖动的单元不提供插入按钮；紧跟在已折叠章节之后的块上方不可插入，否则新块会落入
+/// 前一个折叠章节末尾。
+pub(crate) fn can_insert(app: &App, element: Element, side: InsertSide) -> bool {
+    if !element_movable(app, element) {
+        return false;
+    }
+    if let (Element::Block(block), InsertSide::Above) = (element, side) {
+        let md = &app.preview.markdown;
+        let (Some(parsed), Some(laid)) = (md.parsed.as_ref(), md.layout.as_ref()) else {
+            return false;
+        };
+        let len = app
+            .editor
+            .active()
+            .and_then(|doc| doc.text().rope())
+            .map_or(0, ropey::Rope::len_bytes);
+        return !drop::inside_fold(laid, parsed, len, block);
+    }
+    true
+}
+
 /// 单元是否可以拖动：只看预览、文档可以编辑，并且解析结果与当前文字一致；文首的
 /// front matter 不可拖动。
 pub(crate) fn element_movable(app: &App, element: Element) -> bool {
@@ -788,12 +911,47 @@ pub(crate) fn handle_left(left: f32, numbers: f32) -> f32 {
 }
 
 impl App {
-    /// 更新指针下的可拖动单元；单元改变时重绘，以显示或隐藏把手。
+    /// 更新指针下的可拖动单元；单元或左侧操作列悬停状态改变时重绘，以显示或隐藏把手、
+    /// 目标块高亮与插入按钮。
     pub(in crate::app) fn track_markdown_drag_hover(&mut self, x: f32, y: f32) {
+        self.preview.markdown.drag.clear_dismissed_if_moved(x, y);
         let element = self.preview.markdown.element_at(self, x, y);
-        if element != self.preview.markdown.drag.hover {
+        let gutter = element.and_then(|el| {
+            let md = &self.preview.markdown;
+            if md.drag.hover == Some(el) && md.drag.gutter.is_some() {
+                md.gutter_part_at(self, el, x, y)
+            } else {
+                md.handle_rect(self, el)
+                    .is_some_and(|rect| rect.contains(x, y))
+                    .then_some(GutterHover::Handle)
+            }
+        });
+        if element != self.preview.markdown.drag.hover
+            || gutter != self.preview.markdown.drag.gutter
+        {
             self.preview.markdown.drag.hover = element;
+            self.preview.markdown.drag.gutter = gutter;
             self.request_redraw();
+        }
+    }
+
+    /// 返回窗口坐标 `(x, y)` 处命中的插入块按钮（单元与上下方向）。
+    ///
+    /// 仅在指针已悬停进当前单元的操作列后才响应插入按钮，避免从正文斜向移向相邻块把手时
+    /// 误触发不可见的插入热区。
+    pub(in crate::app) fn markdown_insert_at(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(Element, InsertSide)> {
+        let md = &self.preview.markdown;
+        if !md.gutter_active(self, x, y) || md.drag.gutter.is_none() {
+            return None;
+        }
+        let element = md.drag.hover?;
+        match md.gutter_part_at(self, element, x, y) {
+            Some(GutterHover::Insert(side)) => Some((element, side)),
+            _ => None,
         }
     }
 
@@ -978,6 +1136,8 @@ impl App {
             revision,
         });
         self.preview.markdown.drag.hover = Some(element);
+        self.preview.markdown.drag.gutter = None;
+        self.preview.markdown.drag.dismissed_at = None;
         self.preview.markdown.selection = None;
         self.focus = Focus::Editor;
         self.pointer.drag = Drag::MarkdownBlock;
@@ -1069,7 +1229,7 @@ impl App {
     /// 放弃正在进行的块拖动：不改动原文，恢复指针状态。
     pub(in crate::app) fn cancel_markdown_block_drag(&mut self) {
         if self.preview.markdown.drag.session.take().is_some() {
-            self.preview.markdown.drag.hover = None;
+            self.preview.markdown.drag.clear_hover();
             self.pointer.drag_scrolled_at = None;
             self.request_redraw();
         }
@@ -1127,7 +1287,7 @@ impl App {
         let Some(drag) = self.preview.markdown.drag.session.take() else {
             return false;
         };
-        self.preview.markdown.drag.hover = None;
+        self.preview.markdown.drag.clear_hover();
         self.request_redraw();
         // 拖到预览外面（侧栏、顶栏）再松开：不移动。上下各放宽一个自动滚动的距离，指针略超出
         // 边缘时仍按最近的边界放下。
@@ -1237,7 +1397,9 @@ fn boundary_y(laid: &Laid, target: usize) -> f32 {
 }
 
 mod drop;
+mod insert;
 mod rewrite;
 mod shapes;
 
+pub(crate) use insert::InsertSide;
 use shapes::{ItemShape, item_shapes};

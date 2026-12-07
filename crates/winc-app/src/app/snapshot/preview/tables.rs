@@ -638,11 +638,11 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
     // 从正文单元格点工具栏，插入列后光标移到该列的表头格。
     let click = |app: &mut App, op: &str| {
         let url = format!("{}{op}", crate::app::preview::markdown::laid::TABLE);
-        let (rect, _) = app
+        let (rect, ..) = app
             .hits
             .markdown_links
             .iter()
-            .find(|(_, u)| *u == url)
+            .find(|(_, u, _)| *u == url)
             .cloned()
             .unwrap_or_else(|| panic!("工具栏上有 {op}"));
         super::click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
@@ -1085,7 +1085,7 @@ fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
         app.hits
             .markdown_links
             .iter()
-            .find(|(_, u)| *u == url)
+            .find(|(_, u, _)| *u == url)
             .unwrap()
             .0
     };

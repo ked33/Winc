@@ -1073,7 +1073,7 @@ mod tests {
                     span: bsp,
                 },
             ) => {
-                assert_eq!((ax, ay, at, af, ac), (bx, by, bt, bf, bc));
+                assert_eq!((ax, ay, at.as_ref(), af, ac), (bx, by, bt.as_ref(), bf, bc));
                 match (asp, bsp) {
                     (Some(a), Some(b)) => assert_eq!(
                         (a.start, &a.advances, a.source, &a.jumps),
@@ -1111,8 +1111,19 @@ mod tests {
             ) => {
                 assert_eq!((ar, ac, az), (br, bc, bz));
             }
-            (Item::Link { rect: ar, url: au }, Item::Link { rect: br, url: bu }) => {
-                assert_eq!((ar, au), (br, bu));
+            (
+                Item::Link {
+                    rect: ar,
+                    url: au,
+                    text: at,
+                },
+                Item::Link {
+                    rect: br,
+                    url: bu,
+                    text: bt,
+                },
+            ) => {
+                assert_eq!((ar, au, at), (br, bu, bt));
             }
             (
                 Item::Check {
@@ -1145,6 +1156,7 @@ mod tests {
                 Item::Table {
                     rect: ar,
                     align: aa,
+                    caret_prefix: ap,
                     cols: ac,
                     rows: aw,
                     head: ah,
@@ -1152,12 +1164,13 @@ mod tests {
                 Item::Table {
                     rect: br,
                     align: ba,
+                    caret_prefix: bp,
                     cols: bc,
                     rows: bw,
                     head: bh,
                 },
             ) => {
-                assert_eq!((ar, aa, ac, aw, ah), (br, ba, bc, bw, bh));
+                assert_eq!((ar, aa, ap, ac, aw, ah), (br, ba, bp, bc, bw, bh));
             }
             (
                 Item::Path {

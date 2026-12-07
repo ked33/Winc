@@ -91,7 +91,7 @@ pub(super) fn draw_heading_folds(
         );
         let hit = Rect::new(column.x, cy - 10.0, column.w, 20.0).intersect(area);
         let url = format!("{FOLD}{}", section.key);
-        app.hits.markdown_links.push((hit, url));
+        app.hits.markdown_links.push((hit, url, None));
     }
     covered
 }

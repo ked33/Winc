@@ -98,6 +98,7 @@ impl App {
         FormPlan {
             enabled: problem.is_none(),
             problem,
+            problem_in: None,
             confirm: t!("preview-table-insert-confirm"),
             base: String::new(),
             base_enabled: false,

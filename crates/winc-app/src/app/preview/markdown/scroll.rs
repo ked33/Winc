@@ -320,9 +320,17 @@ impl App {
 
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
+        let before = self.preview.markdown.scroll();
         let md = &mut self.preview.markdown;
         md.cancel_caret_alignment();
         md.scroll_to(y);
+        if (self.preview.markdown.scroll() - before).abs() > 0.0
+            && self.pointer.cursor_inside
+            && self.preview.markdown.drag.session.is_none()
+        {
+            self.preview.markdown.drag.dismissed_at = None;
+            self.refresh_hover();
+        }
         self.request_redraw();
         if shown_area(self).is_none_or(|a| a == self.layout.markdown_content()) {
             return;

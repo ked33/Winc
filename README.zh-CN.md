@@ -14,7 +14,9 @@
 
 <p align="center">
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
+  <a href="https://winc.si/zh-cn/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
+  <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
 </p>
@@ -75,8 +77,11 @@ Shift+Alt+左键拖动始终可用于列选。相邻的「中键滚动灵敏度�
 
 ## 概述
 
-winc 是以 Rust 和自研渲染引擎构建的桌面编辑器：约 0.1 秒启动，打开大文件也保持轻量，每一次输入和滚动
-都即时响应。
+winc 是以 Rust 和自研界面库 [CPUI](https://github.com/DEEIX-AI/cpui) 构建的桌面编辑器：约 0.1 秒启动，打开大文件也保持轻量，每一次输入和滚动都即时响应。
+
+Winc 读作 /wɪŋk/，同 wink（眨眼）。
+
+一次眨眼约 100–400 毫秒，Winc 从冷启动到首帧显示只需 95 毫秒：眨眼之间，工作区已经就绪。
 
 | 指标 | 结果 |
 | --- | --- |
@@ -92,7 +97,7 @@ winc 是以 Rust 和自研渲染引擎构建的桌面编辑器：约 0.1 秒启�
 
 | 方面 | 能力 |
 | --- | --- |
-| 编辑 | 多光标、查找替换、拆分窗格、系统输入法、GB 级文件中流畅滚动，以及实验性的 Vim 模式 |
+| 编辑 | 多光标、查找替换、拆分窗格、系统输入法、GB 级文件中流畅滚动，以及可用于预览、文件树和 Git 日志的 Vim 模式 |
 | 语法 | 常见编程语言、标记语言、数据和配置格式的高亮，以及不依赖语言服务器的跳转定义和查找用法 |
 | 格式化 | 调用 rustfmt、Prettier、Black、Ruff、gofmt 等外部工具格式化整个文件 |
 | 预览 | Markdown（含公式和 Mermaid 图）、图片、SVG、PDF 和 LaTeX（macOS 和 Windows）、Word 文档、表格，随时切回源代码 |
@@ -100,15 +105,16 @@ winc 是以 Rust 和自研渲染引擎构建的桌面编辑器：约 0.1 秒启�
 | 项目 | 文件树、快速打开、遵循 `.gitignore` 的项目搜索，可在侧栏或对话框中使用，结果以列表或树形显示 |
 | 终端 | 内置终端，支持拆分窗格和标签页组，自动加载项目内的 Python 虚拟环境；在 `.winc/run.json` 中保存运行配置，或在终端中直接运行当前的 Python、shell 脚本 |
 | 远程 | 实验性的 SSH 远程：在 Linux、macOS 和 Windows 主机的目录中编辑、搜索、格式化、使用 Git 和终端；Windows 上可打开 WSL 发行版中的目录 |
-| 界面 | 十六套内置的浅色和深色主题，按分类自定义主题颜色，完整的英文和简体中文界面 |
+| 界面 | 十六套内置的浅色和深色主题，按分类自定义主题颜色，导入 JSON 和 VS Code 主题，完整的英文和简体中文界面 |
 | 模块 | Git、终端和 SSH 远程均可单独关闭；首次启动时在开始页设置外观、主题、语言和模块 |
 | 更新 | 从本仓库 Actions 手动下载新版便携包；本分支未配置签名的应用内更新源 |
 
-触摸屏上可点按按钮和定位光标、双击选词、滑动滚动、拖动滚动条和分隔条，长按 500 毫秒打开右键菜单。
-Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠标一致。
+触摸屏上可点按按钮和定位光标、双击选词、滑动滚动、拖动滚动条和分隔条，长按 500 毫秒打开右键菜单。Windows 上的标题栏和窗口边缘也支持触摸操作，吸附效果与鼠标一致。
 
 在源码编辑区，Ctrl 单击添加光标，Alt 单击打开链接或转到定义。macOS 上分别使用 Option 和 Command。
 在 Markdown 预览中，Ctrl 单击（macOS 为 Command 单击）打开链接，单击图片可在标签页中查看。
+
+图片、SVG 和 PDF 预览可按住 Ctrl（macOS 为 ⌘）滚动、双指捏合，或按 Ctrl/⌘ 加 `+`、`-`、`0` 缩放，鼠标所指的位置保持不动。放大后滚动或拖动查看，双击恢复适应窗口。
 
 在独立图片或 SVG 标签页中，直接滚动鼠标滚轮即可围绕指针缩放，触控板滚动和鼠标拖动用于平移。
 PDF 预览按住 Ctrl（macOS 为 ⌘）滚动鼠标滚轮可缩放。图片、SVG 和 PDF 预览也支持双指捏合和
@@ -133,6 +139,37 @@ Ctrl/⌘ 加 `+`、`-`、`0`，双击可恢复适应窗口。
 设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，手动更新时请保留该目录；没有该目录时保存在用户目录中。
 本分支不发布安装程序或签名的自动更新。其他平台和安装包见[上游发行版](https://github.com/DEEIX-AI/Winc/releases)。
 
+### 上游发行版
+
+| 平台 | 要求 | 包 |
+| --- | --- | --- |
+| macOS | macOS 11 及以上，Apple 芯片或 Intel | 磁盘映像 |
+| Linux | x86_64 或 ARM64，glibc 2.28 及以上，X11 或 Wayland | AppImage、deb、rpm、Arch 软件源 |
+| Windows | Windows 10 1809 及以上，x86_64 或 ARM64 | NSIS、MSI、便携 ZIP、winget、Scoop |
+
+可从 [winc.si](https://winc.si/zh-cn/downloads) 下载，所有版本见 [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases)。winc 主要在 macOS 上开发和测试。
+
+Windows 上也可以通过 winget 或 Scoop 安装。winget 安装的版本在应用内更新，Scoop 安装的版本用 `scoop update winc` 更新。
+
+```powershell
+winget install DEEIX-AI.Winc
+scoop bucket add extras; scoop install extras/winc
+```
+
+在 Arch Linux 及 CachyOS、Omarchy 等基于 Arch 的发行版（x86_64）上，可从官方软件源安装 winc，之后随 `sudo pacman -Syu` 更新。
+
+```bash
+sudo pacman -S winc
+```
+
+也可以改用 winc 的签名软件源，它同时提供 Arch Linux ARM（aarch64）的包。以下命令添加该软件源并排在其他软件源之前，使 pacman 从中安装和更新 winc；已添加过的再运行一次即可调整顺序。
+
+```bash
+curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.sh && sudo bash install-arch.sh
+```
+
+便携 ZIP 把设置和状态保存在 `winc.exe` 旁边的 `data` 目录中，没有该目录时保存在用户目录中。
+
 ## 命令行
 
 ```bash
@@ -156,6 +193,10 @@ ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构
 但不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，
 本分支采用上述仅产出 artifact 的工作流。
 
+云构建使用 `rust-toolchain.toml` 固定的 Rust 1.99.1；更多开发命令见[上游开发指南](https://github.com/DEEIX-AI/Winc#development)。
+
+Windows 云端质量检查使用 `cargo test --workspace --locked --no-fail-fast` 测试整个 workspace。
+
 界面由 Rust 编写，窗口用 winit，渲染由 [CPUI](https://github.com/DEEIX-AI/cpui) 的渲染层 `cpui-render` 在 CPU 上完成。
 
 代码按 crate 分层：
@@ -163,7 +204,7 @@ ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构
 | crate | 职责 |
 | --- | --- |
 | `winc-core` | 文本、编辑、撤销、差异等与界面无关的基础 |
-| `winc-syntax` | 语法高亮的词法分析 |
+| `winc-syntax` | 语法高亮：语言定义在构建前编译成 DFA 查找表 |
 | `winc-editor` | 文档、文件树、查找、Git、格式化等编辑器逻辑 |
 | `winc-vim` | Vim 模式的无界面部分：按键记法、命令表、命令的解析与求值 |
 | `winc-backend` | 文件系统的访问入口，区分本机路径与远端主机上的路径 |
@@ -185,6 +226,30 @@ ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构
 本分支不运行上游的 CLA 自动流程。仓库保留的[贡献指南](.github/CONTRIBUTING.md)、
 [贡献者许可协议](.github/CLA.md) 和[安全策略](.github/SECURITY.md) 描述上游约定，向上游贡献时请遵守其规则。
 
+## 赞助上游
+
+Winc 免费开源，感谢每一位赞助者。您的支持将持续投入 Winc 的开发与维护。
+
+- **个人**：爱发电按月支持，或微信扫码赞赏
+- **企业**：接受赞助与合作，来信请注明来意
+- **基础设施**：提供 CI 运行器、服务器等资源
+
+个人赞助请前往官方页面 [winc.si/sponsor](https://winc.si/sponsor)，或：
+
+<details>
+<summary>爱发电与微信赞赏码</summary>
+<br>
+
+爱发电：[afdian.com/a/chenyme](https://afdian.com/a/chenyme)
+
+<img src="https://winc.si/sponsor/wechat.jpg" alt="微信赞赏码" width="220">
+
+</details>
+
+企业与基础设施赞助请联系 [support@deeix.com](mailto:support@deeix.com) 或 [chenyme03@gmail.com](mailto:chenyme03@gmail.com)。
+
+希望列入赞助者名单？请发邮件至 [support@deeix.com](mailto:support@deeix.com)，注明昵称，可附想说的话。
+
 ## 上游联系方式
 
 本分支的问题请通过[本仓库 Issues](https://github.com/ked33/Winc/issues) 反馈。以下为原项目的联系方式：
@@ -199,11 +264,11 @@ ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构
 
 ## 友情链接
 
+- [CPUI](https://github.com/DEEIX-AI/cpui)
 - [Rust](https://www.rust-lang.org)
 - [DEEIX AI](https://deeix.com)
 - [LINUX DO](https://linux.do)
 
 ## 许可证
 
-winc 以 [GNU 通用公共许可证第 3 版](LICENSE)或（由你选择）任何更新的版本授权；0.2.0 之前的版本以
-Apache License 2.0 发布。另见 [NOTICE](NOTICE)。
+winc 以 [GNU General Public License v3.0 or later](LICENSE)（GPL-3.0-or-later）授权；0.2.0 之前的版本以 Apache License 2.0 授权。另见 [NOTICE](NOTICE)。

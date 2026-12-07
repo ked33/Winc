@@ -69,11 +69,9 @@ impl ApplicationHandler<UserEvent> for App {
         // 由应用绘制标题栏时不使用系统的边框和标题栏（见 `App::sync_title_bar`）。
         self.sync_title_bar();
         attributes = attributes.with_decorations(!self.window.controls);
-        // Windows 上去除系统边框的窗口默认没有阴影，与其他窗口重叠时无法区分边界。
         #[cfg(windows)]
         {
             use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
-            attributes = attributes.with_undecorated_shadow(true);
             // 图标由构建脚本嵌入可执行文件；窗口类没有默认图标，需要在此处指定。
             if let Ok(icon) = winit::window::Icon::from_resource(1, None) {
                 attributes = attributes
@@ -87,7 +85,15 @@ impl ApplicationHandler<UserEvent> for App {
         {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
             use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::x11::ActiveEventLoopExtX11;
             attributes = attributes.with_name("winc", "winc");
+            // X11 的停靠栏找不到桌面项（AppImage 不安装桌面项）时显示窗口自身的图标。Wayland 上
+            // 图标只由桌面项按 app_id 提供，不设置，也就不必解码。
+            if event_loop.is_x11()
+                && let Some(icon) = super::window_icon::window_icon()
+            {
+                attributes = attributes.with_window_icon(Some(icon));
+            }
             // 激活令牌：Wayland 上新窗口凭该令牌切换到前台，X11 上凭该令牌结束启动通知。
             if let Some(token) = self.opening.activation.take() {
                 attributes = attributes.with_activation_token(token);
@@ -114,7 +120,9 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(target_os = "macos")]
         {
             crate::macos::keep_title_bar_drags(&window);
-            crate::macos::hook_text_input(&window);
+            if let Some(proxy) = self.link.proxy.clone() {
+                crate::macos::hook_text_input(&window, proxy);
+            }
             crate::macos::expose_selection(&window);
         }
         // 命中测试回调须在窗口显示之前安装。窗口遮蔽期间显示并最大化，第一帧在用户看到窗口之前
@@ -122,6 +130,13 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(windows)]
         {
             self.touch.window_input = crate::windows::WindowInput::new(&window);
+            // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
+            self.window.corners_supported = crate::windows::request_round_corners(&window);
+            crate::windows::keep_shadow(
+                &window,
+                self.window.corners_supported,
+                self.window.controls,
+            );
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -180,6 +195,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             };
 
+        #[cfg(test)]
+        let renderer = FrameRenderer::unpooled(renderer);
         self.frame.renderer = Some(renderer);
         self.window.handle = Some(window.clone());
         self.refresh_frame_interval();
@@ -203,6 +220,7 @@ impl ApplicationHandler<UserEvent> for App {
             );
         }
         self.sync_zoom();
+        self.sync_window_corners();
         self.place_traffic_lights();
         // 在窗口显示后询问：提示框依附于窗口。
         #[cfg(target_os = "macos")]
@@ -376,6 +394,7 @@ impl ApplicationHandler<UserEvent> for App {
                     renderer.resize();
                 }
                 self.sync_fullscreen();
+                self.sync_window_corners();
 
                 // 先摆放窗口控制按钮，布局按其本次的位置计算。
                 self.place_traffic_lights();
@@ -416,13 +435,20 @@ impl ApplicationHandler<UserEvent> for App {
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.pointer.modifiers = modifiers.state();
+                let state = modifiers.state();
+                if !state.difference(self.pointer.modifiers).is_empty() {
+                    self.dismiss_lsp_tooltip();
+                }
+                self.pointer.modifiers = state;
                 let pressed = winit::keyboard::ModifiersKeyState::Pressed;
                 self.pointer.option_side = (
                     modifiers.lalt_state() == pressed,
                     modifiers.ralt_state() == pressed,
                 );
-                if self.terminal.open || self.terminal_in_editor() {
+                if self.terminal.primary.open
+                    || self.terminal.other.open
+                    || self.terminal_in_editor()
+                {
                     self.update_terminal_link();
                 }
                 let text_link_changed = self.update_text_link();
@@ -470,7 +496,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 self.frame.frame_log.pointer_moved();
                 self.pointer.cursor_inside = true;
-                let scale = self.frame.renderer.as_ref().map_or(1.0, Renderer::scale);
+                let scale = self
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .map_or(1.0, |renderer| renderer.scale());
                 self.on_mouse_move(position.x as f32 / scale, position.y as f32 / scale);
             }
             WindowEvent::CursorLeft { .. } => self.cursor_left(),
@@ -578,12 +608,17 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
-            UserEvent::Pick(kind) => self.pick(kind),
+            UserEvent::ThemeImportReady => self.finish_theme_import(),
             UserEvent::Picked(kind, path) => self.on_picked(kind, path),
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
-            UserEvent::Definitions => self.poll_definitions(),
+            UserEvent::Definitions => {
+                self.poll_definitions();
+                self.poll_lsp_places();
+            }
+            UserEvent::Lsp(wake) => self.poll_lsp(Some(wake)),
+            UserEvent::LspTask(task) => self.lsp_task(*task),
             UserEvent::FilesChanged => self.files_changed(),
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
@@ -619,6 +654,7 @@ impl App {
             | UserEvent::TabsPrepared
             | UserEvent::Saved
             | UserEvent::Loaded
+            | UserEvent::HexCopied
             | UserEvent::Counted
             | UserEvent::BackedUp
             | UserEvent::Replaced
@@ -626,6 +662,7 @@ impl App {
             | UserEvent::Compared
             | UserEvent::FilesCompared) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
+            UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
             UserEvent::GitSkip => {
@@ -640,6 +677,7 @@ impl App {
             UserEvent::GitPushConfirmed(intent, never) => self.push_confirmed(intent, never),
             UserEvent::GitShowLog => self.git_show_log(),
             UserEvent::GitOutput => self.refresh_git_output(),
+            UserEvent::GitProgress => self.clone_progressed(),
             UserEvent::GitCommitAndPush => self.git_commit_and_push(),
             UserEvent::GitCommitAndSync => self.git_commit_and_sync(),
             UserEvent::GitUndoCommit => self.undo_last_commit(),
@@ -658,13 +696,11 @@ impl App {
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
             UserEvent::TerminalUploaded(id, result) => self.terminal_uploaded(id, result),
             UserEvent::TerminalImageSaved(id, result) => self.terminal_image_saved(id, result),
-            UserEvent::TerminalQuit(ok) => {
-                if let Some(request) = self.closing.confirming.take()
-                    && ok
-                {
-                    self.request_close(request);
-                }
-            }
+            UserEvent::TerminalQuit(ok) => match self.closing.confirming.take() {
+                Some(request) if ok => self.request_close(request),
+                Some(CloseRequest::Quit) => super::closing::quit_abandoned(),
+                _ => {}
+            },
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
             UserEvent::StateStored(request, state) => self.state_stored(request, *state),
             UserEvent::LatexRc(approved) => {
@@ -697,7 +733,7 @@ impl App {
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
-            | UserEvent::ThemesLoaded(_) => {}
+            | UserEvent::ThemesLoaded(..) => {}
             UserEvent::Move(paths, dir, never_ask) => self.confirm_move(&paths, &dir, never_ask),
             UserEvent::OpenFolderIn(path, new_window, never_ask) => {
                 self.open_folder_in(&path, new_window, never_ask);
@@ -749,6 +785,12 @@ impl App {
                 self.show_window();
                 self.open_settings();
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::NativeText(text) => {
+                if self.takes_text() {
+                    self.on_ime(winit::event::Ime::Commit(text));
+                }
+            }
             UserEvent::InstallShellCommand => self.install_shell_command(),
             UserEvent::OpenReleaseNotes => {
                 self.open_release_notes(crate::release_notes::Scope::All);
@@ -763,6 +805,7 @@ impl App {
                 }
             }
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::Formatted => self.poll_formatting(),
             UserEvent::HttpDone => self.poll_http(),
             UserEvent::ToolChoice(answer) => self.answer_tool_choice(*answer),
@@ -785,6 +828,7 @@ impl App {
     pub(crate) fn tick(&mut self) -> Option<Instant> {
         let now = Instant::now();
         self.track_navigation();
+        self.check_lsp_rename();
 
         if self.status.until.is_some_and(|t| now >= t) {
             self.status.message = None;
@@ -981,6 +1025,7 @@ impl App {
 
         earliest(&mut wake, self.log_tick(now));
         earliest(&mut wake, self.definition_tick(now));
+        earliest(&mut wake, self.lsp_feature_tick(now));
 
         if let Some(at) = self.frame.next_frame {
             if now >= at {

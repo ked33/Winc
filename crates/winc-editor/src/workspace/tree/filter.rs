@@ -72,6 +72,7 @@ pub(super) fn supported_text_file(name: &str) -> bool {
         return false;
     };
     contains_ignore_case(&files.extensions, extension)
+        || winc_syntax::has_extension_language(name)
         // 与语法识别一致：轮转日志的末段可以是序号或日期。
         || !extension.is_empty()
             && extension.bytes().all(|b| b.is_ascii_digit() || b == b'-')

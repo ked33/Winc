@@ -17,12 +17,15 @@ impl App {
     ) -> Self {
         // 启动时打开的目录在界面创建之前读入，此处补充设置文件树的显示方式。
         let compact = config.compact_folders != Some(false);
+        let sort_order = config.tree_sort_order.unwrap_or_default();
         let staging = config.git_staging_area == Some(true);
         let docked =
             config.git_log_placement.unwrap_or_default() == winc_config::LogPlacement::Panel;
+        let mut needs_sort_rescan = false;
         if let Some(ws) = &mut editor.workspace {
             ws.set_compact(compact);
             ws.set_hide_non_text_files(config.tree_hide_non_text_files == Some(true));
+            needs_sort_rescan = ws.set_sort_order(sort_order);
         }
         // 启动时恢复的标签同样计入最近打开的文件，当前标签排在最前。
         let recent_files = {
@@ -48,9 +51,8 @@ impl App {
         let dark = forced_theme(&theme_choice) != Some(Theme::Light);
         let slot = super::appearance::configured_theme_slot(&config, &themes, dark);
         let palette = themes.list(dark)[slot].resolved(&config);
-        let vim = (config.vim_enabled == Some(true)).then(Box::default);
 
-        Self {
+        let mut app = Self {
             editor,
             terminal: terminal::TerminalPanel::default(),
             run: terminal::run::RunConfigs::default(),
@@ -64,11 +66,13 @@ impl App {
             config,
             theme_choice,
             state: State::default(),
+            lsp: Default::default(),
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
             palette,
             themes,
+            themes_edited_at: None,
             fonts,
             metrics,
             focus: Focus::Editor,
@@ -80,7 +84,9 @@ impl App {
                 mouse: (0.0, 0.0),
                 drag: Drag::None,
                 last_click: None,
+                pressed_tab: None,
                 title_click: None,
+                expand_tab: None,
                 close_pressed: None,
                 markdown_picture_pressed: None,
                 control_pressed: None,
@@ -173,6 +179,7 @@ impl App {
             },
             overlays: crate::app::input::Overlays {
                 form_dialog: None,
+                parked_dialog: None,
                 alert: None,
                 picker: Default::default(),
                 context_menu: None,
@@ -183,12 +190,13 @@ impl App {
             preview_tab: None,
             startup_file: None,
             clipboard: Default::default(),
-            vim,
+            vim: None,
             bars: crate::app::editor::InputBars {
                 search: Search::default(),
                 find: Default::default(),
                 goto_input: None,
                 prompt_kind: PromptKind::GoTo,
+                goto_origin: None,
             },
             word_highlights: Vec::new(),
             search_dialog: Default::default(),
@@ -222,6 +230,7 @@ impl App {
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
             http: Default::default(),
+            hex_copy: Default::default(),
             git: {
                 let mut git = git::GitState::default();
                 git.commit.set_compact(compact);
@@ -262,7 +271,14 @@ impl App {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 activation: None,
             },
+        };
+        if app.config.vim_enabled == Some(true) {
+            app.vim_apply_config();
         }
+        if needs_sort_rescan {
+            app.rescan_tree(|_| {});
+        }
+        app
     }
 
     /// 注册 macOS 的系统回调：菜单栏的「设置…」「更新日志」、右键菜单和目录菜单的选中项、`⌘Q`
@@ -386,17 +402,57 @@ fn formatter() -> winc_editor::format::Formatter {
 }
 
 #[cfg(test)]
+thread_local! {
+    // 字体系统只能在创建它的线程中使用。
+    static DEFAULT_SET: FontSet = font_set(&Config::default());
+    static DEFAULT_FONTS: std::cell::OnceCell<FontSystem> = const { std::cell::OnceCell::new() };
+}
+
+/// 当前字体系统是否由测试共用。
+#[cfg(test)]
+pub(super) fn is_cached_test_font(fonts: &FontSystem) -> bool {
+    DEFAULT_FONTS.with(|slot| slot.get().is_some_and(|f| f.revision() == fonts.revision()))
+}
+
+#[cfg(test)]
 impl App {
-    /// 创建测试用的应用状态：没有事件循环，字体按 `config` 加载。
+    /// 创建测试用的应用状态，没有事件循环，字体按 `config` 加载。
+    ///
+    /// # Panics
+    ///
+    /// 找不到可用字体时 panic。
     pub(crate) fn for_test(editor: Editor, config: Config) -> Self {
-        let fonts = FontSystem::new(&font_set(&config)).unwrap();
+        Self::for_test_with(editor, config, |set| FontSystem::new(set).unwrap())
+    }
+
+    /// 创建测试应用，若尚无可复用的默认字体，由 `load` 加载。
+    ///
+    /// # Panics
+    ///
+    /// `load` 无法加载字体时可以 panic。
+    pub(in crate::app) fn for_test_with(
+        editor: Editor,
+        config: Config,
+        load: impl FnOnce(&FontSet) -> FontSystem,
+    ) -> Self {
+        use std::sync::LazyLock;
+
+        static BUILT_IN_THEMES: LazyLock<Arc<Themes>> =
+            LazyLock::new(|| Arc::new(Themes::built_in()));
+
+        let set = font_set(&config);
+        let fonts = if DEFAULT_SET.with(|default| set == *default) {
+            DEFAULT_FONTS.with(|slot| slot.get_or_init(|| load(&set)).clone())
+        } else {
+            load(&set)
+        };
         Self::new(
             editor,
             None,
             Bench::from_env(),
             config,
             fonts,
-            Arc::new(Themes::built_in()),
+            Arc::clone(&BUILT_IN_THEMES),
         )
     }
 }

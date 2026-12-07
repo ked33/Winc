@@ -9,6 +9,7 @@ mod kinds;
 mod list;
 mod palettes;
 mod veil;
+pub(crate) mod vscode;
 mod winc;
 
 #[cfg(test)]
@@ -102,6 +103,10 @@ pub struct Palette {
     /// 带少量强调色，深度为 `selected` 的一半。若使用中性灰，与悬停的浅灰差别过小，
     /// 焦点在编辑区时无法分辨选中的是哪一行。
     pub selected_unfocused: Color,
+    /// 文件树中编辑区当前打开的文件所在行的底色，半透明。
+    ///
+    /// 用中性灰，比悬停深：文件名的颜色只表示 Git 状态，带强调色的底色只表示选中。
+    pub current_file: Color,
     /// 关闭状态的开关底色；开启状态使用 `accent`。
     pub switch_off: Color,
     /// 开关滑块的底色。
@@ -439,6 +444,7 @@ impl Palette {
             } else {
                 mix(t.accent_fill, t.card, 0.08)
             },
+            current_file: ink.alpha(if dark { 0.08 } else { 0.07 }),
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
             switch_knob: WHITE,
             separator: ink.alpha(if dark { 0.06 } else { 0.07 }),
@@ -551,7 +557,8 @@ pub const TERMINAL_FONT_SIZE: f32 = 12.0;
 
 /// 行高与字号的比值：13 号字配 20 的行高。
 ///
-/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 15 号字的行高是 23。
+/// 编辑区的行高按字号等比缩放，使字号变化后行距的比例不变；默认 15 号字的行高是 23。配置项
+/// `editor.lineHeight` 为编辑区另设比值。
 pub const LINE_HEIGHT_RATIO: f32 = 20.0 / 13.0;
 
 /// 终端文字的字体种类：`App::font_set` 注册的第一组字体。
@@ -588,25 +595,35 @@ impl ViewFonts {
     /// 不按比例缩放：界面字号为 14 时按比例算出 12.92，字形落不到整像素上，笔画发虚，
     /// 看起来和其他文字粗细不一。
     pub fn new(code: f32, ui: f32, terminal: f32) -> ViewFonts {
-        let line_height = |size: f32| (size * LINE_HEIGHT_RATIO).round().max(8.0);
         ViewFonts {
             ui,
             ui_small: (ui - (UI_FONT - UI_FONT_SMALL)).max(8.0),
             code,
-            line_height: line_height(code),
+            line_height: line_height(code, LINE_HEIGHT_RATIO),
             terminal,
-            terminal_line_height: line_height(terminal),
+            terminal_line_height: line_height(terminal, LINE_HEIGHT_RATIO),
         }
     }
 
-    /// 按 `config` 中的字号算出整套度量，未设置的用默认字号。
+    /// 按 `config` 中的字号和行高算出整套度量，未设置的用默认值。
     ///
-    /// 终端字号与编辑区字号互不影响：终端未设置时使用 [`TERMINAL_FONT_SIZE`]。
+    /// 终端字号与编辑区字号互不影响：终端未设置时使用 [`TERMINAL_FONT_SIZE`]，不随编辑区
+    /// 字号变化。`editor.lineHeight` 只改变编辑区行高与字号的比值，终端仍按 [`LINE_HEIGHT_RATIO`]。
     pub fn of(config: &winc_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        ViewFonts::new(code, ui, config.terminal_size.unwrap_or(TERMINAL_FONT_SIZE))
+        let mut fonts =
+            ViewFonts::new(code, ui, config.terminal_size.unwrap_or(TERMINAL_FONT_SIZE));
+        if let Some(ratio) = config.editor_line_height {
+            fonts.line_height = line_height(code, ratio);
+        }
+        fonts
     }
+}
+
+/// 返回字号为 `size`、行高与字号之比为 `ratio` 时的行高（逻辑像素），取整到整像素，下限 8 像素。
+fn line_height(size: f32, ratio: f32) -> f32 {
+    (size * ratio).round().max(8.0)
 }
 
 impl Default for ViewFonts {
@@ -828,6 +845,9 @@ pub const DIALOG_FIELD_INSET: f32 = 10.0;
 pub const DIALOG_GAP: f32 = 10.0;
 /// 底部按钮（「取消」「创建」）的宽度。
 pub const DIALOG_BUTTON_W: f32 = 72.0;
+/// 按文字定宽的按钮（提示框的按钮、连接对话框的主按钮）文字两边的留白；按钮不窄于
+/// [`DIALOG_BUTTON_W`]。
+pub const DIALOG_BUTTON_PAD: f32 = 14.0;
 /// 「位置」右端选目录按钮（一个目录图标）的宽度。
 pub const DIALOG_CHANGE_W: f32 = 28.0;
 

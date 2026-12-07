@@ -99,6 +99,16 @@ pub fn drop_folder_label(choice: winc_config::FolderDrop) -> &'static str {
     }
 }
 
+/// 返回文件树「排序方式」设置中选项 `choice` 的名字。
+pub fn tree_sort_order_label(choice: winc_config::TreeSortOrder) -> &'static str {
+    use winc_config::TreeSortOrder::{Modified, Name};
+
+    match choice {
+        Name => t!("settings-tree-sort-order-name"),
+        Modified => t!("settings-tree-sort-order-modified"),
+    }
+}
+
 /// 返回打开工作树的方式 `choice` 在设置中显示的名称。
 pub fn open_worktree_label(choice: winc_config::WorktreeOpen) -> &'static str {
     use winc_config::WorktreeOpen::{Ask, CurrentWindow, NewWindow};
@@ -139,12 +149,23 @@ pub fn vim_clipboard_label(choice: winc_config::VimClipboard) -> &'static str {
 
 /// 返回「空白符」设置中选项 `choice` 的名字。
 pub fn whitespace_label(choice: winc_config::RenderWhitespace) -> &'static str {
-    use winc_config::RenderWhitespace::{All, None, Selection, Trailing};
+    use winc_config::RenderWhitespace::{All, Leading, None, Selection, Trailing};
     match choice {
         None => t!("settings-render-whitespace-none"),
         Selection => t!("settings-render-whitespace-selection"),
+        Leading => t!("settings-render-whitespace-leading"),
         Trailing => t!("settings-render-whitespace-trailing"),
         All => t!("settings-render-whitespace-all"),
+    }
+}
+
+/// 返回括号对引导线设置中选项 `choice` 的名字。
+pub fn bracket_guides_label(choice: winc_config::BracketGuides) -> &'static str {
+    use winc_config::BracketGuides::{Active, All, Off};
+    match choice {
+        Off => t!("settings-bracket-guides-off"),
+        Active => t!("settings-bracket-guides-active"),
+        All => t!("settings-bracket-guides-all"),
     }
 }
 
@@ -203,5 +224,25 @@ pub fn vim_key_owner_label(vim: bool) -> &'static str {
     match vim {
         true => t!("settings-vim-key-vim"),
         false => t!("settings-vim-key-editor"),
+    }
+}
+
+/// 返回自动配对字符组的名称。
+pub(super) fn auto_pair_label(pair: winc_config::AutoPair) -> &'static str {
+    use winc_config::AutoPair::*;
+    match pair {
+        Brackets => t!("settings-auto-pair-brackets"),
+        Quotes => t!("settings-auto-pair-quotes"),
+        Cjk => t!("settings-auto-pair-cjk"),
+    }
+}
+
+/// 返回自动配对字符组的说明。
+pub(super) fn auto_pair_desc(pair: winc_config::AutoPair) -> &'static str {
+    use winc_config::AutoPair::*;
+    match pair {
+        Brackets => t!("settings-auto-pair-brackets-desc"),
+        Quotes => t!("settings-auto-pair-quotes-desc"),
+        Cjk => t!("settings-auto-pair-cjk-desc"),
     }
 }

@@ -1,10 +1,12 @@
 //! 源代码中的链接：`Alt` 单击（macOS 为 `⌘` 单击）、右键菜单和命令打开光标处的网址、
-//! Markdown 链接或维基链接；按住修饰键时鼠标下的链接加下划线。
+//! Markdown 链接或维基链接；按住修饰键时鼠标下的链接加下划线。接入语言服务器的文档中，鼠标下
+//! 可以转到定义的名字同样加下划线。
 
 use super::*;
 use winc_editor::links::{Target as LinkTarget, link_at};
 use winc_i18n::t;
 use winc_preview::markdown::syntax::WIKI;
+use winc_syntax::TokenKind;
 use winit::keyboard::ModifiersState;
 
 /// 查找链接时一行最多读取的字符数；更长的行不查找。
@@ -21,8 +23,9 @@ pub(crate) struct TextLink {
     /// 链接的起止位置（字符偏移）。
     pub from: usize,
     pub to: usize,
-    /// 地址，写法同预览中链接的地址：维基链接以 [`WIKI`] 开头。
-    pub url: String,
+    /// 地址，写法同预览中链接的地址：维基链接以 [`WIKI`] 开头；为 `None` 时是名字，单击转到
+    /// 定义。
+    pub url: Option<String>,
 }
 
 impl App {
@@ -58,7 +61,51 @@ impl App {
             revision: doc.revision,
             from: start + link.cols.start,
             to: start + link.cols.end,
-            url,
+            url: Some(url),
+        })
+    }
+
+    /// 返回接入语言服务器的文档中位置 `pos` 处的名字；关键字、注释、字符串和数字中的不算。
+    fn definition_name_at(&self, pos: usize) -> Option<TextLink> {
+        let doc = (self.editor.active()).filter(|doc| doc.shows_text() && doc.lsp_attached())?;
+        let text = doc.text();
+        let (line, col) = text.pos_to_line_col(pos);
+        let len = text.line_len(line);
+        if len > LINE_MAX {
+            return None;
+        }
+        let start = pos - col;
+        let chars: Vec<char> = doc.text_range(start, start + len)?.chars().collect();
+        let language = doc.highlighter.language();
+        let range = language.name_range(&chars, col)?;
+        let mut tokens = Vec::new();
+        winc_syntax::highlight_line(
+            language,
+            &chars,
+            doc.known_highlight_state(line)?,
+            &mut tokens,
+        );
+        let kind = tokens
+            .iter()
+            .find(|t| (t.start..t.end).contains(&range.start));
+        if kind.is_some_and(|t| {
+            matches!(
+                t.kind,
+                TokenKind::Keyword
+                    | TokenKind::Comment
+                    | TokenKind::String
+                    | TokenKind::Escape
+                    | TokenKind::Number
+            )
+        }) {
+            return None;
+        }
+        Some(TextLink {
+            doc: doc.id,
+            revision: doc.revision,
+            from: start + range.start,
+            to: start + range.end,
+            url: None,
         })
     }
 
@@ -70,10 +117,10 @@ impl App {
 
     /// 打开光标处的链接，返回光标是否在链接上。
     pub(in crate::app) fn open_link_at_caret(&mut self) -> bool {
-        let Some(link) = self.link_at_caret() else {
+        let Some(url) = self.link_at_caret().and_then(|link| link.url) else {
             return false;
         };
-        self.open_link(&link.url);
+        self.open_link(&url);
         true
     }
 
@@ -84,13 +131,13 @@ impl App {
         }
     }
 
-    /// 更新鼠标下带下划线的链接，返回链接是否变化。
+    /// 记下按住修饰键时鼠标下的链接或名字，供绘制下划线；鼠标移动、修饰键变化时调用。
     pub(in crate::app) fn update_text_link(&mut self) -> bool {
         let (x, y) = self.pointer.mouse;
         let link = (self.source_navigation_modifier() && self.over_editor_text())
             .then(|| self.pos_at(x, y))
             .flatten()
-            .and_then(|pos| self.text_link_at(pos));
+            .and_then(|pos| (self.text_link_at(pos)).or_else(|| self.definition_name_at(pos)));
         if self.pointer.link == link {
             return false;
         }

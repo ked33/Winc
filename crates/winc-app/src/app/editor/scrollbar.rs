@@ -59,11 +59,19 @@ pub(crate) enum ScrollArea {
     TableHorizontal,
     /// 链接地址和写作命令的补全列表。
     Suggest,
+    /// 悬停说明、签名帮助和指针所指诊断的卡片。
+    LspTip,
+    /// 跳转到诊断后显示的诊断卡片。
+    LspHint,
+    /// 补全列表旁的候选说明。
+    LspDoc,
+    /// 「在文件中查找」预览区中代码的水平滚动条。
+    SearchPreview,
 }
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 22] = [
+    const ALL: [ScrollArea; 26] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -86,6 +94,10 @@ impl ScrollArea {
         ScrollArea::Table,
         ScrollArea::TableHorizontal,
         ScrollArea::Suggest,
+        ScrollArea::LspTip,
+        ScrollArea::LspHint,
+        ScrollArea::LspDoc,
+        ScrollArea::SearchPreview,
     ];
 
     /// 该区域可以拖动的滚动条；不能拖动时为 `None`。
@@ -112,7 +124,11 @@ impl ScrollArea {
             ScrollArea::MarkdownToc => Some(Scrollbar::MarkdownToc),
             ScrollArea::Table => Some(Scrollbar::Table),
             ScrollArea::TableHorizontal => Some(Scrollbar::TableHorizontal),
-            ScrollArea::Suggest => None,
+            ScrollArea::Suggest
+            | ScrollArea::LspTip
+            | ScrollArea::LspHint
+            | ScrollArea::LspDoc
+            | ScrollArea::SearchPreview => None,
         }
     }
 }

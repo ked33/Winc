@@ -19,7 +19,7 @@ pub const MAGIC: [u8; 8] = *b"winc-pty";
 /// 协议版本号。
 ///
 /// 消息的格式每变化一次加一。
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 /// 一条消息的长度上限（字节，64 MiB）。
 ///
 /// 超过上限的消息视为对方出错并断开连接，避免一个错误的长度使对端分配数 GB 内存。
@@ -352,6 +352,27 @@ pub enum Event {
     Link(u16, String),
     /// shell 集成的命令边界标记。
     Command(CommandMark),
+    /// 远端终端请求在本机打开目录或文件（OSC 777）。
+    Open {
+        /// 已经解开百分号转义的远端绝对路径。
+        path: Vec<u8>,
+        /// 目标在远端是目录。
+        directory: bool,
+        /// 行号，从 1 起；未指定时为 0。
+        line: u64,
+        /// 列号，从 1 起；未指定时为 0。
+        col: u64,
+    },
+}
+
+/// 是否为打开请求接受的远端路径：绝对路径，不含 `..` 段和控制字符。
+///
+/// 字节中的 ASCII 控制字符一律拒绝；能按 UTF-8 解码时同样拒绝 C1 等其他控制字符。
+pub fn is_remote_open_path(path: &[u8]) -> bool {
+    path.starts_with(b"/")
+        && !path.split(|&b| b == b'/').any(|part| part == b"..")
+        && !path.iter().any(u8::is_ascii_control)
+        && !std::str::from_utf8(path).is_ok_and(|s| s.chars().any(char::is_control))
 }
 
 /// 一个命令块：提示符、用户输入的命令和命令输出。

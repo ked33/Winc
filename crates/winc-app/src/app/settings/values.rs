@@ -28,6 +28,17 @@ impl App {
         } else if setting == Setting::RenderWhitespace {
             let choice = self.config.render_whitespace.unwrap_or_default();
             (crate::layout::whitespace_label(choice).to_owned(), false)
+        } else if setting == Setting::BracketGuides {
+            (
+                crate::layout::bracket_guides_label(self.bracket_pair_guides()).to_owned(),
+                false,
+            )
+        } else if setting == Setting::BracketGuidesHorizontal {
+            (
+                crate::layout::bracket_guides_label(self.bracket_pair_guides_horizontal())
+                    .to_owned(),
+                false,
+            )
         } else if setting == Setting::AutoSave {
             let choice = self.config.auto_save.unwrap_or_default();
             (crate::layout::auto_save_label(choice).to_owned(), false)
@@ -43,6 +54,12 @@ impl App {
         } else if setting == Setting::DropFolder {
             let choice = self.config.drop_folder.unwrap_or_default();
             (crate::layout::drop_folder_label(choice).to_owned(), false)
+        } else if setting == Setting::TreeSortOrder {
+            let choice = self.config.tree_sort_order.unwrap_or_default();
+            (
+                crate::layout::tree_sort_order_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::FindInFiles {
             let choice = self.search_style();
             (crate::layout::search_style_label(choice).to_owned(), false)
@@ -156,6 +173,7 @@ impl App {
             git: true,
             terminal: true,
             remote: true,
+            lsp: true,
         };
         let mut changed = Vec::new();
         for setting in Setting::all(&self.settings.listed, modules) {

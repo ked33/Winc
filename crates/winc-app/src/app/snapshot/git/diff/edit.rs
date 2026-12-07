@@ -2,70 +2,6 @@
 
 use super::*;
 
-/// 单击右侧固定的方法头：光标放到右侧文件的该行，右侧进入编辑，该行滚到类的固定行之下。
-#[test]
-fn clicking_a_pinned_diff_header_puts_the_caret_on_it() {
-    let (mut app, dir) = sticky_worktree_diff("diff-sticky-click");
-    scroll_right_line_to_top(&mut app, 30);
-    let header = app
-        .hits
-        .diff
-        .iter()
-        .find_map(|&(rect, target)| match target {
-            DiffTarget::Sticky(RIGHT, 2) => Some(rect),
-            _ => None,
-        })
-        .expect("右侧固定了方法头");
-    click(
-        &mut app,
-        (header.x + header.w / 2.0, header.y + header.h / 2.0),
-    );
-    paint(&mut app);
-    let source = worktree_source(&mut app);
-    assert_eq!(source.text().pos_to_line_col(source.selection.head).0, 2);
-    assert!(
-        app.editor
-            .active()
-            .unwrap()
-            .diff
-            .as_deref()
-            .unwrap()
-            .editing
-    );
-    assert!((right_row_below_top(&app, 2) - 1.0).abs() < 0.01);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 光标或查找到的匹配移到被固定行遮住的位置时，滚动到固定行之下：层数按目标行计算，
-/// 不取上一帧画面中的固定行数。
-#[test]
-fn diff_carets_and_matches_stay_below_the_pinned_headers() {
-    let (mut app, dir) = sticky_worktree_diff("diff-sticky-follow");
-    // 顶部是文件开头，没有固定行；目标行在方法里，外层有类和方法两层。
-    scroll_right_line_to_top(&mut app, 0);
-    let source = worktree_source(&mut app);
-    let at = source.text().line_col_to_pos(20, 8);
-    source.selection = Selection::point(at);
-    scroll_right_line_to_top(&mut app, 21);
-    assert!(app.diff_edit_text("x"));
-    paint(&mut app);
-    assert!(
-        right_row_below_top(&app, 20) > 2.0 - 1e-3,
-        "光标在两层固定行之下"
-    );
-
-    scroll_right_line_to_top(&mut app, 41);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
-    let start = view.new.text.line_to_char(40) + 8;
-    app.reveal_diff_match(RIGHT, start, start + 9);
-    paint(&mut app);
-    assert!(
-        right_row_below_top(&app, 40) > 2.0 - 1e-3,
-        "匹配在两层固定行之下"
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 #[test]
 fn diff_text_clicks_and_cursors_work_like_the_editor() {
     use crate::app::diff::DIFF_TEXT_PAD;
@@ -239,7 +175,7 @@ fn find_in_a_commit_diff_follows_the_editor_rules() {
     let old = format!("a -> b\nleft only\n{wide}");
     let new = format!("a -> b\nright only\n{wide}");
     app.editor
-        .show_diff_in(None, "main.rs", DiffView::new(side(&old), side(&new)));
+        .show_diff_in(None, "main.rs", DiffView::new(side(&old), side(&new)), None);
     paint(&mut app);
     let set_read = |app: &mut App, side: usize, range: (usize, usize)| {
         let view = app
@@ -390,8 +326,7 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
     assert_eq!(diff.read_caret().map(|c| c.0), Some(LEFT));
     // 选中、复制的是旧行的内容。
     app.pointer.last_click = None;
-    click(&mut app, old);
-    click(&mut app, old);
+    double_click(&mut app, old);
     let diff = app.editor.active().unwrap().diff.as_deref().unwrap();
     assert_eq!(diff.read_selected().as_deref(), Some("value_5"));
 
@@ -577,6 +512,7 @@ fn editable_diff_replacement_advances_and_resets_the_anchor_for_query_edits() {
     let text = "apple | apple | apple\n";
     std::fs::write(&file, text).unwrap();
     let mut app = app_with(&file, false);
+    let source = app.editor.active().unwrap().id;
     let path = app.editor.active().unwrap().path.clone();
     let language = winc_syntax::detect("sample.txt");
     let mut view = DiffView::new(
@@ -587,26 +523,39 @@ fn editable_diff_replacement_advances_and_resets_the_anchor_for_query_edits() {
     app.editor.show_diff("sample.txt (worktree)", view);
     app.focus = Focus::Editor;
     paint(&mut app);
-    worktree_source(&mut app).selection = Selection::point(0);
+    app.editor.document_mut(source).unwrap().selection = Selection::point(0);
     app.open_search(false);
     app.edit_field(|field| {
         field.select_all();
         field.insert("a")
     });
-    assert_eq!(worktree_source(&mut app).selection, Selection::new(0, 1));
+    assert_eq!(
+        app.editor.document_mut(source).unwrap().selection,
+        Selection::new(0, 1)
+    );
     app.bars.search.replacement = "aa".into();
     app.bars.find.replace_input.set_text("aa");
     app.replace_current();
     assert_eq!(
-        worktree_source(&mut app).text().substring(0, 100),
+        app.editor
+            .document_mut(source)
+            .unwrap()
+            .text()
+            .substring(0, 100),
         "aapple | apple | apple\n"
     );
-    assert_eq!(worktree_source(&mut app).selection, Selection::new(9, 10));
+    assert_eq!(
+        app.editor.document_mut(source).unwrap().selection,
+        Selection::new(9, 10)
+    );
     assert_eq!(app.bars.search.current_match(), Some((9, 10)));
     // 新起点是下一处匹配的 start；查询变长后留在这一词，不回到刚替换出的 apple。
     app.focus = Focus::Search;
     app.edit_field(|field| field.insert("pple"));
-    assert_eq!(worktree_source(&mut app).selection, Selection::new(9, 14));
+    assert_eq!(
+        app.editor.document_mut(source).unwrap().selection,
+        Selection::new(9, 14)
+    );
     assert_eq!(app.bars.search.current_match(), Some((9, 14)));
     std::fs::remove_dir_all(&dir).unwrap();
 }

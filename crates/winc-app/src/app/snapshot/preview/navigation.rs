@@ -254,6 +254,10 @@ fn preview_text_can_be_selected_and_copied() {
         dragged.starts_with("ust 写的") && dragged.contains("混排"),
         "{dragged}"
     );
+    // 拖动的按下在起点，再点一次即为双击：第二次按下紧接着第一次，与拖动用了多久无关。
+    if let Some(last) = &mut app.pointer.last_click {
+        last.at = std::time::Instant::now();
+    }
     super::click(&mut app, (x, y));
     assert_eq!(app.markdown_selected_text().as_deref(), Some("Rust"));
 

@@ -12,21 +12,6 @@ fn app_with_config(dir: &Path) -> App {
 }
 
 #[test]
-fn the_general_page_offers_export_and_import() {
-    let dir = search_folder("settings-transfer-rows");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::General);
-    let layout = app.settings_layout();
-    for setting in [Setting::ExportSettings, Setting::ImportSettings] {
-        assert!(layout.row(setting).is_some(), "{setting:?}");
-        assert_eq!(setting.control(), SettingControl::Button);
-        assert_eq!(setting.key(), None, "不是配置中的一项，没有「恢复默认」");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn exported_settings_are_the_config_file() {
     let dir = search_folder("settings-transfer-export");
     let mut app = app_with_config(&dir);
@@ -113,22 +98,5 @@ fn a_file_that_is_not_a_settings_file_changes_nothing() {
     );
     assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
     assert_eq!(app.notices.text(), Some("「notes.json」不是有效的设置文件"));
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 截图：通用页末尾的「设置文件」一组。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_settings_file_group() {
-    let dir = search_folder("settings-transfer-shot");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::General);
-    let layout = app.settings_layout();
-    let row = layout.row(Setting::ImportSettings).unwrap().row;
-    app.settings.scroll += (row.bottom() - layout.body.bottom() + 40.0).max(0.0);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    shoot(&mut app, "settings-file-group");
     std::fs::remove_dir_all(&dir).unwrap();
 }

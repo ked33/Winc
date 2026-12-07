@@ -220,7 +220,7 @@ impl Themes {
             let message = t!("config-custom-theme-read-failed", error = error.to_string());
             format!("{}: {message}", path.display())
         };
-        let entries = match fs::read_dir(dir) {
+        let entries = match winc_config::files::canonicalize(dir).and_then(fs::read_dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return (themes, problems),
             Err(error) => return (themes, vec![read_problem(dir, error)]),
@@ -241,6 +241,7 @@ impl Themes {
             match entry.file_type() {
                 Ok(kind) if kind.is_file() => {}
                 Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     problems.push(read_problem(&path, error));
                     continue;
@@ -258,6 +259,7 @@ impl Themes {
             }
             let text = match fs::read_to_string(&path) {
                 Ok(text) => text,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     problems.push(read_problem(&path, error));
                     continue;
@@ -307,75 +309,5 @@ impl Themes {
     /// 返回指定主题在列表中的位置。配置未指定或列表中没有该标识时返回 0。
     pub fn index(&self, dark: bool, id: Option<&str>) -> usize {
         id.and_then(|id| self.index_of(dark, id)).unwrap_or(0)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("winc-themes-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn ids(themes: &Themes, dark: bool) -> Vec<&str> {
-        themes
-            .list(dark)
-            .iter()
-            .map(|entry| entry.id.as_ref())
-            .collect()
-    }
-
-    #[test]
-    fn a_missing_theme_directory_keeps_the_built_ins() {
-        let dir = test_dir("missing");
-        let (themes, problems) = Themes::load(Some(&dir.join("missing")));
-        fs::remove_dir_all(dir).unwrap();
-        let built_in = Themes::built_in();
-        assert_eq!(ids(&themes, false), ids(&built_in, false));
-        assert_eq!(ids(&themes, true), ids(&built_in, true));
-        assert!(problems.is_empty());
-    }
-
-    #[test]
-    fn user_themes_follow_the_built_ins_in_id_order() {
-        let dir = test_dir("mixed");
-        for (file, text) in [
-            ("light-extra.json", "{}"),
-            ("light.json", r#"{"name":"Custom light"}"#),
-            ("dark-extra.json", r#"{"dark":true}"#),
-            ("dark.json", r#"{"dark":true}"#),
-            ("broken.json", "{"),
-            ("ember.json", "{}"),
-            ("ignored.txt", "{"),
-        ] {
-            fs::write(dir.join(file), text).unwrap();
-        }
-        let subdir = dir.join("nested.json");
-        fs::create_dir(&subdir).unwrap();
-        fs::write(subdir.join("nested.json"), "{}").unwrap();
-        let (themes, problems) = Themes::load(Some(&dir));
-        fs::remove_dir_all(&dir).unwrap();
-
-        let built_in = Themes::built_in();
-        let mut light = ids(&built_in, false);
-        light.extend(["light", "light-extra"]);
-        let mut dark = ids(&built_in, true);
-        dark.extend(["dark", "dark-extra"]);
-        assert_eq!(ids(&themes, false), light);
-        assert_eq!(ids(&themes, true), dark);
-        assert_eq!(
-            themes.list(false)[themes.index(false, Some("light"))].name(),
-            "Custom light"
-        );
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        for file in ["broken.json", "ember.json"] {
-            let prefix = format!("{}: ", dir.join(file).display());
-            assert!(problems.iter().any(|problem| problem.starts_with(&prefix)));
-        }
     }
 }

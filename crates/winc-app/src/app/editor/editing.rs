@@ -53,6 +53,28 @@ impl App {
         self.config.line_numbers != Some(false)
     }
 
+    /// 代码注释是否以斜体显示（`editor.italicComments`），默认为是。
+    pub(crate) fn italic_comments(&self) -> bool {
+        self.config.editor_italic_comments != Some(false)
+    }
+
+    /// 返回竖向括号对引导线的显示方式。
+    pub(crate) fn bracket_pair_guides(&self) -> winc_config::BracketGuides {
+        self.config.bracket_pair_guides.unwrap_or_default()
+    }
+
+    /// 返回横向括号对引导线的显示方式。
+    pub(crate) fn bracket_pair_guides_horizontal(&self) -> winc_config::BracketGuides {
+        self.config
+            .bracket_pair_guides_horizontal
+            .unwrap_or(winc_config::BracketGuides::Active)
+    }
+
+    /// 是否用激活色高亮光标所在的括号对。
+    pub(crate) fn highlight_active_bracket_pair(&self) -> bool {
+        self.config.highlight_active_bracket_pair != Some(false)
+    }
+
     /// 返回文本区左侧的留白（逻辑像素），随是否显示行号变化，绘制和坐标换算共用。
     pub(crate) fn text_pad(&self) -> f32 {
         if !self.line_numbers_shown() {
@@ -74,8 +96,10 @@ impl App {
     /// 文本区宽度是否正在逐帧变化：侧栏或终端面板的动画进行中，或正在拖动两者的分隔条。
     pub(in crate::app) fn text_width_changing(&self) -> bool {
         self.panels.sidebar.motion.is_some()
-            || self.terminal.motion.is_some()
-            || self.terminal.grow.is_some()
+            || self.terminal.primary.motion.is_some()
+            || self.terminal.primary.grow.is_some()
+            || self.terminal.other.motion.is_some()
+            || self.terminal.other.grow.is_some()
             || matches!(
                 self.pointer.drag,
                 Drag::Splitter { .. }
@@ -322,7 +346,7 @@ impl App {
     }
 
     /// 返回翻页时移动的行数：可见行数减 1，至少为 1。
-    fn page_lines(&self) -> usize {
+    pub(in crate::app) fn page_lines(&self) -> usize {
         self.visible_lines().saturating_sub(1).max(1)
     }
 
@@ -585,6 +609,10 @@ impl App {
             }
             return;
         }
+        if self.lsp_renaming() && self.editor.active().map(|d| d.id) == self.lsp_rename_doc() {
+            self.copy_lsp_rename(cut);
+            return;
+        }
         if !cut
             && self.markdown_live()
             && self
@@ -745,7 +773,7 @@ impl App {
             self.use_language(language);
         }
         if let Some(text) = self.markdown_paste(&content).filter(|_| rewrite) {
-            self.run(Command::Insert(text));
+            self.paste_in_live_gaps(text, |app, text| app.run(Command::Insert(text)));
             return;
         }
         let empty_selection = self
@@ -753,17 +781,37 @@ impl App {
             .active()
             .is_some_and(|d| d.selections().0.iter().all(|s| s.is_empty()));
         let whole_line = empty_selection && self.clipboard.holds_line(&content);
-        self.run(if whole_line {
-            Command::InsertLinesAbove(content)
+        if whole_line {
+            self.run(Command::InsertLinesAbove(content));
         } else {
-            Command::Paste(content)
-        });
+            self.paste_in_live_gaps(content, |app, text| app.run(Command::Paste(text)));
+        }
+    }
+
+    /// 可编辑预览中光标停在块间空行上粘贴非空白文字时，先补齐与相邻块的分隔空行再执行 `paste`，
+    /// 避免粘贴内容与下一块粘连；补行与粘贴合并为同一个撤销单元。
+    fn paste_in_live_gaps(&mut self, text: String, paste: impl FnOnce(&mut Self, String)) {
+        if !text.trim().is_empty()
+            && let Some(mut gaps) = self.live_blank_gaps()
+        {
+            gaps.leading &= !text.starts_with(['\n', '\r']);
+            gaps.trailing &= !text.ends_with(['\n', '\r']);
+            if gaps.leading || gaps.trailing {
+                self.with_live_gaps(gaps, |app| paste(app, text));
+                return;
+            }
+        }
+        paste(self, text);
     }
 
     /// 对当前文档执行编辑命令 `command`，并更新布局、滚动位置和光标闪烁状态。
     ///
     /// 文档不可编辑时在状态栏提示原因，不执行命令。
     pub(in crate::app) fn run(&mut self, command: Command) {
+        // 就地重命名期间编辑限制在名称之内并同步到各处出现；其他命令先确认重命名。
+        if self.lsp_renaming() && self.lsp_rename_command(&command) {
+            return;
+        }
         let page = self.page_lines();
         let tab_width = self.editor.active_tab_width();
         let lines_before = self.line_count();
@@ -808,20 +856,28 @@ impl App {
             return;
         }
         let history = matches!(command, Command::Undo | Command::Redo);
-        let heading_gap = self.live_heading_gap(&command);
+        // 可编辑的预览中删空独立的一段后收回其后的分隔空行（见 `App::live_collapsible_line`）：
+        // 删除从按键、快捷键命令和 Vim 都会走到这里，不在预览中时立即返回。
+        let collapse = matches!(
+            command,
+            Command::Backspace { .. }
+                | Command::Delete { .. }
+                | Command::DeleteToLineStart
+                | Command::DeleteToLineEnd
+        )
+        .then(|| self.live_collapsible_line())
+        .flatten();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         let revision = doc.revision;
-        let inserted = heading_gap && doc.execute_with_blank_line_after(&command, tab_width);
-        if !inserted {
-            doc.execute(command, page, tab_width);
-        }
+        doc.execute_with_auto_pairs(command, page, tab_width, self.config.auto_pairs);
+        // 编辑使进行中的文本拖动失效：马上结束，指针形状随之恢复（见 `end_stale_text_drag`）。
         if doc.revision != revision {
             self.end_stale_text_drag();
-        }
-        if inserted {
-            self.finish_live_line_insertion();
+            if let Some(line) = collapse {
+                self.live_collapse_emptied_gap(line);
+            }
         }
         if let Some(input) = input {
             self.vim_typed(input);

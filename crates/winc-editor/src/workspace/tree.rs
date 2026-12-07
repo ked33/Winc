@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use winc_config::TreeSortOrder;
 use winc_i18n::t;
 
 use super::copying::{self, Copying};
@@ -104,8 +105,23 @@ pub struct DirEntry {
     pub kind: EntryKind,
     /// 是否为符号链接；类别按它指向的对象给出。
     pub symlink: bool,
+    /// 修改时间；按名称排序读取或文件系统无法提供时为 `None`。
+    pub modified: Option<winc_backend::fs::Stamp>,
     /// 列目录时未能按文件名识别为支持的文本文件。目录始终为假。
     unsupported_text: bool,
+}
+
+impl DirEntry {
+    fn is_unsupported_text(&self) -> bool {
+        self.kind != EntryKind::Dir && !filter::supported_text_file(&self.name)
+    }
+}
+
+/// 后台读取结束时映射可能已变化，接收前按当前映射重新分类。
+fn refresh_file_types(entries: &mut [DirEntry]) {
+    for entry in entries {
+        entry.unsupported_text = entry.is_unsupported_text();
+    }
 }
 
 /// 决定哪些目录项占一行。目录缓存保留全部项，使切换设置和接收后台读取结果都无需重读。
@@ -149,6 +165,8 @@ pub struct Workspace {
     segment: Option<PathBuf>,
     /// 文件树的显示设置。
     display: TreeDisplay,
+    /// 目录内容的排序方式。
+    sort_order: TreeSortOrder,
     /// 已展开的目录（绝对路径）。
     expanded: HashSet<PathBuf>,
     /// 读过的目录内容，已排序。
@@ -258,6 +276,7 @@ impl Workspace {
                 compact: true,
                 hide_non_text_files: false,
             },
+            sort_order: TreeSortOrder::Name,
             expanded: HashSet::from([root]),
             children: HashMap::new(),
             missing: Missing {
@@ -292,6 +311,51 @@ impl Workspace {
         self.display.hide_non_text_files = hide;
         self.rebuild();
         true
+    }
+
+    /// 用户扩展名映射变化后更新缓存中的文本类别；不重新读目录，返回可见行是否需要刷新。
+    pub fn refresh_file_types(&mut self) -> bool {
+        let mut changed = false;
+        for entries in self.children.values_mut() {
+            if entries
+                .iter()
+                .any(|entry| entry.unsupported_text != entry.is_unsupported_text())
+            {
+                refresh_file_types(Rc::make_mut(entries));
+                changed = true;
+            }
+        }
+        if changed && self.display.hide_non_text_files {
+            self.rebuild();
+            return true;
+        }
+        false
+    }
+
+    /// 返回文件树当前的排序方式。
+    pub fn sort_order(&self) -> TreeSortOrder {
+        self.sort_order
+    }
+
+    /// 设置文件树的排序方式；已有缓存时立即按缓存重排。
+    ///
+    /// 切换到按修改时间排序且已有缓存目录时返回 `true`，由调用方在后台重新扫描以补齐最新的
+    /// 修改时间，避免在界面线程上同步遍历目录和查询元数据。
+    pub fn set_sort_order(&mut self, order: TreeSortOrder) -> bool {
+        if self.sort_order == order {
+            return false;
+        }
+        self.sort_order = order;
+        if self.children.is_empty() {
+            return false;
+        }
+        for entries in self.children.values_mut() {
+            let mut sorted = entries.to_vec();
+            sort_entries(&mut sorted, order);
+            *entries = sorted.into();
+        }
+        self.rebuild();
+        order == TreeSortOrder::Modified
     }
 
     /// 显示路径 `path` 的行的下标（合并显示时也算）；不在可见行里（没展开到那里、不在工作区里）
@@ -372,7 +436,12 @@ impl Workspace {
     /// 展开目录 `path`；合并显示时，连同它下面连续的单子目录一起展开，一次就能看到最下一级的内容。
     fn expand_chain(&mut self, mut path: PathBuf) {
         while self.display.compact {
-            let children = cached_children(&mut self.children, &mut self.missing, &path);
+            let children = cached_children(
+                &mut self.children,
+                &mut self.missing,
+                &path,
+                self.sort_order,
+            );
             if !self.children.contains_key(&path) {
                 self.missing.chains.insert(path.clone());
             }
@@ -750,7 +819,12 @@ impl Workspace {
         let top = match self.folder_rows() {
             Some(folders) => (folders, false),
             None => {
-                let children = cached_children(&mut self.children, &mut self.missing, &self.root);
+                let children = cached_children(
+                    &mut self.children,
+                    &mut self.missing,
+                    &self.root,
+                    self.sort_order,
+                );
                 (children, self.display.compact)
             }
         };
@@ -758,6 +832,7 @@ impl Workspace {
             &mut self.children,
             &mut self.missing,
             &self.expanded,
+            self.sort_order,
             (self.display, top.1),
             top.0,
             None,
@@ -791,11 +866,12 @@ impl Workspace {
 ///
 /// 当前线程不能等待读取时（界面线程上的远端目录），或工作区的目录都交给后台读时
 /// （[`Workspace::open_later`]）不写入缓存，把目录记入 `missing`，这次按空目录处理，读好后由
-/// [`Workspace::apply_scan`] 换入。
+/// [`Workspace::apply_scan`] 换入。按修改时间排序时先按名称排列，修改时间同样由后台补齐。
 fn cached_children(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,
     dir: &Path,
+    order: TreeSortOrder,
 ) -> Rc<[DirEntry]> {
     if let Some(children) = cache.get(dir) {
         return Rc::clone(children);
@@ -804,8 +880,17 @@ fn cached_children(
         missing.want(dir.to_path_buf());
         return Rc::from([]);
     }
-    let children: Rc<[DirEntry]> = match list_dir(dir) {
-        Ok(children) => children.into(),
+    // 按修改时间排序时这里只按名称列出，不逐项查询元数据；后台带修改时间重读后由
+    // [`Workspace::apply_scan`] 换入。
+    let modified = order == TreeSortOrder::Modified;
+    let listed = list_dir_sorted(dir, if modified { TreeSortOrder::Name } else { order });
+    let children: Rc<[DirEntry]> = match listed {
+        Ok(children) => {
+            if modified && !children.is_empty() {
+                missing.want(dir.to_path_buf());
+            }
+            children.into()
+        }
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
             missing.want(dir.to_path_buf());
             return Rc::from([]);
@@ -833,10 +918,12 @@ impl TreeDisplay {
 /// 并写入 `cache`。
 ///
 /// `merge` 表示这一层是否合并目录。各个工作区文件夹自己的行始终单列，收起的目录不读取内容。
+#[allow(clippy::too_many_arguments)]
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,
     expanded: &HashSet<PathBuf>,
+    order: TreeSortOrder,
     (display, merge): (TreeDisplay, bool),
     children: Rc<[DirEntry]>,
     parent: Option<usize>,
@@ -852,7 +939,7 @@ fn flatten(
         let mut chain = vec![];
         while merge && siblings[at].kind == EntryKind::Dir && expanded.contains(&siblings[at].path)
         {
-            let inner = cached_children(cache, missing, &siblings[at].path);
+            let inner = cached_children(cache, missing, &siblings[at].path, order);
             if display.sole_folder(&inner).is_none() {
                 break;
             }
@@ -878,9 +965,18 @@ fn flatten(
         });
 
         if open {
-            let inner = cached_children(cache, missing, &tail);
+            let inner = cached_children(cache, missing, &tail, order);
             let options = (display, display.compact);
-            flatten(cache, missing, expanded, options, inner, Some(row), rows);
+            flatten(
+                cache,
+                missing,
+                expanded,
+                order,
+                options,
+                inner,
+                Some(row),
+                rows,
+            );
             rows[row].end = rows.len();
         }
     }
@@ -1148,22 +1244,50 @@ fn same_entry(a: &Path, b: &Path) -> bool {
     a.parent() == b.parent() && lower(a) == lower(b)
 }
 
-/// 读取目录的直接子项：跳过 `HIDDEN` 中的名字，目录在前，同类按名字自然排序（见
+/// 按 `order` 对同一目录中的各项排序：目录始终在前。
+///
+/// - [`TreeSortOrder::Name`]：同类按名称自然排序（[`natural_cmp`]）。
+/// - [`TreeSortOrder::Modified`]：同类按修改时间倒序（最近修改的在前），缺少修改时间的排在后面，
+///   时间相同时按名称自然排序。
+pub fn sort_entries(entries: &mut [DirEntry], order: TreeSortOrder) {
+    entries.sort_by(|a, b| {
+        (a.kind != EntryKind::Dir)
+            .cmp(&(b.kind != EntryKind::Dir))
+            .then_with(|| match order {
+                TreeSortOrder::Name => natural_cmp(&a.name, &b.name),
+                TreeSortOrder::Modified => b
+                    .modified
+                    .cmp(&a.modified)
+                    .then_with(|| natural_cmp(&a.name, &b.name)),
+            })
+    });
+}
+
+/// 读取目录的直接子项：跳过排除的条目（[`winc_search::rules_for`]），目录在前，同类按名字
+/// 自然排序（见
 /// [`natural_cmp`]）。
 ///
 /// # Errors
 ///
 /// 目录不存在或没有读权限时返回对应的 `std::io::Error`。
 pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
+    list_dir_sorted(dir, TreeSortOrder::Name)
+}
+
+/// 读取目录的直接子项并按 `order` 排序：跳过排除的条目，目录始终在前。
+///
+/// `order` 为 [`TreeSortOrder::Modified`] 时批量查询各项的修改时间；无法读取修改时间的项仍保留，
+/// 排在有修改时间的同类项之后，并按名称自然排序。
+///
+/// # Errors
+///
+/// 目录不存在或没有读权限时返回对应的 `std::io::Error`。
+pub fn list_dir_sorted(dir: &Path, order: TreeSortOrder) -> io::Result<Vec<DirEntry>> {
+    let (_, rules) = winc_search::rules_for(dir);
     let mut children: Vec<DirEntry> = winc_backend::fs::read_dir(dir)?
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let name = entry.name.to_string_lossy().into_owned();
-
-            if HIDDEN.contains(&name.as_str()) {
-                return None;
-            }
-
             let path = entry.path();
             // 只有符号链接需要再调用一次 `stat`，判断它指向的是否为目录。
             let symlink = entry.kind.is_symlink();
@@ -1172,6 +1296,9 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
             } else {
                 entry.kind.is_dir()
             };
+            if rules.excludes_child(dir, &name, is_dir) {
+                return None;
+            }
             let kind = if is_dir {
                 EntryKind::Dir
             } else {
@@ -1183,15 +1310,20 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
                 name,
                 kind,
                 symlink,
+                modified: None,
             })
         })
         .collect();
 
-    children.sort_by(|a, b| {
-        (a.kind != EntryKind::Dir)
-            .cmp(&(b.kind != EntryKind::Dir))
-            .then_with(|| natural_cmp(&a.name, &b.name))
-    });
+    if order == TreeSortOrder::Modified && !children.is_empty() {
+        let paths: Vec<&Path> = children.iter().map(|entry| entry.path.as_path()).collect();
+        let metadata = winc_backend::fs::metadata_many(&paths);
+        for (entry, meta) in children.iter_mut().zip(metadata) {
+            entry.modified = meta.ok().and_then(|m| m.modified);
+        }
+    }
+
+    sort_entries(&mut children, order);
     Ok(children)
 }
 
@@ -1201,7 +1333,7 @@ pub use folders::FolderLinks;
 use folders::folder_path;
 pub(crate) use folders::{folder_prefixes, labelled_path};
 pub use winc_search::natural_cmp;
-pub(crate) use winc_search::{HIDDEN, is_listed_file, walker};
+pub(crate) use winc_search::{is_listed_file, walker};
 mod fetch;
 pub use fetch::{DirFetch, DirFetched, Expansion};
 mod scan;

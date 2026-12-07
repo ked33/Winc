@@ -6,7 +6,7 @@ use super::*;
 fn sweep_drops_entries_no_block_uses() {
     let mut memo = Memo::default();
     for k in 0..(SLACK as u64 + 10) {
-        memo.measures.insert(k, (0.0, 0.0));
+        memo.measures.insert(k, (0.0, 0.0, 0.0));
     }
     // 旧条目未达到上限时不清理。
     let many: Vec<u64> = (0..10).collect();
@@ -40,7 +40,7 @@ fn small_formula_entries_follow_block_references_and_sweep() {
     assert_eq!(Arc::strong_count(&first), 1);
     assert_eq!(Arc::strong_count(&second), 2);
     for key in 10..(SLACK as u64 + 20) {
-        memo.measures.insert(key, (0.0, 0.0));
+        memo.measures.insert(key, (0.0, 0.0, 0.0));
     }
     memo.sweep([&[10][..]].into_iter());
     assert_eq!(memo.len(), 1);

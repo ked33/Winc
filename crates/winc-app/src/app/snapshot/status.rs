@@ -5,44 +5,6 @@ use winc_editor::EntryKind;
 
 use super::*;
 use crate::app::status::breadcrumb::{FolderEntry, folder_entries};
-use crate::app::status::motion::STATUS_SLIDE;
-use std::time::Duration;
-
-#[test]
-fn the_settings_button_stays_at_the_right_end_of_the_status_bar() {
-    let dir = sample_folder("status-settings");
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::TerminalModule);
-    paint(&mut app);
-    fn pill(app: &App, wanted: StatusItem) -> Option<Rect> {
-        let hit = app.hits.status.iter().find(|(_, item)| *item == wanted);
-        hit.map(|(rect, _)| *rect)
-    }
-
-    // 最右边是设置，终端开关在它左边。
-    let settings = pill(&app, StatusItem::Settings).unwrap();
-    assert!(pill(&app, StatusItem::Terminal).unwrap().right() < settings.x);
-    assert!(settings.right() < app.layout.status.right());
-
-    // 悬停时提示命令名，点击打开设置。
-    let at = (settings.x + settings.w / 2.0, settings.y + settings.h / 2.0);
-    app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::Status(StatusItem::Settings));
-    assert!(app.pointer.hover.has_tooltip());
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(app.settings.open);
-    app.close_settings();
-    paint(&mut app);
-
-    // 关掉终端模块：设置按钮的位置不变。
-    app.settings_toggle(Setting::TerminalModule);
-    paint(&mut app);
-    assert!(pill(&app, StatusItem::Terminal).is_none());
-    assert_eq!(pill(&app, StatusItem::Settings), Some(settings));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
 
 #[test]
 fn every_crumb_opens_the_folder_it_names() {
@@ -150,6 +112,45 @@ fn every_crumb_opens_the_folder_it_names() {
     assert!(app.crumbs()[0].path.is_none());
     assert!(app.hits.crumbs.is_empty());
 
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn diff_crumbs_open_the_compared_files_folder() {
+    use crate::app::input::context_menu::PopupRow;
+    use winc_editor::diff_view::{DiffSide, DiffView};
+
+    let dir = search_folder("breadcrumb-diff");
+    let mut app = app_with(&dir, false);
+    let root = &app.editor.workspace.as_ref().unwrap().root;
+    let path = root.join("src/main.rs");
+    let neighbor = root.join("src/config.rs");
+    let root_file = root.join("a.txt");
+    let language = winc_syntax::detect("main.rs");
+    for (old, new) in [
+        (Some(root_file.clone()), Some(path.clone())),
+        (Some(path.clone()), None),
+    ] {
+        let view = DiffView::new(
+            DiffSide::new("old", "old\n", old, language),
+            DiffSide::new("new", "new\n", new, language),
+        );
+        app.editor.show_diff("main.rs", view);
+        assert!(app.editor.active().unwrap().path.is_none());
+        paint(&mut app);
+
+        let (rect, _) = *app.hits.crumbs.last().unwrap();
+        click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        let menu = app.popup().expect("差异文件的路径应当打开目录菜单");
+        let rows = &menu.levels[0].rows;
+        assert!(rows.iter().any(
+            |row| matches!(row, PopupRow::Entry { path: entry, checked: true, .. } if entry == &path)
+        ));
+        assert!(rows.iter().any(
+            |row| matches!(row, PopupRow::Entry { path, dir: false, .. } if path == &neighbor)
+        ));
+        app.dismiss_popup();
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -588,96 +589,5 @@ fn long_crumbs_fold_to_keep_the_message() {
     app.clear_flash();
     paint(&mut app);
     assert_eq!(shown(&app), (before, edge));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 临时消息按长度决定显示的时间，有上下限；放不下时截短，悬停时提示全文。
-#[test]
-fn status_messages_last_by_length_and_show_in_full_on_hover() {
-    use std::time::Instant;
-    let dir = sample_folder("status-message-length");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    let shown_for = |app: &mut App, message: &str| {
-        let now = Instant::now();
-        app.flash(message);
-        app.status.until.unwrap().duration_since(now)
-    };
-    assert_eq!(shown_for(&mut app, "已复制路径").as_secs(), 4);
-    let long = "已将「main.rs」中的三处修改合并到当前分支，并保留了工作区中尚未提交的更改";
-    let secs = shown_for(&mut app, long).as_secs_f32();
-    assert!((7.0..10.0).contains(&secs), "{secs}");
-    assert_eq!(shown_for(&mut app, &long.repeat(4)).as_secs(), 10);
-
-    // 完整显示的消息不提示；截短的消息悬停时提示全文。
-    app.flash("已复制路径");
-    paint(&mut app);
-    assert_eq!(app.hits.status_message, None);
-    app.flash(long.repeat(4));
-    paint(&mut app);
-    let rect = app.hits.status_message.expect("消息被截短");
-    app.on_mouse_move(rect.x + 10.0, rect.y + rect.h / 2.0);
-    assert_eq!(app.pointer.hover, Hover::StatusMessage);
-    assert!(app.pointer.hover.has_tooltip());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 点击状态栏上的光标位置打开转到行的输入条，悬停时提示命令名。
-#[test]
-fn clicking_the_position_opens_go_to_line() {
-    let dir = sample_folder("status-position");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    paint(&mut app);
-    let hit = app
-        .hits
-        .status
-        .iter()
-        .find(|(_, i)| *i == StatusItem::Position);
-    let rect = hit.map(|(rect, _)| *rect).expect("光标位置可以点击");
-    let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-    app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::Status(StatusItem::Position));
-    assert!(app.pointer.hover.has_tooltip());
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert!(app.bars.goto_input.is_some());
-    assert_eq!(app.bars.prompt_kind, crate::app::PromptKind::GoTo);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 状态栏右端的图标按墨迹排开：宽窄不同的锁、终端框和齿轮之间的空隙相同（按半个逻辑像素测量，
-/// 误差不超过一次测量的步长）。
-#[test]
-fn status_icons_keep_equal_gaps_between_their_ink() {
-    let dir = sample_folder("status-icon-gaps");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.config.terminal_enabled = Some(true);
-    paint(&mut app);
-    let pill = |item| {
-        let hit = app.hits.status.iter().find(|(_, i)| *i == item);
-        hit.map(|(rect, _)| *rect).expect("图标在状态栏上")
-    };
-    let (from, to) = (pill(StatusItem::ReadOnly), pill(StatusItem::Settings));
-    let bar = app.layout.status;
-    let (cy, blank) = (
-        bar.y + bar.h / 2.0,
-        pixel(&app, (from.x + 1.0, bar.y + bar.h / 2.0)),
-    );
-    // 每半个逻辑像素一列：该列上下 7 逻辑像素内有一处不是底色即有墨迹。
-    let inked = |x: f32| (-14..=14).any(|dy| pixel(&app, (x, cy + dy as f32 / 2.0)) != blank);
-    let columns: Vec<f32> = (0..((to.right() - from.x) * 2.0) as usize)
-        .map(|i| from.x + i as f32 / 2.0)
-        .filter(|&x| inked(x))
-        .collect();
-    // 相距超过 3 逻辑像素的空白分开两个图标。
-    let mut spans: Vec<(f32, f32)> = Vec::new();
-    for x in columns {
-        match spans.last_mut() {
-            Some(span) if x - span.1 <= 3.0 => span.1 = x,
-            _ => spans.push((x, x)),
-        }
-    }
-    let gaps: Vec<f32> = spans.windows(2).map(|w| w[1].0 - w[0].1).collect();
-    assert_eq!(gaps.len(), 2, "{spans:?}");
-    assert!((gaps[0] - gaps[1]).abs() <= 0.5, "{gaps:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

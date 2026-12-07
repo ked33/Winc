@@ -4,42 +4,6 @@ use super::*;
 use crate::theme::colors::{ColorGroup, ColorKey, pack_color};
 
 impl App {
-    /// 选中深色（`dark`）或浅色主题列表里的第 `index` 个并记住。
-    ///
-    /// 外观固定为另一种时切过去，选中后立刻生效；跟随系统时只换该外观的主题，当前不是那种外观时
-    /// 在状态栏说明它何时生效。
-    pub(in crate::app) fn set_named_theme(&mut self, dark: bool, index: usize) {
-        self.settings_leave_field();
-        let Some(entry) = self.themes.list(dark).get(index) else {
-            return;
-        };
-        let id = entry.id.to_string();
-        self.settings.color_theme = Some(id.clone());
-        if dark {
-            self.config.dark_theme = Some(id);
-        } else {
-            self.config.light_theme = Some(id);
-        }
-        let choice = match self.theme_choice {
-            ThemeChoice::Auto => ThemeChoice::Auto,
-            _ if dark => ThemeChoice::Dark,
-            _ => ThemeChoice::Light,
-        };
-        if choice != self.theme_choice {
-            self.config.theme = Some(choice);
-        }
-        self.apply_theme(choice);
-        if self.palette.dark != dark {
-            self.flash(if dark {
-                t!("settings-theme-used-when-dark")
-            } else {
-                t!("settings-theme-used-when-light")
-            });
-        }
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 切换主题并记住选择。
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         self.settings_leave_field();

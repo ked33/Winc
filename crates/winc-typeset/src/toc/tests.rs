@@ -137,7 +137,9 @@ fn nested_directory_preserves_list_geometry_and_complete_text() {
             items
                 .iter()
                 .filter_map(|item| match item {
-                    Item::Link { rect, url } => Some((rect.x, rect.y, rect.w, rect.h, url.clone())),
+                    Item::Link { rect, url, .. } => {
+                        Some((rect.x, rect.y, rect.w, rect.h, url.clone()))
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>()

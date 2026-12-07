@@ -8,6 +8,7 @@ impl App {
         match setting {
             Setting::FormatOnSave => self.config.format_on_save == Some(true),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
+            Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
@@ -15,6 +16,7 @@ impl App {
             Setting::NewFileOnStartup => self.config.new_file_on_startup == Some(true),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
             Setting::DragAndDrop => self.config.drag_and_drop != Some(false),
+            Setting::AutoPair(pair) => self.config.auto_pairs.enabled(pair),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::VimMode => self.config.vim_enabled == Some(true),
             Setting::VimRelativeNumber => self.config.vim_relative_number == Some(true),
@@ -25,14 +27,17 @@ impl App {
             Setting::Minimap => self.config.minimap == Some(true),
             Setting::UnsavedChanges => self.marks_unsaved_changes(),
             Setting::RenderLineEndings => self.config.render_line_endings == Some(true),
+            Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
+            Setting::ItalicComments => self.italic_comments(),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
+            Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::Animations => self.animations_on(),
             Setting::LayoutAnimations => self.config.ui_layout_animations != Some(false),
@@ -82,6 +87,7 @@ impl App {
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
+            Setting::LspModule => self.lsp_enabled(),
             Setting::RemoteRememberPasswords => self.config.remote_remember_passwords == Some(true),
             Setting::ExplorerMenu => self.settings.integration.menu,
             Setting::FileAssociations => self.settings.integration.types,
@@ -115,6 +121,12 @@ impl App {
         match setting {
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
+            Setting::LspAutoStart => {
+                self.config.lsp_auto_start = Some(on);
+                if on {
+                    self.auto_start_lsp();
+                }
+            }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
@@ -122,6 +134,7 @@ impl App {
             Setting::NewFileOnStartup => self.config.new_file_on_startup = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),
             Setting::DragAndDrop => self.config.drag_and_drop = Some(on),
+            Setting::AutoPair(pair) => self.config.auto_pairs.set(pair, Some(on)),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::VimMode => {
                 self.config.vim_enabled = Some(on);
@@ -140,14 +153,19 @@ impl App {
             Setting::Minimap => self.config.minimap = Some(on),
             Setting::UnsavedChanges => self.config.mark_unsaved_changes = Some(on),
             Setting::RenderLineEndings => self.config.render_line_endings = Some(on),
+            Setting::HighlightActiveBracketPair => {
+                self.config.highlight_active_bracket_pair = Some(on)
+            }
             Setting::CursorBlinking => self.config.cursor_blinking = Some(on),
             Setting::EditorLigatures => self.config.editor_font_ligatures = Some(on),
+            Setting::ItalicComments => self.config.editor_italic_comments = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
+            Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::Animations => self.config.ui_animations = Some(on),
             Setting::LayoutAnimations => self.config.ui_layout_animations = Some(on),
@@ -193,7 +211,8 @@ impl App {
                 self.config.markdown_drag = Some(on);
                 if !on {
                     self.cancel_markdown_block_drag();
-                    self.preview.markdown.drag.hover = None;
+                    self.preview.markdown.drag.clear_hover();
+                    self.preview.markdown.drag.dismissed_at = None;
                 }
                 self.refresh_pointer_hover();
                 self.relayout();
@@ -227,6 +246,7 @@ impl App {
             Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
+            Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::RemoteRememberPasswords => {
                 self.config.remote_remember_passwords = Some(on);
                 if !on {
@@ -331,6 +351,9 @@ impl App {
         }
         if setting == Setting::RemoteModule && !on {
             self.stop_remote();
+        }
+        if setting == Setting::LspModule {
+            self.lsp_module_changed();
         }
         if setting == Setting::SystemTitleBar {
             self.sync_title_bar();

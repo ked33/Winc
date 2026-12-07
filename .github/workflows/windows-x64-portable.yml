@@ -75,7 +75,7 @@ jobs:
       - name: Test the bundled console host
         run: |
           $ErrorActionPreference = 'Stop'
-          ./release/windows/conpty.ps1 -Destination target/debug
+          ./release/windows/conpty.ps1 -Destination target/debug -Target $env:TARGET
           try {
             cargo test -p winc-pty --test windows --locked --no-fail-fast
             if ($LASTEXITCODE -ne 0) { throw 'bundled ConPTY tests failed' }
@@ -174,7 +174,7 @@ jobs:
         run: cargo build --release --locked --target x86_64-unknown-linux-musl -p winc-watch
 
       - name: Fetch the bundled console host
-        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release"
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
 
       - name: Package portable ZIP
         run: |

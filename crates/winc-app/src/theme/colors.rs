@@ -172,6 +172,7 @@ color_keys! {
     (Selected, "selected", Interaction, (selected)),
     (SelectedInactive, "selected_inactive", Interaction, (selected_inactive)),
     (SelectedUnfocused, "selected_unfocused", Interaction, (selected_unfocused)),
+    (CurrentFile, "current_file", Interaction, (current_file)),
     (SwitchOff, "switch_off", Interaction, (switch_off)),
     (SwitchKnob, "switch_knob", Interaction, (switch_knob)),
     (DropTarget, "drop_target", Interaction, (drop_target)),

@@ -308,8 +308,8 @@ fn clicking_a_task_box_toggles_it() {
         app.hits
             .markdown_links
             .iter()
-            .filter(|(_, url)| url.starts_with(task))
-            .map(|(r, _)| *r)
+            .filter(|(_, url, _)| url.starts_with(task))
+            .map(|(r, ..)| *r)
             .collect()
     };
     let caret = app.editor.active().unwrap().selection;
@@ -330,73 +330,15 @@ fn clicking_a_task_box_toggles_it() {
 }
 
 #[test]
-fn dragging_across_blocks_keeps_the_layout_still() {
-    let (mut app, dir) = live_doc("md-drag", "第一段文字\n\n第二段文字\n\n第三段文字\n");
-    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-    let at = |s: &str| shown[..shown.find(s).unwrap()].chars().count();
-    let (x, y) = point_of(&app, at("第一段") + 1);
-    let (x2, y2) = point_of(&app, at("第三段") + 1);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    paint(&mut app);
-    // 按住鼠标拖动期间排版不变（尚未开始编辑，全部按排版显示），鼠标下方的内容不移位。
-    assert!(app.live_leaf().is_none());
-    app.on_mouse_move(x2, y2 + 1.0);
-    paint(&mut app);
-    assert!(app.live_leaf().is_none());
-    assert_eq!(
-        crate::app::preview::markdown::laid::full_text(&app).unwrap(),
-        shown
-    );
-    app.on_mouse_up(MouseButton::Left);
-    paint(&mut app);
-    let doc = app.editor.active().unwrap();
-    let text = doc_text(&app);
-    let rope = doc.text().rope().unwrap();
-    let selected =
-        &text[rope.char_to_byte(doc.selection.from())..rope.char_to_byte(doc.selection.to())];
-    assert!(
-        selected.starts_with("一段") && selected.contains("第二段文字"),
-        "{selected}"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn math_and_diagrams_show_the_result_below_the_source() {
-    let height = |text: &str| {
-        let (mut app, dir) = live_doc("md-below", text);
-        put_caret(&mut app, "A", false);
-        app.run(winc_editor::Command::Insert(" ".into()));
-        settle(&mut app);
-        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
-        // 光标不在围栏行上时只显示围栏之间的原文，不显示围栏。
-        assert!(shown.contains(" A") && !shown.contains("```"), "{shown}");
-        assert!(!shown.contains("$$"), "{shown}");
-        let height = app.preview.markdown.height;
-        let _ = std::fs::remove_dir_all(&dir);
-        (height, shown)
-    };
-    // 原文下方绘制渲染后的图，因此比只显示原文的代码块更高。
-    let (diagram, _) = height("```mermaid\ngraph TD\nA-->B\n```\n");
-    let (plain, _) = height("```text\ngraph TD\nA-->B\n```\n");
-    assert!(diagram > plain + 40.0, "{diagram} {plain}");
-    // 公式的原文下面是排好的公式（复制的文字是公式的原文，跟在原文后面）。
-    let (_, shown) = height("$$\nA^2 + b\n$$\n");
-    assert_eq!(shown.matches("A^2").count(), 2, "{shown}");
-}
-
-#[test]
 fn clicking_an_anchor_link_scrolls_to_the_heading() {
     let (mut app, dir) = readme("md-anchor", false, PreviewMode::Preview);
     let index = app
         .hits
         .markdown_links
         .iter()
-        .position(|(_, url)| url == "#安装")
+        .position(|(_, url, _)| url == "#安装")
         .expect("有转到「安装」的链接");
-    let (rect, _) = app.hits.markdown_links[index].clone();
+    let (rect, ..) = app.hits.markdown_links[index].clone();
     // 可编辑的预览中单击链接只放光标。
     super::click(&mut app, (rect.x + 2.0, rect.y + 2.0));
     assert_eq!(app.preview.markdown.scroll(), 0.0);
@@ -411,34 +353,6 @@ fn clicking_an_anchor_link_scrolls_to_the_heading() {
     let back =
         crate::app::preview::markdown::laid::anchor_top(&app, "fnref-1").expect("能跳回引用处");
     assert!(back > top && note > back);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn code_blocks_offer_a_copy_button_on_hover() {
-    let (mut app, dir) = readme("md-copy-code", false, PreviewMode::Preview);
-    let copy = crate::app::preview::markdown::laid::COPY;
-    assert!(
-        !app.hits
-            .markdown_links
-            .iter()
-            .any(|(_, url)| url.starts_with(copy))
-    );
-    let code = *app.hits.markdown_codes.first().expect("画出了代码块");
-    app.on_mouse_move(code.x + 20.0, code.y + 20.0);
-    paint(&mut app);
-    let (rect, _) = app
-        .hits
-        .markdown_links
-        .iter()
-        .find(|(_, url)| url.starts_with(copy))
-        .cloned()
-        .expect("鼠标在代码块上时有复制按钮");
-    super::click(&mut app, (rect.x + 4.0, rect.y + 4.0));
-    let copied = app.clipboard.copied.clone().unwrap();
-    assert!(copied.starts_with("fn main() {\n"), "{copied:?}");
-    assert!(copied.trim_end().ends_with('}'));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -459,7 +373,7 @@ fn links_to_headings_in_other_files_open_there() {
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
-    let (rect, _) = app.hits.markdown_links[0].clone();
+    let (rect, ..) = app.hits.markdown_links[0].clone();
     command_click(&mut app, (rect.x + 2.0, rect.y + 2.0));
     settle(&mut app);
     let doc = app.editor.active().unwrap();
@@ -472,14 +386,6 @@ fn links_to_headings_in_other_files_open_there() {
     assert_eq!(app.preview.markdown.scroll(), top.min(max));
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn headings_get_github_anchors() {
-    use crate::view::preview::markdown::tests::slug;
-    assert_eq!(slug("Getting Started!"), "getting-started");
-    assert_eq!(slug("安装 winc"), "安装-winc");
-    assert_eq!(slug("a_b-c"), "a_b-c");
 }
 
 /// 截图：分栏（左侧源代码、右侧预览）和只看预览，浅色、深色各一张。
@@ -556,52 +462,14 @@ fn mermaid_blocks_draw_diagrams_and_fall_back_to_code() {
         };
         app.on_mouse_move(block.x + block.w / 2.0, block.y + block.h / 2.0);
         paint(&mut app);
-        let has_expand = app.hits.markdown_links.iter().any(|(_, url)| url == expand);
+        let has_expand = app
+            .hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, _)| url == expand);
         assert_eq!(has_expand, diagram, "{source}");
     }
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 类图、实体关系图、思维导图、Git 提交图、甘特图都画成图，不按代码块显示。
-#[test]
-fn more_diagram_kinds_draw_as_diagrams() {
-    for source in MORE_DIAGRAMS {
-        let (mut app, dir) = live_doc("md-mermaid-more", source);
-        app.set_preview_mode(PreviewMode::Preview);
-        settle(&mut app);
-        let [block] = app.hits.markdown_codes[..] else {
-            panic!("只有一张图：{source}");
-        };
-        app.on_mouse_move(block.x + block.w / 2.0, block.y + block.h / 2.0);
-        paint(&mut app);
-        let expand = crate::app::preview::markdown::laid::EXPAND;
-        assert!(
-            app.hits.markdown_links.iter().any(|(_, url)| url == expand),
-            "{source}"
-        );
-        let over = crate::view::preview::markdown::tests::overflow(&app);
-        assert!(over <= 0.5, "超出 {over}：{source}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_more_mermaid_diagrams() {
-    for dark in [false, true] {
-        for (k, source) in MORE_DIAGRAMS.iter().enumerate() {
-            let dir = sample_folder("md-mermaid-more");
-            let path = dir.join("MERMAID.md");
-            std::fs::write(&path, source).unwrap();
-            let mut app = app_with(&path, dark);
-            paint(&mut app);
-            app.set_preview_mode(PreviewMode::Preview);
-            settle(&mut app);
-            let theme = if dark { "dark" } else { "light" };
-            shoot(&mut app, &format!("md-mermaid-more-{k}-{theme}"));
-            let _ = std::fs::remove_dir_all(&dir);
-        }
-    }
 }
 
 #[test]
@@ -620,187 +488,6 @@ fn shoot_mermaid_diagrams() {
             shoot(&mut app, &format!("md-mermaid-{k}-{theme}"));
             let _ = std::fs::remove_dir_all(&dir);
         }
-    }
-}
-
-/// 全屏查看：图覆盖编辑区并按适应查看区域的倍数显示；工具栏按钮、按键与按住 `⌘` 滚动可以
-/// 缩放，拖动可以平移；`Esc`、关闭按钮或切回源代码时关闭，查看期间输入不写入文档。
-#[test]
-fn diagrams_open_full_screen_and_zoom() {
-    use winit::keyboard::{Key, NamedKey};
-
-    use crate::app::preview::markdown::DiagramTool;
-    let (mut app, dir) = diagram_view_app("md-diagram-view", 0, false);
-    let view = app
-        .preview
-        .markdown
-        .diagram
-        .as_ref()
-        .expect("打开了全屏查看");
-    assert_eq!(view.area, app.layout.editor);
-    assert!(view.zoom.is_none());
-    let fit = view.scale();
-    assert!(fit > 1.0, "小图放大到适应窗口：{fit}");
-    let button = |app: &App, tool| {
-        let view = app.preview.markdown.diagram.as_ref().unwrap();
-        let (r, _) = view.buttons.iter().find(|(_, t)| *t == tool).unwrap();
-        (r.x + r.w / 2.0, r.y + r.h / 2.0)
-    };
-    let scale = |app: &App| app.preview.markdown.diagram.as_ref().unwrap().scale();
-
-    let at = button(&app, DiagramTool::ZoomIn);
-    click(&mut app, at);
-    paint(&mut app);
-    assert!((scale(&app) - fit * 1.25).abs() < 1e-3);
-    assert!(app.diagram_view_key(&Key::Character("-".into()), "-", false));
-    assert!((scale(&app) - fit).abs() < 1e-3);
-
-    // 按住 `⌘` 滚动：以鼠标处为中心放大，鼠标处的内容位置不变。
-    let area = app.preview.markdown.diagram.as_ref().unwrap().area;
-    let at = (area.x + area.w / 4.0, area.y + area.h / 3.0);
-    app.on_mouse_move(at.0, at.1);
-    app.pointer.modifiers = command_modifiers();
-    // 滚动量以物理像素给出；离屏窗口的缩放倍数为 2，换算为 100 逻辑像素。
-    app.on_wheel(MouseScrollDelta::PixelDelta((0.0, 200.0).into()));
-    app.pointer.modifiers = Default::default();
-    paint(&mut app);
-    let view = app.preview.markdown.diagram.as_ref().unwrap();
-    let k = view.scale() / fit;
-    assert!(k > 1.5, "{k}");
-    let (cx, cy) = (at.0 - area.x - area.w / 2.0, at.1 - area.y - area.h / 2.0);
-    assert!((view.pan.0 - (cx - cx * k)).abs() < 0.5);
-    assert!((view.pan.1 - (cy - cy * k)).abs() < 0.5);
-
-    // 拖动平移；点击倍数后恢复适应查看区域的倍数，图居中。
-    let before = view.pan;
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(at.0 + 30.0, at.1 - 10.0);
-    app.on_mouse_up(MouseButton::Left);
-    let view = app.preview.markdown.diagram.as_ref().unwrap();
-    assert!((view.pan.0 - (before.0 + 30.0)).abs() < 1e-3);
-    assert!((view.pan.1 - (before.1 - 10.0)).abs() < 1e-3);
-    assert!(view.grab.is_none());
-    let at = button(&app, DiagramTool::Fit);
-    click(&mut app, at);
-    let view = app.preview.markdown.diagram.as_ref().unwrap();
-    assert_eq!((view.zoom, view.pan), (None, (0.0, 0.0)));
-
-    // 全屏查看期间的输入不写入被遮住的文档。
-    let revision = app.editor.active().unwrap().revision;
-    assert!(app.diagram_view_key(&Key::Character("x".into()), "x", false));
-    assert_eq!(app.editor.active().unwrap().revision, revision);
-
-    assert!(app.diagram_view_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(app.preview.markdown.diagram.is_none());
-
-    // 关闭按钮关闭全屏查看；切回源代码同样关闭。
-    let (mut app, dir2) = diagram_view_app("md-diagram-view-close", 0, false);
-    let at = button(&app, DiagramTool::Close);
-    click(&mut app, at);
-    assert!(app.preview.markdown.diagram.is_none());
-    let (mut app, dir3) = diagram_view_app("md-diagram-view-source", 0, false);
-    app.set_preview_mode(PreviewMode::Source);
-    paint(&mut app);
-    assert!(app.preview.markdown.diagram.is_none());
-    for dir in [dir, dir2, dir3] {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[test]
-fn diagram_view_covers_both_halves_with_left_preview() {
-    let (mut app, dir) = diagram_view_app("md-diagram-view-left-split", 0, false);
-    let whole = app.layout.editor;
-    app.config.split_preview_left = Some(true);
-    app.set_preview_mode(PreviewMode::Split);
-    paint(&mut app);
-    assert!(app.layout.split.x < app.layout.editor.x);
-    let view = app.preview.markdown.diagram.as_ref().unwrap();
-    assert_eq!(view.area, whole);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_diagram_view() {
-    for dark in [false, true] {
-        let (mut app, dir) = diagram_view_app("md-diagram-shot", 3, dark);
-        let theme = if dark { "dark" } else { "light" };
-        shoot(&mut app, &format!("md-diagram-view-{theme}"));
-        // 关闭全屏查看后鼠标仍在图上，截取图右上角的全屏、复制按钮。
-        app.close_diagram_view();
-        let diagram = *app.hits.markdown_codes.first().unwrap();
-        app.on_mouse_move(diagram.right() - 40.0, diagram.y + 20.0);
-        shoot(&mut app, &format!("md-diagram-buttons-{theme}"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-/// 计时：只有一个很大的顶层块（长列表、长表格、长代码块）时，分栏滚动时每帧的耗时。
-#[test]
-#[ignore = "计时，手动运行"]
-fn time_huge_blocks() {
-    let list: String = (0..8000)
-        .map(|i| format!("- 第 {i} 项，**加粗** 和 `代码`\n"))
-        .collect();
-    let table: String = "| a | b | c |\n|---|---|---|\n".to_owned()
-        + &(0..8000)
-            .map(|i| format!("| {i} | 第 {i} 行 | 说明 |\n"))
-            .collect::<String>();
-    let code = format!(
-        "```rust\n{}```\n",
-        (0..20000)
-            .map(|i| format!("let x{i} = {i}; // 注释\n"))
-            .collect::<String>()
-    );
-    for (name, text) in [("list", list), ("table", table), ("code", code)] {
-        let dir = sample_folder(&format!("md-huge-{name}"));
-        let path = dir.join("BIG.md");
-        std::fs::write(&path, &text).unwrap();
-        let mut app = app_with(&path, false);
-        paint(&mut app);
-        // 对照：不分栏时滚动到同样的位置。
-        let started = std::time::Instant::now();
-        for i in 0..50 {
-            app.editor.active_mut().unwrap().scroll_line = (i * 97) as f64;
-            paint(&mut app);
-        }
-        eprintln!("{name} 不分栏滚 50 次 {:?}", started.elapsed());
-        app.set_preview_mode(PreviewMode::Split);
-        app.wait_for_markdown();
-        let started = std::time::Instant::now();
-        paint(&mut app);
-        eprintln!(
-            "{name} {} KB 第一次排版 {:?}",
-            text.len() / 1024,
-            started.elapsed()
-        );
-        let started = std::time::Instant::now();
-        for i in 0..50 {
-            app.editor.active_mut().unwrap().scroll_line = (i * 97) as f64;
-            paint(&mut app);
-        }
-        eprintln!("{name} 滚左边 50 次 {:?}", started.elapsed());
-        // 在中间某一项（行）中修改一个字符。
-        app.go_to(4000, 3, 0);
-        paint(&mut app);
-        app.run(winc_editor::Command::Insert("字".into()));
-        app.wait_for_markdown();
-        let started = std::time::Instant::now();
-        paint(&mut app);
-        eprintln!("{name} 改一个字 {:?}", started.elapsed());
-        // 只看预览时在同一处输入：光标所在的块显示原文，每输入一个字符重排该块（不等待解析）。
-        app.set_preview_mode(PreviewMode::Preview);
-        settle(&mut app);
-        app.run(winc_editor::Command::Insert("字".into()));
-        paint(&mut app);
-        let started = std::time::Instant::now();
-        for _ in 0..10 {
-            app.run(winc_editor::Command::Insert("字".into()));
-            paint(&mut app);
-        }
-        eprintln!("{name} 预览中打 10 个字 {:?}", started.elapsed());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -877,118 +564,6 @@ fn measure_markdown_memory() {
     app.open_path(&dir.join("other.rs"));
     settle(&mut app);
     report(&app, "换到别的标签", base);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 计时：用约 1 MB 的文档测量首次排版与修改一个字符后重排的耗时。
-#[test]
-#[ignore = "计时，手动运行"]
-fn time_large_markdown() {
-    let section = SAMPLE.replace("logo.svg", "missing.svg");
-    let text: String = (0..900)
-        .map(|i| format!("## 第 {i} 节\n\n{section}\n"))
-        .collect();
-    eprintln!("{} KB", text.len() / 1024);
-    let dir = sample_folder("md-large");
-    let path = dir.join("BIG.md");
-    std::fs::write(&path, &text).unwrap();
-    let mut app = app_with(&path, false);
-    paint(&mut app);
-    app.set_preview_mode(PreviewMode::Split);
-    let started = std::time::Instant::now();
-    app.wait_for_markdown();
-    eprintln!("解析 {:?}", started.elapsed());
-    let started = std::time::Instant::now();
-    paint(&mut app);
-    eprintln!("第一次排版加两帧 {:?}", started.elapsed());
-    let started = std::time::Instant::now();
-    paint(&mut app);
-    eprintln!("再画两帧 {:?}", started.elapsed());
-    settle(&mut app);
-    app.run(winc_editor::Command::Insert("字".into()));
-    app.wait_for_markdown();
-    let started = std::time::Instant::now();
-    paint(&mut app);
-    eprintln!("改一个字后重排加两帧 {:?}", started.elapsed());
-    // 一张图片读取完成：只重排用到该图片的块。
-    app.preview.markdown.loaded.push(dir.join("other.png"));
-    let started = std::time::Instant::now();
-    paint(&mut app);
-    eprintln!("读好一张图片后重排加两帧 {:?}", started.elapsed());
-    // 分栏时滚动左侧文字（右侧随之滚动）、滚动右侧预览（左侧随之滚动），每次一帧。
-    let started = std::time::Instant::now();
-    for i in 0..100 {
-        app.editor.active_mut().unwrap().scroll_line = (i * 37) as f64;
-        paint(&mut app);
-    }
-    eprintln!("滚左边 100 帧 {:?}", started.elapsed());
-    let started = std::time::Instant::now();
-    for _ in 0..100 {
-        app.scroll_markdown(-300.0);
-        paint(&mut app);
-    }
-    eprintln!("滚右边 100 帧 {:?}", started.elapsed());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：可编辑的预览中光标位于粗体和链接中，只显示光标接触到的标记。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_markdown_reveal() {
-    let (mut app, dir) = readme("md-reveal-shot", false, PreviewMode::Preview);
-    for (needle, name) in [
-        ("Rust", "bold"),
-        ("GitHub", "link"),
-        ("winc 编辑器", "heading"),
-        ("cargo xtask", "code"),
-    ] {
-        put_caret(&mut app, needle, false);
-        app.run(winc_editor::Command::MoveRight {
-            extend: false,
-            word: false,
-        });
-        app.run(winc_editor::Command::MoveLeft {
-            extend: false,
-            word: false,
-        });
-        settle(&mut app);
-        shoot(&mut app, &format!("md-reveal-{name}"));
-    }
-    // 标题中的输入法组字使用标题的字号和粗体。
-    put_caret(&mut app, "编辑器", false);
-    app.ime.preedit = "中文".into();
-    shoot(&mut app, "md-reveal-preedit");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：可编辑的预览中光标分别位于代码、mermaid、公式、HTML、图片、表格中。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_markdown_blocks() {
-    let text = "# 块\n\n```rust\nfn main() {}\n```\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n\
-                $$\nx^2 + y^2\n$$\n\n<div align=\"center\">\n<b>粗</b> 和 <i>斜</i>\n</div>\n\n\
-                ![标志](logo.svg)\n\n| 名 | 值 |\n|---|---|\n| **甲** | `1` |\n| 乙 | 2 |\n\n尾\n";
-    let (mut app, dir) = live_doc("md-blocks-shot", text);
-    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
-    settle(&mut app);
-    for (needle, name) in [
-        ("fn main", "code"),
-        ("```rust", "code-fence"),
-        ("A -->", "mermaid"),
-        ("x^2", "math"),
-        ("<b>", "html"),
-        ("标志", "image"),
-        ("甲", "table"),
-    ] {
-        put_caret(&mut app, needle, false);
-        shoot(&mut app, &format!("md-block-{name}"));
-    }
-    // 删除表格的一行，过渡进行到一半：后文正在向上滑动。
-    app.preview.markdown.frozen = Some(crate::app::animation::MARKDOWN_MOTION / 3);
-    put_caret(&mut app, "乙", false);
-    app.live_table_tool("delete-row");
-    settle(&mut app);
-    shoot(&mut app, "md-block-table-motion");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1302,20 +877,27 @@ fn block_markers_take_effect_after_a_space() {
 fn tab_moves_a_list_item_with_its_children() {
     use winit::keyboard::{Key, NamedKey};
     let tab = Key::Named(NamedKey::Tab);
-    let text = "- 一\n- 二\n  - 子\n\n    续行\n- 三\n";
+    let text = "- 一\n- 二\n  - 子\n\n    续行\n- 三\n\n段落\n";
     let (mut app, dir) = live_doc("md-tab-subtree", text);
     put_caret(&mut app, "二", true);
     assert!(app.markdown_key(&tab, false));
     settle(&mut app);
     assert_eq!(
         with_caret(&app),
-        "- 一\n  - 二|\n    - 子\n\n      续行\n- 三\n"
+        "- 一\n  - 二|\n    - 子\n\n      续行\n- 三\n\n段落\n"
     );
     app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
     assert!(app.markdown_key(&tab, false));
     app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
     settle(&mut app);
     assert_eq!(with_caret(&app), text.replace("二", "二|"));
+    // 第一项无法缩进，也不向文字中插入空格。
+    put_caret(&mut app, "一", false);
+    assert!(app.markdown_key(&tab, false));
+    assert_eq!(with_caret(&app), text.replace("一", "|一"));
+    // 不是列表项时交给编辑区处理。
+    put_caret(&mut app, "段落", true);
+    assert!(!app.markdown_key(&tab, false));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

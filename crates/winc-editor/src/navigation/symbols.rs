@@ -1,10 +1,11 @@
-//! 提取文件中的符号，供「转到符号」使用（在 ⌘P 面板中输入 `@`）。
+//! 提取文件中的符号，供「转到符号」（或在快速打开中输入 `@`）和侧栏底部的大纲使用。
 //!
 //! 与 [`crate::navigation::definition`] 相同，本模块逐行用正则识别常见写法，不接入语言服务器。
 //! 识别的符号包括函数、方法、类型、模块、顶层的常量和变量、Markdown 标题、配置文件的小节。
 //!
 //! 符号的归属按缩进（Markdown 为标题级别）判断：位于其前、层级更浅且距离最近的类型、函数、
-//! 模块或标题是它的上级；直接位于类型或模块之下的函数记为方法。
+//! 模块或标题是它的上级；直接位于类型或模块之下的函数记为方法。层级记在 [`Symbol::depth`]，
+//! 两个列表据此缩进或排成树。
 
 use std::sync::LazyLock;
 
@@ -198,6 +199,18 @@ static TOP_VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
 static PY_ASSIGN: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(?P<name>IDENT)\s*(?::[^=]*)?=(?:[^=]|$)"));
 
+/// Jai 的声明以名字和冒号开头；双冒号后面的值决定是类型、过程、模块还是普通常量。
+static JAI_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?x) ^\s*(?:using\s+)?(?P<name>IDENT)\s*:
+        (?: :\s* (?:
+            (?P<ty>struct|enum_flags|enum|union|interface)\b
+          | (?P<module>\#import\b)
+          | (?P<proc>\(\s*(?:\)|$|(?:using\s+)?IDENT(?:\s*,\s*IDENT)*\s*:))
+        ))?",
+    )
+});
+
 /// shell 函数：`name() {` 或 `function name {`。
 static SHELL_FUNCTION: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\s*(?:function\s+(?P<name>[\w.:-]+)|(?P<bare>[\w.:-]+)\s*\(\))"));
@@ -349,6 +362,8 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
 /// `--[[…]]`）、Python 的三引号字符串、Markdown 的围栏代码块。
 #[derive(Default)]
 struct Skip {
+    /// Jai 的嵌套注释和 `#string` 定界符由高亮器跟踪。
+    jai: winc_syntax::LineState,
     /// 位于块注释内时，结束它的写法。
     block_comment: Option<&'static str>,
     /// 位于长括号内时，结束它的写法（`]`、若干个 `=`、`]`）。
@@ -362,6 +377,11 @@ struct Skip {
 impl Skip {
     /// 是否应跳过 `content` 这一行（位于注释、多行字符串或代码块内）；同时更新跨行状态。
     fn line(&mut self, content: &str, language: &Language) -> bool {
+        if language.id == "jai" {
+            let quoted = self.jai.is_quoted();
+            self.jai = winc_syntax::scan(language, content, self.jai);
+            return quoted;
+        }
         let trimmed = content.trim_start();
 
         if language.id == "markdown" {
@@ -670,6 +690,21 @@ fn recognize(
     };
 
     match language.id {
+        "jai" => {
+            let caps = JAI_DECL.captures(content)?;
+            let kind = if caps.name("ty").is_some() {
+                SymbolKind::Type
+            } else if caps.name("proc").is_some() {
+                SymbolKind::Function
+            } else if caps.name("module").is_some() {
+                SymbolKind::Module
+            } else if indent == 0 {
+                SymbolKind::Variable
+            } else {
+                return None;
+            };
+            return found(&caps, kind);
+        }
         "markdown" => {
             let caps = HEADING.captures(content)?;
             let level = caps["hashes"].len();

@@ -4,6 +4,7 @@
 //! `App` 上对应的 `*_hits` 表，点击处理在 `app` 各模块中。
 
 use winc_core::Lines;
+use winc_editor::goto::TargetPos;
 use winc_i18n::t;
 
 use super::*;
@@ -303,8 +304,9 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
 /// 绘制快速打开卡片（⌘P）：上方是输入框，下方是结果列表。
 ///
 /// 文件列表中每条是「文件名 + 淡色的所在目录」，输入框右端显示文件总数。输入框以 `>` 开头时是命令
-/// 面板（⇧⌘P），每条是「命令 + 淡色的英文名」，右侧是快捷键；以 `@` 开头时列出当前文档的符号。列出
-/// 最近的目录（⌃R）时，每条是「目录名 + 淡色的上级目录」。
+/// 面板（⇧⌘P），每条是「命令 + 淡色的英文名」，右侧是快捷键；以 `@` 开头时列出当前文档的符号，
+/// 按层级缩进名字（有查询时按匹配度重排、改为平铺并附上淡色的上级符号）。列出最近的目录（⌃R）时，
+/// 每条是「目录名 + 淡色的上级目录」。
 ///
 /// 文件索引尚未建好时，列表区显示「正在索引文件…」。
 pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
@@ -341,6 +343,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
         let total = if app_mut.overlays.picker.folders {
             t!("workspace-picker-folders-new-window").to_owned()
+        } else if app_mut.overlays.picker.recent_files {
+            t!(
+                "workspace-picker-recent-files",
+                count = app_mut.overlays.picker.hits.len()
+            )
         } else if app_mut.overlays.picker.remote.is_some() {
             // 目录阶段在右端显示正在浏览的主机。
             app_mut.remote_picker_host().unwrap_or_default().to_owned()
@@ -349,6 +356,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.languages {
             let count = winc_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
+        } else if let Some(list) = &app_mut.overlays.picker.python {
+            let count = list.found.len();
+            t!("terminal-python-count", count = count)
         } else if app_mut.overlays.picker.notices {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
@@ -362,6 +372,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if picker_goes_to_line(app_mut) {
+            let total = app_mut.editor.active().map_or(0, |d| d.text().line_count());
+            t!("workspace-goto-total", count = total)
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.quick_open_len();
@@ -387,8 +400,12 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             t!("workspace-picker-folders-placeholder")
         }
+    } else if app.overlays.picker.recent_files {
+        t!("workspace-picker-recent-files-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
+    } else if app.overlays.picker.python.is_some() {
+        t!("terminal-python-placeholder")
     } else if app.overlays.picker.notices {
         t!("workspace-picker-notices-placeholder")
     } else if app.overlays.picker.remote.is_some() {
@@ -446,6 +463,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_language_rows(app, frame, &parts);
         return;
     }
+    if app.overlays.picker.python.is_some() {
+        draw_python_rows(app, frame, &parts);
+        return;
+    }
     if app.overlays.picker.notices {
         draw_notice_rows(app, frame, &parts);
         return;
@@ -488,21 +509,19 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let goto = app
-            .overlays
-            .picker
-            .goto
-            .as_deref()
-            .map(|g| match g.split_once(':') {
-                Some((line, col)) => t!(
-                    "workspace-picker-goto-line-column",
-                    line = line,
-                    column = col
-                ),
-                None => t!("workspace-picker-goto-line", line = g),
-            });
-        let message = match goto {
-            Some(goto) if app.editor.active.is_some() => goto,
+        let message = match app.overlays.picker.goto {
+            _ if !picker_goes_to_line(app) => None,
+            Some(goto) => Some(goto_message(goto)),
+            None => Some(t!("workspace-picker-goto-hint").to_owned()),
+        };
+        let message = match message {
+            Some(message) => message,
+            _ if app.overlays.picker.recent_files => {
+                match app.overlays.picker.input.text().trim() {
+                    "" => t!("workspace-picker-no-recent-files").to_owned(),
+                    _ => t!("workspace-picker-no-matching-recent-files").to_owned(),
+                }
+            }
             _ if app.overlays.picker.index.failed() => t!("workspace-picker-unlisted").to_owned(),
             _ if app.overlays.picker.index.quick_open_len() == 0 => {
                 t!("workspace-picker-folder-empty").to_owned()
@@ -655,7 +674,7 @@ fn draw_remote_rows(
             right = close.x - 8.0;
         }
         // 选中的一行在右端提示可用的按键，说明文字让出相应的位置。
-        if let Some(hint) = item.hint().filter(|_| selected) {
+        if let Some(hint) = item.hint.filter(|_| selected) {
             right -= frame.measure(Font::ui(app.fonts.ui_small), hint);
             ui_text_small(frame, app, right, row, hint, p.text_dim, clip);
             right -= 12.0;
@@ -851,6 +870,68 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 }
 
+/// 绘制 Python 解释器：每行开头是 Python 的图标（「自动选择」没有），名字中命中查询的字标出，
+/// 右侧淡色写出路径，当前的选择后面打勾。路径过长时从中间截短，最多占行宽的一半。
+fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    use crate::app::terminal::python::picker::PythonRow;
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(python) = app.overlays.picker.python.as_ref() else {
+        return;
+    };
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("terminal-python-none");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let chosen = app.chosen_python();
+    let language = winc_syntax::languages().iter().find(|l| l.id == "python");
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(item) = python.row(app.overlays.picker.hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let current = match item {
+            PythonRow::Auto => chosen.is_none(),
+            PythonRow::Interpreter(found) => chosen.as_ref() == Some(&found.python),
+        };
+        if let (PythonRow::Interpreter(_), Some(language)) = (item, language) {
+            let (glyph, color) = p.language_icon(language);
+            icons::file(frame, (row.x + PICKER_ICON_X, cy - 7.5), glyph, color, clip);
+        }
+        let mut right = row.right() - 14.0;
+        if current {
+            right -= 9.0;
+            icons::check(frame, (right + 4.5, cy), 9.0, p.accent, clip);
+            right -= 12.0;
+        }
+        let detail = python.detail(item);
+        let size = app.fonts.ui_small;
+        let detail = crate::view::ellipsize(frame, &detail, size, row.w / 2.0);
+        right -= frame.measure(Font::ui(size), &detail);
+        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
+        right -= 16.0;
+        let title = python.title(item);
+        let marked = app.python_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
+    }
+}
+
 /// 绘制最近的提示：每行开头是提示种类的图标，消息中命中查询的字标出，右侧淡色写出显示的时间。
 fn draw_notice_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
@@ -917,7 +998,8 @@ pub(super) fn draw_kind_icon(
     }
 }
 
-/// 绘制当前文档的符号列表：名称，其后是淡色的上级符号（所属的类型或标题），右侧是淡色的符号种类。
+/// 绘制当前文档的符号列表：与大纲相同的种类图标，名称，其后是淡色的上级符号（所属的类型或
+/// 标题），右侧是淡色的符号种类。查询为空时图标和名称一起按层级缩进，不写上级符号。
 fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;
@@ -956,21 +1038,42 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let clip = row.intersect(list);
         draw_pick_row(app, frame, row, i, clip);
 
+        // 查询为空时列表按文件顺序排列，是完整的符号树，图标和名字一起按层级缩进；有查询时按
+        // 匹配度重排，缩进会浮空，改由行尾的上级符号表示归属。
+        let indent = if symbols.indented {
+            symbol_indent(symbol.depth, row.w)
+        } else {
+            0.0
+        };
+        // 第一层的图标与其他列表的文件图标、输入框的放大镜在同一条竖直轴线上。
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let (glyph, color) = workspace::outline::symbol_look(p, symbol.kind);
+        let icon_x = row.x + PICKER_ICON_X + indent;
+        icons::symbol(frame, (icon_x, cy - 7.5), glyph, color, clip);
+
         let label = symbol.kind.label();
         let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), label);
         ui_text_small(frame, app, right, row, label, p.text_dim, clip);
 
-        let room = (right - row.x - PICKER_TEXT_X - 16.0).max(0.0);
+        let name_x = row.x + PICKER_TEXT_X + indent;
+        let room = (right - name_x - 16.0).max(0.0);
         let name = ellipsize(frame, &symbol.name, app.fonts.ui, room);
-        let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &name, p.text, clip);
+        let x = ui_text(frame, app, name_x, row, &name, p.text, clip);
         let room = (right - x - 8.0 - 16.0).max(0.0);
-        if let Some(container) = &symbol.container
+        if !symbols.indented
+            && let Some(container) = &symbol.container
             && room > 20.0
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);
             ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
         }
     }
+}
+
+/// 符号行的缩进（逻辑像素）：每深一层缩进 `TREE_INDENT`，与侧栏大纲相同；最多占到行宽的三分之一，
+/// 使名字和右侧的种类名仍有位置。
+fn symbol_indent(depth: usize, width: f32) -> f32 {
+    (depth as f32 * TREE_INDENT).min(width / 3.0)
 }
 
 /// 绘制最近打开的目录和文件：图标、名字，其后是淡色的上级目录；选中或悬停的那一行右端有
@@ -1132,10 +1235,10 @@ pub(super) fn draw_notice_stack(app: &App, frame: &mut Frame<'_>) -> Vec<NoticeH
             (None, None) => (1.0, 0.0, 1.0),
         };
         let hit = frame.with_opacity(opacity, |frame| draw_notice(app, frame, notice, top + dy));
+        top += (hit.card.h + NOTICE_MARGIN) * share;
         if notice.live() {
             hits.push(hit);
         }
-        top += (NOTICE_H + NOTICE_MARGIN) * share;
     }
     hits
 }
@@ -1214,47 +1317,56 @@ pub(super) fn draw_conflict(
 
 /// 绘制提示 `notice`：靠在所在区域（[`App::overlay_area`]）的右侧，上边位于 `top`。
 ///
-/// 左侧是提示种类的图标，正在进行的事情为转动的图标。消息放不下时从中间截短，使提示条不超出
-/// 所在区域。右侧依次是按钮（如「查看输出」）和关闭按钮；正在进行的事情由「取消」结束，没有
-/// 关闭按钮。
+/// 左侧是提示种类的图标，正在进行的事情为转动的图标。有说明时以小字号淡色写在消息下方，提示条
+/// 随之加高。消息和说明放不下时从中间截短，使提示条不超出所在区域。右侧依次是按钮（如「查看
+/// 输出」）和关闭按钮，在提示条中垂直居中；正在进行的事情由「取消」结束，没有关闭按钮。
 fn draw_notice(app: &App, frame: &mut Frame<'_>, notice: &Notice, top: f32) -> NoticeHit {
     let p = &*app.palette;
     let area = app.overlay_area();
+    let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let label = notice.action.as_ref().map(NoticeAction::label);
     let button_w = label.map_or(0.0, |label| {
-        frame.measure(Font::ui(app.fonts.ui), label) + 16.0 + 8.0
+        frame.measure(Font::ui(size), label) + 16.0 + 8.0
     });
     let closable = !notice.busy();
     let close_w = if closable { BUTTON_SMALL + 6.0 } else { 0.0 };
     // 左侧留给图标，文字右边留 16。
     let pad = NOTICE_TEXT_X + 16.0;
     let room = (area.w - 2.0 * NOTICE_MARGIN - 20.0 - pad - button_w - close_w).max(0.0);
-    let message = ellipsize(frame, &notice.text, app.fonts.ui, room);
-    let width = frame.measure(Font::ui(app.fonts.ui), &message) + pad + button_w + close_w;
+    let message = ellipsize(frame, &notice.text, size, room);
+    let detail = (notice.detail.as_deref()).map(|detail| ellipsize(frame, detail, small, room));
+    let text_w = frame.measure(Font::ui(size), &message).max(
+        detail
+            .as_ref()
+            .map_or(0.0, |detail| frame.measure(Font::ui(small), detail)),
+    );
+    let width = text_w + pad + button_w + close_w;
+    // 消息一行与上边的距离不随说明变化；说明一行的高度为小字号的行高，提示条加高同样的高度。
+    let detail_h = detail
+        .as_ref()
+        .map_or(0.0, |_| (small * LINE_HEIGHT_RATIO).round());
     let x = area.right() - NOTICE_MARGIN - width;
-    let rect = Rect::new(x, top.round(), width, NOTICE_H);
+    let rect = Rect::new(x, top.round(), width, NOTICE_H + detail_h);
+    let line_h = (size * LINE_HEIGHT_RATIO).round();
+    let message_row = Rect::new(rect.x, rect.y + (NOTICE_H - line_h) / 2.0, rect.w, line_h);
 
     // 浮层统一用白底卡片，只用图标的颜色区分提示的种类，不整块铺底色。
     draw_card(frame, p, rect, RADIUS_BAR, p.popup_bg);
-    let size = app.fonts.ui;
     let icon = (
         rect.x + NOTICE_ICON_X,
-        text_icon_center_y(app, rect, size, &message),
+        text_icon_center_y(app, message_row, size, &message),
     );
     if notice.busy() {
         icons::refresh_turned(frame, icon, icons::spin_turn(), p.text_muted, rect);
     } else {
         draw_kind_icon(app, frame, notice.kind, icon, rect);
     }
-    ui_text(
-        frame,
-        app,
-        rect.x + NOTICE_TEXT_X,
-        rect,
-        &message,
-        p.text,
-        rect,
-    );
+    let text_x = rect.x + NOTICE_TEXT_X;
+    ui_text(frame, app, text_x, message_row, &message, p.text, rect);
+    if let Some(detail) = &detail {
+        let row = Rect::new(rect.x, message_row.bottom(), rect.w, detail_h);
+        ui_text_small(frame, app, text_x, row, detail, p.text_muted, rect);
+    }
 
     let y = rect.y + (rect.h - BUTTON_SMALL) / 2.0;
     let close = closable.then(|| {
@@ -1284,4 +1396,53 @@ fn draw_notice(app: &App, frame: &mut Frame<'_>, notice: &Notice, top: f32) -> N
         button,
         close,
     }
+}
+
+/// 快速打开是否只写了位置（`:行`）：在当前文件中跳转，不列出文件。
+fn picker_goes_to_line(app: &App) -> bool {
+    app.picker_in_text_mode()
+        && app
+            .overlays
+            .picker
+            .input
+            .text()
+            .trim_start()
+            .starts_with(':')
+}
+
+/// 快速打开中只写位置时的说明：转到哪一处，或选中哪一段。
+fn goto_message(goto: TargetPos) -> String {
+    // 行号、列号按文字传入：作为数字时会按界面语言加上千位分隔符。
+    let place = |line: i64, col: Option<usize>| {
+        let line = line.to_string();
+        match col {
+            Some(col) => {
+                let column = col.to_string();
+                t!(
+                    "workspace-picker-place-line-column",
+                    line = line,
+                    column = column
+                )
+            }
+            None => t!("workspace-picker-place-line", line = line),
+        }
+    };
+    let line = goto.line.unsigned_abs().to_string();
+    match (goto.end, goto.col) {
+        (Some((end, col)), _) => {
+            let (start, end) = (place(goto.line, goto.col), place(end as i64, col));
+            t!("workspace-picker-goto-range", start = start, end = end)
+        }
+        _ if goto.line < 0 => t!("workspace-picker-goto-last-line", line = line),
+        (None, Some(col)) => {
+            let column = col.to_string();
+            t!(
+                "workspace-picker-goto-line-column",
+                line = line,
+                column = column
+            )
+        }
+        (None, None) => t!("workspace-picker-goto-line", line = line),
+    }
+    .to_owned()
 }

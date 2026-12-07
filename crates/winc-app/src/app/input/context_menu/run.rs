@@ -64,12 +64,6 @@ impl App {
             // 分支、储藏的下标按弹出菜单时的列表解释：菜单打开期间状态刷新后，
             // 最新列表中相同下标的项可能是另一个分支。
             MenuTarget::RebaseAction(row) => self.run_rebase_action_command(row, command),
-            MenuTarget::FormBase => {
-                if let MenuCommand::FormBase(i) = command {
-                    let base = i.checked_sub(1).and_then(|i| menu.branches.get(i));
-                    self.choose_form_base(base.map(|b| b.name.clone()));
-                }
-            }
             MenuTarget::FormRemote => {
                 if let MenuCommand::FormRemote(i) = command {
                     let remote = self.git.remotes.get(i).cloned();
@@ -126,7 +120,17 @@ impl App {
                     self.copy_shown_picture();
                 }
             }
-            MenuTarget::Markdown => match command {
+            MenuTarget::Markdown(link) => match command {
+                MenuCommand::CopyLinkText => {
+                    if let Some(link) = link {
+                        self.set_clipboard(link.text.to_string(), false);
+                    }
+                }
+                MenuCommand::CopyLinkUrl => {
+                    if let Some(url) = link.and_then(|link| link.url) {
+                        self.set_clipboard(url, false);
+                    }
+                }
                 MenuCommand::MarkdownFormat(action) if self.markdown_live() => {
                     self.run_markdown_format(action);
                 }
@@ -182,6 +186,10 @@ impl App {
                         self.activate_terminal_tab(index);
                         self.move_terminal_to_new_group();
                     }
+                    MenuCommand::MoveTerminalToDock(_) => {
+                        self.activate_terminal_tab(index);
+                        self.move_terminal_to_other_dock();
+                    }
                     MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
                     MenuCommand::CloseTerminal => self.close_terminal_tab(index),
                     MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
@@ -206,7 +214,7 @@ impl App {
                 MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
                 MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
                 MenuCommand::NewWindow => self.new_window(None),
-                MenuCommand::OpenFolder => self.pick(Pick::OpenFolder),
+                MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
                 MenuCommand::SaveProjectAs | MenuCommand::SaveProject => self.ask_save_project(),
@@ -235,6 +243,15 @@ impl App {
                     self.settings_add_language(task, language);
                 }
             }
+            MenuTarget::ImportTheme => match command {
+                MenuCommand::ImportThemeFile => self.pick(Pick::ImportTheme),
+                MenuCommand::ImportTheme(i) => {
+                    if let Some(source) = self.settings.theme_sources.get(i).cloned() {
+                        self.preview_theme_import(&source.path, Some(&source));
+                    }
+                }
+                _ => {}
+            },
             MenuTarget::SkipOnSave => {
                 if let MenuCommand::SkipOnSave(i) = command
                     && let Some(&language) = winc_syntax::languages().get(i)
@@ -254,6 +271,14 @@ impl App {
                     && let Some(&choice) = winc_i18n::LocaleChoice::ALL.get(i)
                 {
                     self.set_locale_choice(choice);
+                }
+            }
+            MenuTarget::BracketGuides(setting) => {
+                if let MenuCommand::BracketGuides(target, i) = command
+                    && target == setting
+                    && let Some(&choice) = winc_config::BracketGuides::ALL.get(i)
+                {
+                    self.set_bracket_guides(setting, choice);
                 }
             }
             MenuTarget::Whitespace => {
@@ -277,6 +302,13 @@ impl App {
                     && let Some(&choice) = winc_config::FolderDrop::ALL.get(i)
                 {
                     self.set_drop_folder(choice);
+                }
+            }
+            MenuTarget::TreeSortOrder => {
+                if let MenuCommand::TreeSortOrder(i) = command
+                    && let Some(&choice) = winc_config::TreeSortOrder::ALL.get(i)
+                {
+                    self.set_tree_sort_order(choice);
                 }
             }
             MenuTarget::AutoSave => {
@@ -462,6 +494,14 @@ impl App {
             MenuTarget::Tool(task, id) => {
                 self.settings_choose_tool(tool_setting(task, id), command)
             }
+            MenuTarget::LspServer(id) => self.settings_choose_lsp(id, command),
+            MenuTarget::AddLspLanguage => {
+                if let MenuCommand::Language(i) = command
+                    && let Some(&language) = winc_syntax::languages().get(i)
+                {
+                    self.settings_add_lsp_language(language);
+                }
+            }
             MenuTarget::Keymap => match command {
                 MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
                 MenuCommand::ImportKeymap(i) => self.import_keymap(i),
@@ -470,6 +510,7 @@ impl App {
             },
             MenuTarget::ThemeFile(dark, index) => match command {
                 MenuCommand::EditTheme => self.edit_theme(dark, index),
+                MenuCommand::DeleteTheme => self.ask_delete_theme(dark, index),
                 MenuCommand::Reveal => {
                     if let Some(path) = self.theme_file(dark, index) {
                         self.reveal_in_file_manager(&path);
@@ -530,7 +571,9 @@ impl App {
             MenuTarget::CommitMore => self.run_commit_more_command(command),
             // 按弹出菜单时记下的那份储藏找：菜单开着的时候储藏的编号可能已经变了。
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
-                if let MenuCommand::GitStashOp(op, i) = command
+                if command == MenuCommand::GitDropAllStashes {
+                    self.confirm_drop_all_stashes();
+                } else if let MenuCommand::GitStashOp(op, i) = command
                     && let Some(stash) = menu.stashes.get(i).cloned()
                 {
                     self.run_stash_op(op, stash);
@@ -541,6 +584,19 @@ impl App {
             MenuTarget::TabList => {
                 if let MenuCommand::ShowTab(i) = command {
                     self.activate_tab(i);
+                }
+            }
+            MenuTarget::Lsp(id) => {
+                self.run_lsp_command(command, id);
+            }
+            MenuTarget::LspActions => {
+                if let MenuCommand::LspApplyAction(index) = command {
+                    self.accept_lsp_action(index);
+                }
+            }
+            MenuTarget::LspProblems => {
+                if let MenuCommand::LspProblem(i) = command {
+                    self.show_lsp_problem(i);
                 }
             }
             MenuTarget::LatexProblems => match command {
@@ -614,16 +670,27 @@ impl App {
                 MenuCommand::CopyPath => self.copy_paths(&selection, false),
                 MenuCommand::CopyRelativePath => self.copy_paths(&selection, true),
                 MenuCommand::CopyFileName => self.copy_file_names(&selection),
-                MenuCommand::CopyAsPrompt => self.copy_as_prompt(self.tree_selected_files()),
+                MenuCommand::CopyAsPrompt => self.copy_as_prompt(selection),
                 _ => {}
             }
             return;
         }
 
         match command {
+            MenuCommand::GitAction(Action::GitShowLog) => {
+                if let Some(root) = path.as_deref().and_then(|path| self.git_root_at(path)) {
+                    self.git_show_log_for(root);
+                }
+            }
             MenuCommand::FileHistory => {
                 if let Some(path) = &path {
                     self.git_file_history(path);
+                }
+            }
+            MenuCommand::GitIgnore(file, kind) => self.git_ignore(&target, file, kind),
+            MenuCommand::CompareWithBranch => {
+                if let Some(path) = path {
+                    self.open_compare_branch_picker(path);
                 }
             }
             MenuCommand::CommitCheck(on) => self.stage_paths(&[target], on),
@@ -634,7 +701,13 @@ impl App {
             }
             MenuCommand::AddFolder => self.ask_add_folder(),
             MenuCommand::RemoveFolder => self.remove_folder(&target),
+            MenuCommand::OpenWithDefaultApp => self.open_with_default_app(&target),
             MenuCommand::Reveal => self.reveal_in_file_manager(&target),
+            MenuCommand::OpenInNewWindow => {
+                if let Some(path) = path {
+                    self.open_tree_entry_in_new_window(&path);
+                }
+            }
             MenuCommand::OpenInTerminal => self.open_in_terminal(Some(&target)),
             MenuCommand::RunScript => self.run_script(&target),
             MenuCommand::FindInFolder => self.find_in_folder(&target),
@@ -693,6 +766,7 @@ impl App {
             MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
                 self.move_terminal_to_new_group();
             }
+            MenuCommand::MoveTerminalToDock(_) => self.move_terminal_to_other_dock(),
             MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
             MenuCommand::MoveTerminalToPanel => self.move_terminal_to_panel(),
             MenuCommand::CloseTerminal => self.close_terminal_pane(),
@@ -701,6 +775,9 @@ impl App {
     }
 
     fn run_editor_command(&mut self, command: MenuCommand, id: DocumentId) {
+        if self.run_lsp_command(command, id) {
+            return;
+        }
         if self.editor.active().map(|d| d.id) != Some(id) {
             return;
         }
@@ -724,9 +801,12 @@ impl App {
                 self.compare_with_clipboard()
             }
             MenuCommand::CompareWithSaved => self.compare_with_saved(),
+            MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
+            MenuCommand::LspCodeActions => self.show_lsp_actions(),
+            MenuCommand::LspRename => self.show_lsp_rename(),
             MenuCommand::AddBookmark => self.set_bookmark(true),
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
@@ -780,6 +860,7 @@ impl App {
         if selection.len() > 1 && selection.contains(&id) {
             match command {
                 MenuCommand::Close => return self.close_tabs(selection),
+                MenuCommand::MoveToNewWindow => return self.move_tabs_to_new_window(&selection),
                 MenuCommand::CloseOthers => {
                     let ids = docs
                         .iter()
@@ -798,6 +879,11 @@ impl App {
                     self.git_file_history(&path);
                 }
             }
+            MenuCommand::CompareWithBranch => {
+                if let Some(path) = path {
+                    self.open_compare_branch_picker(path);
+                }
+            }
             MenuCommand::CommitCheck(on) => {
                 if let Some(path) = path {
                     self.stage_paths(&[path], on);
@@ -808,7 +894,13 @@ impl App {
                     self.confirm_commit_rollback(vec![path]);
                 }
             }
+            MenuCommand::GitIgnore(file, kind) => {
+                if let Some(path) = path {
+                    self.git_ignore(&path, file, kind);
+                }
+            }
             MenuCommand::Close => self.close_tab(index),
+            MenuCommand::MoveToNewWindow => self.move_tabs_to_new_window(&[id]),
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;
@@ -857,6 +949,11 @@ impl App {
             MenuCommand::CopyFileName => {
                 if let Some(path) = path {
                     self.copy_file_names(&[path]);
+                }
+            }
+            MenuCommand::OpenWithDefaultApp => {
+                if let Some(path) = path {
+                    self.open_with_default_app(&path);
                 }
             }
             MenuCommand::Reveal => {

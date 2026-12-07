@@ -71,6 +71,8 @@ fn an_unreadable_or_damaged_file_is_not_overwritten_with_an_empty_state() {
 
 fn sample() -> State {
     let mut state = State {
+        lsp_approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
+        lsp_ignored: vec![PathBuf::from("/a/项目")],
         recent: vec![PathBuf::from("/a/项目"), PathBuf::from("/b")],
         recent_files: vec![
             PathBuf::from("/a/项目/main.rs"),
@@ -107,13 +109,18 @@ fn sample() -> State {
                     height: 320.0,
                     width: 0.0,
                     maximized: true,
+                    other_open: true,
+                    other_maximized: false,
+                    right: Some(true),
                     groups: vec![
                         TerminalGroup {
+                            other_dock: false,
                             tabs: 1,
                             share: 1.0,
                             editor: None,
                         },
                         TerminalGroup {
+                            other_dock: true,
                             tabs: 1,
                             share: 0.5,
                             editor: None,
@@ -121,6 +128,7 @@ fn sample() -> State {
                     ],
                 }),
                 run: Some("后端".into()),
+                python: Some(PathBuf::from("/项目/.venv/bin/python")),
                 folders: vec![PathBuf::from("/tmp/extra"), PathBuf::from("/tmp/另一个")],
                 name: Some("后端组".into()),
                 project: Some(PathBuf::from("/a/team.winc-project")),
@@ -157,6 +165,7 @@ fn sample() -> State {
                         },
                     ],
                     focused: 1,
+                    expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
             },
@@ -169,6 +178,7 @@ fn sample() -> State {
                 folds: Vec::new(),
                 terminal: None,
                 run: None,
+                python: None,
                 folders: Vec::new(),
                 name: None,
                 project: None,
@@ -191,6 +201,7 @@ fn sample() -> State {
         commit_sort: "status".into(),
         commit_all_repositories: Some(true),
         log_branches: Some(false),
+        log_details: Some(false),
         log_files_tree: Some(false),
         diff_files_tree: Some(true),
         search_tree: true,
@@ -290,6 +301,7 @@ fn a_single_editor_terminal_round_trips_with_a_closed_panel() {
             names: vec!["server".into()],
             shells: vec!["/bin/sh".into()],
             groups: vec![TerminalGroup {
+                other_dock: false,
                 tabs: 1,
                 share: 0.75,
                 editor: Some(TerminalEditor {
@@ -339,26 +351,31 @@ fn mixed_terminal_order_and_terminal_only_panes_round_trip() {
                 },
             ],
             focused: 1,
+            expanded: false,
         }),
         terminal: Some(TerminalSession {
             tabs: vec![PathBuf::from("/mixed"); 5],
             groups: vec![
                 TerminalGroup {
+                    other_dock: false,
                     tabs: 1,
                     share: 1.0,
                     editor: placement(0, 3, false),
                 },
                 TerminalGroup {
+                    other_dock: false,
                     tabs: 2,
                     share: 0.5,
                     editor: placement(1, 0, true),
                 },
                 TerminalGroup {
+                    other_dock: false,
                     tabs: 1,
                     share: 0.75,
                     editor: placement(0, 1, true),
                 },
                 TerminalGroup {
+                    other_dock: false,
                     tabs: 1,
                     share: 1.25,
                     editor: placement(0, 2, false),
@@ -419,14 +436,29 @@ fn editor_placement_is_optional_and_bad_placement_keeps_the_shells() {
 }
 
 #[test]
+fn the_expanded_pane_is_written_only_when_on_and_read_as_off_when_missing() {
+    let earlier = r#"{"tree":{"split":"row","share":0.5,"first":{"pane":0},"second":{"pane":1}},
+        "panes":[{"tabs":[0]},{"tabs":[1]}],"focused":1}"#;
+    let mut panes = read_panes(&Json::parse(earlier).unwrap()).unwrap();
+    assert!(!panes.expanded);
+    assert!(panes_json(&panes).get("expanded").is_none());
+    panes.expanded = true;
+    let json = panes_json(&panes);
+    assert_eq!(json.get("expanded"), Some(&Json::Bool(true)));
+    assert_eq!(read_panes(&json), Some(panes));
+}
+
+#[test]
 fn legacy_terminal_groups_keep_their_original_json_shape() {
     let groups = [
         TerminalGroup {
+            other_dock: false,
             tabs: 1,
             share: 1.0,
             editor: None,
         },
         TerminalGroup {
+            other_dock: false,
             tabs: 2,
             share: 0.5,
             editor: None,
@@ -701,6 +733,7 @@ fn sessions_are_kept_per_folder() {
         folds: Vec::new(),
         terminal: None,
         run: None,
+        python: None,
         folders: Vec::new(),
         name: None,
         project: None,

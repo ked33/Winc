@@ -56,6 +56,15 @@ pub(super) fn session_json(session: &Session) -> Json {
         if t.maximized {
             fields.push(("maximized", Json::Bool(true)));
         }
+        if t.other_open {
+            fields.push(("otherOpen", Json::Bool(true)));
+        }
+        if t.other_maximized {
+            fields.push(("otherMaximized", Json::Bool(true)));
+        }
+        if let Some(right) = t.right {
+            fields.push(("right", Json::Bool(right)));
+        }
         // 都没起名字时不写。
         if t.names.iter().any(|n| !n.is_empty()) {
             let names = t.names.iter().map(|n| Json::String(n.clone()));
@@ -73,6 +82,9 @@ pub(super) fn session_json(session: &Session) -> Json {
     }
     if let Some(run) = &session.run {
         items.push(("run", Json::String(run.clone())));
+    }
+    if let Some(python) = &session.python {
+        items.push(("python", path(python)));
     }
     if !session.folders.is_empty() {
         let folders = session.folders.iter().map(&path);

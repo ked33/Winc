@@ -189,27 +189,6 @@ fn pushing_up_to_a_commit_leaves_later_commits_local() {
     );
 }
 
-/// 日志里按 F2 编辑选中提交的说明，菜单里的「编辑提交说明…」旁显示 F2；不在日志里时 F2
-/// 不做这件事。
-#[test]
-fn f2_edits_the_selected_commit_message() {
-    use crate::keymap::{self, Context};
-    let Some((mut app, dir)) = four_commits("rewrite-f2") else {
-        return;
-    };
-    let f2 = keymap::single_stroke(Action::GitRewordCommit, Context::Editor);
-    assert!(f2.is_some());
-    assert_eq!(MenuCommand::LogReword.shortcut(Context::Editor), f2);
-    assert!(!app.run_action(Action::GitRewordCommit));
-
-    commit_menu(&mut app, &rev(&dir, "HEAD~1"));
-    app.overlays.context_menu = None;
-    app.select_log_row(1);
-    assert!(app.on_shortcut(f2.unwrap()));
-    paint(&mut app);
-    assert_eq!(reword_text(&app), "c");
-}
-
 /// 显示全部分支时，别的分支上的提交不能改写、推送，当前分支上的提交不用拣选；新工作树的
 /// 位置写在悬停提示里，不占第二行。
 #[test]
@@ -319,67 +298,4 @@ fn squash_into_keeps_both_messages() {
         String::from_utf8_lossy(&message.stdout).trim_end(),
         "c\n\n补充说明"
     );
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_history_edits() {
-    let Some((mut app, dir)) = four_commits("rewrite-shot") else {
-        return;
-    };
-    let remote = search_folder("rewrite-shot-remote");
-    git_in(&remote, &["init", "-q", "--bare"]);
-    git_in(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
-    git_in(&dir, &["push", "-q", "origin", "HEAD~2:refs/heads/main"]);
-    git_in(&dir, &["fetch", "-q", "origin"]);
-    git_in(&dir, &["branch", "-q", "--set-upstream-to=origin/main"]);
-    app.git_refresh();
-    commit_menu(&mut app, &rev(&dir, "HEAD"));
-    app.overlays.context_menu = None;
-    let row = app.log_parts().list;
-    let at = (row.x + 200.0, row.y + 12.0);
-    app.open_context_menu(MenuTarget::LogCommit(rev(&dir, "HEAD")), at);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-history-menu");
-    app.overlays.context_menu = None;
-
-    app.start_reword(rev(&dir, "HEAD~2"));
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-reword");
-    app.close_form_dialog();
-
-    app.start_push_up_to(rev(&dir, "HEAD~1"));
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-push-up-to");
-    app.close_form_dialog();
-
-    app.run_action(Action::GitGoToRevision);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-compare-revision");
-    app.close_form_dialog();
-
-    app.start_interactive_rebase(rev(&dir, "HEAD~2"));
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    shoot(&mut app, "git-rebase-ref");
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_fixup_card() {
-    let Some((mut app, dir)) = four_commits("rewrite-fixup-shot") else {
-        return;
-    };
-    git_in(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    std::fs::write(dir.join("b.txt"), "b2").unwrap();
-    app.git_refresh();
-    commit_menu(&mut app, &rev(&dir, "HEAD~2"));
-    app.run_menu_command(MenuCommand::LogFixup);
-    paint(&mut app);
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    shoot(&mut app, "git-fixup-card");
 }

@@ -126,10 +126,12 @@ fn opened_urls_reach_the_handler_as_targets() {
         let () = msg_send![object, application: null, openURLs: urls];
         let () = msg_send![object, release];
     }
-    let at = |path: &str, line, col| Target {
+    let at = |path: &str, line: Option<usize>, col: Option<usize>| Target {
         path: PathBuf::from(path),
-        line,
-        col,
+        pos: line.map(|line: usize| {
+            let col = col.map(|col: usize| col + 1);
+            winc_editor::goto::TargetPos::point(line as i64 + 1, col)
+        }),
     };
     assert_eq!(
         *OPENED.lock().unwrap(),
@@ -259,4 +261,21 @@ fn menu_items_take_the_display_name() {
     assert_eq!(renamed_title("Services", "winc", "Winc"), None);
     assert_eq!(renamed_title("Quit xwinc", "winc", "Winc"), None);
     assert_eq!(renamed_title("Quit winc", "winc", "winc"), None);
+}
+
+#[test]
+fn character_palette_item_uses_the_system_action_and_stroke() {
+    let item = character_palette_item().unwrap();
+    // SAFETY: 菜单项由本测试创建并持有，读取的是公开属性，快捷键字符串在菜单项存续期间有效。
+    unsafe {
+        let action: Sel = msg_send![&*item, action];
+        let key: *mut AnyObject = msg_send![&*item, keyEquivalent];
+        let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+        assert_eq!(action, sel!(orderFrontCharacterPalette:));
+        assert_eq!(rust_string(key.as_ref().unwrap()).as_deref(), Some(" "));
+        assert_eq!(
+            mask,
+            super::super::dialogs::MOD_COMMAND | super::super::dialogs::MOD_CONTROL
+        );
+    }
 }

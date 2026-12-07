@@ -3,6 +3,10 @@
 //! [`Highlighter`] 按文档逐行缓存行首状态，编辑后从修改行开始失效，绘制时只推算可见区域。
 //! 本 crate 不依赖绘制与主题：token 只标出类别，颜色由 `winc-app` 决定。
 
+pub mod brackets;
+
+pub use brackets::{BracketPosition, Brackets, Guide, ParseContext, ParsedBracket};
+
 pub mod columns;
 mod dfa;
 mod lang;
@@ -15,7 +19,8 @@ pub use winc_core::text::MAX_LINE_CHARS;
 use winc_core::text::{Lines, MAX_LINE_BYTES};
 
 pub use lang::{
-    Language, by_id, detect, detect_with_first_line, fence_language, fence_name, find, languages,
+    Language, by_id, detect, detect_with_first_line, fence_language, fence_name, find,
+    has_extension_language, languages, set_extension_languages, unrecognized_extension,
 };
 pub use lexer::{LineState, Token, TokenKind, highlight_line, highlight_text};
 
@@ -160,11 +165,12 @@ impl Highlighter {
     }
 }
 
-/// 推算第 `line` 行之后下一行行首的状态。
+/// 推算 `language` 中行首状态为 `state` 的一行 `line` 之后，下一行行首的状态（位于注释、字符串
+/// 中等）；高亮以外，大纲识别符号时也据此跳过注释和多行字符串。
 ///
 /// 超过 `MAX_LINE_CHARS` 个字符的行不分析，直接返回 `state`，避免截断位置落在字符串或块注释
 /// 中间时后续整个文件都按字符串着色。
-fn scan(language: &Language, line: &str, state: LineState) -> LineState {
+pub fn scan(language: &Language, line: &str, state: LineState) -> LineState {
     if line.len() > MAX_LINE_CHARS && line.chars().nth(MAX_LINE_CHARS).is_some() {
         return state;
     }

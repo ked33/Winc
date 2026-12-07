@@ -6,7 +6,7 @@ config-root-not-object = 配置文件的顶层应为对象，已使用默认设�
 config-unknown-key = 无法识别 { $key }，已忽略
 config-project-read-failed = 无法读取（{ $error }），已忽略
 config-project-invalid-json = 不是有效的 JSON 对象，已忽略
-config-project-unsupported-key = 项目设置仅支持 format，已忽略 { $key }
+config-project-unsupported-key = 项目设置仅支持 format 和 files，已忽略 { $key }
 
 ## 用户主题（themes/*.json）。
 
@@ -30,7 +30,8 @@ config-run-template-note = 每项需要 name 和 command；args、cwd、env 为�
 ## 各项设置的值不符合要求时。
 
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
-config-render-whitespace-invalid = { $name } 的值只能是 none、selection、trailing 或 all，已忽略
+config-render-whitespace-invalid = { $name } 的值只能是 none、selection、leading、trailing 或 all，已忽略
+config-bracket-guides-invalid = { $name } 的值只能是 false、true 或 "active"，已忽略
 config-cursor-style-invalid = { $name } 的值只能是 line、block 或 underline，已忽略
 config-right-click-invalid = { $name } 的值只能是 menu 或 copyOrPaste，已忽略
 config-smooth-caret-invalid = { $name } 的值只能是 off、snappy 或 gliding，已忽略
@@ -42,6 +43,7 @@ config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已�
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
 config-find-in-files-invalid = { $name } 的值只能是 sidebar 或 dialog，已忽略
+config-tree-sort-order-invalid = { $name } 的值只能是 name 或 modified，已忽略
 config-keymap-invalid = { $name } 的值只能是 idea 或 vscode，已忽略
 config-shortcuts-invalid = { $name } 应为对象，各项的值为按键写法的数组，已忽略
 config-shortcut-unknown-command = keyboard.shortcuts 中的命令「{ $name }」不存在，已忽略
@@ -68,11 +70,13 @@ config-remote-folder-invalid = { $name }：键应写成「主机:/远端目录�
 config-remote-folder-duplicate = { $name }：与前面的一项是同一个远端目录，已忽略
 config-duplicate-language = { $name } 中「{ $language }」与另一项指向同一种语言，已使用「{ $language }」
 config-unknown-language = { $name } 中有无法识别的语言「{ $language }」，已忽略
+config-invalid-extension = { $name } 中的「{ $extension }」不是扩展名，已忽略
 config-empty = { $name } 为空，已忽略
 config-not-bool = { $name } 应为 true 或 false，已忽略
 config-not-number = { $name } 应为数字，已忽略
 config-out-of-range = { $setting } 超出{ $label }范围（{ $range }），已忽略
 config-label-font-size = 字号
+config-label-line-height = 行高
 config-label-font-weight = 字重
 config-label-background-opacity = 背景透明度
 config-label-image-brightness = 图片亮度

@@ -130,6 +130,9 @@ pub struct SearchDialog {
     pub(crate) scroll: f32,
     /// 预览区的内容，见 [`Context`]。
     context: Option<Context>,
+    /// 预览区代码的横向滚动量（逻辑像素）；`None` 时自动滚到露出匹配，换了选中处时恢复为
+    /// `None`。
+    pub(crate) preview_x: Option<f32>,
     /// 结果各行的高亮状态，见 [`rows::RowStates`]。
     pub(crate) rows: rows::RowStates,
     /// 新的搜索还没有结果，列出的仍是上一次的结果（淡色显示）。
@@ -175,12 +178,6 @@ pub(crate) struct DockParts {
 }
 
 impl SearchDialog {
-    /// 测试用：丢掉预览区的缓存，下一次重新读取。
-    #[cfg(test)]
-    pub(crate) fn context_forget(&mut self) {
-        self.context = None;
-    }
-
     fn query_of(&self) -> Query {
         Query {
             text: self.query.text().to_owned(),
@@ -213,7 +210,7 @@ impl App {
 
     /// 打开对话框：焦点在编辑区、有合适的选区（没有选区时为光标所在的词）时用它作为查询，否则
     /// 沿用上次的查询（见 [`Self::files_search_seed`]）；查询全选，焦点放进输入框。没有打开目录时
-    /// 改为弹出提示框，见 [`Self::ask_search_folder`]。
+    /// 改为在侧栏中只搜打开的文件（见 [`Self::show_global_search`]）。
     pub(in crate::app) fn open_search_dialog(&mut self) {
         let seed = self.files_search_seed();
         self.open_search_dialog_with(seed);
@@ -240,7 +237,7 @@ impl App {
     /// 打开对话框，`seed` 有值时作为查询。
     pub(in crate::app) fn open_search_dialog_with(&mut self, seed: Option<String>) {
         if self.editor.workspace.is_none() {
-            self.ask_search_folder();
+            self.show_global_search(false, seed);
             return;
         }
         let dir = (self.editor.active()).and_then(|doc| {
@@ -381,6 +378,7 @@ impl App {
                     relative: file.relative.clone(),
                     line: m.line,
                     col: Some(m.cols.start),
+                    protocol_range: None,
                     preview: m.preview.clone(),
                     marks: std::iter::once(start..start + len).collect(),
                 });
@@ -429,12 +427,19 @@ impl App {
     pub(in crate::app) fn dock_search_results(&mut self) {
         self.close_search_dialog();
         // 「搜索」标签在第一栏的标签栏上。
-        let group = self.ensure_terminal_panel_group();
-        self.focus_terminal_group(group);
+        self.reveal_terminal_dock(crate::app::terminal::Dock::Primary);
+        self.ensure_terminal_panel_group();
+        let group = self
+            .terminal
+            .dock_groups(crate::app::terminal::Dock::Primary)
+            .next();
+        if let Some(group) = group {
+            self.focus_terminal_group(group);
+        }
         let d = &mut self.search_dialog;
         d.docked = true;
         d.in_panel = true;
-        if !self.terminal.open {
+        if !self.terminal.primary.open {
             self.set_terminal_open(true);
             if self.terminal.height <= 0.0 {
                 self.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
@@ -449,8 +454,15 @@ impl App {
 
     /// 在底部面板中显示「搜索」标签，焦点放进结果列表。
     pub(in crate::app) fn show_docked_search(&mut self) {
-        let group = self.ensure_terminal_panel_group();
-        self.focus_terminal_group(group);
+        self.reveal_terminal_dock(crate::app::terminal::Dock::Primary);
+        self.ensure_terminal_panel_group();
+        let group = self
+            .terminal
+            .dock_groups(crate::app::terminal::Dock::Primary)
+            .next();
+        if let Some(group) = group {
+            self.focus_terminal_group(group);
+        }
         self.search_dialog.in_panel = true;
         self.focus = Focus::SearchDock;
         self.request_redraw();
@@ -464,7 +476,10 @@ impl App {
         if self.focus_in_docked_search() {
             self.focus = Focus::Editor;
         }
-        if self.terminal.panel_tab_count() == 0 && self.terminal.want.is_empty() {
+        if !self
+            .terminal
+            .dock_has_tabs(crate::app::terminal::Dock::Primary)
+        {
             self.set_terminal_open(false);
         }
         self.relayout();
@@ -474,7 +489,11 @@ impl App {
     /// 底部面板正在显示「搜索」标签。
     pub(crate) fn docked_search_shown(&self) -> bool {
         let d = &self.search_dialog;
-        d.docked && d.in_panel && self.terminal.open
+        d.docked
+            && d.in_panel
+            && self
+                .terminal
+                .dock_visible(crate::app::terminal::Dock::Primary)
     }
 
     /// 返回底部面板「搜索」标签中各部件的位置；没有显示时返回 `None`。
@@ -622,6 +641,18 @@ impl App {
         let max = (d.hits.len() as f32 * PICKER_ROW - list.h).max(0.0);
         d.scroll = (d.scroll + dy).clamp(0.0, max);
         self.request_redraw();
+    }
+
+    /// 横向滚动预览区的代码 `dx`（逻辑像素，向右滚动为负），范围按上一帧绘制的预览计算，见
+    /// [`Hits::search_preview`](crate::app::hits::Hits::search_preview)；返回预览是否可以
+    /// 横向滚动。
+    pub(in crate::app) fn scroll_search_preview(&mut self, dx: f32) -> bool {
+        let Some(preview) = self.hits.search_preview.filter(|p| p.max > 0.0) else {
+            return false;
+        };
+        self.search_dialog.preview_x = Some((preview.scroll - dx).clamp(0.0, preview.max));
+        self.request_redraw();
+        true
     }
 
     /// 切换搜索选项（区分大小写、全字匹配、正则）。
@@ -947,6 +978,9 @@ impl App {
         if let Some(c) = cached {
             // 上次没有读到内容的也记着（各行为空）：不在每一帧重新读取。
             return (!c.lines.is_empty()).then(|| (c.at.1, c.first, c.lines.clone(), c.state));
+        }
+        if (d.context.as_ref()).is_none_or(|c| c.at != key) {
+            self.search_dialog.preview_x = None;
         }
         let first = key.1.saturating_sub(count / 2);
         let open = (self.editor.documents.iter_mut()).find(|doc| doc.path.as_ref() == Some(&key.0));

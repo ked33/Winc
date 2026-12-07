@@ -8,6 +8,30 @@ mod fence_format;
 mod image_delete;
 mod inline_format;
 mod rule_complete;
+/// 可编辑预览中光标位于块间空行上时，需要在前后补齐的分隔空行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) struct LiveGaps {
+    /// 是否在当前行之前补一个换行。
+    pub leading: bool,
+    /// 是否在当前行之后补一个换行。
+    pub trailing: bool,
+}
+
+impl LiveGaps {
+    /// 用前后分隔空行包裹 `text`，并按前补空行平移字节选区 `select`。
+    pub(in crate::app) fn pad(
+        self,
+        text: &str,
+        select: std::ops::Range<usize>,
+    ) -> (String, std::ops::Range<usize>) {
+        let lead = if self.leading { "\n" } else { "" };
+        let trail = if self.trailing { "\n" } else { "" };
+        (
+            format!("{lead}{text}{trail}"),
+            select.start + lead.len()..select.end + lead.len(),
+        )
+    }
+}
 
 impl App {
     /// 可编辑的预览中 ↑↓ 按显示行移动光标（加 ⇧ 扩展选区），`PageUp` / `PageDown` 移动一屏；
@@ -129,7 +153,7 @@ impl App {
         }
         for (at, checked) in boxes {
             if checked != check {
-                self.toggle_markdown_task(at);
+                self.toggle_markdown_task(at, false);
             }
         }
         if let Some(doc) = self.editor.active_mut() {
@@ -239,6 +263,9 @@ impl App {
         inserted: String,
         after: winc_core::Selection,
     ) -> bool {
+        let collapse = (!range.is_empty() && inserted.chars().all(char::is_whitespace))
+            .then(|| self.live_collapsible_line())
+            .flatten();
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
@@ -273,8 +300,9 @@ impl App {
         doc.goal_cell = None;
         doc.apply(transaction);
         let lines_changed = doc.text().line_count() != lines_before;
+        let collapsed = collapse.is_some_and(|line| self.live_collapse_emptied_gap(line));
         // 沿用普通编辑的收尾：行数变化时刷新行号和外层有序列表，解析仍走正常版本检查。
-        if lines_changed {
+        if lines_changed || collapsed {
             self.relayout();
             self.renumber_markdown_lists(revision);
         }
@@ -368,103 +396,6 @@ impl App {
         true
     }
 
-    /// 在标题紧邻的上方空行输入一行正文时，保留正文和标题之间的 Markdown 分隔空行。
-    pub(in crate::app) fn live_heading_gap(&mut self, command: &winc_editor::Command) -> bool {
-        use winc_editor::Command;
-
-        let (Command::Insert(input) | Command::Paste(input)) = command else {
-            return false;
-        };
-        if input.is_empty() || !self.markdown_live() {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        if !doc.selection.is_empty() || doc.has_cursors() {
-            return false;
-        }
-        let line = rope.char_to_line(doc.selection.head.min(rope.len_chars()));
-        let next = line + 1;
-        if next >= rope.len_lines()
-            || !rope.line(line).chars().all(char::is_whitespace)
-            || input.contains(['\r', '\n'])
-            || input.trim().is_empty()
-            || !self.parse_markdown_inline()
-        {
-            return false;
-        }
-        let Some(parsed) = &self.preview.markdown.parsed else {
-            return false;
-        };
-        let i = parsed.lines.partition_point(|&line| line < next);
-        // 识别实际的 ATX 或 Setext 标题，围栏中的 `##` 不会命中。不扫描或重新解析整行标题。
-        parsed.lines.get(i) == Some(&next)
-            && matches!(
-                parsed.blocks.get(i),
-                Some(winc_preview::markdown::Block::Heading(..))
-            )
-    }
-
-    /// 单行段落被删空时，收掉它与标题之间原先隐藏的唯一分隔空行。
-    fn live_backspace_heading_gap(
-        &mut self,
-        removed: std::ops::Range<usize>,
-        replacement: &str,
-        caret: usize,
-    ) -> bool {
-        use winc_preview::markdown::Block;
-
-        if removed.is_empty() || !replacement.chars().all(char::is_whitespace) {
-            return false;
-        }
-        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
-            return false;
-        };
-        let line = rope.byte_to_line(removed.start);
-        let heading = line + 2;
-        let end = rope.char_to_byte(line_end(rope, line));
-        if removed.end > end
-            || heading >= rope.len_lines()
-            || !rope
-                .line(line + 1)
-                .chars()
-                .all(|c| matches!(c, '\r' | '\n'))
-            || !rope
-                .byte_slice(rope.line_to_byte(line)..removed.start)
-                .chars()
-                .all(char::is_whitespace)
-            || !rope
-                .byte_slice(removed.end..end)
-                .chars()
-                .all(char::is_whitespace)
-        {
-            return false;
-        }
-        let next = rope.line_to_byte(line + 1);
-        let mut inserted = replacement.to_owned();
-        inserted.push_str(&rope.byte_slice(removed.end..end).to_string());
-        if !self.parse_markdown_inline() {
-            return false;
-        }
-        let Some(parsed) = &self.preview.markdown.parsed else {
-            return false;
-        };
-        let i = parsed.lines.partition_point(|&l| l < line);
-        if parsed.lines.get(i) != Some(&line)
-            || parsed.lines.get(i + 1) != Some(&heading)
-            || !matches!(parsed.blocks.get(i), Some(Block::Paragraph(_)))
-            || !matches!(parsed.blocks.get(i + 1), Some(Block::Heading(..)))
-        {
-            return false;
-        }
-        self.apply_live_boundary_edit(removed.start..next, inserted, caret);
-        true
-    }
-
     /// 返回光标位于表格中时右键菜单的「表格」子菜单；不在表格中时为 `None`。
     pub(in crate::app) fn live_table_menu(
         &self,
@@ -550,6 +481,163 @@ impl App {
         self.start_live_editing();
         self.reset_blink();
         self.request_redraw();
+        true
+    }
+
+    /// 键入文字 `text`（普通字符和输入法提交）。
+    ///
+    /// 在可编辑预览中块与块之间的空行上输入时，先补上分隔的空行（见 [`Self::live_gaps`]），使
+    /// 输入成为独立的一段；补行与这次输入是同一个撤销单元。其余情况与 `Command::Insert` 相同。
+    pub(in crate::app) fn insert_typed_text(&mut self, text: String) {
+        let Some(gaps) = self.live_gaps(&text) else {
+            self.run(winc_editor::Command::Insert(text));
+            return;
+        };
+        self.with_live_gaps(gaps, |app| {
+            app.run(winc_editor::Command::Insert(text));
+        });
+    }
+
+    /// 在可编辑预览的当前空行前后按 `gaps` 补齐分隔空行后执行 `edit`，两者合并为同一个
+    /// 撤销单元；文档不可用时直接返回。
+    pub(in crate::app) fn with_live_gaps(&mut self, gaps: LiveGaps, edit: impl FnOnce(&mut Self)) {
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let head = doc.selection.head;
+        let line = rope.char_to_line(head);
+        let start = rope.line_to_char(line);
+        let end = start + super::writing::line_text(rope, line).chars().count();
+        let blank = rope.slice(start..end).to_string();
+        let ending = doc.line_ending.as_str().chars().count();
+        // 这一行原有的空白留在输入的文字之前：空行整行换成「补行、空白、补行」，光标回到空白
+        // 之后的原处。换行符在插入时按文档的行尾风格转换。
+        let (padded, _) = gaps.pad(&blank, 0..0);
+        let caret = head + usize::from(gaps.leading) * ending;
+        doc.history.begin_group();
+        doc.collapse_selections();
+        doc.selection = winc_core::Selection::new(start, end);
+        self.run(winc_editor::Command::Insert(padded));
+        if let Some(doc) = self.editor.active_mut() {
+            doc.selection = winc_core::Selection::point(caret);
+        }
+        edit(self);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.history.end_group();
+        }
+    }
+
+    /// 在可编辑预览的光标处键入 `text` 前要在这一行前后补的空行；不用补时为 `None`。
+    ///
+    /// Markdown 的段落之间要有空行：在块与块之间的空行上输入时，上一行有文字则新字与它连成
+    /// 一段，下一行有文字则与它连成一段，因此在对应的一侧补一行。只处理单个光标、光标所在行只有
+    /// 空白、输入的不只是空白的情况；代码块、公式等按原文显示的块里的空行是内容的一部分，
+    /// ⇧ 回车留下的段内空行属于这一段（见 [`soft_break`]），都不补。只读光标所在行和上下各一行。
+    fn live_gaps(&self, text: &str) -> Option<LiveGaps> {
+        if text.contains(['\n', '\r']) || text.chars().all(char::is_whitespace) {
+            return None;
+        }
+        self.live_blank_gaps()
+    }
+
+    /// 可编辑预览中光标停在正文空行上且无选区时，返回这一行前后是否紧邻非空行；
+    /// 不在正文空行上或属于 ⇧ 回车段内换行时为 `None`。
+    pub(in crate::app) fn live_blank_gaps(&self) -> Option<LiveGaps> {
+        if !self.markdown_live() {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let head = doc.selection.head.min(rope.len_chars());
+        let line = rope.char_to_line(head);
+        if !line_is_blank(rope, line)
+            || self.live_leaf().is_some_and(|l| !l.prose)
+            || soft_break(doc, rope, head)
+        {
+            return None;
+        }
+        let leading = line > 0 && !line_is_blank(rope, line - 1);
+        let trailing = line + 1 < rope.len_lines() && !line_is_blank(rope, line + 1);
+        (leading || trailing).then_some(LiveGaps { leading, trailing })
+    }
+
+    /// 可编辑预览中即将执行删除前，若光标（或单行选区）位于独立的一行正文且其后有空行，
+    /// 返回该行行号；删除使该行变空后由 [`Self::live_collapse_emptied_gap`] 收回紧随其后的一条
+    /// 分隔空行，避免预览中凭空多出一个空段落。
+    pub(in crate::app) fn live_collapsible_line(&self) -> Option<usize> {
+        if !self.markdown_live() || self.live_leaf().is_some_and(|l| !l.prose) {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if !doc.extra_selections().is_empty() {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let chars = rope.len_chars();
+        let line = rope.char_to_line(doc.selection.from().min(chars));
+        if rope.char_to_line(doc.selection.to().min(chars)) != line {
+            return None;
+        }
+        if line_is_blank(rope, line) || !isolated_before_blank(rope, line) {
+            return None;
+        }
+        Some(line)
+    }
+
+    /// 删除使原本独立的第 `line` 行变空后，收回紧随其后的一条分隔空行并并入同一次撤销；返回
+    /// 是否收回了空行。
+    ///
+    /// 与 [`Self::insert_typed_text`] 补齐分隔空行互为逆操作：删空一段后预览保持原来的一个
+    /// 空段落占位而不把后文下推，再次退格即可干净回到上一段末尾，不残留多余空块。
+    pub(in crate::app) fn live_collapse_emptied_gap(&mut self, line: usize) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let head = doc.selection.head.min(rope.len_chars());
+        if line >= rope.len_lines()
+            || rope.char_to_line(head) != line
+            || !line_is_blank(rope, line)
+            || !isolated_before_blank(rope, line)
+        {
+            return false;
+        }
+        let (start, end) = if line + 2 < rope.len_lines() {
+            (rope.line_to_char(line + 1), rope.line_to_char(line + 2))
+        } else {
+            (line_end(rope, line), rope.len_chars())
+        };
+        if start >= end {
+            return false;
+        }
+        let removed = rope.slice(start..end).to_string();
+        let before = doc.selection;
+        let transaction = winc_core::Transaction::new(
+            vec![winc_core::Change {
+                start,
+                removed,
+                inserted: String::new(),
+            }],
+            before,
+            before,
+            winc_core::EditKind::Other,
+        );
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        doc.amend(transaction);
+        doc.history.seal();
         true
     }
 
@@ -1038,7 +1126,7 @@ impl App {
             && !to.checked_sub(1).is_some_and(mark)
             && !(word && selection.is_empty() && rope.byte_slice(from..to).bytes().any(is_mark))
         {
-            return self.live_backspace_heading_gap(from..to, "", rope.byte_to_char(from));
+            return false;
         }
         if !self.parse_markdown_inline() {
             return false;
@@ -1135,9 +1223,6 @@ impl App {
         {
             return true;
         }
-        if self.live_backspace_heading_gap(range.clone(), &inserted, after.head) {
-            return true;
-        }
         if !handled {
             return false;
         }
@@ -1187,7 +1272,25 @@ impl App {
         let Some(edit) = winc_preview::markdown::enter::backspace(&before, &after) else {
             // 光标位于块的开头：预览中看不到光标前的缩进和块之间的空行，逐个删除时光标
             // 看起来不动。一次删到上一行的末尾；隔着空行时与上一块合并。
-            if line == 0 || !before.trim().is_empty() {
+            if !before.trim().is_empty() {
+                return false;
+            }
+            // 显示为空段落的空行里已有空格、制表符：逐个删除（不按编辑区缩进宽度一次删完），
+            // 删到行首后再按退格才删除该空段落；大文档后台解析尚未完成时按邻行兜底判断。
+            // 列表项去掉记号后留下的缩进不是这种空行，仍按原来的方式合并。
+            let blank_paragraph = self.live_blank_line(line)
+                || (line_is_blank(rope, line) && (line == 0 || line_is_blank(rope, line - 1)));
+            if !before.is_empty() && blank_paragraph {
+                let to = rope.byte_to_char(caret);
+                if let Some(doc) = self.editor.active_mut() {
+                    doc.selection = winc_core::Selection::new(to - 1, to);
+                }
+                self.run(winc_editor::Command::Insert(String::new()));
+                self.preview.markdown.goal = None;
+                self.start_live_editing();
+                return true;
+            }
+            if line == 0 {
                 return false;
             }
             let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
@@ -1198,16 +1301,16 @@ impl App {
             }
             let to = rope.byte_to_char(caret);
             let previous_end = line_end(rope, line - 1);
-            let adjacent_block =
-                !blank(line) && self.live_prose_at(rope.char_to_byte(previous_end)) == Some(false);
-            let from = if !blank(line - 1) && !adjacent_block {
+            let adjacent_block = !line_is_blank(rope, line)
+                && self.live_prose_at(rope.char_to_byte(previous_end)) == Some(false);
+            let from = if !line_is_blank(rope, line - 1) && !adjacent_block {
                 // 同一段的续行：没有缩进时按普通删除合并两行。
                 if before.is_empty() {
                     return false;
                 }
                 previous_end
             } else {
-                let Some(above) = (0..line).rev().find(|&l| !blank(l)) else {
+                let Some(above) = (0..line).rev().find(|&l| !line_is_blank(rope, l)) else {
                     return false;
                 };
                 let from = line_end(rope, above);
@@ -1216,7 +1319,7 @@ impl App {
                 };
                 // 上一块是代码块、表格等时不合并：光标所在行有文字时只移动光标，移到上一块
                 // 内容的末尾（闭围栏的上一行、最后一个单元格的文字之后）。
-                if !prose && !blank(line) {
+                if !prose && !line_is_blank(rope, line) {
                     let last = rope.line(above).to_string();
                     let last = last.trim_end();
                     let fence = last.trim_start_matches([' ', '\t', '>']);
@@ -1238,10 +1341,11 @@ impl App {
                     self.request_redraw();
                     return true;
                 }
-                // 光标在空行上：只去掉一个空行，光标移到上一块的末尾。
-                if blank(line) {
+                // 光标在空行上：只去掉一个空行（含 CRLF 完整行尾），光标移到上一块的末尾。
+                if line_is_blank(rope, line) {
+                    let break_end = rope.line_to_char(above + 1);
                     if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = winc_core::Selection::new(from, from + 1);
+                        doc.selection = winc_core::Selection::new(from, break_end);
                     }
                     self.run(winc_editor::Command::Insert(String::new()));
                     if let Some(doc) = self.editor.active_mut() {
@@ -1735,6 +1839,18 @@ impl App {
     /// 块中时不修改。只有光标时，取消格式可覆盖同一段落内跨行的完整格式片段。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
         self.parse_markdown_inline();
+        if let Some(gaps) = self.live_blank_gaps() {
+            self.with_live_gaps(gaps, |app| {
+                app.parse_markdown_inline();
+                app.live_format_inline(mark);
+            });
+        } else {
+            self.live_format_inline(mark);
+        }
+    }
+
+    /// 分隔空行已就绪后切换格式，不再次补行，保持一个撤销单元。
+    fn live_format_inline(&mut self, mark: &str) {
         let live = self.markdown_live();
         if live && self.live_leaf().is_some_and(|l| !l.prose && !l.table) {
             return;
@@ -1821,4 +1937,40 @@ fn line_end_text(rope: &ropey::Rope, line: usize, at: usize) -> String {
     let end = rope.line_to_byte(line) + rope.line(line).len_bytes();
     let text = rope.byte_slice(at.min(end)..end).to_string();
     text.trim_end_matches(['\n', '\r']).to_owned()
+}
+
+/// 第 `line` 行是否只含空白字符（不分配字符串）。
+fn line_is_blank(rope: &ropey::Rope, line: usize) -> bool {
+    rope.line(line).chars().all(char::is_whitespace)
+}
+
+/// 第 `line` 行是否独立于上一行（位于文首或上一行为空）且紧随其后存在空行。
+fn isolated_before_blank(rope: &ropey::Rope, line: usize) -> bool {
+    (line == 0 || line_is_blank(rope, line - 1))
+        && line + 1 < rope.len_lines()
+        && line_is_blank(rope, line + 1)
+}
+
+/// 光标所在的空行是否是 ⇧ 回车刚插入的段内换行：最近一次修改在光标前插入了一个换行（以及
+/// 引用的 `>`、对齐的缩进），光标停在它之后，上一行有文字。
+///
+/// 段内换行留下的空行与段落之间的空行在原文中相同，只能按最近一次修改区分；之后有别的修改时
+/// 按普通空行处理。在空行上按回车同样只插入一个换行，但那时上一行是空行。
+fn soft_break(doc: &winc_editor::Document, rope: &ropey::Rope, head: usize) -> bool {
+    let Some(last) = doc.history.last() else {
+        return false;
+    };
+    let [change] = last.changes.as_slice() else {
+        return false;
+    };
+    let tail = change.inserted.trim_start_matches(['\r', '\n']);
+    let breaks = change.inserted.len() - tail.len();
+    let line = rope.char_to_line(head);
+    line > 0
+        && (1..=2).contains(&breaks)
+        && !tail.contains(['\r', '\n'])
+        && last.after == winc_core::Selection::point(head)
+        && change.start + change.inserted.chars().count() == head
+        && change.start + breaks == rope.line_to_char(line)
+        && !super::writing::line_text(rope, line - 1).trim().is_empty()
 }

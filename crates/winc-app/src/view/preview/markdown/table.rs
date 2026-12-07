@@ -56,7 +56,15 @@ pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) 
             })
             .collect();
     }
-    clip(&mut hits.markdown_links, cover);
+    hits.markdown_links = hits
+        .markdown_links
+        .drain(..)
+        .flat_map(|(rect, url, text)| {
+            uncovered(rect, cover)
+                .into_iter()
+                .map(move |r| (r, url.clone(), text.clone()))
+        })
+        .collect();
     clip(&mut hits.markdown_pictures, cover);
     // 缩放把手依赖图片的完整范围；被盖住的图片本帧不提供把手。
     hits.markdown_images.retain(|image| {
@@ -158,7 +166,7 @@ pub(super) fn table_toolbar(
     align: winc_preview::markdown::Align,
     area: Rect,
     mouse: (f32, f32),
-    links: &mut Vec<(Rect, String)>,
+    links: &mut Vec<(Rect, String, Option<std::sync::Arc<str>>)>,
 ) {
     use winc_preview::markdown::Align;
     // 工具栏高 26、内边距 3、按钮字号 12（逻辑像素，取自调参）。
@@ -224,7 +232,7 @@ pub(super) fn table_toolbar(
         let op = if on { "none" } else { op };
         let hit = button.intersect(area);
         if hit.w > 0.0 && hit.h > 0.0 {
-            links.push((hit, format!("{TABLE}{op}")));
+            links.push((hit, format!("{TABLE}{op}"), None));
         }
         x += bw;
     }

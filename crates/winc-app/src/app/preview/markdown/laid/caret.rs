@@ -222,8 +222,29 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
     if !laid.resolved(block) {
         return None;
     }
+    let live = laid
+        .live
+        .as_ref()
+        .filter(|key| key.0 == block && key.3 == Some(source));
     let upstream = laid.upstream.get() == Some(source);
     let source = source - laid.ranges[block].start;
+    // 隐藏的单元格前缀没有文字项，光标应停在该格开头，避免落在前一格的末尾。
+    let source = live
+        .and_then(|_| {
+            laid.blocks[block]
+                .block
+                .items
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    Item::Table {
+                        caret_prefix: Some((at, start)),
+                        ..
+                    } if *at == source => Some(*start),
+                    _ => None,
+                })
+        })
+        .unwrap_or(source);
     if let Some(i) = image_at_source(laid, block, source, upstream)
         && let Item::Image {
             rect,

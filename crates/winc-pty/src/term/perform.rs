@@ -7,7 +7,9 @@ use std::fmt::Write as _;
 use vte::{Params, Perform};
 
 use super::{Dcs, Emulator, MAX_LINK_BYTES, Pos};
-use crate::protocol::{Attrs, Color, CommandMark, CursorShape, Event, Marks, Modes, Underline};
+use crate::protocol::{
+    Attrs, Color, CommandMark, CursorShape, Event, Marks, Modes, Underline, is_remote_open_path,
+};
 
 /// Kitty 键盘协议支持的标志位，只包含第 1 级「消除歧义」。
 const KEYBOARD_SUPPORTED: u8 = 0b1;
@@ -38,6 +40,11 @@ const MAX_NOTIFICATION: usize = 1024;
 ///
 /// 更长的地址不当作链接，避免为每个地址记录并发送一条事件。
 const MAX_LINK: usize = 2048;
+/// `winc` 命令打开请求的 OSC 内容上限（字节，32 KiB）。
+///
+/// Linux 的 `PATH_MAX` 为 4096 字节，百分号编码后不超过 3 倍，连同其他字段不到 13 KiB；
+/// 超出上限的请求不是集成脚本发出的。
+const MAX_OPEN: usize = 32 << 10;
 
 /// CSI 序列的参数，每个参数只取第一个子参数。
 ///
@@ -394,6 +401,7 @@ impl Perform for Emulator {
                 let body = join(params.get(3..).unwrap_or_default());
                 self.notify(title, body);
             }
+            b"777" if params.get(1) == Some(&&b"winc-open"[..]) => self.shell_open(params),
             b"10" | b"11" | b"12" if params.get(1) == Some(&&b"?"[..]) => {
                 let Some(theme) = self.theme else {
                     return;
@@ -745,6 +753,52 @@ impl Emulator {
             }
         }
         self.events.push(Event::Notify { title, body });
+    }
+
+    /// 记录 `winc` 命令的打开请求（`OSC 777;winc-open;nonce=…;类型;行;列;路径`）。
+    ///
+    /// 随机数、字段或路径不合法的请求不记录：终端中的程序可以输出任意 OSC 序列。
+    fn shell_open(&mut self, params: &[&[u8]]) {
+        let [_, _, nonce, kind, line, col, encoded] = params else {
+            return;
+        };
+        if params.iter().map(|part| part.len()).sum::<usize>() + params.len() - 1 > MAX_OPEN
+            || !self.nonce.as_ref().is_some_and(|expected| {
+                !expected.is_empty() && nonce.strip_prefix(b"nonce=") == Some(expected.as_bytes())
+            })
+        {
+            return;
+        }
+
+        let directory = match *kind {
+            b"file" => false,
+            b"dir" => true,
+            _ => return,
+        };
+        // `parse` 接受前导的 `+`：先限定为十进制数字。
+        let number = |part: &[u8]| {
+            if !part.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
+            std::str::from_utf8(part).ok()?.parse::<u64>().ok()
+        };
+        let (Some(line), Some(col)) = (number(line), number(col)) else {
+            return;
+        };
+        // 目录不带位置；只有列号而没有行号的位置不成立。
+        if (directory && (line != 0 || col != 0)) || (line == 0 && col != 0) {
+            return;
+        }
+
+        let path = percent_decode(encoded);
+        if is_remote_open_path(&path) {
+            self.events.push(Event::Open {
+                path,
+                directory,
+                line,
+                col,
+            });
+        }
     }
 
     fn link_id(&mut self, uri: String) -> u16 {

@@ -24,6 +24,56 @@ fn notes(name: &str, mode: PreviewMode) -> (App, PathBuf) {
     (app, dir)
 }
 
+#[test]
+fn preview_shortcuts_switch_directly_and_use_the_split_width_guard() {
+    use crate::app::input::palette::palette;
+    use crate::keymap::{Action, KeyCode, Mods, Os, Stroke};
+
+    let (mut app, dir) = notes("md-mode-keys", PreviewMode::Source);
+    app.open_palette();
+    for action in [
+        Action::ShowPreviewSource,
+        Action::ShowPreviewSplit,
+        Action::ShowPreviewOnly,
+    ] {
+        assert!(
+            app.overlays
+                .picker
+                .hits
+                .iter()
+                .any(|&i| palette()[i] == action)
+        );
+    }
+    app.close_picker();
+    app.focus = Focus::Editor;
+    let mods = Mods::ALT
+        | if Os::CURRENT == Os::Mac {
+            Mods::META
+        } else {
+            Mods::SHIFT
+        };
+    let press = |app: &mut App, digit, mode| {
+        assert!(app.on_shortcut(Stroke {
+            key: KeyCode::Char(digit),
+            mods
+        }));
+        settle(app);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), mode);
+    };
+    press(&mut app, '3', PreviewMode::Preview);
+    press(&mut app, '2', PreviewMode::Split);
+    assert!(app.layout.split.w > 0.0);
+    press(&mut app, '1', PreviewMode::Source);
+    assert_eq!(app.layout.split.w, 0.0);
+
+    app.frame.renderer = Some(offscreen(&app, (450.0, SIZE.1), SCALE));
+    app.measure_fonts();
+    settle(&mut app);
+    press(&mut app, '2', PreviewMode::Split);
+    assert_eq!(app.layout.split.w, 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 正文排版使用的宽度。
 fn text_width(app: &App) -> f32 {
     app.preview.markdown.layout.as_ref().unwrap().key.width

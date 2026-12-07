@@ -100,8 +100,8 @@ fn a_valid_custom_anchor_still_opens_with_command_click() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, url)| url == "#category-2")
-        .map(|(rect, _)| *rect)
+        .find(|(_, url, _)| url == "#category-2")
+        .map(|(rect, ..)| *rect)
         .expect("顶部链接可点击");
     command_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
     settle(&mut app);

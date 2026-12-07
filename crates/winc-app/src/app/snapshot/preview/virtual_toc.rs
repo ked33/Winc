@@ -122,7 +122,7 @@ fn a_large_contents_keeps_full_text_and_only_materializes_the_current_window() {
         .hits
         .markdown_links
         .iter()
-        .position(|(_, link)| link == &url)
+        .position(|(_, link, _)| link == &url)
         .expect("查找目标的目录链接应位于视口内");
     assert!(app.markdown_link_is_control(link));
 

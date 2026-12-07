@@ -164,6 +164,18 @@ impl<'a> Writer<'a> {
                     }
                 }
             }
+            Event::Open {
+                path,
+                directory,
+                line,
+                col,
+            } => {
+                self.u8(7);
+                self.bytes(path);
+                self.bool(*directory);
+                self.u64(*line);
+                self.u64(*col);
+            }
         }
     }
 }
@@ -444,6 +456,12 @@ impl<'a> Reader<'a> {
                 }
                 _ => return Err(DecodeError("命令标记无效")),
             }),
+            7 => Event::Open {
+                path: self.bytes()?.to_vec(),
+                directory: self.bool()?,
+                line: self.u64()?,
+                col: self.u64()?,
+            },
             _ => return Err(DecodeError("未知的事件")),
         })
     }

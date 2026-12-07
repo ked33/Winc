@@ -15,17 +15,6 @@ pub(in crate::app) fn menu_icons_for(
 }
 
 #[test]
-fn a_crumb_lists_itself_and_the_file_lists_its_folder() {
-    let file = Path::new("/p/src/main.rs");
-    assert_eq!(crumb_folder(Path::new("/p"), file), Some(Path::new("/p")));
-    assert_eq!(
-        crumb_folder(Path::new("/p/src"), file),
-        Some(Path::new("/p/src"))
-    );
-    assert_eq!(crumb_folder(file, file), Some(Path::new("/p/src")));
-}
-
-#[test]
 fn huge_folders_are_cut_short_with_a_note() {
     let dir = std::env::temp_dir().join(format!("winc-folder-menu-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

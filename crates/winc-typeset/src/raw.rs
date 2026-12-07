@@ -98,6 +98,23 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 列表项 `item` 的记号是否随正文显示为原文：光标在记号上时，光标所在的段落从记号所在行的
+    /// 行首显示原文（见 [`Raw::leaf`]），记号就在其中。
+    pub(super) fn shows_list_marker(&self, item: &ListItem) -> bool {
+        let Some(raw) = (self.raw.as_ref()).filter(|r| !r.done && r.kind == RawKind::Prose) else {
+            return false;
+        };
+        let Some(Block::Paragraph(body) | Block::Heading(_, body)) = item.blocks.first() else {
+            return false;
+        };
+        let body = raw.drift.moved(body.source);
+        body <= raw.parsed_end
+            && raw.block.get(raw.leaf.start..body).is_some_and(|prefix| {
+                !prefix.contains(['\n', '\r'])
+                    && winc_preview::markdown::enter::has_list_marker(prefix)
+            })
+    }
+
     /// 排版光标所在叶子块的原文。
     ///
     /// 公式、mermaid 图和 HTML 的下方另外绘制渲染结果，编辑时可以直接查看效果。

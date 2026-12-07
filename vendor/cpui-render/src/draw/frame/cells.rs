@@ -2,10 +2,17 @@
 //! ligature runs, each kept on its cells so that columns stay aligned.
 
 use super::Frame;
+use crate::geometry::pixel;
+use crate::text::glyphs::GlyphKey;
 use crate::{Color, Direction, Font, Rect, TextCluster};
 
 impl Frame<'_> {
-    /// Draws `c` in `cells` cells of `cell` logical pixels from `x`, centered when narrower.
+    /// Draws `c` in `cells` cells of `cell` logical pixels from `x`.
+    ///
+    /// A narrower glyph is centered in its cells. One whose advance exceeds them is kept inside
+    /// them, shifting its ink to the center when it fits and scaling it down otherwise. Scaled
+    /// letters and digits keep the baseline, while scaled symbols keep the vertical center of
+    /// their ink. Box drawing and block elements keep their full size so lines join.
     ///
     /// # Examples
     ///
@@ -37,15 +44,121 @@ impl Frame<'_> {
         let (kind, style, size) = font.parts();
         let width = cell * cells as f32;
         let resolved = self.glyphs.lookup_styled(kind, style, size, c);
-        let offset = ((width - resolved.advance) / 2.0).max(0.0);
         let synthesized = (self.slanted(style, resolved.slot), resolved.widen);
         let found = (resolved.slot, resolved.glyph);
+        // Synthesized bold widens the advance, so a glyph filling its cell is judged without it.
+        if resolved.font_advance <= width {
+            let offset = ((width - resolved.advance) / 2.0).max(0.0);
+            self.draw_glyph(
+                synthesized,
+                size,
+                (x + offset, baseline),
+                c,
+                found,
+                color,
+                clip,
+            );
+        } else if joins_neighbors(c) {
+            self.draw_glyph(synthesized, size, (x, baseline), c, found, color, clip);
+        } else {
+            self.draw_wide_cell_char(
+                synthesized,
+                size,
+                (x, baseline),
+                width,
+                c,
+                found,
+                color,
+                clip,
+            );
+        }
+    }
+
+    /// Fits a glyph whose advance exceeds its cells inside `x..x + width`, centering its ink when
+    /// it fits and scaling down otherwise. Scaled letters and digits keep the baseline, while
+    /// scaled symbols keep the vertical center of their ink.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_wide_cell_char(
+        &mut self,
+        (oblique, widen): (bool, u8),
+        size: f32,
+        (x, baseline): (f32, f32),
+        width: f32,
+        c: char,
+        (slot, glyph): (u8, u16),
+        color: Color,
+        clip: Rect,
+    ) {
+        if self.faded(color).a <= 0.0 || c.is_whitespace() || c.is_control() {
+            return;
+        }
+        let s = self.scale;
+        let cell_x0 = pixel((x * s).round());
+        let room = pixel(((x + width) * s).round()) - cell_x0;
+        if room <= 0 {
+            return;
+        }
+        let (orig_q, logical) = crate::text::quantize(size);
+        let (quarters, size_px) = crate::text::quantize(logical * s);
+        let mut key = GlyphKey {
+            slot,
+            glyph,
+            size: quarters,
+            subpixel: 0,
+            oblique,
+            widen,
+            dark: self.dark,
+        };
+        let Some(measured) = self.glyphs.get(key, size_px, self.gamma) else {
+            return;
+        };
+        let (mut left, mut width_px, mut draw_size) =
+            (i32::from(measured.left), i32::from(measured.width), size);
+        let orig_center = f32::from(measured.top) - f32::from(measured.height) / 2.0;
+        let ink_x0 = pixel((x * s).floor()) + left;
+        let ink_x1 = pixel((x * s).ceil()) + left + width_px;
+        let at = if ink_x0 >= cell_x0 && ink_x1 <= cell_x0 + room {
+            (x, baseline)
+        } else {
+            let mut draw_baseline = baseline;
+            if width_px > room {
+                let mut scaled_center = orig_center;
+                let (q, _) = crate::text::quantize(logical * room as f32 / width_px as f32);
+                let mut q = q.min(orig_q.saturating_sub(1)).max(1);
+                for step in 0..3 {
+                    draw_size = q as f32 / 4.0;
+                    let (quarters, size_px) = crate::text::quantize(draw_size * s);
+                    key.size = quarters;
+                    let Some(scaled) = self.glyphs.get(key, size_px, self.gamma) else {
+                        return;
+                    };
+                    (left, width_px) = (i32::from(scaled.left), i32::from(scaled.width));
+                    scaled_center = f32::from(scaled.top) - f32::from(scaled.height) / 2.0;
+                    if width_px <= room || q == 1 || step == 2 {
+                        break;
+                    }
+                    q -= 1;
+                }
+                if !c.is_alphanumeric() {
+                    // Keep scaled symbols vertically centered on their original ink, while letters
+                    // and digits stay on the baseline.
+                    let shift = pixel((scaled_center - orig_center).round());
+                    draw_baseline = (pixel((baseline * s).round()) + shift) as f32 / s;
+                }
+            }
+            let target = cell_x0 + (room - width_px) / 2;
+            // Whole physical pixel pen position snaps to subpixel 0 in `draw_glyph`, reusing the
+            // measured cache entry.
+            ((target - left) as f32 / s, draw_baseline)
+        };
         self.draw_glyph(
-            synthesized,
-            size,
-            (x + offset, baseline),
+            (oblique, widen),
+            draw_size,
+            at,
             c,
-            found,
+            (slot, glyph),
             color,
             clip,
         );
@@ -96,18 +209,9 @@ impl Frame<'_> {
     ) {
         let (kind, style, size) = font.parts();
         let dir = Some(Direction::of(text));
-        let natural = self.glyphs.line(kind, style, size, text, dir).width;
-        let offset = ((cell * cells as f32 - natural) / 2.0).max(0.0);
-        self.draw_line(
-            kind,
-            style,
-            size,
-            (x + offset, baseline),
-            text,
-            dir,
-            color,
-            clip,
-        );
+        let line = self.glyphs.line(kind, style, size, text, dir);
+        let offset = ((cell * cells as f32 - line.width) / 2.0).max(0.0);
+        self.draw_line(style, size, (x + offset, baseline), &line, color, clip);
     }
 
     /// Passes the clusters of `text` to `each`, as
@@ -240,6 +344,17 @@ impl Frame<'_> {
         }
         true
     }
+}
+
+/// Whether `c` is drawn to reach the cell edges and join the next cell.
+fn joins_neighbors(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2500}'..='\u{257f}'
+            | '\u{2580}'..='\u{259f}'
+            | '\u{e0a0}'..='\u{e0d7}'
+            | '\u{1fb00}'..='\u{1fbff}'
+    )
 }
 
 #[cfg(test)]

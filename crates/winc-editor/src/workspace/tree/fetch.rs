@@ -21,6 +21,8 @@ pub struct DirFetch {
     display: TreeDisplay,
     /// 递归展开时最多找的目录数和目录项数；`None` 为不递归。
     limits: Option<(usize, usize)>,
+    /// 读取时采用的排序方式。
+    sort_order: TreeSortOrder,
 }
 
 /// 后台读好的目录内容，见 [`DirFetch::run`]，交给 [`Workspace::adopt`]。
@@ -33,6 +35,8 @@ pub struct DirFetched {
     expand: Vec<PathBuf>,
     /// 递归展开时是否因目录太多只找了一部分。
     limited: bool,
+    /// 读取时采用的排序方式。
+    sort_order: TreeSortOrder,
 }
 
 /// 递归展开的范围，见 [`Workspace::expand_dirs`]。
@@ -49,11 +53,13 @@ impl DirFetch {
     ///
     /// 访问磁盘，耗时没有上限，在后台线程上调用。
     pub fn run(self) -> DirFetched {
+        let sort_order = self.sort_order;
         let mut fetched = DirFetched {
             root: self.root,
             listed: Vec::new(),
             expand: Vec::new(),
             limited: false,
+            sort_order,
         };
         let mut queue = self.dirs;
         if let Some((dirs, entries)) = self.limits {
@@ -74,8 +80,11 @@ impl DirFetch {
                 .filter(|dir| seen.insert(dir.clone()))
                 .collect();
             let read = match remote {
-                true => read_together(&round, &|dir| list_dir(dir)),
-                false => round.iter().map(|dir| list_dir(dir)).collect(),
+                true => read_together(&round, &|dir| list_dir_sorted(dir, sort_order)),
+                false => round
+                    .iter()
+                    .map(|dir| list_dir_sorted(dir, sort_order))
+                    .collect(),
             };
             for (dir, children) in round.into_iter().zip(read) {
                 let Ok(children) = children else {
@@ -104,6 +113,7 @@ fn descend(path: &Path, dirs: usize, entries: usize) -> (Vec<PathBuf>, bool) {
         path: at.path,
         dirs,
         entries,
+        exclude: host::Exclusion::of(path),
     };
     let exec = Exec::this_server().arg(host::DIRS).stdin(descent.encode());
     let found = winc_backend::remote::spawn(path, &exec)
@@ -143,6 +153,7 @@ impl Workspace {
             expanded: self.expanded.clone(),
             display: self.display,
             limits,
+            sort_order: self.sort_order,
         })
     }
 
@@ -169,6 +180,7 @@ impl Workspace {
                 ..self.display
             },
             limits: None,
+            sort_order: self.sort_order,
         })
     }
 
@@ -180,7 +192,16 @@ impl Workspace {
         if fetched.root != self.root {
             return None;
         }
-        for (dir, children) in fetched.listed {
+        let stale_order = fetched.sort_order != self.sort_order;
+        let need_mtime = stale_order && self.sort_order == TreeSortOrder::Modified;
+        for (dir, mut children) in fetched.listed {
+            refresh_file_types(&mut children);
+            if stale_order {
+                sort_entries(&mut children, self.sort_order);
+            }
+            if need_mtime && !children.is_empty() && !self.children.contains_key(&dir) {
+                self.missing.want(dir.clone());
+            }
             self.children.entry(dir).or_insert_with(|| children.into());
         }
         Some(Expansion {

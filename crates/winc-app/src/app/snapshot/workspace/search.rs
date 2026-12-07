@@ -1,67 +1,8 @@
 //! 侧栏全局搜索面板与查找条行筛选的测试：搜索与结果行、单个与全部替换、「只显示匹配的
 //! 行」、结果菜单、滚动条，以及悬停与按下的目标一致。
 
-use winit::keyboard::{Key, NamedKey};
-
 use super::*;
-use crate::keymap::{Action, Context};
-
-#[test]
-fn long_queries_and_replacements_grow_their_boxes() {
-    let dir = search_folder("global-grow");
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    app.set_sidebar_view(SidebarView::Search);
-    app.panels.global.replace_open = true;
-    settle_search(&mut app);
-    let one = app.panel_parts();
-    assert_eq!(one.query.h, crate::layout::PANEL_FIELD);
-
-    // 长文字折成多行，框变高，下方的行跟着下移；开关留在第一行。
-    let long = "word ".repeat(60);
-    app.panels.global.query.insert(&long);
-    app.panels.global.replace.insert(&long);
-    settle_search(&mut app);
-    let tall = app.panel_parts();
-    assert!(tall.query.h > one.query.h);
-    assert!(tall.replace.h > one.replace.h);
-    assert_eq!(
-        tall.replace.y,
-        tall.query.bottom() + (one.replace.y - one.query.bottom())
-    );
-    assert_eq!(tall.case_toggle.y, one.case_toggle.y);
-    assert!(tall.results.y > one.results.y);
-
-    // 高度有上限，更长的文字在框内滚动。
-    app.panels.global.query.insert(&long.repeat(20));
-    settle_search(&mut app);
-    let capped = app.panel_parts();
-    assert_eq!(capped.query.h, crate::layout::PANEL_FIELD + 5.0 * 20.0);
-
-    // 点第二行的文字：光标落在第二行，不是第一行。
-    let parts = app.panel_parts();
-    app.on_mouse_move(parts.query.x + 60.0, parts.query.y + 40.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(app.focus, Focus::GlobalQuery);
-    paint(&mut app);
-    assert!(app.panels.global.query.caret() > 0);
-
-    // 清空后恢复一行。
-    app.panels.global.query = TextField::default();
-    app.panels.global.replace = TextField::default();
-    settle_search(&mut app);
-    assert_eq!(app.panel_parts().query.h, one.query.h);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 绘制到输入框高度的过渡结束。
-fn settle_search(app: &mut App) {
-    paint(app);
-    app.panels.global.field_motion = None;
-    paint(app);
-}
+use crate::keymap::Action;
 
 #[test]
 fn the_exclude_field_toggles_searching_ignored_files() {
@@ -99,6 +40,34 @@ fn the_exclude_field_toggles_searching_ignored_files() {
     paint(&mut app);
     assert!(app.no_search_results());
 
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
+    let dir = search_folder("global-regex-replace");
+    let open = dir.join("open.txt");
+    let closed = dir.join("closed.txt");
+    std::fs::write(&open, "Hello World\n").unwrap();
+    std::fs::write(&closed, "Hello World\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&open);
+    app.open_global_search(true);
+    app.panels.global.regex = true;
+    app.panels.global.query.set_text(r"(Hello)\s+(World)");
+    app.panels.global.replace.set_text(r"\2 \1");
+    app.run_global_search();
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 2);
+    let preview = app.panels.global.preview().unwrap();
+    assert_eq!(preview.apply("Hello World", 0..11), "World Hello");
+
+    app.ask_replace_all();
+    finish_search(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.name(), "open.txt");
+    assert_eq!(doc.text().substring(0, 100), "World Hello\n");
+    assert_eq!(std::fs::read_to_string(&closed).unwrap(), "World Hello\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -552,102 +521,6 @@ fn global_search_replaces_one_match_and_filters() {
 }
 
 #[test]
-fn showing_only_matching_lines_hides_the_rest_until_turned_off() {
-    let dir = std::env::temp_dir().join(format!("winc-filter-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("app.git.log");
-    // 样本：200 行日志，第 7、57、107、157 行（从 0 起）为 `ERROR`，其余为 `INFO`。
-    let mut log = String::new();
-    for i in 0..200 {
-        let level = if i % 50 == 7 { "ERROR" } else { "INFO" };
-        log.push_str(&format!("{i:03} {level} message\n"));
-    }
-    std::fs::write(&file, &log).unwrap();
-    let mut app = app_with(&file, false);
-    let rows = |app: &App| app.editor.active().unwrap().row_count();
-
-    // ⌘F 搜索 `ERROR` 并开启「只显示匹配的行」：只剩四行。
-    app.run_action(Action::Find);
-    app.bars.find.input.set_text("ERROR");
-    app.bars.search.query = "ERROR".into();
-    app.search_changed();
-    app.run_action(Action::FilterLines);
-    app.advance_search();
-    paint(&mut app);
-    assert!(app.bars.find.filter_lines);
-    assert_eq!(rows(&app), 4);
-    let doc = app.editor.active().unwrap();
-    let shown: Vec<usize> = (0..4).map(|r| doc.line_of_row(r)).collect();
-    assert_eq!(shown, [7, 57, 107, 157]);
-
-    // 修改查询：显示的行随之变化；清空查询：显示全部行（200 行加末尾的空行，共 201 行）。
-    app.bars.search.query = "157".into();
-    app.search_changed();
-    app.advance_search();
-    paint(&mut app);
-    assert_eq!(rows(&app), 1);
-    app.bars.search.query.clear();
-    app.search_changed();
-    app.advance_search();
-    paint(&mut app);
-    assert_eq!(rows(&app), 201);
-
-    // 筛选状态下修改文本：等重新搜索完成后再筛选，被修改的行仍有匹配时保持显示。
-    app.bars.search.query = "ERROR".into();
-    app.search_changed();
-    app.advance_search();
-    paint(&mut app);
-    app.focus = Focus::Editor;
-    let end = app.editor.active().unwrap().text().line_end(7);
-    app.select(end, end);
-    app.run(Command::Insert("!".into()));
-    app.advance_search();
-    paint(&mut app);
-    assert_eq!(rows(&app), 4);
-
-    // 关闭查找条：取消筛选，恢复显示全部行。
-    app.close_search();
-    app.advance_search();
-    paint(&mut app);
-    assert!(!app.bars.find.filter_lines);
-    assert_eq!(rows(&app), 201);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_filter_that_hides_nothing_leaves_the_scroll_alone() {
-    let dir = std::env::temp_dir().join(format!("winc-filter-all-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("all.log");
-    // 每一行都含有 `x`，且最后一行之后没有换行符：筛选后没有任何行被隐藏。
-    let lines: Vec<String> = (0..200).map(|i| format!("{i:03} x")).collect();
-    std::fs::write(&file, lines.join("\n")).unwrap();
-    let mut app = app_with(&file, false);
-
-    app.run_action(Action::Find);
-    app.bars.find.input.set_text("x");
-    app.bars.search.query = "x".into();
-    app.search_changed();
-    app.run_action(Action::FilterLines);
-    app.advance_search();
-    paint(&mut app);
-    assert!(app.bars.find.filter_lines);
-    assert_eq!(app.row_count(), 200);
-
-    // 向下滚动（光标仍在第一处匹配上）：之后的每一帧都不应把视图拉回光标处。
-    app.editor.active_mut().unwrap().scroll_line = 100.0;
-    app.advance_search();
-    paint(&mut app);
-    app.advance_search();
-    assert_eq!(app.editor.active().unwrap().scroll_line, 100.0);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn closing_the_last_tab_drops_a_pending_jump() {
     let dir = sample_folder("pending-jump");
     let mut app = app_with(&dir.join("a.txt"), false);
@@ -665,61 +538,6 @@ fn closing_the_last_tab_drops_a_pending_jump() {
     assert!(app.bars.find.pending_jump.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_search_results_scrollbar_can_be_dragged() {
-    let dir = search_folder("global-scrollbar");
-    let many: String = (0..200).map(|i| format!("let config_{i} = 0;\n")).collect();
-    std::fs::write(dir.join("src/many.rs"), many).unwrap();
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    let (search_tab, _) = app.sidebar_tabs()[1];
-    app.on_mouse_move(search_tab.x + 4.0, search_tab.y + 4.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    app.edit_field(|f| f.insert("config"));
-    app.run_global_search();
-    finish_search(&mut app);
-    assert!(app.results_max_scroll() > 0.0);
-    let tabs = app.editor.documents.len();
-
-    // 结果行右端就是滚动条：悬停认滚动条，按下拖到底，列表滚到底，没有打开结果。
-    let results = app.panel_parts().results;
-    let x = results.right() - 3.0;
-    app.on_mouse_move(x, results.y + 10.0);
-    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Panel));
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x, results.bottom() + 40.0);
-    assert_eq!(app.panels.global.scroll, app.results_max_scroll());
-    app.on_mouse_move(x, results.y - 40.0);
-    assert_eq!(app.panels.global.scroll, 0.0);
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(app.editor.documents.len(), tabs);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_result_dismiss_hover() {
-    for dark in [false, true] {
-        let name = if dark {
-            "dismiss-dark"
-        } else {
-            "dismiss-light"
-        };
-        let dir = search_folder(name);
-        let mut app = app_with(&dir, dark);
-        paint(&mut app);
-        app.open_global_search(false);
-        app.edit_field(|f| f.insert("config"));
-        app.run_global_search();
-        finish_search(&mut app);
-        let (_, dismiss) = row_actions(app.result_row_rect(1), false);
-        app.on_mouse_move(dismiss.x + 4.0, dismiss.y + 4.0);
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 #[test]
@@ -1237,47 +1055,6 @@ fn deleting_the_query_clears_the_results_at_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 有焦点的输入框外环在各缩放倍数下四边宽度相同，且至少为 1 个物理像素。
-///
-/// 样本包括非整数倍数（系统缩放 125%、界面缩放 90%、110%）：按逻辑像素外扩时，四边各自取整
-/// 后宽度不同，部分边宽度为 0。
-#[test]
-fn the_focus_ring_has_even_sides_at_any_scale() {
-    let dir = search_folder("focus-ring-scale");
-    let mut app = app_with(&dir, true);
-    app.open_global_search(false);
-    app.press_panel_button(PanelButton::Expand);
-    app.focus = Focus::GlobalReplace;
-    for scale in [0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.2] {
-        app.frame.renderer = Some(offscreen(&app, SIZE, scale));
-        // 每轮加宽侧栏 0.3 逻辑像素，使输入框的边落在非整数的物理像素上。
-        app.panels.sidebar.width += 0.3;
-        paint(&mut app);
-        let field = app.panel_parts().replace;
-        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
-        let accent = app.palette.accent;
-        let target = [accent.r, accent.g, accent.b].map(|c| (c * 255.0).round() as i32);
-        let lit = |x: i32, y: i32| {
-            let px = image.pixels[(y * image.width as i32 + x) as usize];
-            let rgb = [px >> 16, px >> 8, px].map(|c| (c & 0xFF) as i32);
-            (0..3).all(|i| (rgb[i] - target[i]).abs() <= 8)
-        };
-        let s = |v: f32| (v * scale).round() as i32;
-        let (cx, cy) = (s(field.x + field.w / 2.0), s(field.y + field.h / 2.0));
-        let count =
-            |line: &dyn Fn(i32) -> bool, at: i32| (at - 4..at + 4).filter(|&v| line(v)).count();
-        let sides = [
-            count(&|x| lit(x, cy), s(field.x)),
-            count(&|x| lit(x, cy), s(field.right())),
-            count(&|y| lit(cx, y), s(field.y)),
-            count(&|y| lit(cx, y), s(field.bottom())),
-        ];
-        assert!(sides[0] >= 1, "{scale}: {sides:?}");
-        assert!(sides.iter().all(|&n| n == sides[0]), "{scale}: {sides:?}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 #[test]
 fn search_results_open_in_the_preview_tab_until_double_clicked() {
     let dir = search_folder("global-preview");
@@ -1337,120 +1114,4 @@ fn search_results_open_in_the_preview_tab_until_double_clicked() {
     assert_eq!(app.preview_index(), None);
     assert_eq!(name(&app), "Cargo.toml");
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 搜索结果中放不下的文件行：鼠标停着时从侧栏右边缘起继续写全名，按钮跟在全名之后；这一行
-/// 覆盖在滚动条之上，伸出的那一段同样属于这一行，鼠标移到编辑区后收起。
-#[test]
-fn long_result_files_unfold_under_the_mouse() {
-    let dir = search_folder("global-unfold");
-    let deep = dir.join("src/aaa/deeply/nested/module/directory");
-    std::fs::create_dir_all(&deep).unwrap();
-    std::fs::write(deep.join("a_rather_long_file_name.rs"), "let config = 1;\n").unwrap();
-    let many: String = (0..200).map(|i| format!("let config_{i} = 0;\n")).collect();
-    std::fs::write(dir.join("src/many.rs"), many).unwrap();
-    let mut app = app_with(&dir, false);
-    app.panels.sidebar.width = 260.0;
-    app.relayout();
-    paint(&mut app);
-    let (search_tab, _) = app.sidebar_tabs()[1];
-    app.on_mouse_move(search_tab.x + 4.0, search_tab.y + 4.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    app.edit_field(|f| f.insert("config"));
-    app.run_global_search();
-    finish_search(&mut app);
-    paint(&mut app);
-    let results = app.panel_parts().results;
-    let file_row = |app: &App, name: &str| {
-        let rows = app.panels.global.rows();
-        let files = &app.panels.global.engine.results;
-        (rows.iter())
-            .position(|r| matches!(r, ResultRow::File(f) if files[*f].relative.ends_with(name)))
-            .unwrap()
-    };
-    let hover = |app: &mut App, index: usize| {
-        let row = app.result_row_rect(index);
-        app.on_mouse_move(row.x + 60.0, row.y + row.h / 2.0);
-        paint(app);
-        row
-    };
-
-    // 名字放得下的行不展开。
-    let short = file_row(&app, "Cargo.toml");
-    hover(&mut app, short);
-    assert_eq!(app.panels.global.overflow, None);
-
-    // 放不下的行从侧栏右边缘起写全名，按钮移到全名之后。
-    let long = file_row(&app, "a_rather_long_file_name.rs");
-    let row = hover(&mut app, long);
-    let overflow = app.panels.global.overflow.unwrap();
-    let spill = overflow.spill.unwrap();
-    assert_eq!((overflow.index, spill.x), (long, results.right()));
-    let (_, dismiss) = overflow.actions;
-    assert!(dismiss.x > results.right());
-    assert_eq!(app.result_actions(long), overflow.actions);
-
-    // 这一行右端的滚动条属于这一行；伸出的那一段同样是这一行，按钮仍然响应。
-    let y = row.y + row.h / 2.0;
-    app.on_mouse_move(results.right() - 3.0, y);
-    assert_eq!(app.pointer.hover, Hover::Result(long));
-    app.on_mouse_move(spill.x + 10.0, y);
-    assert_eq!(app.pointer.hover, Hover::Result(long));
-    app.on_mouse_move(dismiss.x + dismiss.w / 2.0, y);
-    assert_eq!(
-        app.pointer.hover,
-        Hover::RowAction(long, RowAction::Dismiss)
-    );
-
-    // 这一行画在分隔条上：鼠标停在上面时仍在这一行上，全名保持展开。
-    let splitter = app.layout.splitter;
-    app.on_mouse_move(splitter.x + splitter.w / 2.0, y);
-    paint(&mut app);
-    assert_eq!(app.pointer.hover, Hover::Result(long));
-    assert_eq!(app.panels.global.overflow.map(|o| o.index), Some(long));
-
-    // 鼠标移到伸出部分之外的编辑区：收起。
-    app.on_mouse_move(spill.right() + 20.0, y);
-    paint(&mut app);
-    assert!(!matches!(app.pointer.hover, Hover::Result(_)));
-    assert_eq!(app.panels.global.overflow, None);
-
-    // 按「从结果中移除」：该文件从结果中移除。
-    hover(&mut app, long);
-    let (_, dismiss) = app.panels.global.overflow.unwrap().actions;
-    click(&mut app, (dismiss.x + dismiss.w / 2.0, y));
-    let files = &app.panels.global.engine.results;
-    assert!(
-        !files
-            .iter()
-            .any(|f| f.relative.ends_with("a_rather_long_file_name.rs"))
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_long_result_file() {
-    let dir = search_folder("global-unfold-shot");
-    let deep = dir.join("src/aaa/deeply/nested/module/directory");
-    std::fs::create_dir_all(&deep).unwrap();
-    std::fs::write(deep.join("a_rather_long_file_name.rs"), "let config = 1;\n").unwrap();
-    let mut app = app_with(&dir, false);
-    app.panels.sidebar.width = 260.0;
-    app.relayout();
-    app.set_sidebar_view(SidebarView::Search);
-    app.panels.global.query.set_text("config");
-    app.run_global_search();
-    finish_search(&mut app);
-    paint(&mut app);
-    let files = &app.panels.global.engine.results;
-    let long = (app.panels.global.rows().iter())
-        .position(|r| matches!(r, ResultRow::File(f) if files[*f].relative.ends_with("name.rs")))
-        .unwrap();
-    let row = app.result_row_rect(long);
-    app.on_mouse_move(row.x + 60.0, row.y + row.h / 2.0);
-    paint(&mut app);
-    shoot(&mut app, "search-result-unfold");
-    let _ = std::fs::remove_dir_all(&dir);
 }

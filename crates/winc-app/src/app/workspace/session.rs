@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use super::*;
 
-/// 开始页（没有打开目录时）上可以点击的项。
+/// 开始页（没有打开目录时）和欢迎页（打开了目录但没有标签时）上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
     /// 打开应用设置（`⌘,`）。
@@ -15,6 +15,8 @@ pub enum StartAction {
     Open,
     /// 打开目录（`Ctrl+K Ctrl+O`）；只在选择器不能同时选文件和目录的平台上显示。
     OpenFolder,
+    /// 打开克隆仓库的对话框；只在 Git 模块开着时显示。
+    CloneRepository,
     /// 连接到 SSH 主机；只在远程模块开着时显示。
     Remote,
     /// 打开最近列表中的目录，参数为列表下标（从 0 起）。
@@ -37,6 +39,8 @@ pub enum StartAction {
     SetupKeymap(usize),
     /// 「首次设置」快捷键一页底部的「完成」：结束首次设置。
     FinishSetup,
+    /// 欢迎页上的一项常用操作：执行该命令，同按它的快捷键。
+    Command(crate::keymap::Action),
 }
 
 impl App {
@@ -148,8 +152,8 @@ impl App {
 
     /// 打开目录 `path`。
     ///
-    /// 已经打开了其他目录时先替换：记录当前目录的现场，关闭该目录的标签（有未保存修改的先询问）
-    /// 和终端（有程序在运行的先确认），再打开新目录。`path` 就是当前目录时只显示文件树；已在
+    /// 已经打开了其他目录时先记录其现场，备份或询问未保存的修改，再关闭原目录的标签和终端。
+    /// 终端有程序在运行时先确认。`path` 就是当前目录时只显示文件树；已在
     /// 另一个 winc 窗口里打开时切到该窗口。
     ///
     /// `path` 为项目文件时打开项目；其第一个目录已在当前窗口打开时就地载入项目。
@@ -173,7 +177,6 @@ impl App {
             }
             // 终端随原目录一起关掉（标签记入原目录的现场），有程序在运行时先确认。
             Some(_) => {
-                self.remember_session();
                 let request = CloseRequest::Switch(target);
                 if !self.confirm_terminal_quit(request.clone()) {
                     self.request_close(request);
@@ -202,6 +205,8 @@ impl App {
         if let Some(index) = self.startup_file_index() {
             self.discard_tab(self.editor.documents[index].id);
         }
+        // 规则先登记好，目录读出的第一层就不列出这些条目。
+        self.register_exclude(path);
         // 有事件循环时目录交给后台读：它可能在很慢的磁盘或网络盘上。测试中就地读。
         let opened = match self.link.proxy {
             Some(_) => self.editor.open_folder_later(path),
@@ -222,6 +227,7 @@ impl App {
 
         self.apply_compact_folders();
         self.apply_tree_file_filter();
+        self.apply_tree_sort_order();
         if let Some(project) = &project {
             self.load_project(project);
         }
@@ -550,6 +556,8 @@ impl App {
             // 沿用状态文件中的记录。
             let repositories = (state.session_for(&folder)).map(|s| s.repositories.clone());
             let repositories = repositories.unwrap_or_default();
+            // 选择的 Python 解释器在选择时已写入（`App::choose_python`），同样沿用。
+            let python = state.session_for(&folder).and_then(|s| s.python.clone());
             state.set_session(Session {
                 folder,
                 tabs,
@@ -559,6 +567,7 @@ impl App {
                 folds,
                 terminal,
                 run,
+                python,
                 folders,
                 name,
                 project,
@@ -689,6 +698,23 @@ impl App {
             .request(crate::winc::Request::NewWindow(folder));
     }
 
+    /// 在新窗口中打开文件树中的目录或文件，目录与项目文件按工作区打开，普通文件在新窗口打开该文件。
+    pub(in crate::app) fn open_tree_entry_in_new_window(&mut self, path: &Path) {
+        let is_dir = self
+            .editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.row_of(path).map(|i| ws.rows()[i].kind == EntryKind::Dir))
+            .unwrap_or_else(|| winc_backend::fs::is_dir(path));
+        if is_dir || super::project::is_project(path) {
+            self.new_window(Some(path.to_path_buf()));
+        } else {
+            self.link
+                .shared
+                .request(crate::winc::Request::NewWindowFile(path.to_path_buf()));
+        }
+    }
+
     /// 在新窗口中打开最近列表中的第 `index` 个目录（项目菜单里按住 `⌥`、开始页上按住 `⌥` 单击）。
     pub(in crate::app) fn open_recent_in_new_window(&mut self, index: usize) {
         let Some(folder) = self.state.recent.get(index).cloned() else {
@@ -711,6 +737,7 @@ impl App {
             StartAction::NewFile => self.new_file(),
             StartAction::Open => self.pick(Pick::Open),
             StartAction::OpenFolder => self.pick(Pick::OpenFolder),
+            StartAction::CloneRepository => self.open_clone_dialog(),
             StartAction::Remote => self.open_remote_picker(),
             StartAction::Language | StartAction::Theme => {
                 use crate::app::input::context_menu::{MenuTarget, menu_below};
@@ -730,12 +757,16 @@ impl App {
             StartAction::SetupBack => self.setup_back(),
             StartAction::SetupKeymap(choice) => self.setup_choose(choice),
             StartAction::FinishSetup => self.finish_setup(),
+            StartAction::Command(action) => {
+                self.run_action(action);
+            }
             StartAction::Module(module) => {
                 use crate::keymap::Module;
                 self.settings_toggle(match module {
                     Module::Git => Setting::GitModule,
                     Module::Terminal => Setting::TerminalModule,
                     Module::Remote => Setting::RemoteModule,
+                    Module::Lsp => Setting::LspModule,
                 });
             }
             StartAction::Recent(index) => {

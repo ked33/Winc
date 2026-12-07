@@ -21,6 +21,16 @@ impl App {
 
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
+        if self.pointer.mouse != (x, y) {
+            self.overlays.tooltip.lsp_dismissed = false;
+        }
+        // 诊断卡片中的「快速修复」在指针进出时改变底色。
+        let (old_x, old_y) = self.pointer.mouse;
+        if let Some(fix) = self.hits.lsp_diagnostic_card.and_then(|card| card.fix)
+            && fix.contains(old_x, old_y) != fix.contains(x, y)
+        {
+            self.request_redraw();
+        }
         self.pointer.mouse = (x, y);
         if self.move_middle_scroll() {
             return;
@@ -39,6 +49,11 @@ impl App {
             }
         }
         self.track_pdf_tools(x, y);
+        // 在语言提示卡片中拖动选择文字：悬停的目标不变，卡片保持显示。
+        if self.lsp_tip_drag(x, y) {
+            self.update_cursor_icon();
+            return;
+        }
 
         // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
         if y >= TOP_BAR_END && self.tabs.width_lock.take().is_some() {
@@ -55,7 +70,19 @@ impl App {
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
         if self.overlays.form_dialog.is_some() {
-            self.hover_form_dialog(x, y);
+            if self.picker_chooses_form_base() {
+                self.set_hover(self.hover_at(x, y));
+                self.update_cursor_icon();
+                if self.pointer.drag == Drag::Field
+                    && let Some(field) = self.focused_field()
+                {
+                    let pos = field.view.position_at_point(x, y);
+                    field.set_caret(pos, true);
+                    self.request_redraw();
+                }
+            } else {
+                self.hover_form_dialog(x, y);
+            }
             return;
         }
         if self.settings.open {
@@ -180,11 +207,11 @@ impl App {
             }
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
             Drag::GitPanelDivider { start, size } => self.drag_git_panel(size - (y - start)),
-            Drag::TerminalDivider { start, size } => {
+            Drag::TerminalDivider { dock, start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
                 // 又松开吸附，从最大的平常尺寸继续拖。
-                let right = self.terminal_right();
+                let right = self.dock_right(dock);
                 let wanted = if right {
                     size - (x - start)
                 } else {
@@ -196,19 +223,20 @@ impl App {
                     crate::app::terminal::EDITOR_MIN
                 };
                 // 按平常的大小量一次，量的时候不算正在进行的吸附过渡。
-                let was = self.terminal.maximized;
-                let grow = self.terminal.grow.take();
-                self.terminal.maximized = false;
+                let state = self.terminal.dock_mut(dock);
+                let was = state.maximized;
+                let grow = state.grow.take();
+                state.maximized = false;
                 if right {
                     self.terminal.width = wanted;
                 } else {
-                    self.terminal.height = wanted;
+                    self.terminal.height = wanted.max(crate::app::terminal::MIN_HEIGHT);
                 }
                 self.relayout();
                 let drawn = if right {
-                    self.layout.terminal.w
+                    self.terminal_dock_card(dock).w
                 } else {
-                    self.layout.terminal.h
+                    self.terminal_dock_card(dock).h
                 };
                 if right {
                     self.terminal.width = drawn;
@@ -217,11 +245,13 @@ impl App {
                 }
                 // 吸附、松开吸附时和 ⌘⇧↩ 一样过渡；状态不变时继续原来的过渡。
                 let snap = drawn > 0.0 && wanted - drawn > keep / 2.0;
-                self.terminal.maximized = snap;
-                self.terminal.grow = grow;
-                if snap != was {
-                    self.start_terminal_grow();
+                let state = self.terminal.dock_mut(dock);
+                state.maximized = was;
+                state.grow = grow;
+                if snap && !was {
+                    self.focus_terminal_dock(dock);
                 }
+                self.set_terminal_maximized(dock, snap);
                 self.relayout();
                 self.request_redraw();
             }

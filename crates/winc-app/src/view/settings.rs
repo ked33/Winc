@@ -162,7 +162,7 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
 fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     for &(page, row) in &layout.pages {
-        // 「Git」「终端」「远程」三项随各自的模块淡入淡出（`App::track_modules`），
+        // 「语言服务器」「Git」「终端」「远程」四项随各自的模块淡入淡出（`App::track_modules`），
         // 高度在布局中按显示比例收放；图标和文字仍按整行的高度居中，不随高度挤压。
         let opacity = match page {
             SettingsPage::Terminal => app
@@ -172,6 +172,7 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 .opacity(app.terminal_enabled()),
             SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
             SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
+            SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
@@ -209,6 +210,7 @@ fn draw_nav_row(
         SettingsPage::Files => icons::files(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Markdown => icons::markdown(frame, icon, p.text, layout.nav),
         SettingsPage::Format => icons::format(frame, icon, p.text, layout.nav),
+        SettingsPage::LanguageServices => icons::language_server(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
@@ -345,6 +347,28 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         );
     }
     if action {
+        if matches!(
+            row.setting,
+            Setting::SaveTheme | Setting::ReplaceTheme | Setting::CancelTheme
+        ) {
+            let label = if row.setting == Setting::SaveTheme
+                && app.settings.listed.theme_import == Some(true)
+            {
+                t!("theme-import-copy")
+            } else {
+                row.setting.label()
+            };
+            ui_text(
+                frame,
+                app,
+                row.row.x + SETTINGS_INSET,
+                row.row,
+                label,
+                p.accent,
+                clip,
+            );
+            return None;
+        }
         let icon = (row.row.x + 14.0, icon_center_y(app, row.row, app.fonts.ui));
         icons::plus(frame, icon, 9.0, p.accent, clip);
         let text = row.setting.label();
@@ -384,7 +408,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     let tall = label_row.h >= SETTINGS_ROW_TALL;
     match row.setting.control() {
         // 主题的缩略图排满整行，名称是上面的组标题。
-        SettingControl::ThemeList | SettingControl::Product => {}
+        SettingControl::ThemeList | SettingControl::Product | SettingControl::Preview => {}
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = if row.setting.control() == SettingControl::Color {
@@ -414,13 +438,19 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     let text = ellipsize(frame, &text, app.fonts.ui_small, room);
                     ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
                 }
-                // 正在编辑命令时，原有的状态和警告不再显示，改为提示如何确认。
-                Setting::FormatCommand(_) | Setting::FixCommand(_) if editing => {
-                    let hint = t!("settings-command-edit-hint");
+                // 正在编辑命令时，原有的状态和警告不再显示，改为提示如何确认；命令无法使用时
+                // 改为原因。
+                Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(_)
+                    if editing =>
+                {
+                    let (hint, color) = match &error {
+                        Some(error) => (error.as_str(), p.error),
+                        None => (t!("settings-command-edit-hint"), p.text_muted),
+                    };
                     let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x, bottom, &hint, p.text_muted, clip);
+                    ui_text_small(frame, app, x, bottom, &hint, color, clip);
                 }
-                Setting::FormatCommand(_) | Setting::FixCommand(_) => {
+                Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(_) => {
                     draw_tool_detail(app, frame, row.setting, bottom)
                 }
                 // Git 模块开着但用不了：说明换成原因。
@@ -507,6 +537,12 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_link(app, frame, row, clip);
             None
         }
+        SettingControl::Preview => {
+            if let Some(theme) = &app.settings.theme_preview {
+                draw_import_preview(app, frame, row.row, clip, theme);
+            }
+            None
+        }
         SettingControl::Product => {
             draw_product(app, frame, row, clip);
             None
@@ -580,6 +616,75 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_theme_grid(app, frame, row, clip);
             None
         }
+    }
+}
+
+/// 使用导入后实际采用的配色绘制代码、行号和选区。预览不修改窗口或编辑器的主题。
+fn draw_import_preview(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    theme: &crate::theme::vscode::Import,
+) {
+    let p = &theme.palette;
+    let area = row.inset(SETTINGS_INSET, 4.0);
+    let title = Rect::new(area.x, area.y, area.w, 20.0);
+    ui_text(
+        frame,
+        app,
+        area.x,
+        title,
+        &theme.name,
+        app.palette.text,
+        clip,
+    );
+    let code = Rect::new(area.x, title.bottom() + 2.0, area.w, 48.0);
+    frame.rect_clipped(code, RADIUS_ROW, p.editor_bg, clip);
+    let mut line = Rect::new(code.x + 8.0, code.y + 4.0, code.w - 16.0, 20.0);
+    let font = Font::ui(app.fonts.ui_small);
+    for (i, parts) in [
+        &[("// sample", p.syntax_comment)][..],
+        &[
+            ("function ", p.syntax_keyword),
+            ("greet", p.syntax_function),
+            ("() { ", p.syntax_text),
+            ("return ", p.syntax_keyword),
+            ("\"hi\"", p.syntax_string),
+            ("; }", p.syntax_text),
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ui_text_small(
+            frame,
+            app,
+            line.x,
+            line,
+            if i == 0 { "1" } else { "2" },
+            if i == 0 {
+                p.gutter_text
+            } else {
+                p.gutter_text_current
+            },
+            clip,
+        );
+        let mut x = line.x + 24.0;
+        for &(word, color) in parts {
+            if word == "\"hi\"" {
+                let selection = Rect::new(x, line.y, frame.measure(font, word), line.h);
+                frame.rect_clipped(selection, 0.0, p.selection, clip);
+            }
+            x = ui_text_small(frame, app, x, line, word, color, clip);
+        }
+        line.y += line.h;
+    }
+    if theme.skipped > 0 {
+        let note = t!("theme-import-skipped", count = theme.skipped);
+        let at = Rect::new(area.x, code.bottom() + 2.0, area.w, 20.0);
+        let note = ellipsize(frame, &note, app.fonts.ui_small, area.w);
+        ui_text_small(frame, app, area.x, at, &note, app.palette.text_muted, clip);
     }
 }
 
@@ -742,7 +847,7 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 /// 绘制一种语言名称下方的说明行：工具是如何确定的（指定了命令时为命令本身），其后是警告，
 /// 可安装的工具再跟一个「安装方法…」链接。
 ///
-/// 空间不足时先截短前面的说明文本。
+/// 空间不足时先截短前面的说明文本，警告本身放不下时在末尾截短。说明为空时警告从行首开始。
 fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line: Rect) {
     let p = &*app.palette;
     let Some(row) = app.settings.tool_row(setting).cloned() else {
@@ -758,16 +863,18 @@ fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line
     } else {
         GAP + frame.measure(Font::ui(size), link)
     };
-    let warning_w = row
-        .warning
+    let gap = if row.detail.is_empty() { 0.0 } else { GAP };
+    let warning = (row.warning.as_ref())
+        .map(|w| ellipsize(frame, w, size, (line.w - gap - 16.0 - link_w).max(0.0)));
+    let warning_w = warning
         .as_ref()
-        .map_or(0.0, |w| GAP + 16.0 + frame.measure(Font::ui(size), w));
+        .map_or(0.0, |w| gap + 16.0 + frame.measure(Font::ui(size), w));
     let room = (line.w - warning_w - link_w).max(0.0);
     let detail = ellipsize(frame, &row.detail, size, room);
     let mut x = ui_text_small(frame, app, line.x, line, &detail, p.text_muted, line);
 
-    if let Some(warning) = &row.warning {
-        x += GAP;
+    if let Some(warning) = &warning {
+        x += gap;
         let icon = (x + 6.0, icon_center_y(app, line, size) - 0.5);
         icons::warning(frame, icon, p.warning, line);
         x = ui_text_small(frame, app, x + 16.0, line, warning, p.warning, line);
@@ -877,12 +984,17 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::FormatCommand(_) | Setting::FixCommand(_) => {
             (None, t!("settings-command-placeholder"))
         }
+        Setting::LspCommand(_) => (None, t!("settings-lsp-command-placeholder")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::EditorRulers => (
             crate::app::rulers_text(&app.config.editor_rulers),
             t!("settings-editor-rulers-none"),
+        ),
+        Setting::FilesExclude => (
+            crate::app::exclude_text(&app.config.files_exclude),
+            t!("settings-files-exclude-none"),
         ),
         Setting::AiBaseUrl => (
             app.config.ai_base_url.clone(),

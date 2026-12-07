@@ -1,131 +1,97 @@
-//! 未打开目录时的侧栏搜索交互和截图。
+//! 未打开目录时的侧栏搜索：只搜打开的文件和未命名的文档，打开、关闭目录时的切换。
 
 use super::*;
+use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::keymap::Action;
-use winit::window::CursorIcon;
+use crate::layout::{PanelButton, PanelTool};
+use winc_config::SearchStyle;
 
 fn center(rect: Rect) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
-/// 单独编辑未命名文档时没有可跟随的父目录，保留可用于预填查询的词。
-fn without_folder(dark: bool) -> App {
-    let mut app = blank_app(dark);
+/// 打开 `dir` 中的 `a.txt` 和一个写着 `main` 的未命名文档，返回未命名文档的名字。
+fn open_documents(app: &mut App, dir: &Path) -> String {
+    app.disk.solo = true;
     app.new_file();
-    app.run(winc_editor::Command::Insert("needle".into()));
-    app
+    app.run(winc_editor::Command::Insert("let main = 1;\n".into()));
+    let draft = app.editor.active().unwrap().name().into_owned();
+    app.open_path(&dir.join("a.txt"));
+    draft
 }
 
+/// 两种「在文件中查找」都切到侧栏的搜索，焦点放进查找框；查找内容为空时结果的位置上是「打开
+/// 目录」。只搜打开的文件和未命名的文档，文件以完整路径显示，不能复制相对路径、在文件树中显示；
+/// 「包含」「排除」里没有开关，「在对话框中打开」不可用。
 #[test]
-fn search_tab_without_folder_keeps_editor_focus() {
-    let mut app = without_folder(false);
-    app.set_sidebar(true);
-    paint(&mut app);
+fn find_in_files_without_folder_searches_open_files() {
+    let dir = sample_folder("search-no-folder-open");
+    let mut app = blank_app(false);
+    let draft = open_documents(&mut app, &dir);
 
-    let tab = app
-        .sidebar_tabs()
-        .into_iter()
-        .find(|&(_, view)| view == SidebarView::Search)
-        .unwrap()
-        .0;
-    click(&mut app, center(tab));
-
-    assert!(app.editor.workspace.is_none());
-    assert_eq!(app.panels.sidebar.view, SidebarView::Search);
-    assert_eq!(app.focus, Focus::Editor);
-    assert!(app.status.message.is_none());
-    assert!(app.panels.global.query.text().is_empty());
-}
-
-#[test]
-fn search_shortcuts_without_folder_keep_query_and_focus() {
-    let mut app = without_folder(false);
-    app.panels.global.query.set_text("previous query");
-
-    for replace in [false, true] {
+    for style in [SearchStyle::Sidebar, SearchStyle::Dialog] {
+        app.config.find_in_files = Some(style);
         app.set_sidebar(false);
         app.focus = Focus::Editor;
-        assert!(app.files_search_seed().is_some());
-
-        app.open_global_search(replace);
-
+        app.run_action(Action::FindInFiles);
+        assert!(!app.search_dialog.open);
         assert!(app.sidebar_open());
         assert_eq!(app.panels.sidebar.view, SidebarView::Search);
-        assert_eq!(app.focus, Focus::Editor);
-        assert!(app.status.message.is_none());
-        assert_eq!(app.panels.global.query.text(), "previous query");
-        assert!(!app.panels.global.replace_open);
+        assert_eq!(app.focus, Focus::GlobalQuery);
     }
-
-    app.set_sidebar(false);
-    app.run_action(Action::FocusSidebar);
-    assert!(app.sidebar_open());
-    assert_eq!(app.focus, Focus::Editor);
-    app.toggle_sidebar();
-    app.toggle_sidebar();
-    assert_eq!(app.focus, Focus::Editor);
-}
-
-#[test]
-fn search_open_folder_button_hovers_and_hidden_fields_are_inert() {
-    let mut app = blank_app(false);
-    app.open_global_search(false);
+    app.panels.global.query.set_text("");
+    app.global_changed(true);
     paint(&mut app);
+    assert!(app.hits.search_open_folder.is_some());
 
-    let (x, y) = center(app.hits.search_open_folder.unwrap());
-    app.on_mouse_move(x, y);
-    assert_eq!(app.pointer.hover, Hover::Panel(PanelButton::OpenFolder));
-    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
-    click(&mut app, (x, y));
+    app.panels.global.details_open = true;
+    app.panels.global.query.insert("main");
+    app.global_changed(true);
+    finish_search(&mut app);
+    assert!(app.hits.search_open_folder.is_none());
+    let file = dir.join("a.txt");
+    let shown = winc_editor::display_path(&file, None).replace(std::path::MAIN_SEPARATOR, "/");
+    let mut names: Vec<String> = (app.panels.global.engine.results.iter())
+        .map(|f| f.relative.clone())
+        .collect();
+    names.sort();
+    let mut expected = vec![shown, draft];
+    expected.sort();
+    assert_eq!(names, expected);
 
     let parts = app.panel_parts();
-    for rect in [parts.query, parts.case_toggle, parts.tools[0].0] {
-        let (x, y) = center(rect);
-        app.on_mouse_move(x, y);
-        assert_eq!(app.pointer.hover, Hover::None);
-        assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
-        click(&mut app, (x, y));
-        assert_eq!(app.focus, Focus::Editor);
-    }
-}
+    assert!(parts.include.w > 0.0);
+    assert_eq!((parts.open_toggle.w, parts.ignored_toggle.w), (0.0, 0.0));
+    app.press_panel_button(PanelButton::Tool(PanelTool::OpenDialog));
+    assert!(!app.search_dialog.open);
 
-#[test]
-fn search_folder_picker_starts_at_active_local_file_parent() {
-    let dir = sample_folder("search-folder-picker-start");
-    let mut app = blank_app(false);
-    assert_eq!(app.search_folder_start(), None);
-
-    app.new_file();
-    assert_eq!(app.search_folder_start(), None);
-
-    app.open_path(&dir.join("src/main.rs"));
-    assert_eq!(app.search_folder_start(), Some(dir.join("src").as_path()));
-
-    let target = winc_backend::Target::new("example").unwrap();
-    let remote = winc_backend::virtual_path(&target, b"/home/user/main.rs");
-    app.editor.active_mut().unwrap().path = Some(remote);
-    assert_eq!(app.search_folder_start(), None);
+    app.open_context_menu(MenuTarget::SearchResult(file, None), (0.0, 0.0));
+    let commands = menu_commands(&app);
+    app.overlays.context_menu = None;
+    assert!(commands.contains(&(MenuCommand::CopyPath, true)));
+    assert!(commands.contains(&(MenuCommand::CopyRelativePath, false)));
+    assert!(commands.contains(&(MenuCommand::RevealInTree, false)));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 打开目录后「包含」「排除」里出现开关、「打开目录」消失；关闭目录后回到只搜打开的文件，查找框
+/// 仍可点击。
 #[test]
-fn search_panel_restores_inputs_on_pick_and_empty_state_on_close() {
+fn opening_and_closing_a_folder_switches_the_search_scope() {
     let dir = sample_folder("search-panel-folder-transition");
     let mut app = blank_app(false);
     app.open_global_search(false);
+    app.panels.global.details_open = true;
     paint(&mut app);
     assert!(app.hits.search_open_folder.is_some());
+    assert_eq!(app.panel_parts().open_toggle.w, 0.0);
 
     app.on_picked(Pick::FolderOf(dir.clone()), Some(dir.clone()));
     paint(&mut app);
     assert_eq!(app.editor.root(), Some(dir.as_path()));
     assert_eq!(app.panels.sidebar.view, SidebarView::Search);
     assert!(app.hits.search_open_folder.is_none());
-    app.focus = Focus::Editor;
-    let query = app.panels.global.query.view.area;
-    assert!(query.w > 0.0);
-    click(&mut app, center(query));
-    assert_eq!(app.focus, Focus::GlobalQuery);
+    assert!(app.panel_parts().open_toggle.w > 0.0);
 
     app.close_folder_now();
     app.toggle_sidebar();
@@ -133,39 +99,10 @@ fn search_panel_restores_inputs_on_pick_and_empty_state_on_close() {
     assert!(app.editor.workspace.is_none());
     assert_eq!(app.panels.sidebar.view, SidebarView::Search);
     assert!(app.hits.search_open_folder.is_some());
-    let (x, y) = center(query);
-    assert_eq!(app.field_at(x, y), None);
-    click(&mut app, (x, y));
-    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(app.panel_parts().open_toggle.w, 0.0);
+    app.focus = Focus::Editor;
+    let query = app.panels.global.query.view.area;
+    click(&mut app, center(query));
+    assert_eq!(app.focus, Focus::GlobalQuery);
     std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-#[ignore = "手动生成截图"]
-fn search_sidebar_no_folder_screenshots() {
-    for (dark, theme) in [(false, "light"), (true, "dark")] {
-        let mut app = without_folder(dark);
-        app.open_global_search(false);
-        shoot(&mut app, &format!("search-sidebar-no-folder-{theme}"));
-    }
-}
-
-#[test]
-fn find_in_files_dialog_without_folder_asks_to_open_one() {
-    use winit::keyboard::{Key, NamedKey};
-
-    let mut app = without_folder(false);
-    app.config.find_in_files = Some(winc_config::SearchStyle::Dialog);
-    // Esc 选「取消」，回车选「打开目录」：两者都关掉提示框，不打开搜索对话框。
-    for key in [NamedKey::Escape, NamedKey::Enter] {
-        assert!(app.run_action(Action::FindInFiles));
-        let alert = app.overlays.alert.as_ref().expect("提示先打开目录");
-        assert_eq!(alert.message, winc_i18n::t!("workspace-search-no-folder"));
-        assert_eq!(alert.buttons.len(), 2);
-        assert!(!app.search_dialog.open);
-        assert!(app.alert_key(&Key::Named(key), false));
-        assert!(app.overlays.alert.is_none());
-        assert!(!app.search_dialog.open);
-        assert_eq!(app.focus, Focus::Editor);
-    }
 }

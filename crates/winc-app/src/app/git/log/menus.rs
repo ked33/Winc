@@ -330,7 +330,9 @@ impl App {
             ),
             LogConfirmed::DropCommit(plan) => super::super::rewrite::drop_prompt(plan),
             // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
-            LogConfirmed::DropStash(_) | LogConfirmed::DeleteBranch(..) => {
+            LogConfirmed::DropStash(_)
+            | LogConfirmed::DropStashes(_)
+            | LogConfirmed::DeleteBranch(..) => {
                 return self.run_log_confirmed(op);
             }
         };
@@ -386,56 +388,18 @@ impl App {
                     move |git, root| git.stash(root, "drop", &stash.oid),
                 );
             }
+            LogConfirmed::DropStashes(confirmed) => {
+                let (root, oids) = *confirmed;
+                if self.git.root.as_ref() == Some(&root) {
+                    self.git_operate(t!("git-op-stash-drop-all").into(), move |git, root| {
+                        git.drop_stashes(root, &oids)
+                    });
+                }
+            }
             LogConfirmed::DeleteBranch(name, force) => self.run_delete_branch(name, force),
             LogConfirmed::DeleteTag(name, target) => self.delete_tag(name, target),
             LogConfirmed::RemoveRemote(name) => self.remove_remote(name),
             LogConfirmed::DropCommit(plan) => self.drop_commit(*plan),
         }
     }
-}
-
-/// 文件 `path` 在版本 `rev` 里与工作区里的并排差异：左边是该版本，右边是磁盘上的内容。
-fn local_diff(git: &Git, root: &Path, rev: &str, path: &Path) -> Result<DiffView, String> {
-    let name = winc_editor::display_name(path).into_owned();
-    let failed = |e: String| t!("git-read-file-failed", name = name.as_str(), error = e);
-    let old = git
-        .content_at(root, rev, path, &Cancel::default())
-        .map_err(failed)?;
-    let new = winc_backend::fs::read(path).map_err(|e| failed(e.to_string()))?;
-    for bytes in old.iter().chain([&new]) {
-        if bytes.len() as u64 > LARGE_FILE {
-            return Err(t!("git-diff-too-large", name = name.as_str()));
-        }
-        if looks_binary(bytes) {
-            return Err(t!("git-diff-binary", name = name.as_str()));
-        }
-    }
-    let language = winc_syntax::detect(&name);
-    let old_title = match old {
-        Some(_) => short(rev).to_owned(),
-        None => t!("git-diff-side-commit-missing", commit = short(rev)),
-    };
-    let old_text = old
-        .as_deref()
-        .map(|b| decode_unknown(b).0)
-        .unwrap_or_default();
-    let blame = |rev: Option<&str>| BlameSource {
-        root: root.to_path_buf(),
-        path: path.to_path_buf(),
-        rev: rev.map(str::to_owned),
-    };
-    let mut view = DiffView::new(
-        DiffSide::new(old_title, &old_text, None, language)
-            .with_missing(old.is_none())
-            .with_blame(blame(Some(rev))),
-        DiffSide::new(
-            t!("git-diff-side-worktree"),
-            &decode_unknown(&new).0,
-            None,
-            language,
-        )
-        .with_blame(blame(None)),
-    );
-    view.snapshot_path = Some(path.to_path_buf());
-    Ok(view)
 }

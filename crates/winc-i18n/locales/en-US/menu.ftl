@@ -1,5 +1,7 @@
 ## Menu bar and Dock menu
 
+menu-edit = Edit
+menu-emoji-symbols = Emoji & Symbols
 menu-settings = Settings…
 menu-install-command = Install winc Command…
 menu-release-notes = Release Notes
@@ -25,6 +27,8 @@ menu-image-original-size = Original Size
 menu-paste-plain = Paste as Plain Text
 menu-open-image = Open Image in New Tab
 menu-copy-image = Copy Image
+menu-copy-link-text = Copy Link Text
+menu-copy-link-url = Copy Link URL
 menu-open-recent-in-new-window = Open “{ $name }” in New Window
 menu-copied-path = Copied path
 menu-copied-relative-path = Copied relative path
@@ -36,7 +40,8 @@ menu-copied-as-prompt-skipped =
         [one] Copied as prompt; skipped 1 file
        *[other] Copied as prompt; skipped { $count } files
     }
-menu-copy-as-prompt-empty = None of the selected files can be copied as a prompt: they aren’t text files or exceed the size limit
+menu-copy-as-prompt-empty = No text files to copy as a prompt within the size limit
+menu-copy-as-prompt-list-failed = Could not list a selected folder
 menu-copy-as-prompt-too-many = Up to { $limit } files can be copied at once; select fewer files
 menu-copied-reference = Copied { $reference }
 menu-copy-reference-unsaved = The file hasn’t been saved and has no path
@@ -56,8 +61,6 @@ menu-log-reset-branch = Reset “{ $branch }” to This Commit
 menu-log-reset-soft-desc = Keep all changes staged
 menu-log-reset-mixed-desc = Keep changes in the working tree, unstaged
 menu-log-reset-hard-desc = Discard all uncommitted changes
-menu-form-base-current-branch = { $branch } (Current Branch)
-menu-form-base-current-commit = Current Commit
 
 ## Branch menu
 
@@ -94,6 +97,7 @@ menu-rename-group = Rename Project…
 menu-open-group = Open Project
 menu-save-project = Save Project…
 menu-close-project = Close Project
+menu-open-in-new-window = Open in New Window
 menu-open-in-terminal = Open in Terminal
 menu-run-in-terminal = Run in Terminal
 menu-close-tabs-right = Close Tabs to the Right
@@ -104,6 +108,7 @@ menu-compare = Compare
 menu-compare-with-clipboard = Compare with Clipboard
 menu-compare-selection-with-clipboard = Compare Selection with Clipboard
 menu-compare-with-saved = Compare with Saved Version
+menu-compare-with-branch = Compare with Branch…
 menu-download = Download…
 menu-reveal-in-tree = Reveal in File Tree
 menu-tree-collapse-all = Collapse All Folders
@@ -121,6 +126,8 @@ menu-terminal-clear = Clear Terminal
 menu-terminal-maximize = Maximize Panel
 menu-terminal-move-right = Move to New Group Right
 menu-terminal-move-down = Move to New Group Below
+menu-terminal-move-to-right-panel = Move to Right Panel
+menu-terminal-move-to-bottom-panel = Move to Bottom Panel
 menu-terminal-close = Close Terminal
 menu-terminal-copy-command = Copy Command
 menu-terminal-copy-output = Copy Output
@@ -157,15 +164,15 @@ menu-log-tags = Tags
 menu-git-roll-back = Roll Back
 menu-git-stash-files = Stash…
 menu-git-ignore = Add to .gitignore
+menu-git-exclude = Add to .git/info/exclude
 menu-git-ignore-file = This File
+menu-git-ignore-directory = This Folder
 menu-git-ignore-extension = All Files with This Extension
 menu-git-ignore-folder = Containing Folder
 menu-git-roll-back-change = Roll Back This Change
 menu-git-file-history = Show File History
 menu-git-blame = Blame
 menu-git-stash = Stash Changes…
-menu-git-local-branches = Local Branches
-menu-git-remote-branches = Remote Branches
 menu-log-checkout = Check Out Commit
 menu-log-new-worktree = Check Out This Commit in New Worktree
 menu-log-cherry-pick = Cherry-Pick onto Current Branch
@@ -246,6 +253,7 @@ menu-set-read-only-all = Set All Read-Only
 menu-clear-read-only-all = Clear Read-Only for All
 menu-shortcut-change = Change Shortcut…
 menu-edit-theme = Edit Theme
+menu-delete-theme = Delete Theme…
 menu-shortcut-add = Add Shortcut…
 menu-shortcut-remove = Remove Shortcut
 menu-shortcuts-reset-all = Reset All Shortcuts to Default

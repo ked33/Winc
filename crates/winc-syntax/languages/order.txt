@@ -23,10 +23,12 @@ perl
 r
 dart
 zig
+jai
 haskell
 elixir
 erlang
 julia
+matlab
 clojure
 ocaml
 fsharp

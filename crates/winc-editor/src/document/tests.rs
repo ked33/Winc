@@ -1168,6 +1168,50 @@ fn large_files_wrap_whole_lines_in_the_background() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 远端的大文件复制到本机后按需读取：读取都在本机的副本上进行，断开连接、不允许等待远端的
+/// 线程（界面线程）上同样读得到（回归 #830：曾显示为只有行号的空白）。远端的文件只在末尾追加
+/// 时只取回追加的部分；编辑后保存写回远端，再次保存不把自己写入的修改当作原文被改写。
+#[cfg(unix)]
+#[test]
+fn a_large_remote_file_reads_from_a_local_copy() {
+    use std::io::Write as _;
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = scratch("remote-large");
+    let local = dir.join("events.jsonl");
+    let line = "{\"event\":\"中文\"}\n";
+    let count = LARGE_FILE as usize / line.len() + 1;
+    fs::write(&local, line.repeat(count)).unwrap();
+    let target = crate::test_util::loopback("document-remote-large");
+    let far = winc_backend::virtual_path(&target, local.as_os_str().as_bytes());
+
+    let mut doc = Document::open(DocumentId(1), far).unwrap();
+    assert!(doc.is_large() && !doc.readonly);
+    assert_eq!(doc.text().line_count(), count + 1);
+
+    let mut file = fs::File::options().append(true).open(&local).unwrap();
+    file.write_all("尾部\n".as_bytes()).unwrap();
+    file.set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Appended);
+    assert_eq!(doc.text().line_content(count).slice(), "尾部");
+
+    for round in ["x", "y"] {
+        doc.selection = Selection::point(0);
+        doc.execute(Command::Insert(round.into()), 10, 4);
+        doc.save().unwrap();
+        assert!(!doc.is_dirty(), "{round}");
+    }
+    // 副本分块并行取回，写回的内容逐字节与原文相同。
+    let saved = fs::read_to_string(&local).unwrap();
+    assert!(saved == format!("yx{}尾部\n", line.repeat(count)));
+
+    winc_backend::remote::disconnect(&target);
+    winc_backend::remote::forbid_blocking();
+    assert_eq!(doc.text().line_content(count - 1).slice(), line.trim_end());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 远端主机上的文档：打开、编辑、保存和外部修改的检测都经连接进行，行为与本机的文档相同。
 #[cfg(unix)]
 #[test]
@@ -1290,4 +1334,93 @@ fn only_local_files_over_the_limit_open_as_large() {
     assert!(!opens_as_large(&small));
     assert!(!opens_as_large(&dir.join("missing")));
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// 在 `start` 处用 `inserted` 替换 `removed`，并将光标放到插入内容之后。
+fn edit(doc: &mut Document, start: usize, removed: &str, inserted: &str) {
+    use winc_core::edit::Change;
+
+    let before = Selection::point(start);
+    let after = Selection::point(start + inserted.chars().count());
+    let change = Change {
+        start,
+        removed: removed.to_owned(),
+        inserted: inserted.to_owned(),
+    };
+    doc.apply(Transaction::new(
+        vec![change],
+        before,
+        after,
+        EditKind::Typing,
+    ));
+}
+
+/// 括号对解析随编辑更新，未改动的内容沿用上次的结果。
+#[test]
+fn bracket_guides_follow_edits_and_reuse_the_suffix() {
+    let mut doc = Document::from_text(DocumentId(1), "fn a() {\n}\n");
+    doc.update_brackets(4, usize::MAX);
+    let guides = doc.brackets().unwrap().pairs_in(0..2);
+    assert_eq!(guides.len(), 1);
+    assert_eq!((guides[0].open.line, guides[0].close.line), (0, 1));
+
+    edit(&mut doc, 9, "", "    x();\n");
+    doc.update_brackets(4, usize::MAX);
+    let guides = doc.brackets().unwrap().pairs_in(0..3);
+    assert_eq!(guides.len(), 1);
+    assert_eq!((guides[0].open.line, guides[0].close.line), (0, 2));
+    assert_eq!(guides[0].cells, 0, "闭括号所在行的缩进为 0");
+
+    // 与从头解析的结果一致。
+    let text = doc.text().substring(0, doc.text().end_pos());
+    let mut fresh = Document::from_text(DocumentId(2), &text);
+    fresh.update_brackets(4, usize::MAX);
+    assert_eq!(
+        doc.brackets().unwrap().parsed(),
+        fresh.brackets().unwrap().parsed()
+    );
+}
+
+/// 关闭引导线后不保留解析结果。
+#[test]
+fn clearing_brackets_drops_the_parse() {
+    let mut doc = Document::from_text(DocumentId(1), "{\n}\n");
+    doc.update_brackets(4, usize::MAX);
+    assert!(doc.brackets().is_some());
+    doc.clear_brackets();
+    assert!(doc.brackets().is_none());
+}
+
+#[test]
+fn an_empty_draft_is_clean_again_after_deleting_its_text() {
+    let mut doc = Document::empty(DocumentId(1));
+    doc.execute(Command::Insert("草稿".into()), 10, 4);
+    assert!(doc.is_dirty());
+    doc.execute(Command::SelectAll, 10, 4);
+    doc.execute(Command::Backspace { word: false }, 10, 4);
+    assert!(!doc.is_dirty());
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.is_dirty());
+    doc.execute(Command::Redo, 10, 4);
+    assert!(!doc.is_dirty());
+}
+
+#[test]
+fn restoring_an_untitled_backup_keeps_an_empty_baseline() {
+    let mut doc = Document::empty(DocumentId(1));
+    assert_eq!(
+        doc.restore_unsaved("草稿", None, Selection::default(), false),
+        Some(false)
+    );
+    assert!(doc.is_dirty());
+    doc.execute(Command::SelectAll, 10, 4);
+    doc.execute(Command::Backspace { word: false }, 10, 4);
+    assert!(!doc.is_dirty());
+
+    let mut output = Document::output(DocumentId(2), "输出", "");
+    output.append_output("草稿");
+    output.make_untitled();
+    output.execute(Command::SelectAll, 10, 4);
+    output.execute(Command::Backspace { word: false }, 10, 4);
+    assert!(output.is_dirty());
 }

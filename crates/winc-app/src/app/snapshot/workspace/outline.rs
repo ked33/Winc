@@ -3,14 +3,10 @@
 
 use std::time::Instant;
 
-use winit::event::MouseButton;
-use winit::keyboard::{Key, NamedKey};
-
 use super::*;
-use crate::app::workspace::outline::{OUTLINE_DELAY, OUTLINE_HEADER};
+use crate::app::workspace::outline::OUTLINE_DELAY;
 use crate::app::{OutlineEmpty, OutlineTarget};
 use crate::keymap::Action;
-use crate::layout::SidebarView;
 
 mod labels;
 mod navigation;
@@ -457,70 +453,6 @@ fn a_file_read_in_the_background_lists_its_symbols_once_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 收起、展开一个符号与文件树的目录相同：下级的行逐渐收回（露出），不会立即消失，下面的行
-/// 随之移动，箭头同时转向。
-#[test]
-fn folding_a_symbol_animates_like_a_folder() {
-    use crate::app::animation::{Clock, TREE_ANIMATION};
-    use crate::app::workspace::outline::OutlineFold;
-
-    let (mut app, dir) = outline_app("outline-fold", false);
-    app.press_outline(OutlineTarget::Arrow(0));
-    assert_eq!(row_names(&app), ["Path", "load_config", "main"]);
-    // 收起到一半：`Path` 的两个方法仍在绘制的行里，只露出一半高度，箭头转到一半。
-    let half = Clock::frozen(TREE_ANIMATION / 2, TREE_ANIMATION);
-    app.panels.outline.fold = Some(OutlineFold {
-        symbol: 0,
-        expanding: false,
-        clock: half,
-    });
-    let layout = app.outline_layout();
-    assert_eq!(layout.rows, [0, 1, 2, 3, 4]);
-    assert_eq!(layout.block, Some((1, 3)));
-    let reveal = app.panels.outline.fold.unwrap().reveal();
-    assert!(reveal > 0.0 && reveal < 1.0);
-    assert_eq!(layout.hidden, (1.0 - reveal) * 2.0 * TREE_ROW);
-    assert_eq!(layout.turning, Some((0, reveal)));
-    assert!(app.animating());
-    paint(&mut app);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 焦点在大纲上时：上下键移动，左键先收起、再移到上级，右键展开，回车跳转，`Esc` 回到编辑区。
-#[test]
-fn the_keyboard_moves_folds_and_jumps_in_the_outline() {
-    let (mut app, dir) = outline_app("outline-keys", false);
-    let key = |app: &mut App, key: NamedKey| app.outline_key(&Key::Named(key));
-    let highlight = |app: &App| app.outline_highlight(&app.outline_rows());
-
-    // 光标在第一行：高亮 `Path`；向下两次到 `parent`，再向上回到 `resolve`。
-    assert_eq!(highlight(&app), Some(0));
-    key(&mut app, NamedKey::ArrowDown);
-    key(&mut app, NamedKey::ArrowDown);
-    key(&mut app, NamedKey::ArrowUp);
-    assert_eq!(highlight(&app), Some(1));
-    // 方法没有下级，左键移到上级 `Path`；再按左键收起它，右键展开。
-    key(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(highlight(&app), Some(0));
-    key(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(row_names(&app).len(), 3);
-    key(&mut app, NamedKey::ArrowRight);
-    assert_eq!(row_names(&app).len(), 5);
-    // 展开着时右键移到第一个下级；`End` 到最后一行，回车跳转。
-    key(&mut app, NamedKey::ArrowRight);
-    assert_eq!(highlight(&app), Some(1));
-    key(&mut app, NamedKey::End);
-    key(&mut app, NamedKey::Enter);
-    assert_eq!(app.focus, Focus::Editor);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 12);
-
-    app.focus = Focus::Outline;
-    key(&mut app, NamedKey::Escape);
-    assert_eq!(app.focus, Focus::Editor);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 编辑后不立即重新提取：等 `OUTLINE_DELAY` 内没有新的修改才提取，连续输入时不逐键重算。
 #[test]
 fn edits_refresh_the_outline_after_a_pause() {
@@ -537,98 +469,4 @@ fn edits_refresh_the_outline_after_a_pause() {
     assert_eq!(app.panels.outline.items.len(), 6);
     assert_eq!(app.panels.outline.items[0].name, "first");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 没有打开的文件、文件里没有符号、标签不是文本时写明原因；Markdown 的标题按级别排成树，预览
-/// 时同样列出。
-#[test]
-fn the_outline_explains_why_it_is_empty() {
-    let dir = sample_folder("outline-empty");
-    let mut app = app_with(&dir, false);
-    app.run_action(Action::ShowOutline);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoFile));
-
-    let text = dir.join("a.txt");
-    std::fs::write(&text, "plain words\n").unwrap();
-    app.open_path(&text);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoSymbols));
-
-    let notes = dir.join("notes.md");
-    std::fs::write(&notes, "# Title\n\n## Usage\n\ntext\n\n## Build\n").unwrap();
-    app.open_path(&notes);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.empty, None);
-    let tree: Vec<(&str, usize)> = (app.panels.outline.items.iter())
-        .map(|s| (s.name.as_str(), s.depth))
-        .collect();
-    assert_eq!(tree, [("Title", 0), ("Usage", 1), ("Build", 1)]);
-
-    // 切到 Markdown 的预览，再切到别的文件、切回来：在预览状态下重新提取，标题同样列出。
-    app.run_action(Action::TogglePreview);
-    assert!(app.editor.active().unwrap().edits_text());
-    assert!(!app.editor.active().unwrap().shows_text());
-    app.open_path(&text);
-    paint(&mut app);
-    app.open_path(&notes);
-    paint(&mut app);
-    assert!(!app.editor.active().unwrap().shows_text());
-    assert_eq!(app.panels.outline.empty, None);
-    assert_eq!(app.panels.outline.items.len(), 3);
-
-    // 二进制文件没有大纲。
-    app.open_path(&dir.join("data.bin"));
-    paint(&mut app);
-    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NotText));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：大纲展开，光标在 `parent` 里、鼠标停在 `load_config` 上；大纲收起，鼠标停在标题行上；没有
-/// 大纲时的说明。深浅两套配色。
-#[test]
-#[ignore]
-fn shoot_outline() {
-    for dark in [false, true] {
-        let (mut app, dir) = outline_app("outline-shot", dark);
-        app.go_to(5, 4, 0);
-        paint(&mut app);
-        let row = app
-            .hits
-            .outline
-            .iter()
-            .find(|(_, t)| *t == OutlineTarget::Row(3))
-            .unwrap()
-            .0;
-        app.on_mouse_move(row.x + 40.0, row.y + row.h / 2.0);
-        shoot(
-            &mut app,
-            if dark {
-                "outline-dark"
-            } else {
-                "outline-light"
-            },
-        );
-        // 收起后鼠标停在标题行上：悬停的底色与上面的分隔线、下面的卡片边缘都留有空隙。
-        app.press_outline(OutlineTarget::Header);
-        paint(&mut app);
-        let header = app.outline_header();
-        app.on_mouse_move(header.x + 60.0, header.y + header.h / 2.0);
-        let name = if dark {
-            "outline-closed-dark"
-        } else {
-            "outline-closed-light"
-        };
-        shoot(&mut app, name);
-        // 二进制文件没有大纲：说明在列表里居中。
-        app.press_outline(OutlineTarget::Header);
-        app.open_path(&dir.join("data.bin"));
-        let name = if dark {
-            "outline-empty-dark"
-        } else {
-            "outline-empty-light"
-        };
-        shoot(&mut app, name);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

@@ -14,6 +14,37 @@ fn the_retired_markdown_selection_toolbar_setting_is_ignored() {
     }
 }
 
+#[test]
+fn leading_whitespace_round_trips() {
+    let input = r#"{"editor":{"renderWhitespace":"leading"}}"#;
+    let (config, problems) = Config::parse(input);
+    assert!(problems.is_empty());
+    assert_eq!(config.render_whitespace, Some(RenderWhitespace::Leading));
+    assert_eq!(Json::parse(&config.to_json()), Json::parse(input));
+}
+
+#[test]
+fn auto_pair_switches_round_trip_independently() {
+    for pair in AutoPair::ALL {
+        for enabled in [false, true] {
+            let mut config = Config::default();
+            config.auto_pairs.set(pair, Some(enabled));
+            assert!(config.is_set(pair.key()));
+            assert_eq!(Config::parse(&config.to_json()), (config.clone(), vec![]));
+            for other in AutoPair::ALL {
+                assert_eq!(config.auto_pairs.enabled(other), other != pair || enabled);
+            }
+            config.unset(pair.key());
+            assert_eq!(config, Config::default());
+        }
+    }
+
+    let (config, problems) = Config::parse(r#"{"editor":{"autoPairBrackets":"false"}}"#);
+    assert_eq!(config, Config::default());
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains(AutoPair::Brackets.key()));
+}
+
 /// `editor.autoSave` 读三个取值，也读早先版本的开关。
 #[test]
 fn auto_save_reads_its_values_and_the_old_switch() {
@@ -397,6 +428,34 @@ fn markdown_toc_is_optional_and_independent_of_the_sidebar_outline() {
     assert!(!problems.is_empty());
 }
 
+/// `tree.sortOrder` 读 `name` 和 `modified`，缺省为默认（`Name`），其他值报告问题并忽略。
+#[test]
+fn tree_sort_order_reads_its_values_and_defaults_to_name() {
+    let (empty, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(empty.tree_sort_order, None);
+    assert_eq!(
+        empty.tree_sort_order.unwrap_or_default(),
+        TreeSortOrder::Name
+    );
+
+    for (value, expected) in [
+        ("name", TreeSortOrder::Name),
+        ("modified", TreeSortOrder::Modified),
+    ] {
+        let text = format!(r#"{{"tree":{{"sortOrder":"{value}"}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.tree_sort_order, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+    }
+
+    let (config, problems) = Config::parse(r#"{"tree":{"sortOrder":"size"}}"#);
+    assert_eq!(config.tree_sort_order, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("tree.sortOrder"), "{problems:?}");
+}
+
 /// `editor.findInFiles` 读 `sidebar` 和 `dialog`，其他值报告问题并忽略。
 #[test]
 fn find_in_files_reads_its_values() {
@@ -448,21 +507,6 @@ fn terminal_cursor_settings_round_trip_and_reject_invalid_values() {
 }
 
 #[test]
-fn terminal_application_priority_is_optional_and_round_trips() {
-    assert_eq!(Config::default().terminal_application_priority, None);
-    for enabled in [true, false] {
-        let text = format!(r#"{{"terminal":{{"applicationPriority":{enabled}}}}}"#);
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty());
-        assert_eq!(config.terminal_application_priority, Some(enabled));
-        assert_eq!(Config::parse(&config.to_json()).0, config);
-    }
-    let (config, problems) = Config::parse(r#"{"terminal":{"applicationPriority":"true"}}"#);
-    assert_eq!(config.terminal_application_priority, None);
-    assert!(!problems.is_empty());
-}
-
-#[test]
 fn empty_and_partial_configs_fall_back_to_defaults() {
     let (config, problems) = Config::parse("{}");
     assert_eq!(config, Config::default());
@@ -481,6 +525,7 @@ fn reads_every_field() {
                 "editor": {
                     "font": "Helvetica Neue",
                     "size": 14.5,
+                    "lineHeight": 1.5,
                     "tabWidth": 2
                 },
                 "ui": {
@@ -501,6 +546,7 @@ fn reads_every_field() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(config.editor_font.as_deref(), Some("Helvetica Neue"));
     assert_eq!(config.editor_size, Some(14.5));
+    assert_eq!(config.editor_line_height, Some(1.5));
     assert_eq!(config.tab_width, Some(2));
     assert_eq!(
         config.ui_font.as_deref(),
@@ -545,7 +591,7 @@ fn bad_values_are_reported_and_ignored() {
     let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "boundary"}}"#);
     assert_eq!(whitespace.render_whitespace, None);
     assert!(
-        why[0].contains("none、selection、trailing 或 all"),
+        why[0].contains("none、selection、leading、trailing 或 all"),
         "{why:?}"
     );
     let (fraction, why) = Config::parse(r#"{"editor": {"tabWidth": 2.5}}"#);
@@ -652,21 +698,62 @@ fn remote_local_folders_are_normalised_and_checked() {
     );
 }
 
+/// `editor.extensionLanguages`：扩展名去掉开头的点、转成小写，语言写名字也存成 id；不是扩展名
+/// 的键、认不出的语言和不是字符串的值逐项报告。
 #[test]
-fn project_configs_only_read_the_format_section() {
+fn extension_languages_are_normalised_and_checked() {
+    let (config, problems) = Config::parse(
+        r#"{"editor": {"extensionLanguages": {
+                ".UX": "Vue",
+                "tpl": "html",
+                "d.ts": "typescript",
+                "": "json",
+                "mdx2": "cobol",
+                "conf": 1
+            }}}"#,
+    );
+    assert_eq!(
+        config.extension_languages,
+        BTreeMap::from([
+            ("tpl".to_string(), "html".to_string()),
+            ("ux".to_string(), "vue".to_string()),
+        ])
+    );
+    for expected in [
+        "editor.extensionLanguages 中的「d.ts」不是扩展名",
+        "editor.extensionLanguages 中的「」不是扩展名",
+        "editor.extensionLanguages 中有无法识别的语言「cobol」",
+        "editor.extensionLanguages.conf 应为字符串",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(expected)),
+            "{expected}：{problems:?}"
+        );
+    }
+    assert_eq!(problems.len(), 4, "{problems:?}");
+}
+
+#[test]
+fn project_configs_only_read_the_format_and_files_sections() {
     let (config, problems) = Config::parse_project(
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
+                "files": { "exclude": ["**/.vscode", 3] },
                 "editor": { "size": 30 }
             }"#,
     );
+    assert_eq!(config.files_exclude, Some(vec!["**/.vscode".to_owned()]));
     assert_eq!(config.format_on_save, Some(true));
     assert_eq!(
         config.format_commands.get("typescript").map(String::as_str),
         Some("biome format --stdin-file-path={file}")
     );
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
-    assert_eq!(problems, ["项目设置仅支持 format，已忽略 editor"]);
+    let expected = [
+        "项目设置仅支持 format 和 files，已忽略 editor",
+        "files.exclude 中的项应为字符串，已忽略",
+    ];
+    assert_eq!(problems, expected);
     assert!(!Config::parse_project("[]").1.is_empty());
 
     let dir = std::env::temp_dir().join(format!("winc-project-config-{}", std::process::id()));
@@ -708,8 +795,10 @@ fn round_trips_through_json() {
     let config = Config {
         editor_font: Some("Menlo".to_string()),
         editor_size: Some(14.0),
+        editor_line_height: Some(1.6),
         editor_font_weight: Some(500),
         editor_font_ligatures: Some(true),
+        editor_italic_comments: Some(false),
         editor_rulers: vec![80, 120],
         render_line_endings: Some(true),
         cursor_style: Some(CursorStyle::Underline),
@@ -741,8 +830,10 @@ fn round_trips_through_json() {
         restore_folder: Some(false),
         new_file_on_startup: Some(true),
         default_language: Some("markdown".to_string()),
+        extension_languages: BTreeMap::from([("ux".to_string(), "vue".to_string())]),
         detect_language_on_paste: Some(false),
         drag_and_drop: Some(false),
+        auto_pairs: AutoPairs::default(),
         open_folder_in_new_window: Some(true),
         sticky_scroll: Some(false),
         word_wrap: Some(true),
@@ -753,11 +844,15 @@ fn round_trips_through_json() {
         mark_unsaved_changes: Some(true),
         outline: Some(false),
         render_whitespace: Some(RenderWhitespace::Trailing),
+        bracket_pair_guides: Some(BracketGuides::Active),
+        bracket_pair_guides_horizontal: Some(BracketGuides::All),
+        highlight_active_bracket_pair: Some(false),
         diff_inline: Some(true),
         diff_collapse_unchanged: Some(false),
         line_numbers: Some(false),
         status_bar: Some(false),
         full_tab_names: Some(false),
+        close_tab_on_double_click: Some(true),
         restore_window: Some(false),
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
@@ -802,6 +897,7 @@ fn round_trips_through_json() {
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
         tree_hide_non_text_files: Some(true),
+        tree_sort_order: Some(TreeSortOrder::Modified),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),
@@ -875,6 +971,7 @@ fn round_trips_through_json() {
         ai_model: Some("qwen3".to_string()),
         ai_api_key: Some("sk-test".to_string()),
         ai_timeout: Some(120),
+        files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         format_commands: BTreeMap::from([(
@@ -883,6 +980,9 @@ fn round_trips_through_json() {
         )]),
         fix_on_save: Some(true),
         fix_commands: BTreeMap::from([("python".to_string(), "ruff check --fix -".to_string())]),
+        lsp_enabled: Some(false),
+        lsp_auto_start: Some(true),
+        lsp_commands: BTreeMap::from([("python".to_owned(), "pylsp".to_owned())]),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -1391,4 +1491,26 @@ fn split_preview_position_defaults_to_right_and_round_trips() {
     assert_eq!(invalid.split_preview_left, None);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("markdown.splitPreviewPosition"));
+}
+
+/// `editor.bracketPairGuides` 和 `editor.bracketPairGuidesHorizontal` 读三个取值。
+#[test]
+fn bracket_guides_read_their_values() {
+    for (value, expected) in [
+        ("false", BracketGuides::Off),
+        ("true", BracketGuides::All),
+        (r#""active""#, BracketGuides::Active),
+    ] {
+        let text = format!(
+            r#"{{"editor":{{"bracketPairGuides":{value},"bracketPairGuidesHorizontal":{value}}}}}"#
+        );
+        let (config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.bracket_pair_guides, Some(expected));
+        assert_eq!(config.bracket_pair_guides_horizontal, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()).0, config);
+    }
+    let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
+    assert_eq!(config.bracket_pair_guides, None);
+    assert!(!problems.is_empty());
 }

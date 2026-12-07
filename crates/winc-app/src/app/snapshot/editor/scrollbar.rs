@@ -1,7 +1,6 @@
 //! 滚动条常驻显示、切换文档后的溢出判断，以及 `Shift` 只影响滚轮的水平滚动。
 
 use super::*;
-use crate::app::ScrollArea;
 
 #[test]
 fn scrollbars_stay_visible_while_content_overflows() {

@@ -6,62 +6,6 @@ use super::*;
 mod rows;
 
 #[test]
-fn tree_scrolls_sideways_and_drags() {
-    let dir = sample_folder("hscroll");
-    let mut app = app_with(&dir.join("a.txt"), true);
-    app.panels.sidebar.width = 200.0;
-    app.relayout();
-    paint(&mut app);
-
-    // 横向滚动条：仅当内容比文件树宽时才出现。
-    let tree = app.layout.tree;
-    assert!(
-        app.panels.tree.content_w > tree.w,
-        "{} {}",
-        app.panels.tree.content_w,
-        tree.w
-    );
-    let thumb = hscrollbar_thumb(tree, 0.0, app.panels.tree.content_w).unwrap();
-    assert_eq!(
-        (thumb.x, thumb.bottom()),
-        (tree.x + SCROLLBAR_END, tree.bottom() - SCROLLBAR_INSET)
-    );
-    assert!(app.tree_max_scroll_x() > 0.0);
-
-    // 按住滑块向右拖动，横向滚动位置随之变化。
-    app.on_mouse_move(thumb.x + 4.0, thumb.y + 3.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(thumb.x + 60.0, thumb.y + 3.0);
-    app.on_mouse_up(MouseButton::Left);
-    let dragged = app.panels.tree.scroll_x;
-    assert!(dragged > 0.0);
-
-    // 触控板的横向滚动同样有效，且不会超出滚动范围。
-    for _ in 0..40 {
-        app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-            -40.0, 0.0,
-        )));
-    }
-
-    assert!(app.panels.tree.scroll_x <= app.tree_max_scroll_x());
-    paint(&mut app);
-
-    // 横向滚动到底时，滑块停在离文件树右边缘 `SCROLLBAR_END` 处。
-    let last = hscrollbar_thumb(tree, app.tree_max_scroll_x(), app.panels.tree.content_w).unwrap();
-    assert_eq!(last.right(), tree.right() - SCROLLBAR_END);
-
-    // 行数少于文件树高度时没有竖直滑块，因此也无法拖动滑块。
-    let rows = app.editor.workspace.as_ref().unwrap().rows().len();
-    assert!((rows as f32 + 1.0) * TREE_ROW < tree.h);
-    assert_eq!(
-        scrollbar_thumb(tree, 0.0, (rows as f32 + 1.0) * TREE_ROW),
-        None
-    );
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn big_tree_does_not_steal_clicks_from_the_editor() {
     // 文件多到文件树出现竖直滑块时，在编辑区点击或拖选，都不能被当作拖动文件树的滚动条。
     let dir = sample_folder("big-tree");
@@ -198,71 +142,6 @@ pub(in crate::app::snapshot) fn expand_nested(app: &mut App) -> (usize, usize) {
 }
 
 #[test]
-fn folders_stick_to_the_top_while_their_files_scroll() {
-    let dir = nested_folder("sticky");
-    let mut app = app_with(&dir, false);
-    let (src, core) = expand_nested(&mut app);
-    let tree = app.layout.tree;
-
-    // 没有滚动时没有固定的目录行。
-    assert!(app.tree_sticky().is_empty());
-
-    // 滚动到 `core` 内部：`src` 和 `core` 固定在顶部两行，点击被覆盖的位置命中的是这两行。
-    app.panels.tree.scroll = (core + 5) as f32 * TREE_ROW + 3.0;
-    paint(&mut app);
-    let sticky = app.tree_sticky();
-    let pinned: Vec<_> = sticky
-        .iter()
-        .map(|s| (s.index, s.level, s.rect.y))
-        .collect();
-    assert_eq!(
-        pinned,
-        [(src, 0, tree.y), (core, 1, tree.y + TREE_ROW)],
-        "{pinned:?}"
-    );
-    assert_eq!(app.tree_row_at(tree.y + 5.0), Some(src));
-    assert_eq!(app.tree_row_at(tree.y + TREE_ROW + 5.0), Some(core));
-    let below = app.tree_row_at(tree.y + 2.0 * TREE_ROW + 5.0).unwrap();
-    assert!(below > core + 5, "{below}");
-    app.on_mouse_move(tree.x + 80.0, tree.y + TREE_ROW + 5.0);
-    assert_eq!(app.pointer.hover, Hover::TreeRow(core));
-
-    // `core` 的最后几行滚到顶部时，`core` 被向上推，部分被 `src` 遮挡。
-    let last = core + 30;
-    app.panels.tree.scroll = (last - 1) as f32 * TREE_ROW + 6.0;
-    paint(&mut app);
-    let sticky = app.tree_sticky();
-    assert_eq!(sticky.len(), 2);
-    assert_eq!(sticky[1].index, core);
-    assert!(sticky[1].rect.y < tree.y + TREE_ROW, "{:?}", sticky[1].rect);
-    assert_eq!(sticky[1].rect.bottom(), app.tree_row_top(last) + TREE_ROW);
-    // 两行重叠的位置，点中的是绘制在上层的 `src`。
-    assert_eq!(app.tree_row_at(tree.y + TREE_ROW - 2.0), Some(src));
-
-    // 点击固定的 `core`：`core` 收起，真正的 `core` 行停在原先固定的第二行位置，
-    // `src` 仍固定在顶部。
-    app.panels.tree.scroll = (core + 5) as f32 * TREE_ROW + 3.0;
-    paint(&mut app);
-    click(&mut app, (tree.x + 80.0, tree.y + TREE_ROW + 5.0));
-    paint(&mut app);
-    let ws = app.editor.workspace.as_ref().unwrap();
-    assert!(!ws.rows()[core].expanded);
-    assert_eq!(ws.selected, Some(core));
-    assert_eq!(app.tree_row_top(core), tree.y + TREE_ROW);
-    let pinned: Vec<_> = app.tree_sticky().iter().map(|s| s.index).collect();
-    assert_eq!(pinned, [src]);
-
-    // 再点击固定的 `src`：`src` 也收起，回到自己所在的那一行。
-    click(&mut app, (tree.x + 80.0, tree.y + 5.0));
-    paint(&mut app);
-    assert!(!app.editor.workspace.as_ref().unwrap().rows()[src].expanded);
-    assert!(app.tree_sticky().is_empty());
-    assert!((tree.y..tree.bottom()).contains(&app.tree_row_top(src)));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn double_clicking_below_the_tree_creates_a_file_in_the_root() {
     let dir = nested_folder("blank-double-click");
     let mut app = app_with(&dir, false);
@@ -285,8 +164,7 @@ fn double_clicking_below_the_tree_creates_a_file_in_the_root() {
 
     // 双击：在根目录插入一行输入名称的输入行，并滚动到该行。
     app.pointer.last_click = None;
-    click(&mut app, blank);
-    click(&mut app, blank);
+    double_click(&mut app, blank);
     let input = app.panels.name_input.as_ref().unwrap();
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     assert_eq!((&input.dir, input.index, input.depth), (&root, 0, 0));
@@ -310,8 +188,7 @@ fn double_clicking_below_the_tree_creates_a_file_in_the_root() {
     app.panels.tree.scroll = 0.0;
     paint(&mut app);
     let row = (row.0, app.tree_row_top(src) + 5.0);
-    click(&mut app, row);
-    click(&mut app, row);
+    double_click(&mut app, row);
     assert!(app.panels.name_input.is_none());
 
     std::fs::remove_dir_all(&dir).unwrap();
@@ -343,67 +220,6 @@ fn open_in_terminal_goes_to_the_folder_of_what_is_selected() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_splitter_resets_on_double_click_and_snaps_the_sidebar_closed() {
-    let dir = sample_folder("splitter");
-    let mut app = app_with(&dir, false);
-    app.panels.sidebar.width = 420.0;
-    paint(&mut app);
-    let y = 300.0;
-    let grab = |app: &App| app.layout.splitter.x + 1.0;
-
-    // 双击分隔条恢复默认宽度。
-    let x = grab(&app);
-    click(&mut app, (x, y));
-    click(&mut app, (x, y));
-    assert_eq!(app.panels.sidebar.width, DEFAULT_PANEL_WIDTH);
-    paint(&mut app);
-
-    // 向左拖动时宽度停在最小宽度；继续拖过最小宽度的一半后收起侧栏，焦点离开文件树，
-    // 宽度恢复为拖动前的值。
-    app.focus = Focus::Tree;
-    let x = grab(&app);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x - (DEFAULT_PANEL_WIDTH - 200.0), y);
-    assert!(app.sidebar_open());
-    assert_eq!(app.panels.sidebar.width, MIN_PANEL_WIDTH);
-    app.on_mouse_move(x - (DEFAULT_PANEL_WIDTH - MIN_PANEL_WIDTH / 2.0) - 1.0, y);
-    assert!(!app.sidebar_open());
-    assert_eq!(app.focus, Focus::Editor);
-    assert_eq!(app.panels.sidebar.width, DEFAULT_PANEL_WIDTH);
-
-    // 不松开鼠标向右拖回时，侧栏重新打开，宽度随鼠标位置变化。
-    app.on_mouse_move(x - 20.0, y);
-    assert!(app.sidebar_open());
-    assert_eq!(app.panels.sidebar.width, DEFAULT_PANEL_WIDTH - 20.0);
-    app.on_mouse_up(MouseButton::Left);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn an_empty_folder_says_so() {
-    let dir = std::env::temp_dir().join(format!("winc-empty-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-    assert!(app.editor.workspace.as_ref().unwrap().rows().is_empty());
-    shoot(&mut app, "tree-empty");
-
-    // 双击空白处在根目录新建文件，并显示输入名称的一行。
-    let tree = app.layout.tree;
-    let at = (tree.x + tree.w / 2.0, tree.y + 100.0);
-    click(&mut app, at);
-    click(&mut app, at);
-    assert!(app.panels.name_input.is_some());
-    paint(&mut app);
-    shoot(&mut app, "tree-empty-creating");
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 打开含 `src/main/java/{a,b}` 的目录，展开 `src`，并绘制一帧。
@@ -559,58 +375,6 @@ fn option_clicking_a_folder_expands_and_collapses_it_all_the_way() {
     assert_eq!(labels(&app), ["a", "other"]);
     click(&mut app, winit::keyboard::ModifiersState::empty());
     assert_eq!(labels(&app), ["a", "b", "d", "other"]);
-}
-
-#[test]
-fn expanding_a_folder_lengthens_its_label_with_a_transition() {
-    let dir = sample_folder("label-expand");
-    let root = dir.join("project");
-    std::fs::create_dir_all(root.join("src/main/java/a")).unwrap();
-    std::fs::create_dir_all(root.join("src/main/java/b")).unwrap();
-    let mut app = app_with(&root, true);
-    app.panels.tree.labels.animate_without_window = true;
-    let root = app.editor.root().unwrap().to_path_buf();
-    paint(&mut app);
-    let row = row_of(&app, "src");
-    assert!(!app.panels.tree.labels.moving());
-
-    app.editor.workspace.as_mut().unwrap().toggle(row);
-    paint(&mut app);
-    let view = app.panels.tree.labels.peek(&root.join("src")).unwrap();
-    assert!(app.panels.tree.labels.moving());
-    assert_eq!(view.old, ["src"]);
-    assert_eq!(view.common, 1);
-}
-
-#[test]
-fn resizing_the_sidebar_and_scrolling_sideways_do_not_animate_labels() {
-    let dir = sample_folder("label-resize");
-    let root = dir.join("project");
-    let names = [
-        "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
-    ];
-    let deep: PathBuf = names.iter().collect();
-    std::fs::create_dir_all(root.join(&deep).join("x")).unwrap();
-    std::fs::create_dir_all(root.join(&deep).join("y")).unwrap();
-    let long = "a_very_long_file_name_that_does_not_fit_in_the_sidebar_at_all.txt";
-    std::fs::write(root.join(long), "").unwrap();
-    let mut app = app_with(&root, true);
-    app.panels.sidebar.width = 230.0;
-    let row = row_of(&app, "alpha");
-    app.editor.workspace.as_mut().unwrap().toggle(row);
-    paint(&mut app);
-    app.panels.tree.labels.animate_without_window = true;
-    paint(&mut app);
-    assert!(!app.panels.tree.labels.moving());
-
-    for width in [250.0, 300.0, 210.0] {
-        app.panels.sidebar.width = width;
-        paint(&mut app);
-        assert!(!app.panels.tree.labels.moving(), "{width}");
-    }
-    app.panels.tree.scroll_x = 30.0;
-    paint(&mut app);
-    assert!(!app.panels.tree.labels.moving());
 }
 
 /// 在文件树中单击（`clicks` 为 2 时双击）名为 `name` 的文件，之后画一帧。

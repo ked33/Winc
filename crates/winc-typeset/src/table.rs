@@ -304,6 +304,10 @@ impl Cx<'_, '_> {
             align: live
                 .as_ref()
                 .map(|(_, c, ..)| aligns.get(*c).copied().unwrap_or_default()),
+            caret_prefix: live.as_ref().and_then(|(_, _, start, _)| {
+                let caret = self.raw.as_ref()?.caret;
+                (caret < *start).then_some((caret, *start))
+            }),
             cols: widths.into(),
             rows: lines.windows(2).map(|w| w[1] - w[0]).collect(),
             head: header,
@@ -413,10 +417,10 @@ impl Cx<'_, '_> {
         style: Para,
         pad_x: f32,
     ) -> (f32, f32) {
-        let (lo, hi) = cell.map_or((0.0, 0.0), |cell| self.measure(cell, style));
+        let (lo, hi, atom) = cell.map_or((0.0, 0.0, 0.0), |cell| self.measure(cell, style));
         // 公式不可拆分；普通长网址、路径和代码允许折行，避免撑宽整表。
         let math = cell.is_some_and(|cell| cell.runs().any(|(_, style)| style.has(Style::MATH)));
-        let lo = if math { lo } else { lo.min(style.size * 5.0) };
+        let lo = if math { lo } else { lo.min(style.size * 5.0) }.max(atom);
         (lo + pad_x * 2.0, hi + pad_x * 2.0)
     }
 }

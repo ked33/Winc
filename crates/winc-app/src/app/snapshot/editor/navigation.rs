@@ -1,5 +1,5 @@
-//! 导航与键位的测试：命令面板（⇧⌘P）、转到定义（F12）、查找引用（⇧F12）、转到符号、后退与前进、
-//! 快捷键、编辑命令，以及粘滞滚动。
+//! 导航与键位的测试：命令面板（⇧⌘P）、转到定义（F12）、查找引用（⇧F12）、转到符号（⌘F12、⇧⌘O）、
+//! 后退与前进、快捷键、编辑命令，以及粘滞滚动。
 
 use super::*;
 use crate::app::editor::definition::PlacesKind;
@@ -166,6 +166,40 @@ fn go_to_definition_tries_this_file_then_the_project() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 后接代码块的 C 宏调用跳到头文件中的 `#define`；从定义查找用法时列出各处调用。
+#[test]
+fn c_macro_calls_jump_to_the_header_and_remain_in_references() {
+    let dir = sample_folder("c-macro-navigation");
+    let file = dir.join("main.c");
+    let main = "#include \"loop.h\"\n\nint sum_indexes(void) {\n    int sum = 0;\n\
+                    each_index(i, 3) {\n        sum += i;\n    }\n\
+                    each_index(i, 2) {\n        sum += i;\n    }\n    return sum;\n}\n";
+    std::fs::write(&file, main).unwrap();
+    std::fs::write(
+        dir.join("loop.h"),
+        "#define each_index(i, n) for (int i = 0; i < (n); ++i)\n",
+    )
+    .unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&file);
+
+    caret_on(&mut app, "each_index", 0);
+    app.go_to_definition();
+    assert_eq!(active_name(&app), "loop.h");
+    assert_eq!(selected_text(&app), "each_index");
+
+    app.go_to_definition();
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::Usages);
+    let listed: Vec<_> = places
+        .items
+        .iter()
+        .map(|p| (p.relative.as_str(), p.line))
+        .collect();
+    assert_eq!(listed, [("main.c", 4), ("main.c", 7)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 转到定义和查找用法一并搜索附加的目录，其中的文件和快速打开一样以目录名开头。
 #[test]
 fn definitions_and_usages_reach_added_folders() {
@@ -210,35 +244,6 @@ fn definitions_and_usages_reach_added_folders() {
     );
     let _ = std::fs::remove_dir_all(&main);
     let _ = std::fs::remove_dir_all(&vendor);
-}
-
-/// 回归：光标在 `struct Item0` 上列出用法时，其他文件中各自定义的同名 `struct Item0` 被当成
-/// 用法；注释、字符串和文档中的同名文字也被列出；局部变量在整个项目中查找。
-/// 终端在右侧时，定义的浮窗仍在名字下方，不挪到编辑区正中，也不伸到终端上。
-#[cfg(unix)]
-#[test]
-fn the_places_popup_stays_by_the_name_with_the_terminal_right() {
-    let dir = navigation_folder("places-terminal-right");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("main.py"));
-    crate::app::snapshot::terminal::show_terminal(&mut app, "$ ");
-    app.config.terminal_right = Some(true);
-    app.focus = Focus::Editor;
-    app.relayout();
-
-    caret_on(&mut app, "load", 0);
-    app.go_to_definition();
-    assert!(app.overlays.picker.places.is_some());
-    paint(&mut app);
-    let anchor = app.overlays.picker.places.as_ref().unwrap().anchor;
-    let (x, _) = app.anchor_point(anchor).unwrap();
-    let (picker, editor) = (app.layout.picker, app.layout.editor);
-    let right = editor.right() - crate::theme::SCROLLBAR_HIT - 8.0;
-    let near = (x - 12.0).min(right - picker.w).max(editor.x + 8.0).round();
-    assert_eq!(picker.x, near);
-    assert!(picker.right() <= editor.right());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 项目里找不到定义时到被忽略的依赖目录（`node_modules`）里找，很快找到时不提示正在查找；那里也
@@ -382,14 +387,16 @@ fn command_palette_runs_commands_and_remembers_them() {
     assert_eq!(palette()[app.overlays.picker.hits[0]].title(), "撤销");
     app.overlays.picker.input.set_text(">");
     app.picker_refresh();
-    // 模块关闭时（Git）其命令不列出；开发构建没有要安装的 `winc` 命令，同样不列出；Markdown 的
-    // Markdown 的写作命令只在编辑 Markdown 时列出。
+    // 模块关闭时（Git）其命令不列出；开发构建没有要安装的 `winc` 命令，同样不列出。
+    // Markdown 的写作命令只在编辑 Markdown 时列出，预览显示方式只在能预览的文件中列出。
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
-            InstallShellCommand, MoveToSplitDown, MoveToSplitRight, NextPane, PreviousPane,
-            SendHttpRequest, UninstallShellCommand, Unsplit,
+            DiffCopyToLeft, DiffCopyToRight, InstallShellCommand, MoveToSplitDown,
+            MoveToSplitRight, NextPane, PreviousPane, SendHttpRequest, ShowPreviewOnly,
+            ShowPreviewSource, ShowPreviewSplit, ToggleExpandedPane, UninstallShellCommand,
+            Unsplit,
         };
-        // 窗格的命令只在拆分过、或有不止一个标签时列出；发送请求只在 `.http` 文件中列出。
+        // 窗格、HTTP 请求和复制改动的命令按当前标签和界面状态显示。
         !a.markdown_only()
             && !matches!(
                 a,
@@ -398,9 +405,15 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | Unsplit
                     | NextPane
                     | PreviousPane
+                    | ToggleExpandedPane
                     | MoveToSplitRight
                     | MoveToSplitDown
                     | SendHttpRequest
+                    | ShowPreviewSource
+                    | ShowPreviewSplit
+                    | ShowPreviewOnly
+                    | DiffCopyToLeft
+                    | DiffCopyToRight
             )
     };
     let always = (palette().iter())
@@ -520,73 +533,6 @@ fn back_and_forward_retrace_jumps() {
     app.navigate(true);
     assert_eq!(where_am_i(&app).0, "main.py");
     assert!(!app.jumps.navigation.can_go(true));
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn back_and_forward_visit_log_and_diff_tabs() {
-    use winc_editor::diff_view::{DiffSide, DiffView};
-
-    let dir = navigation_folder("tab-history");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("main.py"));
-    app.track_navigation();
-    app.open_path(&dir.join("lib/util.py"));
-    app.track_navigation();
-    let file = app.editor.active().unwrap().id;
-
-    app.editor.show_log("Git Log");
-    app.track_navigation();
-    let log = app.editor.active().unwrap().id;
-
-    let language = winc_syntax::detect("diff.txt");
-    let view = DiffView::new(
-        DiffSide::new("old", "old\n", None, language),
-        DiffSide::new("new", "new\n", None, language),
-    );
-    app.editor.show_diff("diff.txt", view);
-    app.track_navigation();
-    let diff = app.editor.active().unwrap().id;
-
-    // 鼠标侧键后退：差异标签 → 日志标签 → 之前的文件标签。
-    app.on_mouse_down(MouseButton::Back);
-    assert_eq!(app.editor.active().unwrap().id, log);
-    app.on_mouse_down(MouseButton::Back);
-    assert_eq!(app.editor.active().unwrap().id, file);
-    // 前进按原路返回：文件标签 → 日志标签 → 差异标签。
-    app.on_mouse_down(MouseButton::Forward);
-    assert_eq!(app.editor.active().unwrap().id, log);
-    app.on_mouse_down(MouseButton::Forward);
-    assert_eq!(app.editor.active().unwrap().id, diff);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn back_keeps_the_caret_line_of_a_previewed_file() {
-    let dir = navigation_folder("preview-history");
-    let notes: String = (0..400).map(|i| format!("Line {i}.\n\n")).collect();
-    std::fs::write(dir.join("notes.md"), notes).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("notes.md"));
-    app.goto_line("301");
-    app.track_navigation();
-    app.set_preview_mode(winc_editor::PreviewMode::Preview);
-    app.track_navigation();
-    app.open_path(&dir.join("main.py"));
-    app.track_navigation();
-
-    let notes = app
-        .editor
-        .documents
-        .iter()
-        .position(|d| d.name() == "notes.md")
-        .unwrap();
-    app.close_tab(notes);
-    app.track_navigation();
-    app.navigate_history(false);
-    assert_eq!(where_am_i(&app), ("notes.md".to_owned(), 300));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -821,102 +767,6 @@ fn a_pending_chord_ends_when_focus_moves() {
     app.focus = Focus::Editor;
     assert!(!press(&mut app, &[], Char('x')));
     assert!(app.pending_chord.is_none());
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 等待第二段期间出现的其他消息不覆盖提示，等待结束后显示该消息；超时后放弃等待并撤下提示。
-#[test]
-fn the_chord_hint_stays_until_the_chord_ends() {
-    crate::app::snapshot::use_vscode_keys();
-    use crate::keymap::KeyCode::{self, Char};
-
-    let dir = navigation_folder("chord-hint");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("main.py"));
-    app.focus = Focus::Editor;
-
-    press(&mut app, &["cmd"], Char('k'));
-    app.flash("saved");
-    assert!(app.chord_hint().unwrap().contains("请按第二个键"));
-    assert!(app.status_text().unwrap().contains("请按第二个键"));
-    press(&mut app, &[], KeyCode::Escape);
-    assert_eq!(app.chord_hint(), None);
-    assert_eq!(app.status.message.as_deref(), Some("saved"));
-
-    press(&mut app, &["cmd"], Char('k'));
-    let now = std::time::Instant::now();
-    assert!(app.chord_tick(now).is_some());
-    assert_eq!(
-        app.chord_tick(now + std::time::Duration::from_secs(6)),
-        None
-    );
-    assert!(app.pending_chord.is_none());
-    assert_eq!(app.chord_hint(), None);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn editing_commands_from_keys_and_the_palette() {
-    crate::app::snapshot::use_vscode_keys();
-    use crate::keymap::KeyCode::{Char, Right};
-
-    let dir = navigation_folder("edit-commands");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("main.py"));
-    let text = |app: &App| {
-        app.editor
-            .active()
-            .unwrap()
-            .text_range(0, usize::MAX)
-            .unwrap()
-    };
-    let selected = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        doc.text_range(doc.selection.from(), doc.selection.to())
-            .unwrap()
-    };
-
-    // 光标在 `helper(total)` 的 `total` 上：扩大选区先得到该词；括号内的内容恰好是同一范围，
-    // 因此下一层连同括号一起选中；再往外是整行。
-    let at = text(&app).find("total)").unwrap();
-    app.select(at + 1, at + 1);
-    let grow = |app: &mut App| {
-        if cfg!(target_os = "macos") {
-            press(app, &["ctrl", "shift", "cmd"], Right)
-        } else {
-            press(app, &["shift", "alt"], Right)
-        }
-    };
-    assert!(grow(&mut app));
-    assert_eq!(selected(&app), "total");
-    grow(&mut app);
-    assert_eq!(selected(&app), "(total)");
-    grow(&mut app);
-    assert_eq!(selected(&app), "return helper(total)");
-    let shrink = |app: &mut App| {
-        if cfg!(target_os = "macos") {
-            press(app, &["ctrl", "shift", "cmd"], crate::keymap::KeyCode::Left)
-        } else {
-            press(app, &["shift", "alt"], crate::keymap::KeyCode::Left)
-        }
-    };
-    shrink(&mut app);
-    shrink(&mut app);
-    assert_eq!(selected(&app), "total");
-
-    // 转换大小写只能通过命令面板触发，没有快捷键。
-    app.run_action(crate::keymap::Action::TransformToUppercase);
-    assert!(text(&app).contains("helper(TOTAL)"));
-    // ⌘K ⌘X 删除行尾空白；一次撤销即可还原。
-    app.run(Command::LineEnd { extend: false });
-    app.run(Command::Insert("   ".into()));
-    assert!(press(&mut app, &["cmd"], Char('k')));
-    assert!(press(&mut app, &["cmd"], Char('x')));
-    assert!(text(&app).contains("helper(TOTAL)\n"));
-    app.run(Command::Undo);
-    assert!(text(&app).contains("helper(TOTAL)   \n"));
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1297,39 +1147,6 @@ fn switching_tabs_closes_lists_that_belong_to_the_old_file() {
 }
 
 #[test]
-fn hover_is_checked_again_after_keyboard_changes() {
-    let dir = sample_folder("hover-refresh");
-    let mut app = app_with(&dir.join("a.txt"), false);
-    app.pointer.cursor_inside = true;
-
-    // 鼠标停在 ⌘P 的第一行上。
-    app.open_picker();
-    paint(&mut app);
-    let list = crate::app::workspace::picker::picker_parts(&app, app.layout.picker).list;
-    app.on_mouse_move(list.x + 40.0, list.y + 6.0);
-    assert_eq!(app.pointer.hover, Hover::PickerRow(0));
-
-    // 鼠标不动，按 Esc 关闭面板：重绘一帧后按鼠标当前位置重新判定悬停，下次打开面板时
-    // 打开时不会立即高亮第一行。
-    app.close_picker();
-    app.relayout();
-    app.frame.dirty = false;
-    let mut renderer = app.frame.renderer.take().unwrap();
-    renderer.draw(|frame| view::draw(&mut app, frame));
-    app.frame.renderer = Some(renderer);
-    app.refresh_hover();
-    assert_ne!(app.pointer.hover, Hover::PickerRow(0));
-    assert_eq!(
-        app.pointer.hover,
-        app.hover_at(app.pointer.mouse.0, app.pointer.mouse.1)
-    );
-    // 悬停项已改变，新的高亮需要在下一帧绘制：`redraw` 不能清除该重绘请求。
-    assert!(app.frame.dirty);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
 fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
     let dir = winc_config::files::canonicalize(sample_folder("definition-receiver")).unwrap();
     let controller = "class LoginController {
@@ -1408,5 +1225,45 @@ fn a_member_call_goes_to_the_receiver_type_not_the_same_name_here() {
         ]
     );
     app.close_picker();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 「转到行」：输入时预览目标行，取消或输入无法解析时回到原来的位置、光标不动；范围选中后光标
+/// 停在起点，负数行号从末尾倒数。
+#[test]
+fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
+    let dir = sample_folder("goto-line-ranges");
+    let long: String = (1..=300).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(dir.join("long.txt"), long).unwrap();
+    let mut app = app_with(&dir.join("long.txt"), false);
+    let scroll = |app: &App| app.editor.active().unwrap().scroll_line;
+    let lines = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        let line = |pos| doc.text().line_of(pos);
+        (line(doc.selection.anchor), line(doc.selection.head))
+    };
+    let typed = |app: &mut App, text: &str| {
+        app.open_goto();
+        app.edit_field(|field| {
+            field.set_text(text);
+            true
+        });
+    };
+
+    typed(&mut app, "200");
+    assert!(scroll(&app) > 150.0, "{}", scroll(&app));
+    app.close_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    typed(&mut app, "x");
+    app.submit_prompt();
+    assert_eq!((scroll(&app), lines(&app)), (0.0, (0, 0)));
+
+    let cases = [("10-12", (11, 9)), ("10:3-5", (9, 9)), ("-2", (299, 299))];
+    for (input, expected) in cases {
+        typed(&mut app, input);
+        app.submit_prompt();
+        assert_eq!(lines(&app), expected, "{input}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

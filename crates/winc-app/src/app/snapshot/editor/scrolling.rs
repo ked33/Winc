@@ -1,7 +1,4 @@
-//! 编辑区滚动与焦点的测试：跳转时的平滑滚动、鼠标滚轮的过渡和每格的距离、查找把远处的匹配滚到
-//! 正中、拖选停在编辑区外时的持续滚动，以及有无焦点时选区与当前行的绘制。
-
-use std::time::Duration;
+//! 编辑区滚动与焦点的测试：平滑滚动途中点击的落点，以及窗口未获得焦点时按键恢复光标。
 
 use super::*;
 use crate::app::Clock;
@@ -294,6 +291,10 @@ fn input_to_an_unfocused_window_brings_back_the_caret() {
     let path = dir.join("a.txt");
     std::fs::write(&path, "one\ntwo\n").unwrap();
     let mut app = app_with(&path, false);
+    // 焦点在别处或窗口不在前台时，编辑区按无焦点绘制（选区变淡、当前行不高亮）。
+    app.focus = Focus::Tree;
+    app.window.focused = true;
+    assert!(!app.editor_focused());
     app.focus = Focus::Editor;
     app.window.focused = false;
     assert!(!app.editor_focused());
@@ -357,19 +358,27 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     // 向下滚动 30 行：时钟过半时位于缓出曲线的对应位置。
     let half = Clock::stopped(LENGTH, LENGTH / 2);
     let progress = half.progress();
-    app.start_wheel_glide((0.0, -30.0 * lh), half);
+    frozen_wheel(&mut app, (0.0, -30.0 * lh), LENGTH, LENGTH / 2);
     app.advance_wheel_glide();
     assert!((scroll(&app) - 30.0 * f64::from(progress)).abs() < 0.01);
     assert!(app.scroll.wheel.glide.is_some());
     assert!(app.animating());
 
     // 过渡途中再次滚动：未完成的距离计入新的总距离。
-    app.start_wheel_glide((0.0, -10.0 * lh), Clock::stopped(LENGTH, LENGTH));
+    frozen_wheel(&mut app, (0.0, -10.0 * lh), LENGTH, LENGTH);
     app.advance_wheel_glide();
     assert!((scroll(&app) - 40.0).abs() < 0.01);
     assert!(app.scroll.wheel.glide.is_none());
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 固定本次过渡的采样时刻；边界或零位移没有创建过渡时保持为空。
+fn frozen_wheel(app: &mut App, delta: (f32, f32), duration: Duration, elapsed: Duration) {
+    app.start_wheel_glide(delta);
+    if let Some(glide) = app.scroll.wheel.glide.as_mut() {
+        glide.freeze(duration, elapsed);
+    }
 }
 
 /// 反向滚轮立即从显示位置往回走，不先消耗上一次同方向的剩余距离。
@@ -381,11 +390,11 @@ fn reversing_the_wheel_discards_the_previous_direction() {
     app.set_active_scroll(100.0);
     let lh = app.fonts.line_height;
     let length = Duration::from_millis(100);
-    app.start_wheel_glide((0.0, -40.0 * lh), Clock::stopped(length, length / 2));
+    frozen_wheel(&mut app, (0.0, -40.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     let shown = scroll(&app);
     assert!(shown > 100.0 && shown < 140.0);
-    app.start_wheel_glide((0.0, 4.0 * lh), Clock::stopped(length, length));
+    frozen_wheel(&mut app, (0.0, 4.0 * lh), length, length);
     app.advance_wheel_glide();
     assert!((scroll(&app) - (shown - 4.0)).abs() < 0.01);
     assert!(app.scroll.wheel.glide.is_none());
@@ -401,7 +410,7 @@ fn disabling_wheel_smoothing_finishes_the_original_document() {
     let lh = app.fonts.line_height;
     let length = Duration::from_millis(100);
     app.config.smooth_scrolling = Some(true);
-    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    frozen_wheel(&mut app, (0.0, -20.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     assert!(scroll(&app) > 0.0 && scroll(&app) < 20.0);
     app.settings.open = true;
@@ -426,7 +435,7 @@ fn finishing_wheel_smoothing_preserves_pane_and_document_ownership() {
     let lh = app.fonts.line_height;
     let length = Duration::from_millis(100);
     app.with_pane(left.id, |app| {
-        app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+        frozen_wheel(app, (0.0, -20.0 * lh), length, length / 2);
     });
     app.advance_wheel_glide();
     app.finish_wheel_glide();
@@ -436,7 +445,7 @@ fn finishing_wheel_smoothing_preserves_pane_and_document_ownership() {
 
     let text = app.layout.text;
     app.pointer.mouse = (text.x + 100.0, text.y + 100.0);
-    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    frozen_wheel(&mut app, (0.0, -20.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     let old = app.scroll.wheel.glide.take();
     app.open_path(&dir.join("short.rs"));
@@ -456,7 +465,7 @@ fn direct_scroll_input_cancels_the_wheel_remainder() {
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
     let lh = app.fonts.line_height;
     let length = Duration::from_millis(100);
-    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    frozen_wheel(&mut app, (0.0, -20.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     let before = scroll(&app);
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
@@ -469,7 +478,7 @@ fn direct_scroll_input_cancels_the_wheel_remainder() {
     app.advance_wheel_glide();
     assert_eq!(scroll(&app), taken);
 
-    app.start_wheel_glide((0.0, -20.0 * lh), Clock::stopped(length, length / 2));
+    frozen_wheel(&mut app, (0.0, -20.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     let editor = app.layout.editor;
     app.on_mouse_move(editor.right() - 4.0, editor.y + editor.h / 2.0);
@@ -491,18 +500,17 @@ fn wheel_glides_stop_at_document_edges() {
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
     let lh = app.fonts.line_height;
     let length = Duration::from_millis(100);
-    let half = Clock::stopped(length, length / 2);
-    app.start_wheel_glide((0.0, 0.0), half);
+    frozen_wheel(&mut app, (0.0, 0.0), length, length / 2);
     assert!(app.scroll.wheel.glide.is_none());
-    app.start_wheel_glide((0.0, lh), half);
+    frozen_wheel(&mut app, (0.0, lh), length, length / 2);
     assert!(app.scroll.wheel.glide.is_none());
     let end = app.max_scroll_line();
     app.set_active_scroll(end - 1.0);
-    app.start_wheel_glide((0.0, -100.0 * lh), half);
+    frozen_wheel(&mut app, (0.0, -100.0 * lh), length, length / 2);
     app.advance_wheel_glide();
     assert_eq!(scroll(&app), end);
     assert!(app.scroll.wheel.glide.is_none());
-    app.start_wheel_glide((0.0, -lh), half);
+    frozen_wheel(&mut app, (0.0, -lh), length, length / 2);
     assert!(app.scroll.wheel.glide.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -528,38 +536,23 @@ fn document_wheel_smoothing_is_opt_in_and_requires_a_display_link() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 连续滚动不中断显示位置，结束时包含所有已接收的格数。
 #[test]
-fn quick_wheel_notches_shorten_the_glide() {
-    use crate::app::scroll::wheel::wheel_glide_length;
-
-    let ms = Duration::from_millis;
-    // 单独的一格和间隔较长的一格按完整时长过渡。
-    assert_eq!(wheel_glide_length(None), SCROLL_GLIDE);
-    assert_eq!(wheel_glide_length(Some(ms(400))), SCROLL_GLIDE);
-    // 回归：每格都按完整时长重新计时时，快速转动滚轮会使画面越来越落后于滚轮。过渡时长取
-    // 两格间隔的两倍，最短 50 毫秒。
-    assert_eq!(wheel_glide_length(Some(ms(40))), ms(80));
-    assert_eq!(wheel_glide_length(Some(ms(8))), ms(50));
-}
-
-#[test]
-fn a_fast_spinning_wheel_keeps_the_view_close() {
-    use crate::app::scroll::wheel::wheel_glide_length;
-
+fn successive_wheel_notches_keep_moving_and_preserve_the_total_distance() {
     let (mut app, dir) = long_file("wheel-spin");
     let text = app.layout.text;
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
     let notch = 3.0 * app.fonts.line_height;
-    // 每 10 毫秒一格（滚轮快速转动）：下一格到来时，上一格的过渡进行到 10 毫秒处。
     let interval = Duration::from_millis(10);
-    let length = wheel_glide_length(Some(interval));
     for _ in 0..20 {
-        app.start_wheel_glide((0.0, -notch), Clock::stopped(length, interval));
+        let before = scroll(&app);
+        frozen_wheel(&mut app, (0.0, -notch), SCROLL_GLIDE, interval);
         app.advance_wheel_glide();
+        assert!(scroll(&app) > before);
     }
-    // 画面落后于滚轮约一格；按完整时长重新计时时落后三格以上。
-    let behind = 20.0 * 3.0 - scroll(&app);
-    assert!(behind < 3.0 * 1.2, "{behind}");
+    app.finish_wheel_glide();
+    assert!((scroll(&app) - 60.0).abs() < 0.01);
+    assert!(app.scroll.wheel.glide.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -713,7 +706,7 @@ fn a_wheel_glide_finishes_in_the_area_it_started_in() {
     let text = app.layout.text;
     let lh = app.fonts.line_height;
     app.on_mouse_move(text.x + 40.0, text.y + 40.0);
-    app.start_wheel_glide((0.0, -10.0 * lh), Clock::stopped(LENGTH, LENGTH / 2));
+    frozen_wheel(&mut app, (0.0, -10.0 * lh), LENGTH, LENGTH / 2);
     app.advance_wheel_glide();
     let halfway = scroll(&app);
     assert!(halfway > 0.0 && halfway < 10.0);
@@ -722,7 +715,7 @@ fn a_wheel_glide_finishes_in_the_area_it_started_in() {
     app.on_mouse_move(side.x + 20.0, side.y + 80.0);
     let tree = app.panels.tree.scroll;
     if let Some(glide) = app.scroll.wheel.glide.as_mut() {
-        glide.clock = Clock::stopped(LENGTH, LENGTH);
+        glide.freeze(LENGTH, LENGTH);
     }
     app.advance_wheel_glide();
     assert!((scroll(&app) - 10.0).abs() < 0.01, "{}", scroll(&app));
