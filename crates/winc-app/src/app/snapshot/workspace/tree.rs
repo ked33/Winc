@@ -336,11 +336,6 @@ fn supported_text_file_filter_follows_the_window_settings_and_folder() {
     assert!(visible(&app, &nested));
 }
 
-/// 在文件树里按下方向键等命名键。
-fn press_tree_key(app: &mut App, key: winit::keyboard::NamedKey) {
-    app.on_key_tree(&winit::keyboard::Key::Named(key));
-}
-
 #[test]
 fn option_clicking_a_folder_expands_and_collapses_it_all_the_way() {
     let dir = sample_folder("recursive-click");
