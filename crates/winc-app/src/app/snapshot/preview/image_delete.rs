@@ -57,7 +57,7 @@ fn delete_and_undo(app: &mut App, original: &str, expected: &str) {
     let selection = app.editor.active().unwrap().selection;
     app.press_editor_key(NamedKey::Backspace);
     settle(app);
-    assert_eq!(doc_text(app), expected);
+    assert_eq!(doc_text(app), expected, "source={original:?}");
     assert!(app.editor.active().unwrap().selection.is_empty());
     app.run(Command::Undo);
     settle(app);
@@ -103,24 +103,26 @@ fn dragging_either_direction_deletes_complete_markdown_and_html_image_syntax() {
     }
 }
 
-/// 多行图片的内部换行不是多个可见段落；CRLF 行尾与相邻正文必须保持完整。
+/// Markdown 和 HTML 图片都只收回自身的分隔行；CRLF 行尾与相邻正文必须保持完整。
 #[test]
-fn multiline_image_deletion_collapses_only_its_own_standalone_separator() {
-    for ending in ["\n", "\r\n"] {
-        let image = MULTILINE_IMAGE.replace('\n', ending);
-        for (before, after, expected) in [
-            ("前文\n\n", "\n\n后文\n", "前文\n\n\n后文\n"),
-            ("前文", "后文\n", "前文后文\n"),
-        ] {
-            let source = format!(
-                "{}{image}{}",
-                before.replace('\n', ending),
-                after.replace('\n', ending)
-            );
-            let (mut app, dir) = open_images("md-multiline-image-separator", &source);
-            put_caret(&mut app, &image, true);
-            delete_and_undo(&mut app, &source, &expected.replace('\n', ending));
-            let _ = std::fs::remove_dir_all(dir);
+fn image_deletion_collapses_only_its_own_standalone_separator() {
+    for source_image in ["![标志](logo.svg)", HTML_IMAGE, MULTILINE_IMAGE] {
+        for ending in ["\n", "\r\n"] {
+            let image = source_image.replace('\n', ending);
+            for (before, after, expected) in [
+                ("前文\n\n", "\n\n后文\n", "前文\n\n\n后文\n"),
+                ("前文", "后文\n", "前文后文\n"),
+            ] {
+                let source = format!(
+                    "{}{image}{}",
+                    before.replace('\n', ending),
+                    after.replace('\n', ending)
+                );
+                let (mut app, dir) = open_images("md-image-own-separator", &source);
+                put_caret(&mut app, &image, true);
+                delete_and_undo(&mut app, &source, &expected.replace('\n', ending));
+                let _ = std::fs::remove_dir_all(dir);
+            }
         }
     }
 }

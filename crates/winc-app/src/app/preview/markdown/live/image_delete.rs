@@ -75,7 +75,7 @@ impl App {
         }
         let first = rope.byte_to_line(remove.start);
         let last = rope.byte_to_line(remove.end);
-        if first < last
+        if self.live_collapsible_line() != Some(first)
             && (first == 0 || line_is_blank(rope, first - 1))
             && last + 1 < rope.len_lines()
             && line_is_blank(rope, last + 1)
@@ -88,8 +88,8 @@ impl App {
                 .chars()
                 .all(char::is_whitespace)
         {
-            // 多行 HTML 图片仍是一个可见对象；与单行图片删空段落一样收回一个分隔行。
-            // 单行路径由 apply_live_edit 处理，多行则把完整行尾并入同一笔删除事务。
+            // HTML 图片所在的叶子不是正文，单行和多行写法都无法走通用段落清理。
+            // 仅在通用路径不会收回本段分隔行时，把完整行尾并入同一笔删除，避免重复清理。
             remove.end = rope.line_to_byte(last + 1);
         }
         let after = winc_core::Selection::point(rope.byte_to_char(remove.start));
