@@ -533,7 +533,7 @@ fn out_of_order_image_completions_match_a_fresh_layout() {
         app.scroll_markdown_to(scroll);
         draw_once(&mut app);
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        let top = crate::layout::drawn_scroll(app.preview.markdown.scroll()) - laid.pad;
+        let top = app.preview.markdown.scroll() - laid.pad;
         let visible = laid.blocks_in(top, top + app.preview.markdown.area.h);
         assert!(visible.contains(&middle));
         assert!(!visible.contains(&image_blocks[0]) && !visible.contains(&image_blocks[2]));

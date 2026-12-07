@@ -1,8 +1,8 @@
 //! 跳转过渡与绘制时的像素对齐。
 //!
 //! 编辑区与各区域的字段都保存目标位置。绘制前 [`App::begin_scroll_frame`] 换入此刻屏幕上应显示的
-//! 位置并对齐到逻辑像素，绘制后 [`App::end_scroll_frame`] 换回目标位置：连续的跳转都按目标计算，
-//! 绘制与命中测试使用同一个位置。
+//! 位置（Markdown 保留小数坐标，其余对齐到逻辑像素），绘制后 [`App::end_scroll_frame`]
+//! 换回目标位置：连续的跳转都按目标计算，绘制与命中测试使用同一个位置。
 
 use super::*;
 
@@ -183,7 +183,7 @@ impl App {
         }
     }
 
-    /// 绘制前调用：换入编辑区与各区域此刻应显示的滚动位置（过渡中的插值），并对齐到逻辑像素。
+    /// 绘制前换入滚动过渡位置；Markdown 保留小数以便精确补偿块高，其余区域对齐逻辑像素。
     ///
     /// 绘制后由 [`Self::end_scroll_frame`] 换回目标位置。正在折叠或展开时取消编辑区的平滑滚动，
     /// 因为折叠动画假定滚动位置不变。
@@ -216,7 +216,14 @@ impl App {
                 continue;
             };
             let glide = self.scroll.pane_glides.iter().find(|g| g.target == target);
-            let shown = glide.map_or(to, |g| g.clock.between(g.from, to)).round();
+            let shown = glide.map_or(to, |g| g.clock.between(g.from, to));
+            // Markdown 的块高与阅读锚点含小数；先对滚动取整会破坏高度补偿，
+            // 使补排帧与普通帧的文字落在不同像素。仅在最终屏幕坐标光栅化时取整。
+            let shown = if target == ScrollTarget::Markdown {
+                shown
+            } else {
+                shown.round()
+            };
             if shown != to {
                 self.set_pane_raw(target, shown);
                 *slot = Some((to, shown));

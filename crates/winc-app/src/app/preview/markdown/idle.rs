@@ -9,9 +9,9 @@ use crate::app::{App, Drag};
 use super::laid::{Key, Laid};
 
 const QUIET: Duration = Duration::from_secs(1);
-const INTERVAL: Duration = Duration::from_millis(500);
-const MAX_INTERVAL: Duration = Duration::from_secs(5);
-const BUDGET: Duration = Duration::from_millis(1);
+const INTERVAL: Duration = Duration::from_millis(100);
+const MAX_INTERVAL: Duration = Duration::from_secs(2);
+const BUDGET: Duration = Duration::from_millis(2);
 
 #[derive(Clone, Copy, PartialEq)]
 struct Context {
@@ -99,18 +99,19 @@ impl IdleLayout {
         (true, None)
     }
 
-    fn take(&mut self, context: Context, now: Instant) -> Option<(Instant, bool)> {
+    fn take(&mut self, context: Context, now: Instant) -> Option<(Duration, bool)> {
         let granted = self.granted.take()?;
         if granted != context {
             self.suspend(now);
             return None;
         }
         self.in_frame = true;
-        Some((now + BUDGET, self.backwards))
+        Some((BUDGET, self.backwards))
     }
 
-    /// 按包含绘制、提交的整帧开销退避，不只计算排版循环；用整帧耗时的一百倍作为冷却参考。
-    /// 单帧不是硬实时任务；慢帧最长退避五秒，避免频繁唤醒继续叠加负担。
+    /// 按包含准备、绘制和提交的整帧壁钟耗时退避，冷却取整帧耗时的十二倍。
+    /// 正常工作约占唤醒周期的 1/13；这不是 CPU 百分比或单帧耗时的硬上限。
+    /// 间隔限制在 100 毫秒至两秒，慢帧立即降频，恢复时逐次缩短间隔。
     pub(crate) fn finish_frame(&mut self, now: Instant, elapsed: Duration) {
         let used = std::mem::take(&mut self.in_frame);
         let granted = self.granted.take().is_some();
@@ -118,12 +119,12 @@ impl IdleLayout {
             return;
         }
         if used {
-            let desired = elapsed.saturating_mul(100).clamp(INTERVAL, MAX_INTERVAL);
+            let desired = elapsed.saturating_mul(12).clamp(INTERVAL, MAX_INTERVAL);
             self.interval = if desired > self.interval {
                 desired
             } else {
                 // 恢复速度渐进，单次便宜的帧不会立刻回到高频。
-                self.interval.saturating_mul(3) / 4 + desired / 4
+                (self.interval + desired) / 2
             };
         }
         self.due = Some(now + self.interval);
@@ -195,7 +196,7 @@ impl App {
     }
 
     /// 绘制时再次校验许可的文档和排版条件；定时到期后的输入、重排或切标签不能沿用旧许可。
-    pub(crate) fn take_markdown_idle(&mut self, laid: &Laid) -> Option<(Instant, bool)> {
+    pub(crate) fn take_markdown_idle(&mut self, laid: &Laid) -> Option<(Duration, bool)> {
         if !self.preview.markdown.idle.ready() {
             return None;
         }
@@ -243,7 +244,7 @@ mod tests {
         assert_eq!(idle.poll(now + QUIET), (true, None));
         assert_eq!(idle.poll(now + QUIET), (false, None));
         let taken = idle.take(context, now + QUIET).unwrap();
-        assert_eq!(taken.0, now + QUIET + BUDGET);
+        assert_eq!(taken.0, BUDGET);
         assert!(idle.take(context, now + QUIET).is_none());
         idle.finish_frame(now + QUIET, Duration::from_millis(2));
         assert_eq!(
@@ -284,10 +285,35 @@ mod tests {
         idle.poll(now + QUIET * 2);
         idle.take(other, now + QUIET * 2).unwrap();
         idle.finish_frame(now + QUIET * 2, Duration::from_millis(30));
-        assert_eq!(idle.interval, Duration::from_secs(3));
+        assert_eq!(idle.interval, Duration::from_millis(360));
         assert_eq!(
             idle.poll(now + QUIET * 2),
-            (false, Some(now + QUIET * 2 + Duration::from_secs(3)))
+            (false, Some(now + QUIET * 2 + Duration::from_millis(360)))
         );
+    }
+
+    #[test]
+    fn expensive_frames_back_off_immediately_and_cheap_frames_recover_gradually() {
+        let mut now = Instant::now();
+        let context = context();
+        let mut idle = IdleLayout::default();
+        idle.observe(context, 0.0, false, now);
+        for (elapsed, expected) in [
+            (Duration::from_millis(250), Duration::from_secs(2)),
+            (Duration::from_millis(2), Duration::from_millis(1050)),
+            (Duration::from_millis(2), Duration::from_millis(575)),
+            (Duration::from_millis(100), Duration::from_millis(1200)),
+        ] {
+            now = idle.poll(now).1.unwrap();
+            assert_eq!(idle.poll(now), (true, None));
+            assert_eq!(idle.take(context, now).unwrap().0, BUDGET);
+            idle.finish_frame(now, elapsed);
+            assert_eq!(idle.interval, expected);
+            assert_eq!(idle.poll(now), (false, Some(now + expected)));
+        }
+        // 交互冷却从最新事件起算，不受空闲调度先前的下一次唤醒时间影响。
+        idle.interrupt(now);
+        assert_eq!(idle.poll(now), (false, Some(now + QUIET)));
+        assert!(!idle.ready());
     }
 }

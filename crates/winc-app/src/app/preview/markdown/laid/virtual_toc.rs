@@ -24,7 +24,7 @@ impl Laid {
             app.preview.markdown.catch_up.pending = self.pending();
             return false;
         }
-        let scroll = crate::layout::drawn_scroll(app.preview.markdown.scroll());
+        let scroll = app.preview.markdown.scroll();
         let rows = (scroll - pad, scroll - pad + app.preview.markdown.area.h);
         let needs_update = self.virtual_tocs.iter().any(|(&i, toc)| {
             let local = (rows.0 - self.tops[i], rows.1 - self.tops[i]);
@@ -120,7 +120,7 @@ impl Laid {
             }
             self.queue_near_shed();
             // 前方高度校正可能使另一个目录进入视口，下一帧补齐它的条目。
-            let top = crate::layout::drawn_scroll(app.preview.markdown.scroll()) - pad;
+            let top = app.preview.markdown.scroll() - pad;
             let bottom = top + app.preview.markdown.area.h;
             self.toc_pending |= self.virtual_tocs.iter().any(|(&i, toc)| {
                 let local = (top - self.tops[i], bottom - self.tops[i]);

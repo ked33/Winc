@@ -166,7 +166,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, area: Rect) {
         }
         return;
     };
-    let origin = area.y + laid.pad - drawn_scroll(md.scroll());
+    let origin = area.y + laid.pad - md.scroll();
     let lifted = drag.lifted();
     // 先画插入位置框，浮动卡片经过时盖在框上；抬起时淡入。
     let (y, height) = drag.slot();

@@ -38,7 +38,6 @@ use overlay::{draw_heading_folds, heading_fold_column, room_below};
 use winc_typeset::Item;
 
 use crate::app::preview::markdown::laid::*;
-use crate::layout::drawn_scroll;
 
 /// 为这一帧登记 `items` 中的图片：被拖动的块原位置不绘制，浮动卡片仍使用图片的像素。
 fn note_images(
@@ -250,7 +249,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let refold = std::mem::take(&mut app.preview.markdown.refold);
     // 很长的文档只保留这个范围内的块的排版结果：视口前后各两屏，以及光标、选区所在的块前后。
     let near = {
-        let view = drawn_scroll(app.preview.markdown.scroll()) - pad;
+        let view = app.preview.markdown.scroll() - pad;
         let around = |block: usize| block.saturating_sub(NEAR_BLOCKS)..block + NEAR_BLOCKS + 1;
         let chosen = app.preview.markdown.selection;
         let picked = (app.preview.markdown.layout.as_ref().zip(chosen)).map(|(laid, (a, b))| {
@@ -1245,7 +1244,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     }
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &palette;
-    let scroll = drawn_scroll(app.preview.markdown.scroll());
+    let scroll = app.preview.markdown.scroll();
     let max = (app.preview.markdown.height - area.h).max(0.0);
     // 当前所在的一节：顶边已经滚到预览顶上（或以上）的最后一个标题。滚到底时，文末几个标题
     // 滚不到顶上，取屏幕里看得到的最后一个；在标题列表里点过、之后没有再滚动时，取点的那一个。

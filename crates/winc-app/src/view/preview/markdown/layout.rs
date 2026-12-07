@@ -7,7 +7,6 @@ use cpui_render::{Frame, Rect};
 use crate::app::App;
 use crate::app::preview::markdown::LiveLeaf;
 use crate::app::preview::markdown::laid::*;
-use crate::layout::drawn_scroll;
 
 use super::room_below;
 
@@ -131,7 +130,7 @@ pub(super) fn resolve_layout(
         {
             resumed_layout = true;
             let incomplete = laid.incomplete();
-            let top = drawn_scroll(app.preview.markdown.scroll());
+            let top = app.preview.markdown.scroll();
             let held = laid
                 .place_at(top - laid.pad)
                 .map(|(i, off)| (i, off / room_below(&laid, i).max(1.0)));
@@ -216,7 +215,7 @@ pub(super) fn resolve_layout(
             // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
             let same = (old.as_ref())
                 .filter(|l| l.source == source && l.blocks.len() == parsed.blocks.len());
-            let top = drawn_scroll(app.preview.markdown.scroll());
+            let top = app.preview.markdown.scroll();
             // 顶边在该块里所占的比例：块的高度变了，顶边仍在同一块的相同比例处。
             let held = same.and_then(|l| {
                 let (i, off) = l.place_at(top - l.pad)?;
@@ -350,8 +349,8 @@ pub(super) fn resolve_layout(
     // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
     changed |= laid.refresh_tocs(app, frame, parsed, pad);
     // 空闲许可独立于逐帧续排队列。视口优先完成后，在预算内推进有界的离屏批次。
-    if let Some((deadline, backwards)) = app.take_markdown_idle(&laid) {
-        let advanced = laid.resume_idle(app, frame, parsed, live, deadline, backwards);
+    if let Some((budget, backwards)) = app.take_markdown_idle(&laid) {
+        let advanced = laid.resume_idle(app, frame, parsed, live, budget, backwards);
         changed |= advanced;
         resumed_layout = true;
     }

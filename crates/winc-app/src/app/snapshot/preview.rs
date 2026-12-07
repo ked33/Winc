@@ -34,6 +34,7 @@ mod options;
 mod pdf;
 #[cfg(any(target_os = "macos", windows))]
 mod pdf_places;
+mod pixel_position;
 mod places;
 mod progressive;
 mod reading;

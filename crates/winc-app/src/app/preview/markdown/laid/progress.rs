@@ -15,7 +15,7 @@ use crate::app::preview::markdown::LiveLeaf;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
 
 /// 空闲批次同时受时间和工作量限制，短块共享上下文、索引和缩略图更新。
-const IDLE_BATCH: usize = 16;
+const IDLE_BATCH: usize = 64;
 
 /// 当前块槽位的稳定元数据；重新解析或排版条件变化时随整篇排版替换。
 #[derive(Default)]
@@ -129,7 +129,7 @@ impl Laid {
         frame: &mut Frame<'_>,
         parsed: &Markdown,
         live: Option<&LiveLeaf>,
-        deadline: std::time::Instant,
+        budget: std::time::Duration,
         backwards: bool,
     ) -> bool {
         if !self.has_idle_work() {
@@ -172,7 +172,7 @@ impl Laid {
             live,
             near,
             &[],
-            Some((&selected, deadline)),
+            Some((&selected, budget)),
         )
     }
 
@@ -286,7 +286,7 @@ impl Laid {
         live: Option<&LiveLeaf>,
         near: Near,
         loaded: &[PathBuf],
-        idle: Option<(&[usize], std::time::Instant)>,
+        idle: Option<(&[usize], std::time::Duration)>,
     ) -> bool {
         // 本地样本不借用 App；关闭诊断时不新增诊断时钟，也不累计下面的阶段与计数。
         let mut trace = app
@@ -406,7 +406,7 @@ impl Laid {
         let mut overview = std::mem::take(&mut app.preview.markdown.minimap);
         let rows = {
             let md = &app.preview.markdown;
-            let top = crate::layout::drawn_scroll(md.scroll()) - self.pad;
+            let top = md.scroll() - self.pad;
             (top, top + md.area.h)
         };
         // 前台补排与空闲预排使用同一内容锚点；大块本身变高时不能只按整块比例定位。
@@ -431,8 +431,7 @@ impl Laid {
                     .then_some((doc.id, old.1))
             })
             .flatten();
-        let deadline =
-            idle.map_or_else(|| app.preview.markdown.catch_up.deadline(), |(_, end)| end);
+        let deadline = app.preview.markdown.catch_up.deadline();
         let mut completed = Vec::new();
         let mut drafted = false;
         let mut text_changed = false;
@@ -448,6 +447,9 @@ impl Laid {
                 // 包含 with_cx 构造上下文与 prepare，块排版阶段从此处开始。
                 trace.mark(Phase::ResumeSetup);
             }
+            // 空闲工作片从上下文准备完成后计时；整帧准备成本仍由调度器的降频计入。
+            // 前台续排继续沿用进入上下文之前取得的截止时刻。
+            let deadline = idle.map_or(deadline, |(_, budget)| std::time::Instant::now() + budget);
             while !self.progress.todo.is_empty() {
                 // 空闲许可至少推进一个已经限制成本的单元；准备上下文也计入外层退避，
                 // 不能因准备阶段用完预算而永远定时唤醒却没有进度。

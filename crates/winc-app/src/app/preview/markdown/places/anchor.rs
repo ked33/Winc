@@ -19,8 +19,15 @@ pub(in crate::app::preview::markdown) struct Anchor {
 enum Position {
     Top,
     Before,
-    Text,
-    Toc { chars: usize, content: u64 },
+    Text {
+        chars: usize,
+        count: usize,
+        content: u64,
+    },
+    Toc {
+        chars: usize,
+        content: u64,
+    },
     Block,
     Gap,
 }
@@ -88,7 +95,11 @@ impl Anchor {
             best = Some(score);
             anchor.source = source;
             anchor.offset = laid.pad + line - scroll;
-            anchor.kind = Position::Text;
+            anchor.kind = Position::Text {
+                chars: span.start,
+                count: laid.blocks[block].block.chars,
+                content: laid.blocks[block].content,
+            };
         }
         Some(anchor)
     }
@@ -107,8 +118,18 @@ impl Anchor {
         {
             return Some((laid.pad + top + toc.offset_top(chars) + self.offset).max(0.0));
         }
-        if self.kind == Position::Text {
-            let mut before: Option<(usize, f32)> = None;
+        if let Position::Text {
+            chars,
+            count,
+            content,
+        } = self.kind
+        {
+            // 图片替代文字和解码实体可能把多行映射到同一原文位置。内容未变时用块内
+            // 字符位置区分这些行；文字或替代文字变化后仍按原文字节位置恢复。
+            let logical = (laid.blocks[block].content == content
+                && laid.blocks[block].block.chars == count)
+                .then_some(chars);
+            let mut before: Option<(usize, usize, f32)> = None;
             let mut first: Option<(usize, f32)> = None;
             for (top, _, _, baseline, size, span, _, text) in laid.spans(block..block + 1) {
                 let Some(at) = span.source_of(text, 0) else {
@@ -118,11 +139,18 @@ impl Anchor {
                 if first.is_none_or(|(first, _)| at < first) {
                     first = Some((at, y));
                 }
-                if at <= source && before.is_none_or(|(before, _)| before < at) {
-                    before = Some((at, y));
+                let rank = logical
+                    .filter(|&chars| span.start <= chars)
+                    .map_or(0, |chars| usize::MAX - (chars - span.start));
+                if at <= source
+                    && before.is_none_or(|(before, old_rank, _)| {
+                        at > before || (at == before && rank > old_rank)
+                    })
+                {
+                    before = Some((at, rank, y));
                 }
             }
-            if let Some((_, y)) = before.or(first) {
+            if let Some(y) = before.map(|(_, _, y)| y).or(first.map(|(_, y)| y)) {
                 return Some((laid.pad + y - self.offset).max(0.0));
             }
         }
@@ -291,6 +319,55 @@ mod tests {
         assert_eq!(new.caret.get(), Some((77, None)));
     }
 
+    fn repeated_source_layout(top: f32, lines: &[(usize, f32)]) -> Laid {
+        let spans: Vec<_> = lines.iter().map(|&(_, y)| (40, y, 0.0)).collect();
+        let mut laid = layout(top, 160.0, &spans);
+        let block = Arc::get_mut(&mut laid.blocks[1].block).unwrap();
+        for (item, &(start, _)) in block.items.iter_mut().zip(lines) {
+            if let Item::Text {
+                span: Some(span), ..
+            } = item
+            {
+                span.start = start;
+            }
+        }
+        block.text = "texttexttext".into();
+        block.chars = 12;
+        laid.chars = 12;
+        laid
+    }
+
+    #[test]
+    fn repeated_source_offsets_keep_the_same_text_line_after_reflow() {
+        // 图片的替代文字每个字都映射到同一图片标记；视口可能停在其后续折行。
+        let old = repeated_source_layout(100.0, &[(0, 20.0), (4, 60.0), (8, 100.0)]);
+        let scroll = old.pad + old.tops[1] + 100.0 - 16.0 * 1.05 + 3.0;
+        let anchor = Anchor::capture(&old, scroll).unwrap();
+        assert!((anchor.scroll(&old).unwrap() - scroll).abs() < 0.001);
+
+        let shifted = repeated_source_layout(300.0, &[(0, 20.0), (4, 60.0), (8, 100.0)]);
+        assert!((anchor.scroll(&shifted).unwrap() - scroll - 200.0).abs() < 0.001);
+        let rewrapped = repeated_source_layout(300.0, &[(0, 20.0), (8, 80.0)]);
+        assert!((anchor.scroll(&rewrapped).unwrap() - scroll - 180.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn changed_text_does_not_reuse_a_repeated_source_character_offset() {
+        let old = repeated_source_layout(100.0, &[(0, 20.0), (4, 60.0), (8, 100.0)]);
+        let scroll = old.pad + old.tops[1] + 100.0 - 16.0 * 1.05 + 3.0;
+        let anchor = Anchor::capture(&old, scroll).unwrap();
+        for changed_content in [false, true] {
+            let mut new = repeated_source_layout(300.0, &[(0, 20.0), (4, 60.0), (8, 100.0)]);
+            if changed_content {
+                new.blocks[1].content ^= 1;
+            } else {
+                Arc::get_mut(&mut new.blocks[1].block).unwrap().chars = 11;
+            }
+            let expected = new.pad + new.tops[1] + 20.0 - 16.0 * 1.05 + 3.0;
+            assert!((anchor.scroll(&new).unwrap() - expected).abs() < 0.001);
+        }
+    }
+
     #[test]
     fn only_an_applied_place_from_the_checked_revision_guides_layout() {
         use super::super::{DocumentId, MarkdownPreview, Saved};
@@ -387,7 +464,11 @@ mod tests {
             block,
             offset: -7.0,
             share: 0.25,
-            kind: Position::Text,
+            kind: Position::Text {
+                chars: 0,
+                count: 0,
+                content: 0,
+            },
         }
     }
 

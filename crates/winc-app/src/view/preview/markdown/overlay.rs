@@ -27,7 +27,7 @@ pub(super) fn draw_heading_folds(
         return covered;
     };
     let folds = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
-    let scroll = drawn_scroll(app.preview.markdown.scroll());
+    let scroll = app.preview.markdown.scroll();
     let (mx, my) = app.mouse();
     let p = &app.palette;
     let column = heading_fold_column(laid.left, area);

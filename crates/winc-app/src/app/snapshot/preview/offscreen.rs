@@ -631,13 +631,12 @@ fn full_preview_jumps_keep_visible_text_still_while_the_window_finishes() {
 fn idle_batches_share_the_budget_and_stop_after_bounded_work() {
     let (mut app, dir) = open_idle_text("md-idle-batch", &document());
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
-    for (budget, expected) in [(Duration::from_secs(60), 16), (Duration::ZERO, 1)] {
+    for (budget, expected) in [(Duration::from_secs(60), 64), (Duration::ZERO, 1)] {
         let before = layout(&app).remaining();
         let mut laid = app.preview.markdown.layout.take().unwrap();
         let mut renderer = app.frame.renderer.take().unwrap();
-        let deadline = Instant::now() + budget;
         assert!(renderer.draw(|frame| {
-            assert!(laid.resume_idle(&mut app, frame, &parsed, None, deadline, false));
+            assert!(laid.resume_idle(&mut app, frame, &parsed, None, budget, false));
         }));
         app.frame.renderer = Some(renderer);
         app.preview.markdown.layout = Some(laid);
