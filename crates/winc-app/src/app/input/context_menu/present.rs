@@ -929,7 +929,11 @@ impl App {
                 let dir = m.is_none() && !g.engine.results.iter().any(|f| &f.path == path);
                 let named = winc_editor::untitled_id(path).is_none();
                 let inside = self.relative_path(path).is_some();
-                search_result_menu((m.is_none(), dir, named, inside), g.replace_open)
+                let reveal = inside
+                    || path
+                        .parent()
+                        .is_some_and(|parent| self.can_browse_local_folder(parent));
+                search_result_menu((m.is_none(), dir, named, inside), g.replace_open, reveal)
             }
             MenuTarget::CommitMore => self.commit_more_menu(),
             MenuTarget::StashRow(i) => {

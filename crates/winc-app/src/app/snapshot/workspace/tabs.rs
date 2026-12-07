@@ -404,40 +404,6 @@ fn image_bytes_16() -> Vec<u8> {
     out
 }
 
-#[test]
-fn close_tab_key_closes_the_window_once_no_tab_is_left() {
-    use crate::app::snapshot::editor::navigation::press;
-    use crate::keymap::KeyCode::Char;
-
-    let dir = search_folder("close-tab-key");
-    let mut app = app_with(&dir.join("Cargo.toml"), false);
-    app.config.quit_on_last_tab_close = Some(false);
-    assert_eq!(app.editor.documents.len(), 1);
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
-    let close = |app: &mut App| match cfg!(target_os = "macos") {
-        true => press(app, &["cmd"], Char('w')),
-        false => press(app, &["ctrl"], crate::keymap::KeyCode::F(4)),
-    };
-
-    // 有标签时关闭标签，窗口不关。
-    assert!(close(&mut app));
-    assert!(app.editor.documents.is_empty());
-    assert!(!app.window.hidden && !app.closing.quit_requested);
-
-    // 命令面板里的「关闭标签页」在没有标签时什么也不做。
-    app.run_action(crate::keymap::Action::CloseTab);
-    assert!(!app.window.hidden && !app.closing.quit_requested);
-
-    // 没有标签时再按一次：关闭窗口（#850）。macOS 上应用不退出（留在程序坞中）；其他系统上关的是
-    // 最后一个窗口，应用退出。
-    close(&mut app);
-    let macos = cfg!(target_os = "macos");
-    assert_eq!(app.window.hidden, macos);
-    assert_eq!(app.closing.quit_requested, !macos);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 打开「双击关闭标签页」后，双击标签将其关闭；两次按下之间该位置换成了另一个标签、按着修饰键
 /// 双击时都不关闭。
 #[test]

@@ -60,9 +60,15 @@ fn the_setting_menu_and_the_command_change_the_option() {
     let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
     assert_eq!(
         commands,
-        (0..4).map(MenuCommand::Whitespace).collect::<Vec<_>>()
+        (0..5).map(MenuCommand::Whitespace).collect::<Vec<_>>()
     );
     app.run_menu_command(MenuCommand::Whitespace(2));
+    assert_eq!(
+        app.config.render_whitespace,
+        Some(RenderWhitespace::Leading)
+    );
+    app.settings_open_menu(Setting::RenderWhitespace);
+    app.run_menu_command(MenuCommand::Whitespace(3));
     assert_eq!(
         app.config.render_whitespace,
         Some(RenderWhitespace::Trailing)

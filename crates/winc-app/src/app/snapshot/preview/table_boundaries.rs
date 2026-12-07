@@ -343,7 +343,8 @@ fn table_boundary_navigation_does_not_intercept_selections_or_multiple_carets() 
     settle(&mut app);
     app.press_editor_key(NamedKey::Backspace);
     draw_once(&mut app);
-    assert_eq!(doc_text(&app), original.replace("甲乙", ""));
+    // 普通删除收回空段落的分隔行，不触发表格边界导航。
+    assert_eq!(doc_text(&app), original.replace("甲乙\n", ""));
     assert_eq!(
         app.editor.active().unwrap().selection,
         Selection::point(start)

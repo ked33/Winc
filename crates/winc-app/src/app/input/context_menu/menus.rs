@@ -569,8 +569,13 @@ pub fn commit_selection_menu(any_exists: bool) -> Vec<MenuEntry> {
 ///
 /// `row` 是（`file`，`dir`，`named`，`inside`）：`file` 表示右键点着的是目录或文件行，`dir` 表示
 /// 是目录行（以树形显示时），`named` 表示这一行有路径（未命名文档的文件行没有，不列出与路径有关
-/// 的项），`inside` 表示路径在打开的目录中；不在时相对路径、在文件树中显示不可用。
-pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<MenuEntry> {
+/// 的项），`inside` 表示路径在打开的目录中；不在时不能复制相对路径。`reveal` 表示可以在当前
+/// 文件树中定位，或允许切换到该路径的本机父目录。
+pub fn search_result_menu(
+    row: (bool, bool, bool, bool),
+    replace: bool,
+    reveal: bool,
+) -> Vec<MenuEntry> {
     let (file, dir, named, inside) = row;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
@@ -585,7 +590,7 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
             Item(CopyRelativePath, inside),
             Item(CopyFileName, true),
             Separator,
-            Item(RevealInTree, inside),
+            Item(RevealInTree, reveal),
             Separator,
         ]),
         (true, false) => {}

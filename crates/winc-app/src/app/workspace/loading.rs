@@ -174,14 +174,18 @@ impl App {
                 .is_some_and(|ws| ws.project().is_some() || !ws.extra_folders().is_empty())
     }
 
+    /// 当前窗口能否浏览另一个本机目录；菜单可用性与实际切换共用相同限制。
+    pub(in crate::app) fn can_browse_local_folder(&self, parent: &Path) -> bool {
+        self.follows_file_parents()
+            && !winc_backend::is_remote(parent)
+            && self.editor.root() != Some(parent)
+    }
+
     /// 切换普通本机工作区的浏览目录，保留标签、选择和搜索；返回是否成功切换。
     ///
     /// 由活动文件跟随和搜索结果的「在文件树中显示」共用，不恢复新目录的旧标签或切换当前文档。
     pub(super) fn browse_local_folder(&mut self, parent: &Path) -> bool {
-        if !self.follows_file_parents()
-            || winc_backend::is_remote(parent)
-            || self.editor.root() == Some(parent)
-        {
+        if !self.can_browse_local_folder(parent) {
             return false;
         }
         let switching = self.editor.workspace.is_some();

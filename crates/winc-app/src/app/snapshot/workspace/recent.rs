@@ -240,6 +240,12 @@ fn recent_files_list_what_this_window_opened_in_the_folder() {
     let dir = search_folder("recent-file-list");
     let other = sample_folder("recent-file-other");
     let mut app = app_with(&dir, false);
+    // 项目固定根目录，验证最近文件只列当前项目；普通目录跟随活动文件的情况在末尾另查。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     for path in ["src/config.rs", "Cargo.toml", "a.txt", "src/main.rs"] {
         app.open_path(&dir.join(path));
     }
@@ -278,6 +284,14 @@ fn recent_files_list_what_this_window_opened_in_the_folder() {
     // 快速打开换成整个目录的文件。
     app.run_action(Action::QuickOpen);
     assert!(app.overlays.picker.open && !app.overlays.picker.recent_files);
+
+    // 普通目录随活动文件进入 src 后，最近文件使用当前 src 范围，不泄漏其他目录的记录。
+    app.close_picker();
+    app.editor.workspace.as_mut().unwrap().set_project(None);
+    app.open_path(&dir.join("src/main.rs"));
+    assert_eq!(app.editor.root(), Some(dir.join("src").as_path()));
+    app.run_action(Action::OpenRecentFile);
+    assert_eq!(listed(&app), ["config.rs"]);
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);

@@ -364,7 +364,10 @@ impl App {
             .then(|| self.live_blank_gaps())
             .flatten();
         let (padded, select) = match gaps {
-            Some(gaps) => {
+            Some(mut gaps) => {
+                // 插入目录、分隔线等命令已包含段落边界，避免再补同一侧的空行。
+                gaps.leading &= !text.starts_with(['\n', '\r']);
+                gaps.trailing &= !text.ends_with(['\n', '\r']);
                 let (padded, select) = gaps.pad(text, select);
                 (std::borrow::Cow::Owned(padded), select)
             }

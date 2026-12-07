@@ -1707,6 +1707,9 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
     let saved = std::fs::read_to_string(&file).unwrap();
     let mut app = app_with(&a, false);
     app.open_path(&file);
+    // 普通目录跟随活动文件后，未保存内容属于当前 src 现场，切回同一目录应完整恢复。
+    let current = file.parent().unwrap().to_path_buf();
+    assert_eq!(app.editor.root(), Some(current.as_path()));
     app.backup.root = Some(backup.clone());
     app.config.open_folder_in_new_window = Some(false);
     app.run(Command::Insert("// 未保存\n".into()));
@@ -1719,9 +1722,9 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
     assert!(app.editor.documents.is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
 
-    app.open_path(&a);
+    app.open_path(&current);
     assert!(app.closing.prompt.is_none());
-    assert_eq!(app.editor.root(), Some(a.as_path()));
+    assert_eq!(app.editor.root(), Some(current.as_path()));
     let docs = &app.editor.documents;
     assert_eq!(docs.len(), 2);
     assert_eq!(
@@ -1735,9 +1738,9 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
     app.config.hot_exit = Some(false);
     app.open_path(&b);
     assert!(app.closing.prompt.is_some());
-    assert_eq!(app.editor.root(), Some(a.as_path()));
+    assert_eq!(app.editor.root(), Some(current.as_path()));
     app.answer_save_prompt(SaveChoice::Discard);
-    app.open_path(&a);
+    app.open_path(&current);
     assert!(app.editor.documents.iter().all(|doc| !doc.is_dirty()));
 
     drop(app);

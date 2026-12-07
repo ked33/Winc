@@ -741,6 +741,9 @@ fn right_clicking_a_search_result_offers_its_menu() {
     assert_eq!(app.editor.root(), Some(src.as_path()));
     let file = row_of(&app, ResultRow::File(0)).unwrap();
     click_row(&mut app, file);
+    let offered = menu_commands(&app);
+    assert!(offered.contains(&(CopyRelativePath, false)));
+    assert!(offered.contains(&(RevealInTree, true)));
     app.run_menu_command(RevealInTree);
     assert_eq!(app.panels.sidebar.view, SidebarView::Files);
     let ws = app.editor.workspace.as_ref().unwrap();
@@ -770,6 +773,13 @@ fn right_clicking_a_search_result_offers_its_menu() {
         .as_mut()
         .unwrap()
         .set_project(Some(src.join("project.winc")));
+    app.open_context_menu(
+        MenuTarget::SearchResult(root.join("Cargo.toml"), None),
+        (0.0, 0.0),
+    );
+    assert!(menu_commands(&app).contains(&(RevealInTree, false)));
+    app.run_menu_command(RevealInTree);
+    // 直接命令入口同样检查目录跟随限制，不能绕过菜单的禁用状态。
     app.run_search_result_command(RevealInTree, root.join("Cargo.toml"), None);
     assert_eq!(app.editor.root(), Some(src.as_path()));
     assert_eq!(app.editor.active().unwrap().id, active);

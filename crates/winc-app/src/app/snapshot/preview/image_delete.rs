@@ -81,7 +81,7 @@ fn backspace_at_the_clicked_right_edge_deletes_the_whole_image_in_one_undo_step(
         settle(&mut app);
         let end = source.find(image).unwrap() + image.len();
         assert_eq!(selection_bytes(&app), (end, end), "{image}");
-        delete_and_undo(&mut app, &source, "前文\n\n\n\n后文\n");
+        delete_and_undo(&mut app, &source, "前文\n\n\n后文\n");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -97,7 +97,29 @@ fn dragging_either_direction_deletes_complete_markdown_and_html_image_syntax() {
             let end = start + image.len();
             let expected = if reverse { (end, start) } else { (start, end) };
             assert_eq!(selection_bytes(&app), expected, "{image}");
-            delete_and_undo(&mut app, &source, "前文\n\n\n\n后文\n");
+            delete_and_undo(&mut app, &source, "前文\n\n\n后文\n");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// 多行图片的内部换行不是多个可见段落；CRLF 行尾与相邻正文必须保持完整。
+#[test]
+fn multiline_image_deletion_collapses_only_its_own_standalone_separator() {
+    for ending in ["\n", "\r\n"] {
+        let image = MULTILINE_IMAGE.replace('\n', ending);
+        for (before, after, expected) in [
+            ("前文\n\n", "\n\n后文\n", "前文\n\n\n后文\n"),
+            ("前文", "后文\n", "前文后文\n"),
+        ] {
+            let source = format!(
+                "{}{image}{}",
+                before.replace('\n', ending),
+                after.replace('\n', ending)
+            );
+            let (mut app, dir) = open_images("md-multiline-image-separator", &source);
+            put_caret(&mut app, &image, true);
+            delete_and_undo(&mut app, &source, &expected.replace('\n', ending));
             let _ = std::fs::remove_dir_all(dir);
         }
     }

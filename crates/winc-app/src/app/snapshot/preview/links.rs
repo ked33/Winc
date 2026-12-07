@@ -57,14 +57,21 @@ fn preview_link_menu_copies_the_label_and_relative_url_in_both_modes() {
         );
         right_click(&mut app, first);
         let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
-        assert_eq!(
-            entries[..3],
-            [
+        // 本地的格式子菜单与上游链接操作共存，复制组仍连续排列，不依赖整个菜单的首项。
+        assert!(entries.iter().any(|entry| matches!(
+            entry,
+            MenuEntry::Submenu(_, items)
+                if items.iter().any(|item| matches!(
+                    item,
+                    MenuEntry::Item(MenuCommand::MarkdownFormat(_), _)
+                ))
+        )));
+        assert!(entries.windows(3).any(|group| group
+            == [
                 MenuEntry::Item(CopyLinkText, true),
                 MenuEntry::Item(CopyLinkUrl, true),
                 MenuEntry::Separator,
-            ]
-        );
+            ]));
         app.run_menu_command(CopyLinkText);
         assert_eq!(app.clipboard.copied.as_deref(), Some("Read the guide"));
         copy_at(&mut app, first, CopyLinkUrl, url);

@@ -509,22 +509,19 @@ impl App {
         };
         let head = doc.selection.head;
         let line = rope.char_to_line(head);
-        let start = rope.line_to_char(line);
-        let end = start + super::writing::line_text(rope, line).chars().count();
-        let blank = rope.slice(start..end).to_string();
-        let ending = doc.line_ending.as_str().chars().count();
-        // 这一行原有的空白留在输入的文字之前：空行整行换成「补行、空白、补行」，光标回到空白
-        // 之后的原处。换行符在插入时按文档的行尾风格转换。
+        let start = rope.line_to_byte(line);
+        let blank = super::writing::line_text(rope, line);
+        let end = start + blank.len();
+        let ending = doc.line_ending.as_str();
+        // 保留整行空白及光标在空白中的位置；补行使用文档的行尾风格。
         let (padded, _) = gaps.pad(&blank, 0..0);
-        let caret = head + usize::from(gaps.leading) * ending;
+        let padded = padded.replace('\n', ending);
+        let caret = head + usize::from(gaps.leading) * ending.chars().count();
         doc.history.begin_group();
-        doc.collapse_selections();
-        doc.selection = winc_core::Selection::new(start, end);
-        self.run(winc_editor::Command::Insert(padded));
-        if let Some(doc) = self.editor.active_mut() {
-            doc.selection = winc_core::Selection::point(caret);
+        // 以真实光标记录第一笔事务，避免撤销到用于整行替换的临时选区。
+        if self.apply_live_edit(start..end, padded, winc_core::Selection::point(caret)) {
+            edit(self);
         }
-        edit(self);
         if let Some(doc) = self.editor.active_mut() {
             doc.history.end_group();
         }

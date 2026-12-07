@@ -73,6 +73,25 @@ impl App {
         if !found {
             return false;
         }
+        let first = rope.byte_to_line(remove.start);
+        let last = rope.byte_to_line(remove.end);
+        if first < last
+            && (first == 0 || line_is_blank(rope, first - 1))
+            && last + 1 < rope.len_lines()
+            && line_is_blank(rope, last + 1)
+            && rope
+                .byte_slice(rope.line_to_byte(first)..remove.start)
+                .chars()
+                .all(char::is_whitespace)
+            && rope
+                .byte_slice(remove.end..rope.line_to_byte(last + 1))
+                .chars()
+                .all(char::is_whitespace)
+        {
+            // 多行 HTML 图片仍是一个可见对象；与单行图片删空段落一样收回一个分隔行。
+            // 单行路径由 apply_live_edit 处理，多行则把完整行尾并入同一笔删除事务。
+            remove.end = rope.line_to_byte(last + 1);
+        }
         let after = winc_core::Selection::point(rope.byte_to_char(remove.start));
         if self.apply_live_edit(remove, String::new(), after) {
             self.preview.markdown.goal = None;

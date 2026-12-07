@@ -66,9 +66,11 @@ fn a_cleared_untitled_draft_closes_without_a_save_prompt() {
     app.config.hot_exit = Some(false);
     app.new_file();
     app.run(Command::Insert("x".into()));
+    assert!(app.editor.active().unwrap().is_dirty());
     app.run(Command::Backspace { word: false });
     let draft = app.editor.active().unwrap();
-    assert!(draft.is_dirty());
+    // 起点为空的未命名文档回到空白后已无待保存内容，上游的脏状态判断与关闭策略一致。
+    assert!(!draft.is_dirty());
     assert_eq!(draft.text().end_pos(), 0);
     assert!(!app.asks_before_quit());
     app.close_tab(0);

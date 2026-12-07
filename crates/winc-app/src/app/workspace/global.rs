@@ -1407,9 +1407,13 @@ impl App {
                     .workspace
                     .as_ref()
                     .is_none_or(|workspace| workspace.folder_of(&path).is_none())
-                    && let Some(parent) = path.parent()
                 {
-                    self.browse_local_folder(parent);
+                    let Some(parent) = path.parent() else {
+                        return;
+                    };
+                    if !self.browse_local_folder(parent) {
+                        return;
+                    }
                 }
                 self.show_files();
                 self.reveal_path(&path);

@@ -116,7 +116,8 @@ fn deleting_the_last_visible_character_removes_its_empty_marks_in_one_undo_step(
             assert_eq!(doc_text(&app), format!("前文\n\n{mark}加{mark}\n"));
             let before = app.editor.active().unwrap().selection;
             backspace(&mut app);
-            assert_eq!(doc_text(&app), "前文\n\n\n");
+            // 清空格式时一并收回段落分隔行；Undo 仍须恢复格式、文字和原光标。
+            assert_eq!(doc_text(&app), "前文\n\n");
             app.run(winc_editor::Command::Undo);
             settle(&mut app);
             assert_eq!(doc_text(&app), format!("前文\n\n{mark}加{mark}\n"));
@@ -148,13 +149,13 @@ fn word_backspace_uses_the_platform_command_and_removes_nested_empty_marks() {
                 let middle = app.editor.active().unwrap().selection;
                 app.run(winc_editor::Command::Backspace { word: true });
                 settle(&mut app);
-                assert_eq!(doc_text(&app), "\r\n");
+                assert_eq!(doc_text(&app), "");
                 app.run(winc_editor::Command::Undo);
                 settle(&mut app);
                 assert_eq!(doc_text(&app), "***==中==***\r\n");
                 assert_eq!(app.editor.active().unwrap().selection, middle);
             } else {
-                assert_eq!(doc_text(&app), "\r\n");
+                assert_eq!(doc_text(&app), "");
             }
             app.run(winc_editor::Command::Undo);
             settle(&mut app);
@@ -179,7 +180,10 @@ fn word_backspace_after_formatted_text_and_spaces_cleans_marks_in_one_undo_step(
             settle(&mut app);
             assert_eq!(
                 doc_text(&app),
-                format!("前文\r\n\r\n{remaining}\r\n"),
+                format!(
+                    "前文\r\n\r\n{remaining}{}",
+                    if remaining.is_empty() { "" } else { "\r\n" }
+                ),
                 "{text:?}, {gap:?}"
             );
             assert_eq!(
@@ -206,7 +210,7 @@ fn platform_word_backspace_reaches_format_cleanup_from_the_editor_key_handler() 
         put_caret(&mut app, needle, true);
         let before = app.editor.active().unwrap().selection;
         word_backspace(&mut app, true);
-        assert_eq!(doc_text(&app), "\n", "{source:?}, {needle:?}");
+        assert_eq!(doc_text(&app), "", "{source:?}, {needle:?}");
         app.run(winc_editor::Command::Undo);
         settle(&mut app);
         assert_eq!(doc_text(&app), source);
@@ -232,7 +236,7 @@ fn word_backspace_preserves_remaining_format_and_undo_carets_for_nested_last_wor
             let between = app.editor.active().unwrap().selection;
             assert_eq!(between, winc_core::Selection::point("**foo** ".len()));
             word_backspace(&mut app, keyboard);
-            assert_eq!(doc_text(&app), "\n", "{source:?}, {needle:?}");
+            assert_eq!(doc_text(&app), "", "{source:?}, {needle:?}");
             assert_eq!(
                 app.editor.active().unwrap().selection,
                 winc_core::Selection::point(0)

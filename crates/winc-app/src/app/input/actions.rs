@@ -836,10 +836,6 @@ impl App {
                 return false;
             }
             Action::StopConfiguration if !self.run_config_running() => return false,
-            // 可编辑的预览中 `⇧↩`、`⌘↩` 另有用途（段内换行、勾选任务项、表格加行），交给预览。
-            Action::InsertLineBelow | Action::InsertLineAbove if self.markdown_live() => {
-                return false;
-            }
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
             // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode | Action::MarkdownTypewriterMode => {

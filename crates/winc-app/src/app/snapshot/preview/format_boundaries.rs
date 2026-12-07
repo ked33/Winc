@@ -107,7 +107,7 @@ fn completing_an_indented_list_marker_checks_the_surrounding_markdown() {
             "前文\r\n\r\n  \r\n## 标题",
             8,
             "- ",
-            "前文\r\n\r\n- |\r\n## 标题",
+            "前文\r\n\r\n- |\r\n\r\n## 标题",
         ),
         ("- parent\n  -", 12, " ", "- parent\n  - |"),
         ("- parent\n\n  ", 12, "1. ", "- parent\n\n  1. |"),
@@ -292,12 +292,12 @@ fn backspace_on_the_last_character_above_a_heading_keeps_its_position() {
 }
 
 #[test]
-fn backspace_preserves_extra_blank_lines_and_nonempty_paragraphs_before_headings() {
+fn backspace_collapses_one_separator_only_for_an_emptied_standalone_paragraph() {
     for (source, expected) in [
-        ("测\n\n\n## 标题", "|\n\n\n## 标题"),
+        ("测\n\n\n## 标题", "|\n\n## 标题"),
         ("甲测\n\n## 标题", "甲|\n\n## 标题"),
         ("前文\n测\n\n## 标题", "前文\n|\n\n## 标题"),
-        ("测\n\n正文", "|\n\n正文"),
+        ("测\n\n正文", "|\n正文"),
     ] {
         let (mut app, dir) = live_doc("md-clear-with-existing-separators", source);
         put_caret(&mut app, "测", true);

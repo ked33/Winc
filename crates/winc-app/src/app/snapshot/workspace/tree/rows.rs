@@ -315,6 +315,12 @@ fn excluded_files_follow_the_setting_and_the_project_config() {
         std::fs::write(root.join(file), "{}").unwrap();
     }
     let mut app = app_with(&root, false);
+    // 项目配置属于整个项目；打开 .winc/config.json 时保持项目根，继续验证全树排除规则。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(root.join("project.winc")));
     let root = app.editor.root().unwrap().to_path_buf();
     let listed = |app: &mut App| {
         let ws = app.editor.workspace.as_ref().unwrap();
