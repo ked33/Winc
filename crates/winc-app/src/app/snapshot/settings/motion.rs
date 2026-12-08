@@ -123,7 +123,14 @@ fn quitting_on_last_tab_close_defaults_on_and_is_configurable() {
             .iter()
             .any(|row| row.setting == setting)
     );
+    let empty = Setting::CloseWhenEmpty;
+    assert!(app.settings_layout().row(empty).is_some());
+    assert!(!app.switch_on(empty));
+    app.settings_toggle(empty);
+    assert_eq!(app.config.close_when_empty, Some(true));
+    assert!(app.switch_on(setting));
     app.settings_toggle(setting);
+    assert_eq!(app.config.close_when_empty, Some(true));
     assert_eq!(app.config.quit_on_last_tab_close, Some(false));
     assert!(!app.switch_on(setting));
     app.settings_toggle(setting);

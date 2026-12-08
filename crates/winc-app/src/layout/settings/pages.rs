@@ -118,6 +118,7 @@ impl SettingsPage {
                     S::HotExit,
                     S::ConfirmClose,
                     S::QuitOnLastTabClose,
+                    S::CloseWhenEmpty,
                 ];
                 if cfg!(target_os = "macos") {
                     saving.push(S::QuitOnLastWindowClose);

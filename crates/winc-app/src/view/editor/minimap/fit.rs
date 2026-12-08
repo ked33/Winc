@@ -311,22 +311,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sampling_covers_bucket_ends_and_does_not_overflow_large_documents() {
-        assert_eq!(
-            (0..4).map(|i| sample_row(10, 14, i, 4)).collect::<Vec<_>>(),
-            [10, 11, 12, 13]
-        );
-        assert_eq!(sample_row(0, usize::MAX, 0, 4), 0);
-        assert_eq!(sample_row(0, usize::MAX, 3, 4), usize::MAX - 1);
-        assert_eq!(sample_row(30, 31, 0, 1), 30);
-    }
-}
-
 fn strokes(
     (chars, tokens): (&[char], &[Token]),
     (range, indent): (std::ops::Range<usize>, usize),
@@ -370,5 +354,21 @@ fn strokes(
     }
     if let Some((cells, kind)) = run {
         f(cells.start..cells.end.min(columns), kind);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampling_covers_bucket_ends_and_does_not_overflow_large_documents() {
+        assert_eq!(
+            (0..4).map(|i| sample_row(10, 14, i, 4)).collect::<Vec<_>>(),
+            [10, 11, 12, 13]
+        );
+        assert_eq!(sample_row(0, usize::MAX, 0, 4), 0);
+        assert_eq!(sample_row(0, usize::MAX, 3, 4), usize::MAX - 1);
+        assert_eq!(sample_row(30, 31, 0, 1), 30);
     }
 }

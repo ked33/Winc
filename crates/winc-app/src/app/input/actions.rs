@@ -862,20 +862,15 @@ impl App {
         use crate::keymap::Module;
 
         // 模块关闭时先说明启用入口，不继续检查该模块的文档或面板状态。
-        match action.module() {
-            Some(Module::Git) if !self.git_enabled() => {
-                return Some(t!("cmd-unavailable-git-module"));
-            }
-            Some(Module::Terminal) if !self.terminal_enabled() => {
-                return Some(t!("cmd-unavailable-terminal-module"));
-            }
-            Some(Module::Remote) if !self.remote_enabled() => {
-                return Some(t!("cmd-unavailable-remote-module"));
-            }
-            Some(Module::Lsp) if !self.lsp_enabled() => {
-                return Some(t!("cmd-unavailable-lsp-module"));
-            }
-            _ => {}
+        if let Some(module) = action.module()
+            && !self.module_enabled(Some(module))
+        {
+            return Some(match module {
+                Module::Git => t!("cmd-unavailable-git-module"),
+                Module::Terminal => t!("cmd-unavailable-terminal-module"),
+                Module::Remote => t!("cmd-unavailable-remote-module"),
+                Module::Lsp => t!("cmd-unavailable-lsp-module"),
+            });
         }
         if !self.sidebar_has_folder()
             && (action.group() == Group::Tree
