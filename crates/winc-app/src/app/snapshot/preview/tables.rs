@@ -413,7 +413,7 @@ fn clicking_the_lower_half_of_a_tall_empty_cell_keeps_the_caret_in_that_cell() {
         app.run(winc_editor::Command::Insert("盐".into()));
         settle(&mut app);
         let mut edited = source.to_owned();
-        edited.insert_str(expected, "盐");
+        edited.insert(expected, '盐');
         assert_eq!(doc_text(&app), edited);
         app.run(winc_editor::Command::Undo);
         assert_eq!(doc_text(&app), source);
