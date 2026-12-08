@@ -67,9 +67,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Test
-        run: cargo test --workspace --locked --no-fail-fast
-
       - name: Test the renderer
         run: cargo test --locked -p cpui-render --lib
 
@@ -77,6 +74,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
+
+      - name: Test
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Test the bundled console host
         run: |

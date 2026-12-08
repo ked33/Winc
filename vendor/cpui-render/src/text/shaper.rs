@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use harfrust::{
+    Buffer, BufferFlags, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag,
+};
 use skrifa::Font;
 
 use crate::cache::FastMap;
@@ -10,7 +12,7 @@ use crate::cache::FastMap;
 /// A shaped glyph: ID, offsets right and up, and advance.
 pub(crate) type ShapedGlyph = (u16, f32, f32, f32);
 
-/// What a shaping plan depends on besides the text.
+/// Font, plan and output settings used to shape a run.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Settings {
     /// The slot of the face, which fixes the font and its weight.
@@ -21,6 +23,9 @@ pub(crate) struct Settings {
     pub(crate) rtl: bool,
     /// Whether the `liga` and `calt` features are on.
     pub(crate) ligatures: bool,
+    /// Remove leftover selectors and joiners after shaping an emoji unit; ordinary text keeps
+    /// the shaper's invisible placeholders so its source clusters remain available.
+    pub(crate) remove_ignorables: bool,
 }
 
 /// Maximum plans kept; cleared when full.
@@ -65,6 +70,13 @@ impl Shaper {
         });
         let buffer = &mut self.buffer;
         buffer.clear();
+        // clear() retains flags. Set both modes explicitly when the buffer is reused by text
+        // and emoji; remove controls after GSUB, never before they have joined the sequence.
+        buffer.set_flags(if settings.remove_ignorables {
+            BufferFlags::REMOVE_DEFAULT_IGNORABLES
+        } else {
+            BufferFlags::empty()
+        });
         buffer.push_str(text);
         buffer.set_direction(direction);
         buffer.set_script(Some(settings.script));
@@ -101,5 +113,78 @@ impl Shaper {
             let end = next.map_or(text.len() as u32, |next| next.0);
             each(*start..end, &self.glyphs[glyphs.clone()]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::text::{font::glyph, test_font};
+
+    /// Emoji controls disappear after shaping, without dropping visible zero-advance marks or
+    /// leaking that choice into the next ordinary text run on the same reusable buffer.
+    #[test]
+    fn emoji_controls_are_removed_without_losing_visible_marks_or_text_placeholders() {
+        let bytes = test_font::font_with_glyphs(
+            "EmojiControls",
+            &[
+                (' ', 500, [0, 0, 0, 0]),
+                ('a', 600, [0, 0, 500, 700]),
+                ('\u{0301}', 0, [-200, 600, 0, 800]),
+                ('❤', 1000, [0, 0, 900, 900]),
+            ],
+        );
+        let font = Font::new(bytes, 0).unwrap();
+        let heart = glyph(&font, '❤');
+        let space = glyph(&font, ' ');
+        let accent = glyph(&font, '\u{0301}');
+        assert_ne!(
+            space, 0,
+            "the default invisible placeholder has a nonzero glyph ID"
+        );
+        let ink = font.glyph_metrics().extents(accent.into()).unwrap();
+        assert!(
+            ink.width > 0.0 && ink.height > 0.0,
+            "the zero-advance mark is visible"
+        );
+        let blank = font.glyph_metrics().extents(space.into()).unwrap();
+        assert_eq!((blank.width, blank.height), (0.0, 0.0));
+        let mut shaper = Shaper::default();
+        let mut shape = |text: &str, remove_ignorables| {
+            let settings = Settings {
+                slot: 0,
+                optical: 0,
+                script: Script::COMMON,
+                rtl: false,
+                ligatures: true,
+                remove_ignorables,
+            };
+            let mut glyphs = Vec::new();
+            shaper.shape(&font, settings, text, 1.0, |_, run| {
+                glyphs.extend_from_slice(run)
+            });
+            glyphs
+        };
+        let emoji = shape("❤\u{fe0f}", true);
+        assert_eq!(emoji.iter().map(|g| g.0).collect::<Vec<_>>(), [heart]);
+        let joined = shape("❤\u{200d}❤", true);
+        assert_eq!(
+            joined.iter().map(|g| g.0).collect::<Vec<_>>(),
+            [heart, heart]
+        );
+        let marked = shape("a\u{0301}", true);
+        assert_eq!(
+            marked.iter().map(|g| g.0).collect::<Vec<_>>(),
+            [glyph(&font, 'a'), accent]
+        );
+        assert_eq!(marked[1].3, 0.0);
+
+        // Default shaping leaves a zero-width space for the selector, and the visible glyph's
+        // position and advance are identical. This also checks that clear() did not leak flags.
+        let text = shape("❤\u{fe0f}", false);
+        assert_eq!(text.len(), 2);
+        assert_eq!(text[0], emoji[0]);
+        assert_eq!(text[1].0, space);
+        assert_eq!((text[1].1, text[1].2, text[1].3), (0.0, 0.0, 0.0));
     }
 }

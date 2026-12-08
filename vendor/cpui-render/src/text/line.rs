@@ -948,6 +948,7 @@ impl GlyphCache {
             script: *script,
             rtl,
             ligatures,
+            remove_ignorables: false,
         };
         let wider = size * widening(widen);
         if rtl

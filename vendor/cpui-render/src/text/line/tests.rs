@@ -307,6 +307,7 @@ fn word_shaping_preserves_context_sensitive_pieces() {
             script,
             rtl,
             ligatures: true,
+            remove_ignorables: false,
         };
         let whole = shape_clusters(&mut reference, face, settings, 20.0, text);
         cache.place_clusters(&mut expected, &whole, (0, *slot, rtl), (1.0, 0.0));

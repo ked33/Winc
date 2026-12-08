@@ -283,6 +283,7 @@ impl GlyphCache {
             script: Script::COMMON,
             rtl: false,
             ligatures: true,
+            remove_ignorables: true,
         };
         // In units of the font size.
         let scale = 1.0 / face.units_per_em();
