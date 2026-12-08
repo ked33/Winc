@@ -5,6 +5,7 @@
 use winc_core::transform::{Case, JsonLayout};
 use winc_editor::panes::Axis;
 use winc_editor::{Command, EntryKind, FoldCommand};
+use winc_i18n::t;
 use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
