@@ -101,3 +101,32 @@ fn hover_and_drag_change_color_without_hiding_the_scrollbar() {
     assert!(!app.scrollbars_animating());
     assert_eq!(app.scrollbar_shown(ScrollArea::Editor), 1.0);
 }
+
+/// 水平与竖直滚动条按各自边缘命中；非可拖动预览滚动条同样有悬停颜色，设置浮层遮住正文。
+#[test]
+fn edge_hover_uses_the_bar_axis_and_respects_settings_overlay() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let rect = Rect::new(10.0, 20.0, 200.0, 300.0);
+    app.scrollbar_look(ScrollArea::SearchPreview, 1, 0.0, Some(rect));
+    app.update_scrollbar_hover(rect.right() - 1.0, rect.y + 5.0);
+    assert_eq!(app.scroll.bars.hovered, None);
+    app.pointer.mouse = (rect.x + 20.0, rect.bottom() - 1.0);
+    app.update_scrollbar_hover(app.pointer.mouse.0, app.pointer.mouse.1);
+    assert_eq!(app.scroll.bars.hovered, Some(ScrollArea::SearchPreview));
+    assert_eq!(
+        app.scrollbar_look(ScrollArea::SearchPreview, 1, 0.0, Some(rect))
+            .heat,
+        1.0
+    );
+
+    app.settings.open = true;
+    app.update_scrollbar_hover(app.pointer.mouse.0, app.pointer.mouse.1);
+    assert_eq!(app.scroll.bars.hovered, None);
+    app.scrollbar_look(ScrollArea::Settings, 1, 0.0, Some(rect));
+    app.update_scrollbar_hover(rect.right() - 1.0, rect.y + 5.0);
+    assert_eq!(app.scroll.bars.hovered, Some(ScrollArea::Settings));
+    assert_eq!(app.scrollbar_shown(ScrollArea::SearchPreview), 1.0);
+}

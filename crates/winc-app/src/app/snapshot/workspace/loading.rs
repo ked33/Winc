@@ -153,7 +153,7 @@ fn opening_a_file_from_outside_preserves_existing_untitled_edits() {
     assert!(app.panels.sidebar.visible);
     assert!(!app.restoring_tabs());
     assert_eq!(app.run.list.len(), 1);
-    assert_eq!(app.run.list[0].name, "check");
+    assert_eq!(app.run.list[0].config.name, "check");
     assert!(app.run.selected.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

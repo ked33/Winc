@@ -374,7 +374,7 @@ fn shoot_update_button() {
 }
 
 /// 没有系统菜单时（macOS 以外的平台，以及没有窗口的测试中）目录菜单画在窗口中：和系统菜单一样
-/// 列出该段的目录，打勾的当前文件（或通往它的目录）尽量对准被点击的段，文字和段的文字对齐；子目录
+/// 列出该段的目录，给当前文件（或通往它的目录）打勾，菜单附在状态栏上方、文字与该段对齐；子目录
 /// 停留时才读出内容展开；选中文件打开它。
 #[test]
 fn the_folder_menu_is_drawn_in_the_window_without_a_system_menu() {
@@ -413,10 +413,14 @@ fn the_folder_menu_is_drawn_in_the_window_without_a_system_menu() {
         })
         .collect();
     assert_eq!(names, ["nested/", "—", "config.rs", "main.rs ✓"]);
-    // 打勾的一项是最后一项：对准状态栏会伸出窗口，整个菜单往上挪，留在窗口中。
-    assert_eq!(level.rect.x + crate::app::POPUP_TEXT_X, crumb.x);
-    assert!(level.rect.bottom() <= app.layout.window.bottom());
-    assert!(level.row_rects[3].bottom() > crumb.y - 24.0);
+    // 目录行保留打勾与文件图标两列，文字与路径段对齐；菜单连同边框位于状态栏上方。
+    assert_eq!(
+        level.rect.x + crate::app::CHECK_COLUMN + crate::app::ICON_COLUMN,
+        crumb.x
+    );
+    assert!(level.rect.bottom() < app.layout.status.y);
+    assert!(level.row_rects[3].bottom() < app.layout.status.y);
+    assert_eq!(app.popup().unwrap().text_x, Some(crumb.x));
 
     // 停在子目录上：展开它的内容；点中间的文件打开它，菜单关掉。
     let nested = level.row_rects[0];

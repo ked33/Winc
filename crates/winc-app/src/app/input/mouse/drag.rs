@@ -49,6 +49,7 @@ impl App {
                 self.click_markdown(ox, oy);
             }
         }
+        self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
         // 在语言提示卡片中拖动选择文字：悬停的目标不变，卡片保持显示。
         if self.lsp_tip_drag(x, y) {

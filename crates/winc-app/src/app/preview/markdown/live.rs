@@ -258,7 +258,7 @@ impl App {
     }
 
     /// 预览结构修改使用真正的用户选区记录撤销历史，而不是替换片段的临时选区。
-    fn apply_live_edit(
+    pub(super) fn apply_live_edit(
         &mut self,
         range: std::ops::Range<usize>,
         inserted: String,

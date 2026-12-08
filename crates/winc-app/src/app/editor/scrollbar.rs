@@ -144,6 +144,20 @@ impl ScrollArea {
             | ScrollArea::SearchPreview => None,
         }
     }
+
+    /// 水平滚动条沿区域下边缘命中，其余滚动条沿右边缘命中。
+    fn horizontal(self) -> bool {
+        matches!(
+            self,
+            ScrollArea::EditorHorizontal
+                | ScrollArea::DiffLeftHorizontal
+                | ScrollArea::DiffRightHorizontal
+                | ScrollArea::TreeHorizontal
+                | ScrollArea::MarkdownTable
+                | ScrollArea::TableHorizontal
+                | ScrollArea::SearchPreview
+        )
+    }
 }
 
 /// 从 `from` 过渡到 `to` 的一段动画；没有时钟（不需要过渡，或动态效果关闭）时直接
@@ -197,6 +211,8 @@ pub(crate) const PANE_AREAS: [ScrollArea; 11] = [
 #[derive(Debug, Default)]
 pub(crate) struct Scrollbars {
     reveals: [Reveal; ScrollArea::ALL.len()],
+    /// 鼠标所在的边缘命中区，仅控制颜色，滚动条仍常驻显示。
+    hovered: Option<ScrollArea>,
 }
 
 impl Scrollbars {
@@ -259,7 +275,10 @@ impl App {
         _scroll: f32,
         rect: Option<Rect>,
     ) -> ThumbLook {
-        let active = rect.is_some() && area.bar().is_some_and(|bar| self.scrollbar_active(bar));
+        let hovered = self.scroll.bars.hovered == Some(area)
+            && rect.is_some_and(|r| r.contains(self.pointer.mouse.0, self.pointer.mouse.1));
+        let active =
+            rect.is_some() && (hovered || area.bar().is_some_and(|bar| self.scrollbar_active(bar)));
         let reveal = &self.scroll.bars.reveals[area as usize];
         let heat = if reveal.owner == Some(owner) && rect.is_some() {
             reveal.heat
