@@ -197,6 +197,13 @@ ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构
 
 Windows 云端质量检查使用 `cargo test --workspace --locked --no-fail-fast` 测试整个 workspace。
 
+便携产物名称附带提交号，包内的 `build-info.json`、复制的版本信息和崩溃日志都能追溯到提交及
+Actions 构建。手动运行 **Windows performance baseline** 工作流并填写便携构建的运行编号，
+即可直接测量该可执行文件，无需重新编译；可选填写旧构建编号，在同一机器上对比。JSON 报告记录
+固定文本、Markdown 和 2400 万像素 JPEG 样本的首帧启动、滚动、私有提交内存、工作集与采样峰值。
+共享云端机器的数据用于多次对比，不设固定性能门槛；启动轮次共享系统缓存，不代表严格冷启动。
+首帧出现不等于后台图片解码完成；内存在前五秒采样，末值不保证是稳定空闲状态。
+
 界面由 Rust 编写，窗口用 winit，渲染由 [CPUI](https://github.com/DEEIX-AI/cpui) 的渲染层 `cpui-render` 在 CPU 上完成。
 
 代码按 crate 分层：

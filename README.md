@@ -210,6 +210,16 @@ Cloud builds use Rust 1.99.1 pinned by `rust-toolchain.toml`; see the [upstream 
 
 The Windows quality job uses `cargo test --workspace --locked --no-fail-fast` to test the whole workspace.
 
+Portable artifact names include the source commit. Each package contains `build-info.json`; copied
+version information and crash logs also identify the commit and Actions run. The manual **Windows
+performance baseline** workflow accepts a portable build run ID and measures that executable without
+rebuilding it. An optional earlier run ID measures a comparison build on the same runner. Its JSON
+report records first-frame startup trials, scrolling, private bytes, working set and a
+sampled memory peak for fixed text, Markdown and 24-megapixel JPEG samples. Shared runner results are
+for comparing repeated runs, not fixed performance gates; startup trials share operating-system caches.
+First-frame timing does not include completion of background image decoding, and memory is sampled
+during the first five seconds rather than guaranteed steady state.
+
 The interface is written in Rust. Windows come from winit, and rendering is done on the CPU by [CPUI](https://github.com/DEEIX-AI/cpui)'s renderer, `cpui-render`. On macOS, frames are written directly to an IOSurface.
 
 The workspace is split into crates by responsibility:

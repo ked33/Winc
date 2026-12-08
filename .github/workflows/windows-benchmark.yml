@@ -1,0 +1,73 @@
+name: Windows performance baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful portable build run ID to measure
+        required: true
+        type: string
+      baseline_run_id:
+        description: Optional earlier portable build to measure on the same runner
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  benchmark:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          pattern: Winc-*-windows-x64-portable*
+          path: portable
+          merge-multiple: true
+
+      - name: Measure the portable executable
+        shell: pwsh
+        env:
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          ./release/windows/benchmark.ps1 -Executable ./portable/winc.exe -ReportDirectory ./benchmark-report/current -SourceRunId $env:SOURCE_RUN_ID
+          if (Test-Path -LiteralPath ./portable/build-info.json) {
+            Copy-Item -LiteralPath ./portable/build-info.json -Destination ./benchmark-report/current/build-info.json
+          }
+
+      - uses: actions/download-artifact@v8
+        if: inputs.baseline_run_id != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.baseline_run_id }}
+          pattern: Winc-*-windows-x64-portable*
+          path: baseline-portable
+          merge-multiple: true
+
+      - name: Measure the earlier executable
+        if: inputs.baseline_run_id != ''
+        shell: pwsh
+        env:
+          SOURCE_RUN_ID: ${{ inputs.baseline_run_id }}
+        run: |
+          ./release/windows/benchmark.ps1 -Executable ./baseline-portable/winc.exe -ReportDirectory ./benchmark-report/baseline -SourceRunId $env:SOURCE_RUN_ID
+          if (Test-Path -LiteralPath ./baseline-portable/build-info.json) {
+            Copy-Item -LiteralPath ./baseline-portable/build-info.json -Destination ./benchmark-report/baseline/build-info.json
+          }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-performance-${{ inputs.run_id }}
+          path: |
+            benchmark-report/**/benchmark.json
+            benchmark-report/**/build-info.json
+          if-no-files-found: error
