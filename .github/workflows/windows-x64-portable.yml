@@ -18,6 +18,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   TARGET: x86_64-pc-windows-msvc
+  WINC_BUILD_COMMIT: ${{ github.sha }}
+  WINC_BUILD_RUN_NUMBER: ${{ github.run_number }}
+  WINC_BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
 
 jobs:
   # Independent runners compile debug/test and release profiles in parallel.
@@ -216,7 +219,17 @@ jobs:
           # users only need to extract once, with the version in the artifact name.
           $artifact = Join-Path $env:RUNNER_TEMP 'portable-artifact'
           Expand-Archive -LiteralPath $packages[0].FullName -DestinationPath $artifact
-          "name=$($packages[0].BaseName)" >> $env:GITHUB_OUTPUT
+          $version = (& node release/common/version.mjs).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'cannot read build version' }
+          @{
+            version = $version
+            commit = $env:GITHUB_SHA
+            run_number = $env:GITHUB_RUN_NUMBER
+            run_attempt = $env:GITHUB_RUN_ATTEMPT
+            run_url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $artifact 'build-info.json') -Encoding utf8NoBOM
+          $shortCommit = $env:GITHUB_SHA.Substring(0, 8)
+          "name=$($packages[0].BaseName)-$shortCommit" >> $env:GITHUB_OUTPUT
           "path=$artifact" >> $env:GITHUB_OUTPUT
           "Portable artifact: $($packages[0].BaseName)" >> $env:GITHUB_STEP_SUMMARY
           "Source commit: $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY

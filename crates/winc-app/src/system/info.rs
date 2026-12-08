@@ -22,6 +22,9 @@ pub fn report(display: Option<&str>) -> String {
     if let Some(desktop) = desktop.filter(|_| cfg!(target_os = "linux")) {
         report.push_str(&format!(" ({desktop})"));
     }
+    if let Some(build) = winc_version::build_label() {
+        report.push_str(&format!("\nBuild: {build}"));
+    }
     report
 }
 

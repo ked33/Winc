@@ -69,6 +69,9 @@ fn entry(seconds: u64, thread: &str, location: &str, message: &str) -> String {
         std::env::consts::OS,
         std::env::consts::ARCH,
     );
+    if let Some(build) = winc_version::build_label() {
+        let _ = writeln!(text, "build: {build}");
+    }
     let shown: String = message.chars().take(MAX_MESSAGE).collect();
     let _ = writeln!(text, "message: {shown}\n");
     text
