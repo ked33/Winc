@@ -45,6 +45,8 @@ pub struct Layout {
     pub tree: Rect,
     /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
     pub outline: Rect,
+    /// 文件树上方的过滤框；关着时为空。
+    pub tree_filter: Rect,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
     /// 侧栏开关按钮：固定在红绿灯右侧，侧栏展开、收起时都不动。
@@ -81,6 +83,8 @@ pub struct Layout {
     pub minimap: Rect,
     /// 完整 Markdown 预览右侧的独立结构缩略图；最右侧另留滚动条，隐藏时为空。
     pub markdown_minimap: Rect,
+    /// 缩略图中一行的高度（逻辑像素）：[`MINIMAP_ROW`] 向下取整到整物理像素，至少两个物理像素。
+    pub minimap_row_height: f32,
     /// 悬浮在编辑区右上角的查找条，展开替换时为两行高；关闭时尺寸为 0。
     pub search: Rect,
     /// 快速打开面板（⌘P）：输入框加结果列表；关闭时尺寸为 0。
@@ -231,10 +235,10 @@ impl Layout {
         };
 
         let picker = if picker_rows > 0 {
-            // 面板宽度以编辑区为基准，左右合计留出 48 像素（与查找条相同）；窄窗口下随编辑区收窄。
-            let w = PICKER_WIDTH.min(editor.w - 48.0).max(0.0);
+            // 面板在窗口中居中，不随侧栏、终端移动；左右合计至少留出 48 像素，窄窗口下随之收窄。
+            let w = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
             let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
-            let x = (editor.x + (editor.w - w) / 2.0).round();
+            let x = (window.x + (window.w - w) / 2.0).round();
             Rect::new(x, editor.y + 8.0, w, h)
         } else {
             Rect::default()
@@ -246,6 +250,7 @@ impl Layout {
             sidebar_header,
             tree,
             outline: Rect::default(),
+            tree_filter: Rect::default(),
             splitter,
             sidebar_button,
             top_bar,
@@ -262,6 +267,7 @@ impl Layout {
             text,
             minimap: Rect::default(),
             markdown_minimap: Rect::default(),
+            minimap_row_height: MINIMAP_ROW,
             search,
             picker,
             status,
@@ -273,6 +279,11 @@ impl Layout {
             git_panel: Rect::default(),
             git_divider: Rect::default(),
         }
+    }
+
+    /// 返回缩略图容纳的显示行数，包含底部部分可见的一行。
+    pub fn minimap_visible_rows(&self) -> usize {
+        (self.minimap.h / self.minimap_row_height).ceil() as usize
     }
 }
 
@@ -529,6 +540,10 @@ pub enum Scrollbar {
     TreeHorizontal,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
+    /// 快速打开面板、位置浮窗等选择面板的结果列表的竖直滚动条。
+    Picker,
+    /// 「在文件中查找」对话框或底部「搜索」标签中结果列表的竖直滚动条。
+    SearchResults,
     /// 提交视图改动列表的竖直滚动条。
     Commit,
     /// 文件视图底部大纲符号列表的竖直滚动条。
@@ -557,6 +572,8 @@ pub enum Scrollbar {
     TableHorizontal,
     /// 设置页（含快捷键列表）的竖直滚动条。
     Settings,
+    /// 设置浮层的分类列表滚动条。
+    SettingsNav,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

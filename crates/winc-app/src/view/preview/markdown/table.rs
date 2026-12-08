@@ -157,7 +157,7 @@ fn table_tools() -> [(&'static str, &'static str); 8] {
 ///
 /// 按钮包括光标所在列的对齐方式（`align` 对应的按钮显示为按下）、插入行和列、删除当前行和列、
 /// 删除整张表，并作为链接加入 `links`。右边缘对齐表格可见区域，超出时限制在预览内；上方
-/// 空间不足时工具栏贴紧预览上边缘，覆盖在表格上。
+/// 工具栏始终跟随表格原始位置滚动，不随吸顶表头固定；超出预览的部分不绘制、不命中。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn table_toolbar(
     frame: &mut Frame<'_>,
@@ -185,9 +185,13 @@ pub(super) fn table_toolbar(
     // 对齐与插入之间、插入与删除之间、删除整张表之前各绘制一条竖线分隔。
     let gaps = [3, 5, 7];
     let w = widths.iter().sum::<f32>() + pad * 2.0 + gaps.len() as f32 * 9.0;
-    let y = (table.y - h - 6.0).max(area.y + 2.0);
+    let y = table.y - h - 6.0;
     let x = (table.right().min(area.right()) - w).max(area.x);
     let bar = Rect::new(x, y, w, h);
+    let visible = bar.intersect(area);
+    if visible.w <= 0.0 || visible.h <= 0.0 {
+        return;
+    }
     frame.within(area, |frame| {
         frame.shadow(bar, 6.0, 8.0, 2.0, p.shadow, None);
     });

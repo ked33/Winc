@@ -216,13 +216,19 @@ impl App {
         self.apply_compact_folders();
         self.apply_tree_file_filter();
         self.apply_tree_sort_order();
+        self.apply_tree_details();
+        if let (Some(field), Some(workspace)) =
+            (&self.panels.tree.filter, &mut self.editor.workspace)
+        {
+            workspace.set_filter(field.text());
+        }
         self.watch_folder();
         self.lsp_documents_changed();
         // 首个服务器尚未启动时结构变化不会遍历文档；加载完成后换了根目录也要重新探测当前文件。
         if let Some(id) = self.editor.active().map(|doc| doc.id) {
             self.lsp_opened(id);
         }
-        self.switch_run_configs(None);
+        self.switch_run_configs(None, None);
         self.update_window_title();
         self.remember_workspace();
         // 新现场记下继承的显隐，防止建窗口时的恢复逻辑把用户隐藏的侧栏重新展开。
@@ -339,12 +345,12 @@ impl App {
             .retain(|id| editor.index_of(*id).is_some());
     }
 
-    /// 当前标签刚读取完成：重新布局、提示只读的原因、保证光标可见并请求重绘。
+    /// 当前标签刚读取完成：重新布局、提示只读的原因并请求重绘，保留刚恢复的视口。
     fn loaded_active(&mut self) {
         self.caches.sticky_cache = None;
         self.relayout();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        self.clamp_scroll();
         self.request_redraw();
     }
 

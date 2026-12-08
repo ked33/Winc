@@ -75,6 +75,8 @@ editor-places-search-count = { $count } 个结果
 editor-places-no-match = 无匹配的位置
 editor-places-usages-suffix = { " " }的用法
 editor-places-definitions-suffix = { " " }的定义
+editor-places-definitions = 定义
+editor-places-usages = 用法
 editor-places-bookmarks = 书签
 
 ## 差异视图。
@@ -133,7 +135,7 @@ editor-compare-side-clipboard = 剪贴板
 editor-compare-side-saved = 已保存的版本
 editor-compare-side-line = { $name } 第 { $line } 行
 editor-compare-side-lines = { $name } 第 { $first }–{ $last } 行
-editor-large-utf8-only = 文件过大，只能按 UTF-8 打开
+editor-large-no-unicode-escapes = 文件过大，不支持 Unicode 转义
 editor-remote-copy-no-cache = 无法确定本机的缓存目录，远端的大文件需要先复制到本机才能打开
 editor-file-read-only = 文件为只读
 editor-temp-file-failed = 无法创建临时文件
@@ -244,7 +246,8 @@ editor-paste-copy-failed = 无法复制「{ $name }」：{ $error }
 editor-paste-failed = 无法粘贴「{ $name }」：{ $error }
 editor-paste-image-save-first = 请先保存此文件，图片将保存到其图片目录中（默认 images 文件夹）
 editor-paste-image-markdown-only = 图片只能粘贴到 Markdown 文件或文件树中
-editor-paste-image-save-failed = 无法保存图片：{ $error }
+editor-paste-image-save-failed = 无法把图片保存到「{ $folder }」：{ $error }
+editor-paste-link-skipped = 粘贴完成前文档已有改动，文件已保存，但未插入链接
 editor-paste-clipboard-empty = 剪贴板为空
 editor-paste-clipboard-unavailable = 无法写入系统剪贴板
 editor-copied-image = 已复制图片

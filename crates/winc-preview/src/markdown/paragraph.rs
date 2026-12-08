@@ -5,6 +5,9 @@
 
 use super::enter::parse;
 
+mod tasks;
+pub use tasks::toggle_tasks;
+
 #[cfg(test)]
 mod tests;
 
@@ -178,7 +181,7 @@ pub fn fenced_word(line: &str, word: std::ops::Range<usize>) -> Option<(String, 
     }
     let container = &line[..line.len() - prefix.rest.len()];
     let continuation = match prefix.marker.as_ref() {
-        Some(_) => super::enter::line_break(line)[1..].to_owned(),
+        Some(_) => super::enter::line_break(line, false)[1..].to_owned(),
         None => container.to_owned(),
     };
     let before = &line[start..whole.start];

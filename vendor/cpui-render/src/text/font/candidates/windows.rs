@@ -68,6 +68,14 @@ pub(super) fn font_for_char(c: char) -> Option<FontFile> {
         0x0F00..0x1000 => &["himalaya.ttf"],
         // Myanmar.
         0x1000..0x10A0 | 0xA9E0..0xAA00 | 0xAA60..0xAA80 => &["mmrtext.ttf"],
+        // Hangul: jamo, compatibility jamo, parenthesized and circled, the jamo extensions and
+        // syllables. Microsoft YaHei has the half-width forms.
+        0x1100..0x1200
+        | 0x3130..0x3190
+        | 0x3200..0x3220
+        | 0x3260..0x3280
+        | 0xA960..0xA980
+        | 0xAC00..0xD800 => &["malgun.ttf"],
         // Ethiopic.
         0x1200..0x13A0 | 0x2D80..0x2DE0 | 0xAB00..0xAB30 => &["ebrima.ttf"],
         // Cherokee and Canadian syllabics.

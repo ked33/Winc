@@ -244,6 +244,7 @@ impl Workspace {
                 symlink: false,
                 unsupported_text: false,
                 modified: None,
+                size: None,
             }
         });
         Some(rows.collect())

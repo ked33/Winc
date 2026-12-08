@@ -8,6 +8,7 @@ use std::time::Duration;
 use cpui_render::Color;
 
 use super::*;
+use crate::layout::scrollbar_thumb;
 
 /// 鼠标移上、移开滚动条时，滑块颜色加深、变回的时长（取自调参）。
 const SCROLLBAR_HEAT: Duration = Duration::from_millis(150);
@@ -29,6 +30,10 @@ pub(crate) enum ScrollArea {
     TreeHorizontal,
     /// 全局搜索的结果列表。
     Panel,
+    /// 快速打开面板、位置浮窗等选择面板的结果列表。
+    Picker,
+    /// 「在文件中查找」对话框或底部「搜索」标签的结果列表。
+    SearchResults,
     /// 提交视图的改动列表。
     Commit,
     /// 提交视图中提交历史一组的各行。
@@ -41,6 +46,8 @@ pub(crate) enum ScrollArea {
     LogBranches,
     /// 设置页的内容，包括快捷键列表。
     Settings,
+    /// 设置浮层的分类列表。
+    SettingsNav,
     /// 终端面板的回滚缓冲。
     Terminal,
     /// Markdown 预览。
@@ -70,8 +77,10 @@ pub(crate) enum ScrollArea {
 }
 
 impl ScrollArea {
-    /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 26] = [
+    /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
+    const ALL: [ScrollArea; 29] = [
+        ScrollArea::Picker,
+        ScrollArea::SearchResults,
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -85,6 +94,7 @@ impl ScrollArea {
         ScrollArea::Outline,
         ScrollArea::LogBranches,
         ScrollArea::Settings,
+        ScrollArea::SettingsNav,
         ScrollArea::Terminal,
         ScrollArea::Markdown,
         ScrollArea::MarkdownTable,
@@ -110,12 +120,15 @@ impl ScrollArea {
             ScrollArea::Tree => Some(Scrollbar::Tree),
             ScrollArea::TreeHorizontal => Some(Scrollbar::TreeHorizontal),
             ScrollArea::Panel => Some(Scrollbar::Panel),
+            ScrollArea::Picker => Some(Scrollbar::Picker),
+            ScrollArea::SearchResults => Some(Scrollbar::SearchResults),
             ScrollArea::Commit => Some(Scrollbar::Commit),
             ScrollArea::CommitHistory => Some(Scrollbar::CommitHistory),
             ScrollArea::GitPanel => Some(Scrollbar::GitPanel),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::LogBranches => Some(Scrollbar::LogBranches),
             ScrollArea::Settings => Some(Scrollbar::Settings),
+            ScrollArea::SettingsNav => Some(Scrollbar::SettingsNav),
             ScrollArea::Terminal => Some(Scrollbar::Terminal),
             ScrollArea::Markdown => Some(Scrollbar::Markdown),
             ScrollArea::MarkdownTable => Some(Scrollbar::MarkdownTable),
@@ -279,6 +292,74 @@ impl App {
             None
         };
         Tween { from, to, clock }
+    }
+
+    /// 根据鼠标位置 (`x`, `y`)（逻辑像素）更新鼠标所在的滚动条；变化时重绘。
+    ///
+    /// 设置浮层打开时只认设置页的滚动条，浮层下方的区域不响应。
+    pub(in crate::app) fn update_scrollbar_hover(&mut self, x: f32, y: f32) {
+        let settings = self.settings.open;
+        let covered = self.overlays.form_dialog.is_some() || self.modal_open();
+        let hovered = ScrollArea::ALL.into_iter().find(|&area| {
+            let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
+            // 对话框中选择基准的面板盖在对话框之上，它的滚动条照常响应。
+            let above = area == ScrollArea::Picker && self.picker_chooses_form_base();
+            if (covered && !above) || settings != in_settings {
+                return false;
+            }
+            // 鼠标在展开了完整名称的一行上：不唤出文件树的滚动条。
+            if area == ScrollArea::Tree && self.over_tree_overflow_row(y) {
+                return false;
+            }
+            if area == ScrollArea::Commit && self.over_commit_overflow_row(y) {
+                return false;
+            }
+            self.scroll.bars.reveals[area as usize]
+                .area
+                .is_some_and(|r| {
+                    r.contains(x, y)
+                        && if area.horizontal() {
+                            y >= r.bottom() - SCROLLBAR_HIT
+                        } else {
+                            x >= r.right() - SCROLLBAR_HIT
+                        }
+                })
+        });
+
+        if hovered != self.scroll.bars.hovered {
+            self.scroll.bars.hovered = hovered;
+            self.request_redraw();
+        }
+    }
+
+    /// 返回结果列表 `bar`（[`Scrollbar::Picker`] 或 [`Scrollbar::SearchResults`]）的区域、
+    /// 滚动量和全部行的高度；列表没有显示时返回 `None`。
+    pub(crate) fn list_extent(&self, bar: Scrollbar) -> Option<(Rect, f32, f32)> {
+        match bar {
+            Scrollbar::Picker => self.picker_list_extent(),
+            Scrollbar::SearchResults => self.search_results_extent(),
+            _ => None,
+        }
+    }
+
+    /// 鼠标在结果列表 `bar` 的滚动条上时，返回按下后抓住滑块的位置：点在滑块上为到滑块起点的
+    /// 距离，点在滑块之外时抓住滑块中点，滑块跳到鼠标处，同其他滚动条。
+    pub(in crate::app) fn list_scrollbar_grab(
+        &self,
+        bar: Scrollbar,
+        x: f32,
+        y: f32,
+    ) -> Option<f32> {
+        let (list, scroll, content) = self.list_extent(bar)?;
+        if !list.contains(x, y) || x < list.right() - SCROLLBAR_HIT {
+            return None;
+        }
+        let thumb = scrollbar_thumb(list, scroll, content)?;
+        Some(if (thumb.y..thumb.bottom()).contains(&y) {
+            y - thumb.y
+        } else {
+            thumb.h / 2.0
+        })
     }
 
     /// 是否有可见滚动条正在变色；颜色稳定后不再请求动画帧。

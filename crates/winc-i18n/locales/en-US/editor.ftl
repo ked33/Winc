@@ -93,6 +93,8 @@ editor-places-search-count = { $count ->
 editor-places-no-match = No matching locations
 editor-places-usages-suffix = { " " }usages
 editor-places-definitions-suffix = { " " }definitions
+editor-places-definitions = Definitions
+editor-places-usages = Usages
 editor-places-bookmarks = Bookmarks
 
 ## Diff view.
@@ -154,7 +156,7 @@ editor-compare-side-clipboard = Clipboard
 editor-compare-side-saved = Saved Version
 editor-compare-side-line = { $name }, line { $line }
 editor-compare-side-lines = { $name }, lines { $first }–{ $last }
-editor-large-utf8-only = The file is too large; it can only be opened as UTF-8
+editor-large-no-unicode-escapes = The file is too large for Unicode escapes
 editor-remote-copy-no-cache = Can’t find a local cache folder; large remote files are copied there before they open
 editor-file-read-only = The file is read-only
 editor-temp-file-failed = Couldn’t create a temporary file
@@ -274,7 +276,8 @@ editor-paste-copy-failed = Couldn’t copy “{ $name }”: { $error }
 editor-paste-failed = Couldn’t paste “{ $name }”: { $error }
 editor-paste-image-save-first = Save this file first; the image will be saved in its image folder (images by default)
 editor-paste-image-markdown-only = Images can only be pasted into Markdown files or the file tree
-editor-paste-image-save-failed = Couldn’t save the image: { $error }
+editor-paste-image-save-failed = Couldn’t save the image to “{ $folder }”: { $error }
+editor-paste-link-skipped = The document changed before the paste finished; the files were saved, but no links were inserted
 editor-paste-clipboard-empty = The clipboard is empty
 editor-paste-clipboard-unavailable = Couldn’t write to the system clipboard
 editor-copied-image = Copied image

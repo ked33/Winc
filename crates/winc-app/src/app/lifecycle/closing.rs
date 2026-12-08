@@ -1,4 +1,5 @@
-//! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择。
+//! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
+//! 使用同一条依次保存的流程。
 
 use winc_editor::Document;
 use winc_i18n::t;
@@ -49,11 +50,11 @@ impl SaveChoice {
     }
 }
 
-/// 正在询问的一次关闭请求：要关闭什么，其中哪些文档有未保存的修改。
+/// 一次依次保存：哪些文档有未保存的修改需要保存，全部保存后要关闭什么。
 #[derive(Debug, Clone)]
 pub struct SavePrompt {
-    /// 要执行的关闭请求。
-    pub request: CloseRequest,
+    /// 全部保存后要执行的关闭请求；「全部保存」只保存、不关闭任何内容时为 `None`。
+    pub request: Option<CloseRequest>,
     /// 有未保存修改、需要询问的文档，按保存顺序排列。
     pub dirty: Vec<DocumentId>,
 }
@@ -83,7 +84,7 @@ impl App {
 
     /// 处理退出请求：`⌘Q`、程序坞菜单中的「退出」、命令面板中的「退出」。
     ///
-    /// 下次启动时打开当前目录（设置中关掉了「启动时打开上次的目录」时除外）。
+    /// 下次启动时恢复会话（设置中关掉了「恢复上次的窗口」时除外）。
     pub(crate) fn request_quit(&mut self) {
         if !self.confirm_terminal_quit(CloseRequest::Quit) {
             self.request_close(CloseRequest::Quit);
@@ -201,8 +202,10 @@ impl App {
 
     /// 是否正在为退出询问（要不要保存、要不要结束终端里的程序），而不是为别的关闭。
     pub(crate) fn quit_pending(&self) -> bool {
-        let quits =
-            |p: &Option<SavePrompt>| p.as_ref().is_some_and(|p| p.request == CloseRequest::Quit);
+        let quits = |p: &Option<SavePrompt>| {
+            p.as_ref()
+                .is_some_and(|p| p.request == Some(CloseRequest::Quit))
+        };
         quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
@@ -211,7 +214,7 @@ impl App {
                 .closing
                 .waiting
                 .as_ref()
-                .is_some_and(|waiting| waiting.request() == &CloseRequest::Quit)
+                .is_some_and(|waiting| waiting.request() == Some(&CloseRequest::Quit))
     }
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
@@ -384,7 +387,10 @@ impl App {
             return;
         }
 
-        self.closing.prompt = Some(SavePrompt { request, dirty });
+        self.closing.prompt = Some(SavePrompt {
+            request: Some(request),
+            dirty,
+        });
         self.show_save_prompt();
     }
 
@@ -465,7 +471,7 @@ impl App {
                 let backed_up = self.recheck_kept_backups(&prompt.dirty);
                 let changed = self.editor.documents.iter().any(|doc| {
                     let requested = match &prompt.request {
-                        CloseRequest::Tabs(ids) => {
+                        Some(CloseRequest::Tabs(ids)) => {
                             ids.contains(&doc.id) && !self.editor.panes.elsewhere(doc.id)
                         }
                         _ => true,
@@ -479,8 +485,8 @@ impl App {
                     self.keep_no_backups();
                     quit_abandoned();
                     self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
-                } else {
-                    self.finish_close(prompt.request);
+                } else if let Some(request) = prompt.request {
+                    self.finish_close(request);
                 }
             }
             SaveChoice::Save => self.save_then_close(prompt),
@@ -489,7 +495,31 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭。
+    /// 「全部保存」：依次保存所有有未保存修改的文档，先保存有路径的，再为未命名的逐个弹出
+    /// 「另存为」面板。
+    ///
+    /// 与直接保存相同，开启了保存时格式化的文档先格式化；磁盘上已被其他程序修改的文档由冲突卡片
+    /// 决定。某个文档保存失败或取消选择路径时停止，之后的文档保持未保存。
+    pub(in crate::app) fn save_all(&mut self) {
+        // 关闭流程正在依次保存时不再开始一轮，两轮会争用同一个另存为面板。
+        if self.closing_pending() {
+            return;
+        }
+        let (named, untitled): (Vec<&Document>, Vec<&Document>) = (self.editor.documents.iter())
+            .filter(|doc| doc.is_dirty() && doc.title.is_none())
+            .partition(|doc| doc.path.is_some());
+        let dirty: Vec<DocumentId> = named
+            .into_iter()
+            .chain(untitled)
+            .map(|doc| doc.id)
+            .collect();
+        self.save_then_close(SavePrompt {
+            request: None,
+            dirty,
+        });
+    }
+
+    /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭（有关闭请求时）。
     ///
     /// 遇到未命名的文档时弹出「另存为」面板，选好路径后由 `on_picked` 回到这里；开启了保存时
     /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
@@ -517,13 +547,21 @@ impl App {
 
         // 保存队列为空并不表示整次请求仍可关闭：保存后一个文件期间，前面的文件或原来
         // 干净的文件可能又被编辑，也可能新增了草稿。按当前完整状态重新检查和备份。
-        self.prepare_close(prompt.request);
+        self.complete_save_sequence(prompt.request);
+    }
+
+    /// 保存队列结束后，仅关闭请求重新检查完整状态；“全部保存”保持窗口打开。
+    fn complete_save_sequence(&mut self, request: Option<CloseRequest>) {
+        match request {
+            Some(request) => self.prepare_close(request),
+            None => self.request_redraw(),
+        }
     }
 
     /// 关闭流程已完成格式化后，把当前文档写入后台；写完再继续其余文档。
     pub(in crate::app) fn save_for_close(&mut self, prompt: SavePrompt) {
         let Some(&id) = prompt.dirty.first() else {
-            self.prepare_close(prompt.request);
+            self.complete_save_sequence(prompt.request);
             return;
         };
         self.wait_to_close(CloseWait::Save(prompt));
@@ -561,16 +599,18 @@ impl App {
         match request {
             CloseRequest::Tabs(ids) => {
                 let had_tabs = self.close_requested_tabs(&ids);
-                // 只响应用户完成的关标签请求；替换预览标签、切目录和内部清理不触发退出。
-                if had_tabs
-                    && self.editor.documents.is_empty()
-                    && self.config.quit_on_last_tab_close.unwrap_or(true)
-                {
-                    // 其他窗口仍可有文档，只关闭当前空窗口；最后一个窗口结束整个进程。
-                    if self.link.shared.others() {
+                // 只响应显式关闭标签；本地广义策略优先，关闭它后才采用上游的无目录空窗策略。
+                if had_tabs && self.editor.documents.is_empty() {
+                    if self.config.quit_on_last_tab_close.unwrap_or(true) {
+                        if self.link.shared.others() {
+                            self.request_close_window();
+                        } else {
+                            self.ask_quit();
+                        }
+                    } else if self.editor.workspace.is_none()
+                        && self.config.close_when_empty == Some(true)
+                    {
                         self.request_close_window();
-                    } else {
-                        self.ask_quit();
                     }
                 }
             }
@@ -704,6 +744,9 @@ impl App {
             self.forget_closed_panes();
             self.open_active_file_parent();
             self.lsp_documents_changed();
+            if closing && self.editor.workspace.is_none() && self.editor.documents.is_empty() {
+                self.remember_session();
+            }
             self.relayout();
             self.request_redraw();
         }
@@ -739,8 +782,12 @@ impl App {
     fn remove_tab(&mut self, index: usize, closing: bool) -> Option<Document> {
         if let Some(doc) = self.editor.documents.get(index) {
             let id = doc.id;
+            let edited_preview = self.preview_tab == Some(id) && doc.history.has_changes();
             if closing {
                 self.remember_closed(doc.path.clone(), doc.selection.head);
+            }
+            if edited_preview {
+                self.queue_recent_file(index);
             }
             self.cancel_format(id);
             if self.vim.is_some() {
@@ -838,10 +885,10 @@ enum CloseWait {
 }
 
 impl CloseWait {
-    fn request(&self) -> &CloseRequest {
+    fn request(&self) -> Option<&CloseRequest> {
         match self {
-            Self::Prepare(request) | Self::Backup(request) => request,
-            Self::Save(prompt) => &prompt.request,
+            Self::Prepare(request) | Self::Backup(request) => Some(request),
+            Self::Save(prompt) => prompt.request.as_ref(),
         }
     }
 }

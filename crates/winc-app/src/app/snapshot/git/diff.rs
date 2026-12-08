@@ -8,6 +8,7 @@ mod navigate;
 mod open;
 mod side;
 mod sticky;
+mod wrap;
 
 /// 回归：单栏中顶部是删除的行、其下是新增的行时，固定行按屏幕上实际显示的行判断，不会把
 /// 下方仍可见的函数头也固定在顶部（同一行显示两次）。

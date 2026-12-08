@@ -8,6 +8,10 @@
 //! when it has marked part of the window for repainting, such as after its compositor restarts.
 //! An X server without a compositor drops covered parts and asks for a redraw without saying
 //! where, so X11 hands over the whole window.
+//!
+//! A window that keeps alpha is presented as it is on X11, whose buffer has an alpha channel
+//! when the window's visual does. On Windows it goes through [`Layered`] instead, and Wayland
+//! buffers have no alpha here.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -18,6 +22,8 @@ use winit::window::Window;
 
 use crate::Instant;
 use crate::draw::canvas::{Canvas, IRect};
+#[cfg(windows)]
+use crate::present::layered::Layered;
 use crate::region::{self, Region};
 
 /// Idle time before releasing the buffer; longer than the caret blink.
@@ -38,6 +44,11 @@ pub(crate) struct Presenter {
     releasable: bool,
     /// Whether the system keeps what is not presented; false on X11.
     partial: bool,
+    /// Whether a window created for it shows the alpha of its frames: on X11 and Windows.
+    alpha: bool,
+    /// Presents instead of the surface while the window keeps alpha.
+    #[cfg(windows)]
+    layered: Option<Layered>,
 }
 
 impl Presenter {
@@ -60,6 +71,9 @@ impl Presenter {
             presented: None,
             releasable: !wayland,
             partial: !x11,
+            alpha: x11 || cfg!(windows),
+            #[cfg(windows)]
+            layered: None,
         };
         let size = super::surface_size(window);
         presenter.resize(size.width, size.height, window.scale_factor());
@@ -70,6 +84,10 @@ impl Presenter {
     pub(crate) fn resize(&mut self, width: u32, height: u32, _scale: f64) {
         self.width = width.max(1);
         self.height = height.max(1);
+        #[cfg(windows)]
+        if let Some(layered) = &mut self.layered {
+            layered.resize(self.width, self.height);
+        }
         if let Some(surface) = &mut self.surface
             && surface
                 .resize(nonzero(self.width), nonzero(self.height))
@@ -92,6 +110,10 @@ impl Presenter {
         &mut self,
         paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> bool {
+        #[cfg(windows)]
+        if let Some(layered) = &mut self.layered {
+            return layered.frame(paint);
+        }
         let (width, height) = (self.width as usize, self.height as usize);
         if self.surface.is_none() {
             let Ok(mut surface) = softbuffer::Surface::new(&self.context, self.window.clone())
@@ -164,9 +186,55 @@ impl Presenter {
         0
     }
 
-    /// Always false: a repaint request must present again.
+    /// Whether the last frame is still shown, so an unchanged one can be skipped: only by a
+    /// layered window. Otherwise a repaint request must present again.
     pub(crate) fn retains(&self) -> bool {
+        #[cfg(windows)]
+        if let Some(layered) = &self.layered {
+            return layered.retains();
+        }
         false
+    }
+
+    /// Shows the alpha of the frames, which are premultiplied, or not; returns whether it does.
+    /// On X11 the window must have been created with a visual that has alpha.
+    pub(crate) fn set_transparent(&mut self, transparent: bool) -> bool {
+        let transparent = transparent && self.alpha;
+        #[cfg(windows)]
+        if transparent != self.layered.is_some() {
+            match self.layered.take() {
+                Some(layered) => layered.release(),
+                None => self.layered = self.layer(),
+            }
+            // The surface is created again when it presents next.
+            (self.surface, self.presented) = (None, None);
+        }
+        #[cfg(windows)]
+        return self.layered.is_some();
+        #[cfg(not(windows))]
+        transparent
+    }
+
+    /// Makes the window a layered one; `None` without a Win32 handle.
+    #[cfg(windows)]
+    fn layer(&self) -> Option<Layered> {
+        let Ok(RawWindowHandle::Win32(handle)) = self.window.window_handle().map(|h| h.as_raw())
+        else {
+            return None;
+        };
+        Some(Layered::new(
+            handle.hwnd.get() as _,
+            self.width,
+            self.height,
+        ))
+    }
+
+    /// Presents a window that keeps alpha again after its state changed; see [`Layered`].
+    pub(crate) fn restore(&mut self) {
+        #[cfg(windows)]
+        if let Some(layered) = &mut self.layered {
+            layered.restore();
+        }
     }
 
     /// Nothing to do; [`Self::make_idle_purgeable`] releases idle buffers.

@@ -1,4 +1,5 @@
-//! `markdown` 的测试：等待后台解析、读图和绘制完成的辅助方法，以及下载的 SVG 徽章绘制文字。
+//! `markdown` 的测试：等待后台解析、读图和绘制完成的辅助方法，下载的 SVG 徽章绘制文字，以及
+//! 专注模式的分段。
 
 use super::*;
 
@@ -199,4 +200,86 @@ fn parse_delivery_accepts_current_and_still_mappable_results() {
             "接受新解析版本后自动切换前缀基准"
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_drive_uris_stay_local() {
+    let doc = Path::new(r"C:\repo\README.md");
+    assert_eq!(
+        local_target(doc, "file:///D:/docs/a%20b.md"),
+        Some(PathBuf::from("D:/docs/a b.md"))
+    );
+}
+
+#[test]
+fn focus_covers_paragraphs_and_single_table_rows() {
+    let sample = concat!(
+        "A paragraph\n",      // 0
+        "continued here.\n",  // 1
+        "| Name | Value |\n", // 2
+        "| --- | --- |\n",    // 3
+        "| Apple | 3 |\n",    // 4
+        "\n",                 // 5
+        "> Name | Value\n",   // 6
+        "> --- | ---\n",      // 7
+        "> Pear | 4\n",       // 8
+    );
+    let rope = ropey::Rope::from_str(sample);
+    // 光标所在的行，专注的首行和末行。
+    let cases = [(1, (0, 1)), (2, (2, 2)), (4, (4, 4)), (8, (8, 8))];
+    for (line, range) in cases {
+        let at = rope.line_to_char(line);
+        assert_eq!(paragraph_lines(&rope, at), range, "第 {line} 行");
+    }
+}
+
+#[test]
+fn strict_break_switch_rejects_the_previous_modes_background_result() {
+    let text = "第一行\n第二行\n";
+    let mut app = app_for_parse_delivery(text);
+    app.editor.active_mut().unwrap().set_language("breaks.md");
+    let doc = app.editor.active().unwrap();
+    let (id, revision) = (doc.id, doc.revision);
+    let before = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    app.config.markdown_strict_breaks = Some(true);
+    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    // 新旧任务可以对应同一文档版本，换行模式仍必须匹配。
+    app.preview.markdown.pending = Some(revision);
+    app.preview
+        .markdown
+        .sender
+        .send(Done::Parsed(
+            id,
+            revision,
+            markdown::parse(text),
+            std::time::Duration::ZERO,
+            None,
+        ))
+        .unwrap();
+    app.poll_markdown();
+    let md = &app.preview.markdown;
+    assert_eq!(md.pending, Some(revision));
+    assert_eq!(md.checked, None);
+    assert!(Arc::ptr_eq(md.parsed.as_ref().unwrap(), &before));
+
+    app.preview
+        .markdown
+        .sender
+        .send(Done::Parsed(
+            id,
+            revision,
+            markdown::parse_with(text, markdown::SoftBreaks::Joined),
+            std::time::Duration::ZERO,
+            None,
+        ))
+        .unwrap();
+    app.poll_markdown();
+    let md = &app.preview.markdown;
+    assert_eq!(md.pending, None);
+    assert_eq!(md.checked, Some(revision));
+    assert_eq!(
+        md.parsed.as_ref().unwrap().soft_breaks(),
+        markdown::SoftBreaks::Joined
+    );
 }

@@ -16,16 +16,22 @@ pub(super) const DEFAULT_HEIGHT: f64 = 820.0;
 pub(in crate::app) const MIN_WIDTH: f64 = 640.0;
 /// 窗口内容区的最小高度（逻辑像素）。
 pub(in crate::app) const MIN_HEIGHT: f64 = 420.0;
+/// 默认大小最多占可用区域的比例：四周留出边距，看得出不是最大化的窗口；由系统决定位置时窗口
+/// 从可用区域的左上角往右下错开，仍在可用区域以内。
+///
+/// 取 0.9。
+const DEFAULT_SHARE: f64 = 0.9;
 /// 窗口至少要有该尺寸（逻辑像素）留在显示器内，用户才能把它拖回来。
 ///
 /// 取 128。
 const VISIBLE_MARGIN: f64 = 128.0;
 
-/// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置。
+/// 窗口大小或位置最后一次变化之后，等待多久再记录窗口的大小和位置；Windows 上不等待（见
+/// [`App::window_frame_changed`]）。
 ///
 /// macOS 的缩放和还原动画逐帧改变窗口大小，除最后几帧外 `isZoomed` 均为否，动画中的大小不能当作
 /// 正常大小记录。在 Apple M4 Pro、macOS 27.2 上实测，缩放和还原动画各约 340 ms；取 500 ms，
-/// 记录时动画已结束。
+/// 记录时动画已结束。Linux 的 X11 上大小和最大化状态分别送达，大小可能先到，同样要等待。
 pub(in crate::app) const FRAME_SETTLE: Duration = Duration::from_millis(500);
 
 /// 一台显示器。
@@ -60,9 +66,10 @@ pub(super) struct Placement {
 /// 按当前的显示器校验 `frame`。
 ///
 /// 显示器拔掉、分辨率变小以后，窗口的顶边或者足够宽的一段不在任何显示器上时不恢复位置；大小
-/// 不超过窗口所在的显示器（不恢复位置时是第一台），也不小于窗口的最小尺寸。
+/// 不超过窗口所在的显示器（不恢复位置时是 [`primary`]），也不小于窗口的最小尺寸。
 ///
-/// 记录的大小盖满所在显示器的可用区域（见 [`covers`]）时，大小和位置都不恢复，使用默认大小。
+/// 记录的大小盖满所在显示器的可用区域（见 [`covers`]）时，大小和位置都不恢复，使用默认大小
+/// （见 [`default_size`]）。
 pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
     let margin = VISIBLE_MARGIN * frame.scale;
     let right = |x: f64| x + frame.width * frame.scale;
@@ -73,13 +80,54 @@ pub(super) fn place(frame: &WindowFrame, screens: &[Screen]) -> Placement {
     let found = frame
         .position
         .and_then(|at| Some((screens.iter().find(|s| reachable(s, at))?, at)));
-    let screen = found.map(|(screen, _)| screen).or(screens.first());
+    let screen = found.map(|(screen, _)| screen).or_else(|| primary(screens));
     let size = (frame.width * frame.scale, frame.height * frame.scale);
-    let (mut width, mut height, position) = if covers(size, screen.and_then(|s| s.work)) {
-        (DEFAULT_WIDTH, DEFAULT_HEIGHT, None)
+    let (width, height, position) = if covers(size, screen.and_then(|s| s.work)) {
+        let (width, height) = default_size(screen);
+        (width, height, None)
     } else {
         (frame.width, frame.height, found.map(|(_, at)| at))
     };
+    fit(width, height, position, screen)
+}
+
+/// 没有记录时新窗口的大小和位置：主显示器上的默认大小（见 [`default_size`]），位置由系统决定。
+pub(super) fn place_default(screens: &[Screen]) -> Placement {
+    let screen = primary(screens);
+    let (width, height) = default_size(screen);
+    fit(width, height, None, screen)
+}
+
+/// 由系统决定位置的窗口所在的显示器：左上角位于原点的一台（Windows 上即主显示器），没有时为
+/// 第一台。
+fn primary(screens: &[Screen]) -> Option<&Screen> {
+    let origin = screens.iter().find(|s| (s.x, s.y) == (0.0, 0.0));
+    origin.or(screens.first())
+}
+
+/// 返回显示器 `screen` 上的默认大小（逻辑像素）：[`DEFAULT_WIDTH`] × [`DEFAULT_HEIGHT`]，可用区域
+/// 已知时不超过其 [`DEFAULT_SHARE`]。
+///
+/// 缩放比例较大时可用区域换算成逻辑像素后较小（1920 × 1080 的显示器在 150% 下为 1280 × 720），
+/// 不加限制的默认大小会盖满可用区域；这样的大小不记录（见 [`covers`]），窗口的大小、位置和
+/// 最大化状态都无从记下。
+fn default_size(screen: Option<&Screen>) -> (f64, f64) {
+    let work = screen.and_then(|s| s.work.map(|(w, h)| (w / s.scale, h / s.scale)));
+    work.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |(width, height)| {
+        (
+            DEFAULT_WIDTH.min(width * DEFAULT_SHARE),
+            DEFAULT_HEIGHT.min(height * DEFAULT_SHARE),
+        )
+    })
+}
+
+/// 大小不超过显示器 `screen`，也不小于窗口的最小尺寸。
+fn fit(
+    mut width: f64,
+    mut height: f64,
+    position: Option<(f64, f64)>,
+    screen: Option<&Screen>,
+) -> Placement {
     if let Some(screen) = screen {
         width = width.min(screen.width / screen.scale);
         height = height.min(screen.height / screen.scale);
@@ -196,9 +244,17 @@ pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
 }
 
 impl App {
-    /// 安排在 [`FRAME_SETTLE`] 之后记录窗口的大小和位置；在此之前再次调用时推迟到新的时刻。
+    /// 窗口移动或改变大小时调用：记录窗口的大小和位置，或安排在 [`FRAME_SETTLE`] 之后记录，在此
+    /// 之前再次调用时推迟到新的时刻。
+    ///
+    /// Windows 上立即记录：等待期间窗口被最大化或最小化时，正常窗口的大小和位置已无从读取；
+    /// 最大化后的大小盖满可用区域（见 [`covers`]），不会被当作正常大小记下。
     pub(in crate::app) fn window_frame_changed(&mut self) {
-        self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
+        if cfg!(windows) {
+            self.note_window_frame();
+        } else {
+            self.window.frame_due = Some(Instant::now() + FRAME_SETTLE);
+        }
     }
 
     /// 到达安排的时刻时记录窗口的大小和位置，返回下一次唤醒的时刻；没有待记录的变化时返回 `None`。
@@ -291,10 +347,18 @@ impl App {
             self.note_window_frame();
         }
         let (window, frame) = (self.window.handle.as_ref()?, self.window.frame?);
-        Some(WindowFrame {
-            maximized: window.is_maximized(),
-            ..frame
-        })
+        let maximized = window.is_maximized();
+        // 拖到屏幕顶边最大化时，最后一次移动停在拖动途中，外框的顶边可能已越出屏幕；还原后的
+        // 位置以系统记录的为准。
+        #[cfg(windows)]
+        let frame = match maximized.then(|| crate::windows::normal_position(window)) {
+            Some(Some(at)) => WindowFrame {
+                position: Some(at),
+                ..frame
+            },
+            _ => frame,
+        };
+        Some(WindowFrame { maximized, ..frame })
     }
 
     /// 窗口要关了：记下它的大小和位置；有多个窗口时最后关闭的算数。

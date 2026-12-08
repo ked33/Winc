@@ -46,11 +46,14 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      - name: Validate on-demand SSH server manifest
+        run: node release/windows/remote-servers.mjs --check
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add $env:TARGET
+          rustup target add $env:TARGET x86_64-unknown-linux-musl
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -86,36 +89,7 @@ jobs:
             Remove-Item -LiteralPath target/debug/conpty.dll, target/debug/OpenConsole.exe
           }
 
-  darwin-servers:
-    name: Build macOS SSH servers
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: portable-darwin-servers
-
-      - run: cargo xtask server darwin
-
-      - name: Verify macOS executables
-        run: |
-          file -b target/remote-server/winc-server-Darwin-arm64 | grep -q 'Mach-O 64-bit executable arm64'
-          file -b target/remote-server/winc-server-Darwin-x86_64 | grep -q 'Mach-O 64-bit executable x86_64'
-          target/remote-server/winc-server-Darwin-arm64 </dev/null
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: darwin-servers
-          path: target/remote-server/winc-server-Darwin-*
-          if-no-files-found: error
-          retention-days: 1
-
   build:
-    needs: darwin-servers
     name: Build Windows x64 portable
     runs-on: windows-2022
     timeout-minutes: 120
@@ -136,11 +110,14 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      - name: Configure on-demand SSH servers
+        run: node release/windows/remote-servers.mjs
+
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add $env:TARGET
+          rustup target add $env:TARGET x86_64-unknown-linux-musl
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -162,14 +139,6 @@ jobs:
         run: |
           & "target/$env:TARGET/release/winc.exe" --version | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "winc startup failed: $LASTEXITCODE" }
-
-      - name: Compile bundled SSH servers
-        run: cargo xtask server windows linux
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: darwin-servers
-          path: target/remote-server
 
       - name: Compile bundled WSL watcher
         env:
@@ -201,13 +170,14 @@ jobs:
             $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             $required = @(
               'winc.exe', 'winc-pty.exe', 'conpty.dll', 'OpenConsole.exe',
-              'winc-watch', 'winc-server-Linux-x86_64', 'winc-server-Linux-aarch64',
-              'winc-server-Darwin-arm64', 'winc-server-Darwin-x86_64',
-              'winc-server-Windows-x86_64', 'winc-server-Windows-aarch64',
+              'winc-watch',
               'bin/winc', 'bin/winc.cmd', 'data/README.txt', 'LICENSE', 'NOTICE', 'winc.ico'
             )
             foreach ($name in $required) {
               if ($entries -cnotcontains $name) { throw "portable ZIP is missing $name" }
+            }
+            if ($entries -match '(^|/)winc-server-') {
+              throw 'SSH servers must be downloaded on demand, not bundled'
             }
             if ($entries -match '(^|/)(winc-installation|uninstall\.exe)$|\.msi$|-setup\.exe$') {
               throw 'installer files must not enter the portable ZIP'

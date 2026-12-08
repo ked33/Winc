@@ -1073,7 +1073,7 @@ fn relayouts_leave_a_wide_table_where_it_was_scrolled() {
 }
 
 /// 多列表格的横向滚动视口始终限制在正文内；正文宽度、侧栏和缩略图切换不改变此边界。
-/// 工具栏对齐可见表格的右边缘，横滚与表头吸顶时都不漂移。
+/// 工具栏对齐可见表格右边缘并随正文滚出视口，表头仍独立吸顶。
 #[test]
 fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
     use crate::app::preview::markdown::{TocTarget, laid};
@@ -1179,17 +1179,27 @@ fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
     paint(&mut app);
     assert_eq!(delete_button(&app), button, "横向滚动不移动工具栏");
 
+    let scroll = app.preview.markdown.scroll();
+    table_scroll_to(&mut app, scroll + 4.0);
+    let moved = delete_button(&app);
+    assert_eq!(moved.x, button.x);
+    assert!(
+        (moved.y - button.y + 4.0).abs() < 0.1,
+        "纵向滚动时工具栏跟随表格"
+    );
+
     let (_, _, rect, height) = table_boxes(&app)[0];
     table_scroll_to(&mut app, rect.y + height + 30.0);
     let head = pinned_header(&app).expect("表头已吸顶");
     assert!((head.rect.x - left).abs() < 1.0);
     assert!(head.rect.right() <= left + viewport.right() + 1.0);
-    assert_eq!(
-        delete_button(&app).x,
-        button.x,
-        "吸顶后仍对齐可见表格右边缘"
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .all(|(_, url, _)| !url.starts_with(laid::TABLE)),
+        "表头吸顶时，已滚出视口的操作工具栏不能留下按钮命中区"
     );
-    assert!((delete_button(&app).right() + 3.0 - head.rect.right()).abs() < 1.0);
 
     // 显式开启的标题指示条仍可悬停展开。
     let bars = (app.hits.markdown_toc.iter())

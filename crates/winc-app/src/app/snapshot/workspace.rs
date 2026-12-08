@@ -16,6 +16,7 @@ pub(super) mod picker;
 mod places;
 mod project;
 pub(super) mod recent;
+mod recent_management;
 pub(super) mod search;
 mod search_dialog;
 mod search_no_folder;

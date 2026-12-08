@@ -1,7 +1,8 @@
 //! 右键菜单与关闭标签的测试：文件树和标签栏菜单的目标与菜单项、重命名同步已打开文档、
-//! 删除后标签的取舍、有未保存修改时的保存提示。
+//! 删除后标签的取舍、有未保存修改时的保存提示，以及「全部保存」。
 
 use super::*;
+use crate::keymap::Action;
 
 #[test]
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
@@ -88,6 +89,38 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     clean.request_quit();
     assert!(clean.closing.quit_requested && clean.closing.prompt.is_none());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 「全部保存」先保存有路径的文档，再为未命名的弹出「另存为」；在面板上取消时停下。
+#[test]
+fn save_all_saves_named_files_before_asking_where_to_save_untitled_ones() {
+    let dir = search_folder("save-all");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let draft = app.editor.active().unwrap().id;
+    let named = [root.join("a.txt"), root.join("src/main.rs")];
+    for path in &named {
+        app.open_path(path);
+        app.run(Command::Insert("// x\n".into()));
+    }
+
+    app.run_action(Action::SaveAll);
+    for path in &named {
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.starts_with("// x"), "{}", path.display());
+    }
+    assert!(app.closing.continuation.is_some());
+    app.on_picked(Pick::SaveAs(draft), None);
+    assert!(app.editor.document(draft).unwrap().is_dirty());
+
+    app.run_action(Action::SaveAll);
+    let path = root.join("draft.txt");
+    app.on_picked(Pick::SaveAs(draft), Some(path.clone()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
+    assert!(app.editor.documents.iter().all(|doc| !doc.is_dirty()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -283,6 +316,84 @@ fn delete_from_the_tree_closes_clean_tabs_and_keeps_dirty_ones() {
     assert!(root.is_dir());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn background_diff_tab_menu_uses_its_own_file() {
+    let dir = search_folder("ctx-diff-copy-path");
+    let mut app = app_with(&dir, false);
+    let target = dir.join("src/main.rs");
+    app.compare_files(&dir.join("short.rs"), &target);
+    paint(&mut app);
+    let diff = app.editor.active().unwrap().id;
+    app.open_path(&dir.join("Cargo.toml"));
+    let active = app.editor.active().unwrap().id;
+    assert_ne!(active, diff);
+
+    app.open_context_menu(MenuTarget::Tab(diff), (20.0, 20.0));
+    let commands = menu_commands(&app);
+    for cmd in [
+        MenuCommand::CopyPath,
+        MenuCommand::CopyRelativePath,
+        MenuCommand::CopyFileName,
+        MenuCommand::Reveal,
+    ] {
+        assert!(commands.contains(&(cmd, true)), "{cmd:?}");
+    }
+    for cmd in [MenuCommand::OpenWithDefaultApp, MenuCommand::RevealInTree] {
+        assert!(commands.contains(&(cmd, false)), "{cmd:?}");
+    }
+    app.run_menu_command(MenuCommand::CopyPath);
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(target.as_path())
+    );
+    app.open_context_menu(MenuTarget::Tab(diff), (20.0, 20.0));
+    app.run_menu_command(MenuCommand::CopyRelativePath);
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(Path::new("src/main.rs"))
+    );
+
+    // 文件被删除后仍能复制比较目标的名称，文件管理器无法再定位它。
+    std::fs::remove_file(&target).unwrap();
+    app.open_context_menu(MenuTarget::Tab(diff), (20.0, 20.0));
+    let commands = menu_commands(&app);
+    assert!(commands.contains(&(MenuCommand::CopyFileName, true)));
+    assert!(commands.contains(&(MenuCommand::Reveal, false)));
+    app.run_menu_command(MenuCommand::CopyFileName);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("main.rs"));
+    assert_eq!(app.editor.active().unwrap().id, active);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn git_file_menus_reveal_only_existing_ssh_mount_entries() {
+    let dir = sample_folder("git-menus-mounted-files");
+    let mut app = app_with(&dir, false);
+    let host = winc_backend::Target::new("build").unwrap();
+    let path = winc_backend::virtual_path(&host, b"/repo/short.rs");
+    app.config
+        .remote_local_folders
+        .insert("build:/repo".into(), dir.to_string_lossy().into_owned());
+
+    for exists in [true, false] {
+        if !exists {
+            std::fs::remove_file(dir.join("short.rs")).unwrap();
+        }
+        for target in [
+            MenuTarget::CommitFile(path.clone()),
+            MenuTarget::LogFile(0, path.clone()),
+        ] {
+            app.open_context_menu(target, (20.0, 20.0));
+            let commands = menu_commands(&app);
+            assert!(commands.contains(&(MenuCommand::Reveal, exists)));
+            assert!(commands.contains(&(MenuCommand::GitOpenFile, true)));
+            assert!(commands.contains(&(MenuCommand::CopyFileName, true)));
+            app.dismiss_popup();
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -560,4 +671,37 @@ fn the_encoding_menu_offers_unicode_escapes_for_properties() {
         (Encoding::Utf8, false, false)
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 菜单栏的命令菜单（#996）：快捷键取当前键位；关掉的模块的命令不列出；选中一项与按下它的
+/// 快捷键一样执行命令。
+#[cfg(target_os = "macos")]
+#[test]
+fn the_menu_bar_lists_commands_with_their_keys() {
+    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
+    let mut app = blank_app(false);
+    let titles =
+        |app: &App| -> Vec<String> { app.command_menus().into_iter().map(|m| m.title).collect() };
+    assert_eq!(titles(&app), ["文件", "编辑", "查找", "视图", "帮助"]);
+    let item = |app: &App, menu: usize, title: &str| {
+        let menus = app.command_menus();
+        let mut items = menus[menu].items.iter().flatten();
+        items
+            .find(|i| i.title == title)
+            .map(|i| (i.tag, i.key.clone()))
+    };
+    let save = Action::Save.title();
+    assert_eq!(
+        item(&app, 0, save).unwrap().1,
+        Some(("s".to_owned(), crate::macos::MOD_COMMAND))
+    );
+    // 「视图」中的终端和 Git 日志随模块的开关出现。
+    let (terminal, log) = (Action::ToggleTerminal.title(), Action::GitShowLog.title());
+    assert!(item(&app, 3, terminal).is_none() && item(&app, 3, log).is_none());
+    app.config.terminal_enabled = Some(true);
+    assert!(item(&app, 3, terminal).is_some());
+
+    let (tag, _) = item(&app, 3, Action::ShowCommands.title()).unwrap();
+    app.run_command_menu(tag);
+    assert!(app.overlays.picker.open);
 }

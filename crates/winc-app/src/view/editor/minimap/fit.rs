@@ -3,7 +3,13 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::theme::MINIMAP_ROW;
 use winc_editor::{Document, DocumentId};
+
+const CELL: f32 = 0.75;
+const STROKE: f32 = 1.5;
+const OPACITY: f32 = 0.75;
+const COMMENT_OPACITY: f32 = 0.4;
 
 // 单个像素行至多读四个代表行；普通文档覆盖全部行，极长文档均匀取样且包含首尾。
 const SAMPLES: usize = 4;
@@ -12,13 +18,14 @@ const ROWS_PER_SLICE: usize = 64;
 const WIDTH_MAX: usize = 128;
 const HEIGHT_MAX: usize = 2048;
 
-const KINDS: [TokenKind; 22] = [
+const KINDS: [TokenKind; 23] = [
     TokenKind::Text,
     TokenKind::Keyword,
     TokenKind::Builtin,
     TokenKind::Type,
     TokenKind::String,
     TokenKind::Escape,
+    TokenKind::Interpolation,
     TokenKind::Number,
     TokenKind::Comment,
     TokenKind::Function,
@@ -47,7 +54,7 @@ struct Key {
     tab: usize,
     width: f32,
     height: f32,
-    colors: [Color; 22],
+    colors: [Color; 23],
 }
 
 /// 每个窗格各自保留一张位图；一次编辑废弃未完成的旧任务，不排队积压。
@@ -193,17 +200,22 @@ impl Overview {
             let end = range.end.min(range.start.saturating_add(columns + 1));
             (range.start..end, breaks.indent_of(part), 0)
         };
-        // 不为概览把词法状态从文首推算到远处；行内窗口不从中间猜测语法。
-        if first_col == 0 {
-            let state = doc.known_highlight_state(line).unwrap_or(LineState::Normal);
-            app.highlight_cached(
-                doc,
-                line,
-                doc.highlighter.language(),
-                &self.chars,
-                state,
-                &mut self.tokens,
-            );
+        // 复用已经完成的行高亮，不为远处的概览采样推进整篇词法分析。
+        if doc.known_highlight_tokens(line, &mut self.tokens) {
+            if first_col > 0 {
+                self.tokens.retain(|token| token.end > first_col);
+                for token in &mut self.tokens {
+                    token.start = token.start.saturating_sub(first_col);
+                    token.end = token.end.saturating_sub(first_col);
+                }
+            }
+        } else if first_col == 0 {
+            // 未缓存的行仅分析有界前缀；行内窗口不从中间猜测语法。
+            let source: String = self.chars.iter().collect();
+            self.tokens = winc_syntax::highlight_block(doc.highlighter.language(), &source)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
         }
         let width = self.width;
         let scale = width as f32 / self.key.width;
@@ -258,7 +270,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         colors: KINDS.map(|kind| app.palette.token(kind)),
     };
     let pane = app.editor.panes.focused;
-    let mut cache = app.caches.minimap_rows.borrow_mut();
+    let mut cache = app.caches.minimap.borrow_mut();
+    cache.prepare(&app.palette, &app.config, frame.scale());
     // 已关闭窗格的位图立即释放；每个仍在显示的窗格只存当前文档，避免来回驱逐未完成任务。
     cache
         .fit
@@ -311,5 +324,51 @@ mod tests {
         assert_eq!(sample_row(0, usize::MAX, 0, 4), 0);
         assert_eq!(sample_row(0, usize::MAX, 3, 4), usize::MAX - 1);
         assert_eq!(sample_row(30, 31, 0, 1), 30);
+    }
+}
+
+fn strokes(
+    (chars, tokens): (&[char], &[Token]),
+    (range, indent): (std::ops::Range<usize>, usize),
+    tab_width: usize,
+    columns: usize,
+    mut f: impl FnMut(std::ops::Range<usize>, TokenKind),
+) {
+    let mut run: Option<(std::ops::Range<usize>, TokenKind)> = None;
+    let (mut cell, mut next) = (indent, 0);
+    for (i, &c) in chars.iter().enumerate().take(range.end).skip(range.start) {
+        if cell >= columns {
+            break;
+        }
+        while next < tokens.len() && tokens[next].end <= i {
+            next += 1;
+        }
+        let kind = tokens
+            .get(next)
+            .filter(|token| token.start <= i)
+            .map_or(TokenKind::Text, |token| token.kind);
+        let width = match c {
+            '\t' => tab_width.max(1) - cell % tab_width.max(1),
+            c if c.is_ascii() => 1,
+            _ => 2,
+        };
+        let blank = c.is_whitespace();
+        match &mut run {
+            Some((cells, same)) if !blank && *same == kind && cells.end == cell => {
+                cells.end = cell + width;
+            }
+            _ => {
+                if let Some((cells, kind)) = run.take() {
+                    f(cells, kind);
+                }
+                if !blank {
+                    run = Some((cell..cell + width, kind));
+                }
+            }
+        }
+        cell += width;
+    }
+    if let Some((cells, kind)) = run {
+        f(cells.start..cells.end.min(columns), kind);
     }
 }

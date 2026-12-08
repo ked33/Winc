@@ -188,6 +188,13 @@ impl Presenter {
         false
     }
 
+    /// Always false: the canvas is drawn opaque.
+    pub(crate) fn set_transparent(&mut self, _transparent: bool) -> bool {
+        false
+    }
+
+    pub(crate) fn restore(&mut self) {}
+
     pub(crate) fn set_occluded(&mut self, _occluded: bool) -> bool {
         false
     }

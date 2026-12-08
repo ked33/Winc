@@ -14,7 +14,7 @@ fn emoji_sequences_are_composed_by_the_emoji_font() {
     let fonts = Fonts::load(&FontSet::default()).expect("the system has a monospace font");
     let mut cache = GlyphCache::new(fonts);
     // Nothing to compare without a color emoji font.
-    if cache.fonts.emoji_face().is_none() || cache.shaped("😀\u{fe0f}").is_none() {
+    if cache.fonts.emoji_face().is_none() || cache.shaped(14.0, "😀\u{fe0f}").is_none() {
         return;
     }
     let size = 20.0;
@@ -29,7 +29,7 @@ fn emoji_sequences_are_composed_by_the_emoji_font() {
         "🇨🇳",
         "1\u{fe0f}\u{20e3}",
     ] {
-        let Some(shaped) = cache.shaped(unit) else {
+        let Some(shaped) = cache.shaped(14.0, unit) else {
             continue;
         };
         // Only these two compose in every emoji font; others may yield several glyphs.
@@ -56,7 +56,7 @@ fn emoji_sequences_are_composed_by_the_emoji_font() {
     };
     assert!((layered.advance() - 1.0).abs() < 1e-6);
     // Text presentation is not composed; its width is that of the visible characters.
-    assert!(cache.shaped("a\u{fe0f}").is_none());
+    assert!(cache.shaped(14.0, "a\u{fe0f}").is_none());
     let plain = cache.measure(FontKind::Ui, FontStyle::default(), size, "a");
     let marked = cache.measure(FontKind::Ui, FontStyle::default(), size, "a\u{fe0f}");
     assert!((plain - marked).abs() < 0.01);
@@ -67,33 +67,16 @@ fn the_sequence_cache_keeps_entries_in_use_across_generations() {
     let fonts = Fonts::load(&FontSet::default()).expect("the system has a monospace font");
     let mut cache = GlyphCache::new(fonts);
     let kept = "a\u{fe0f}";
-    cache.shaped(kept);
+    cache.shaped(14.0, kept);
     // `kept`, used while two generations fill, stays in the new one.
     for code in 0..2 * SEQUENCE_ENTRIES as u32 {
         let c = char::from_u32(0x4e00 + code).unwrap();
-        cache.shaped(&format!("{c}\u{fe0f}"));
-        cache.shaped(kept);
+        cache.shaped(14.0, &format!("{c}\u{fe0f}"));
+        cache.shaped(14.0, kept);
         assert!(cache.sequences[0].contains_key(kept));
     }
     assert!(cache.sequences[0].len() <= SEQUENCE_ENTRIES);
     assert!(cache.sequences[1].len() <= SEQUENCE_ENTRIES);
-}
-
-#[test]
-fn colr_pixels_become_straight_alpha() {
-    // swash edge pixel: true color about (255, 204, 75) at 37% coverage.
-    let mut data = [95, 76, 28, 95, 0, 0, 0, 0, 254, 0, 0, 254];
-    unpremultiply(&mut data);
-    let [edge, empty, full] = [&data[0..4], &data[4..8], &data[8..12]];
-    assert_eq!(edge[0], 255);
-    assert!((200..=206).contains(&edge[1]), "{edge:?}");
-    assert!((73..=77).contains(&edge[2]), "{edge:?}");
-    assert_eq!(
-        empty,
-        [0, 0, 0, 0],
-        "a fully transparent pixel is unchanged"
-    );
-    assert_eq!(full, [255, 0, 0, 255], "a fully covered pixel is opaque");
 }
 
 /// Per-character advances of shaped text come from the drawn line: they add up to the measured
@@ -642,4 +625,177 @@ fn contextual_quotes_require_both_glyphs_in_the_chosen_font() {
             }
         }
     });
+}
+
+fn optical_cache() -> GlyphCache {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let fonts = FontSet {
+        ui: vec![crate::FontSpec::Bytes(
+            FONT.get_or_init(crate::text::test_font::optical_font),
+        )],
+        ..FontSet::default()
+    };
+    GlyphCache::new(Fonts::load(&fonts).unwrap())
+}
+
+#[test]
+fn optical_size_changes_advances_and_cached_word_shapes() {
+    let mut cache = optical_cache();
+    let kind = FontKind::Ui;
+    let style = crate::text::FontStyle {
+        step: 0,
+        italic: false,
+    };
+    for (size, width) in [
+        (20.0, 10.0),
+        (40.0, 28.0),
+        (20.0, 10.0),
+        (30.0, 16.5),
+        (80.0, 56.0),
+    ] {
+        let measured = cache.measure(kind, style, size, "A");
+        assert!(
+            (measured - width).abs() < 0.01,
+            "{size}px: {measured} != {width}"
+        );
+        let metrics = cache.metrics(kind, size);
+        assert!(
+            (metrics.cell - width).abs() < 0.01,
+            "{size}px: {:?}",
+            metrics.cell
+        );
+        let line = cache.line(kind, style, size, "AA", None);
+        assert!(
+            (line.width - 2.0 * width).abs() < 0.01,
+            "{size}px: {:?}",
+            line.width
+        );
+    }
+}
+
+#[test]
+fn glyph_masks_at_the_same_pixel_size_keep_their_optical_sizes() {
+    let mut cache = optical_cache();
+    let slot = cache.fonts.primary(FontKind::Ui);
+    let glyph = cache.fonts.face(slot).unwrap().glyph('A');
+    let key = GlyphKey {
+        slot,
+        glyph,
+        size: 160,
+        subpixel: 0,
+        oblique: false,
+        widen: 0,
+        dark: false,
+        raster: Raster::Grayscale,
+        hinted: false,
+    };
+
+    // The same 40 physical pixels at 2x, 1x, and 2x again.
+    let gamma = std::array::from_fn(|i| i as u8);
+    for (size, width) in [(20.0, 18), (40.0, 26), (20.0, 18)] {
+        let mask = cache.get(key, 40.0, size, &gamma).unwrap();
+        assert_eq!(mask.width, width, "logical size {size}");
+    }
+}
+
+/// Asserts that `text` cut at each character adds up to the whole: each running sum of its
+/// advances is where drawing up to there ends, and the rest drawn from there ends with it.
+fn assert_cuts_add_up(fonts: &FontSet, text: &str) -> Vec<f32> {
+    use crate::{Color, Font, Renderer};
+
+    let font = Font::ui(20.0);
+    let ink = Color::hex(0xffffff);
+    let mut renderer = Renderer::offscreen_with(250.0, 40.0, 1.0, Color::hex(0), fonts).unwrap();
+    let mut advances = Vec::new();
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        let width = frame.measure(font, text);
+        advances = frame.advances_in(font, text, 0..text.len());
+        let mut sum = 0.0;
+        for (i, (at, _)) in text.char_indices().enumerate() {
+            let end = frame.text_in(font, (0.0, 30.0), text, 0..at, ink, all);
+            assert!(
+                (end - sum).abs() < 0.01,
+                "{text:?} up to {at}: {end} vs {sum}"
+            );
+            let rest = frame.text_in(font, (end, 30.0), text, at..text.len(), ink, all);
+            assert!(
+                (rest - width).abs() < 0.01,
+                "{text:?} from {at}: {rest} vs {width}"
+            );
+            sum += advances[i];
+        }
+    });
+    advances
+}
+
+#[test]
+fn ranges_cut_anywhere_add_up_to_the_whole_text() {
+    use std::sync::OnceLock;
+
+    use crate::FontSpec;
+    use crate::text::test_font::font_with_kerning;
+
+    static KERNED: OnceLock<Vec<u8>> = OnceLock::new();
+    let kerned = KERNED.get_or_init(|| font_with_kerning("TestKerned", "AV", &[('A', 'V', -100)]));
+    let font = |bytes: &'static [u8]| FontSet {
+        ui: vec![FontSpec::Bytes(bytes)],
+        ..FontSet::default()
+    };
+    // Kerned across a cut.
+    assert_cuts_add_up(&font(kerned), "AVA");
+    // Inter draws `->` as one arrow, which belongs to the range holding `-`.
+    let inter = include_bytes!("../../../tests/fonts/Inter-Regular.ttf");
+    assert_eq!(assert_cuts_add_up(&font(inter), "a->b")[2], 0.0);
+    // Both opening quotes are blank on the left: the second loses its blank, which comes off the
+    // first, as per-character layout of the same marks gives.
+    let squeezed = assert_cuts_add_up(&contextual_fonts(), "他说““OK");
+    assert_eq!(squeezed[..4], [20.0, 20.0, 10.0, 20.0]);
+}
+
+#[test]
+fn a_space_after_an_emoji_takes_the_text_font() {
+    let fonts = Fonts::load(&FontSet::default()).expect("the system has a monospace font");
+    let mut cache = GlyphCache::new(fonts);
+    // Nothing to compare without a color emoji font.
+    if cache.fonts.emoji_face().is_none() {
+        return;
+    }
+    let style = FontStyle::default();
+    let space = cache.lookup_styled(FontKind::Ui, style, 14.0, ' ').advance;
+    let mut advances = Vec::new();
+    // The letter makes the text shaped.
+    cache.advances(FontKind::Ui, style, 14.0, &['🔍', ' ', 'a'], &mut advances);
+    assert!(
+        (advances[1] - space).abs() < 0.01,
+        "{advances:?} vs {space}"
+    );
+}
+
+#[test]
+fn changing_fonts_lays_out_the_same_text_again() {
+    let mut cache = optical_cache();
+    let face = (FontKind::Ui, FontStyle::default(), 40.0);
+    assert_eq!(cache.measure_in(face, "AA", 0..1), 28.0);
+    cache.set_fonts(Fonts::load(&contextual_fonts()).unwrap());
+    assert_eq!(cache.measure_in(face, "AA", 0..1), 20.0);
+}
+
+#[test]
+fn the_gasp_table_tells_where_to_grid_fit() {
+    let gasp = |version: u16, ranges: &[(u16, u16)]| -> Vec<u8> {
+        let head = [version, ranges.len() as u16];
+        let words = head
+            .into_iter()
+            .chain(ranges.iter().flat_map(|&(max, flags)| [max, flags]));
+        words.flat_map(u16::to_be_bytes).collect()
+    };
+    // As Microsoft YaHei: antialiased text grid-fitted up to 21 pixels per em, not above.
+    let yahei = gasp(1, &[(8, 0x0e), (21, 0x07), (0xffff, 0x0b)]);
+    let fits = |ppem| grid_fits_at(Some(&yahei), ppem);
+    assert!(fits(12) && fits(21) && !fits(22) && !fits(40));
+    // Version 0 tells only for the older font smoothing, which antialiased text then follows.
+    assert!(!grid_fits_at(Some(&gasp(0, &[(0xffff, 0x02)])), 16));
+    // Without a table, or with a short one, fonts are grid-fitted as before.
+    assert!(grid_fits_at(None, 16) && grid_fits_at(Some(&[0, 1]), 16));
 }

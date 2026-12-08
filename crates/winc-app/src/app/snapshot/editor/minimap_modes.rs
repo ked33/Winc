@@ -16,7 +16,7 @@ fn minimap_app(name: &str, text: &str) -> (App, PathBuf) {
 }
 
 fn stats(app: &App, pane: PaneId) -> Option<(usize, bool)> {
-    app.caches.minimap_rows.borrow().fit_stats(pane)
+    app.caches.minimap.borrow().fit_stats(pane)
 }
 
 /// 每次至少绘制一帧，让变更后的缓存键参与比较；到完成即停，不依赖构建耗时。

@@ -127,6 +127,8 @@ fn search_finds_settings_on_every_page() {
     );
     search(&mut app, "灵敏度");
     assert_eq!(listed(&app).0, [Setting::MiddleButtonScrollSensitivity]);
+    search(&mut app, "Alt + 滚轮加速");
+    assert_eq!(listed(&app).0, [Setting::AltWheelAcceleration]);
     search(&mut app, "滚轮滚动距离");
     assert_eq!(listed(&app).0, [Setting::WheelScrollDistance]);
 

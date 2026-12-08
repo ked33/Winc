@@ -1,7 +1,7 @@
 //! Android: the fonts in `/system/fonts`. It has no fontconfig.
 
 use super::{Candidates, Choices};
-use crate::text::font::offers;
+use crate::text::font::has_char;
 use crate::text::font_path::FontFile;
 
 /// Returns the fonts of Android.
@@ -61,10 +61,7 @@ pub(super) fn font_for_char(c: char) -> Option<FontFile> {
             .find_map(|path| std::fs::read_to_string(path).ok());
         list.map_or_else(Vec::new, |list| fallback_fonts(&list, "/system/fonts"))
     });
-    listed
-        .iter()
-        .find(|file| offers(file, c).is_some_and(|(has, _)| has))
-        .cloned()
+    listed.iter().find(|file| has_char(file, c)).cloned()
 }
 
 /// Returns the regular upright font of each family in a fallback list, in its order, as files

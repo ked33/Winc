@@ -1,5 +1,5 @@
-//! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、多选与关闭、双击关闭，以及图片和 SVG 的
-//! 预览标签。
+//! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、把未命名文档拖到文件树上另存、多选与关闭、
+//! 双击关闭，以及图片和 SVG 的预览标签。
 
 use super::*;
 
@@ -207,6 +207,36 @@ fn switching_apps_mid_drag_drops_the_tab() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为
+/// 该目录中的新文件，仍是原来的标签。
+#[test]
+fn dropping_an_untitled_tab_on_a_folder_saves_it_there() {
+    let dir = search_folder("tabs-save-drop");
+    let mut app = app_with(&dir, false);
+    app.new_file();
+    app.run(winc_editor::Command::Insert("draft".into()));
+    let id = app.editor.active().unwrap().id;
+    paint(&mut app);
+    let (x, y) = tab_point(&app, 0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    let (x, y) = tree_row_center(&app, 0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_up(MouseButton::Left);
+    let src = dir.join("src");
+    let input = app.panels.name_input.as_ref().unwrap();
+    assert_eq!((&input.dir, input.field.text()), (&src, "untitled.txt"));
+
+    app.submit_name_input();
+    let path = src.join("untitled.txt");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
+    let doc = app.editor.document(id).unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    assert!(!doc.is_dirty());
+    assert_eq!(app.editor.tab_count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn images_open_as_previews_decoded_in_the_background() {
     let dir = sample_folder("image-preview");
@@ -232,11 +262,14 @@ fn images_open_as_previews_decoded_in_the_background() {
     assert!(doc.readonly);
     app.run_action(crate::keymap::Action::Find);
     assert!(!app.bars.find.open);
-    // 小图按原大小显示，占 8 个逻辑像素；显示大小不小于解码后的像素，直接绘制，不另存位图。
+    // 小图按原大小显示，占 8 个逻辑像素；屏幕按 2 倍缩放，放大后按双线性插值缓存。
     let (picture, area) = app.shown_picture().unwrap();
     let rect = app.preview.picture_view.rect(picture, area).unwrap();
     assert_eq!((rect.w, rect.h), (8.0, 8.0));
-    assert!(app.preview.picture_cache.is_none());
+    assert_eq!(
+        app.preview.picture_cache.as_ref().unwrap().width(),
+        (8.0 * SCALE) as u32
+    );
 
     // 其他程序替换了图片文件：重新解码。
     std::fs::write(&path, image_bytes_16()).unwrap();
@@ -402,6 +435,63 @@ fn image_bytes_16() -> Vec<u8> {
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
     out
+}
+
+#[test]
+fn close_tab_key_closes_the_window_once_no_tab_is_left() {
+    use crate::app::snapshot::editor::navigation::press;
+    use crate::keymap::KeyCode::Char;
+
+    let dir = search_folder("close-tab-key");
+    let mut app = app_with(&dir.join("Cargo.toml"), false);
+    app.config.quit_on_last_tab_close = Some(false);
+    assert_eq!(app.editor.documents.len(), 1);
+    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
+    let close = |app: &mut App| match cfg!(target_os = "macos") {
+        true => press(app, &["cmd"], Char('w')),
+        false => press(app, &["ctrl"], crate::keymap::KeyCode::F(4)),
+    };
+
+    // 有标签时关闭标签，窗口不关。
+    assert!(close(&mut app));
+    assert!(app.editor.documents.is_empty());
+    assert!(!app.window.hidden && !app.closing.quit_requested);
+
+    // 命令面板里的「关闭标签页」在没有标签时什么也不做。
+    app.run_action(crate::keymap::Action::CloseTab);
+    assert!(!app.window.hidden && !app.closing.quit_requested);
+
+    // 没有标签时再按一次：关闭窗口（#850）。macOS 上应用不退出（留在程序坞中）；其他系统上关的是
+    // 最后一个窗口，应用退出。
+    close(&mut app);
+    let macos = cfg!(target_os = "macos");
+    assert_eq!(app.window.hidden, macos);
+    assert_eq!(app.closing.quit_requested, !macos);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 打开「自动关闭空窗口」后，没有打开目录的窗口关掉最后一个标签即关闭；打开了目录的窗口仍回到
+/// 开始页。
+#[test]
+fn closing_the_last_tab_closes_a_window_without_a_folder_once_enabled() {
+    let dir = search_folder("close-when-empty");
+    let mut app = app_with(&dir.join("Cargo.toml"), false);
+    app.config.quit_on_last_tab_close = Some(false);
+    app.config.close_when_empty = Some(true);
+    app.run_action(crate::keymap::Action::CloseTab);
+    assert!(app.editor.documents.is_empty());
+    assert!(!app.window.hidden && !app.closing.quit_requested);
+
+    let mut app = blank_app(false);
+    app.config.quit_on_last_tab_close = Some(false);
+    app.settings_toggle(Setting::CloseWhenEmpty);
+    app.new_file();
+    app.run_action(crate::keymap::Action::CloseTab);
+    let macos = cfg!(target_os = "macos");
+    assert_eq!(app.window.hidden, macos);
+    assert_eq!(app.closing.quit_requested, !macos);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 打开「双击关闭标签页」后，双击标签将其关闭；两次按下之间该位置换成了另一个标签、按着修饰键
@@ -640,7 +730,8 @@ fn emptied_drafts_close_without_a_save_prompt() {
     }
 }
 
-/// 双击标签区的空白处新建未命名文件（#894）；双击标签区以外的顶栏（侧栏上方）不新建。
+/// 开启 `editor.newFileOnDoubleClick` 后，双击标签区的空白处新建未命名文件（#894）；默认关闭时
+/// 不新建，双击照旧交给标题栏；双击标签区以外的顶栏（侧栏上方）不新建。
 #[test]
 fn double_clicking_the_empty_tab_area_opens_an_untitled_file() {
     let dir = sample_folder("tabs-double-click-new");
@@ -656,6 +747,9 @@ fn double_clicking_the_empty_tab_area_opens_an_untitled_file() {
     let tabs = app.layout.tabs;
     let blank = (tabs.right() - 8.0, tabs.y + tabs.h / 2.0);
     assert!(blank.0 > app.tabs.new_tab.right() && app.tab_at(blank.0, blank.1).is_none());
+    double_click(&mut app, blank);
+    assert_eq!(app.editor.documents.len(), 1);
+    app.settings_toggle(Setting::NewFileOnDoubleClick);
     double_click(&mut app, blank);
     assert_eq!(app.editor.documents.len(), 2);
     assert!(app.editor.active().unwrap().path.is_none());
@@ -676,6 +770,7 @@ fn close_tab_key_closes_the_window_once_no_tab_is_left_without_quitting() {
 
     let dir = search_folder("close-tab-key");
     let mut app = app_with(&dir.join("Cargo.toml"), false);
+    app.config.quit_on_last_tab_close = Some(false);
     app.config.quit_on_last_tab_close = Some(false);
     assert_eq!(app.editor.documents.len(), 1);
     // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。

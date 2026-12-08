@@ -1,12 +1,18 @@
 //! Presentation of finished frames to the window.
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_vendor = "apple")]
 mod apple;
-#[cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))]
+#[cfg(windows)]
+mod layered;
+#[cfg(not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))]
 mod soft;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+#[cfg(target_os = "android")]
+pub(crate) use android::Presenter;
 #[cfg(target_vendor = "apple")]
 pub(crate) use apple::Presenter;
 
@@ -24,7 +30,7 @@ pub(crate) fn surface_size(window: &winit::window::Window) -> winit::dpi::Physic
         window.inner_size()
     }
 }
-#[cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))]
+#[cfg(not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))]
 pub(crate) use soft::Presenter;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::Presenter;

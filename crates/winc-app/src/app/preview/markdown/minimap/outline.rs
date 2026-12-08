@@ -243,6 +243,7 @@ mod tests {
                 rect,
                 text: "code".into(),
                 diagram: false,
+                command: false,
             },
             Item::Table {
                 rect,

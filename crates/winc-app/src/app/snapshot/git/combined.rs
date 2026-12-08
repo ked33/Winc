@@ -155,6 +155,68 @@ fn all_changes_line_up_file_by_file() {
     assert!(folded(&app).iter().all(|f| *f));
 }
 
+/// 差异的命令在「未提交的更改」上与差异标签相同：切换单栏视图作用于各段，焦点在提交列表时 F7
+/// 照样跳到更改，回滚的是光标或选区所在的那一处改动，与视口露出的是哪一处无关。
+#[test]
+fn diff_commands_act_on_the_combined_tab() {
+    use crate::keymap::{KeyCode, Mods, Stroke};
+    let Some((mut app, root)) = git_app("git-combined-commands", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let main = section_of(&app, "src/main.rs");
+    let unified = view(&app, main).is_unified();
+    assert!(app.run_action(Action::ToggleDiffLayout));
+    assert_eq!(view(&app, main).is_unified(), !unified);
+    assert!(app.run_action(Action::ToggleDiffLayout));
+
+    app.focus = Focus::CommitList;
+    let f7 = Stroke {
+        key: KeyCode::F(7),
+        mods: Mods::NONE,
+    };
+    assert!(app.on_shortcut(f7));
+    assert!(app.combined_focus().is_some());
+    assert_eq!(app.focus, Focus::CommitList);
+
+    // 再跳到第二处（删去的一行），只读光标停在那里；视口回到顶部，露出的是第一处。
+    assert!(app.on_shortcut(f7));
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    assert!(app.run_action(Action::GitRevertChange));
+    let text = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+    assert!(text.contains("let value_50 = 50;\n"));
+    assert!(text.contains("let value_5 = 500;\n"));
+
+    // 点进右侧放下光标，在右侧的文档里选中第一处那一整行：终点在下一行行首，不算那一行。
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    let (area, _) = app.combined_section_area(main).unwrap();
+    let parts = crate::app::diff_parts(
+        area,
+        view(&app, main),
+        app.metrics.cell,
+        app.diff.split_share,
+    );
+    let pane = parts.panes[RIGHT].text;
+    let at = (pane.x + 8.0, pane.y + app.fonts.line_height / 2.0);
+    click(&mut app, at);
+    assert!(view(&app, main).editing);
+    let path = winc_editor::canonical_path(&root.join("src/main.rs"));
+    let source = (app.editor.documents.iter_mut())
+        .find(|d| d.path.as_deref() == Some(path.as_path()))
+        .unwrap();
+    let (from, to) = (source.text().line_start(5), source.text().line_start(6));
+    source.selection = winc_core::Selection::new(from, to);
+    assert!(app.run_action(Action::GitRevertChange));
+    let source = (app.editor.documents.iter())
+        .find(|d| d.path.as_deref() == Some(path.as_path()))
+        .unwrap();
+    let line = source.text_range(source.text().line_start(5), source.text().line_start(6));
+    assert_eq!(line.as_deref(), Some("let value_5 = 5;\n"));
+}
+
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
 fn view_of(app: &App, i: usize) -> &winc_editor::diff_view::DiffView {
     view(app, i)
@@ -170,6 +232,8 @@ fn find_walks_matches_across_files() {
     app.git_refresh();
     assert!(app.run_action(Action::GitShowAllChanges));
     paint(&mut app);
+    // 焦点在编辑区：文件树有焦点时 ⌘F 是文件树的过滤框。
+    app.focus = Focus::Editor;
     assert!(app.run_action(Action::Find));
     assert!(app.bars.find.open);
     app.bars.find.input.set_text("line_30 ");
@@ -736,4 +800,85 @@ fn combined_header_buttons_take_pointer_priority_and_open_their_targets() {
         click(&mut app, at);
         assert_ne!(app.editor.diff_unified, unified);
     }
+}
+
+/// 复制路径取当前段的文件：点段头或跳到上一个、下一个文件时切换，同在一屏的短段也逐个切换；
+/// 没有当前段时提示先选择文件。
+#[test]
+fn copy_path_follows_the_current_section() {
+    use winc_editor::git::{Entry, Status};
+
+    let folder = sample_folder("combined-copy-path");
+    let mut app = app_with(&folder, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let ordinary = root.join("short.rs");
+    let first = root.join("first.txt");
+    let second = root.join("second.txt");
+    let third = root.join("third.txt");
+    app.open_path(&ordinary);
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(ordinary.as_path())
+    );
+
+    // 状态中保留已经删除的文件，无需打开它们，也不依赖差异正文加载成功。
+    app.config.git_enabled = Some(true);
+    app.git.root = Some(root);
+    app.git.status = Some(Status {
+        entries: [&first, &second, &third]
+            .map(|path| Entry {
+                path: path.clone(),
+                from: None,
+                staged: None,
+                unstaged: Some(Change::Deleted),
+                is_dir: false,
+            })
+            .to_vec(),
+        ..Status::default()
+    });
+    assert!(app.run_action(Action::GitShowAllChanges));
+    assert!(app.combined_active());
+    for action in [Action::CopyPath, Action::CopyFileName] {
+        assert!(app.run_action(action));
+        assert_eq!(
+            app.clipboard.copied.as_deref().map(Path::new),
+            Some(ordinary.as_path())
+        );
+        assert_eq!(
+            app.status.message.as_deref().or(app.notices.text()),
+            Some(winc_i18n::t!("git-combined-select-file"))
+        );
+    }
+
+    // 三个短段都在同一屏内，前进和后退都要切换所选文件。
+    app.press_combined(CombinedHit::Header(0));
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(first.as_path())
+    );
+    assert!(app.run_action(Action::CopyFileName));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("first.txt"));
+    for (action, name) in [
+        (Action::NextDiffFile, "second.txt"),
+        (Action::NextDiffFile, "third.txt"),
+        (Action::NextDiffFile, "third.txt"),
+        (Action::PreviousDiffFile, "second.txt"),
+        (Action::PreviousDiffFile, "first.txt"),
+        (Action::PreviousDiffFile, "first.txt"),
+        (Action::NextDiffFile, "second.txt"),
+    ] {
+        assert!(app.run_action(action));
+        assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+        assert!(app.run_action(Action::CopyRelativePath));
+        assert_eq!(app.clipboard.copied.as_deref(), Some(name));
+    }
+
+    // 前台是没有路径的标签时，仍然打开的合并差异不能成为复制目标。
+    assert!(app.run_action(Action::NewFile));
+    assert!(app.combined_tab().is_some() && !app.combined_active());
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("second.txt"));
+    std::fs::remove_dir_all(&folder).unwrap();
 }

@@ -108,7 +108,7 @@ fn a_collection_face_keeps_its_index() {
     );
     let face = crate::text::font::Face::open(&found.file).expect("the collection font opens");
     assert_eq!(
-        crate::text::font::postscript_name(&face.font()).as_deref(),
+        crate::text::font::postscript_name(face.font()).as_deref(),
         Some("CpuiCollection-Bold")
     );
 }
@@ -267,4 +267,46 @@ fn the_font_list_contains_the_custom_directory() {
     for family in [test_fonts::DEFAULT, test_fonts::TARGET, test_fonts::STYLE] {
         assert!(files.contains(&isolated.regular(family)), "{family}");
     }
+}
+
+#[test]
+fn the_desktop_and_rules_choose_how_each_font_is_drawn_at_each_size() {
+    let Some(isolated) = Isolated::new() else {
+        return;
+    };
+    let rendering_at = |family: &str, size: f32, desktop| {
+        let data = std::fs::read(isolated.regular(family)).unwrap();
+        rendering(&skrifa::Font::new(data, 0).unwrap(), size, desktop).unwrap()
+    };
+    let none = DesktopTextSettings::default();
+    // The distribution's default is appended, and so applies to fonts without rules.
+    assert_eq!(
+        rendering_at(test_fonts::DEFAULT, 16.0, none),
+        Rendering::DEFAULT
+    );
+    let target = rendering_at(test_fonts::TARGET, 16.0, none);
+    assert_eq!(
+        (target.subpixel, target.filter),
+        (Some(SubpixelOrder::Bgr), LcdFilter::Light)
+    );
+    assert!(!rendering_at(test_fonts::TARGET, 8.0, none).antialias);
+    assert!(!rendering_at(test_fonts::STYLE, 16.0, none).hinting);
+
+    // The desktop's settings come before the default, and rules still override them.
+    let desktop = DesktopTextSettings {
+        antialias: Some(DesktopAntialias::Subpixel(SubpixelOrder::Rgb)),
+        hinting: Some(false),
+    };
+    let default = rendering_at(test_fonts::DEFAULT, 16.0, desktop);
+    assert_eq!(
+        (default.subpixel, default.hinting),
+        (Some(SubpixelOrder::Rgb), false)
+    );
+    let target = rendering_at(test_fonts::TARGET, 16.0, desktop).subpixel;
+    assert_eq!(target, Some(SubpixelOrder::Bgr));
+    let aliased = DesktopTextSettings {
+        antialias: Some(DesktopAntialias::None),
+        hinting: None,
+    };
+    assert!(!rendering_at(test_fonts::DEFAULT, 16.0, aliased).antialias);
 }

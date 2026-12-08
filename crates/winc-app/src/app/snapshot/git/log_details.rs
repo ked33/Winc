@@ -399,3 +399,67 @@ fn unloaded_parent_and_graph_line_auto_load_history_with_bound() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 日志详情和差异文件栏的目录树：标题行上的按钮有展开着的目录时全部折叠，全部折叠后全部展开；
+/// 平铺时没有这个按钮。两处各记各的折叠状态。
+#[test]
+fn the_log_file_trees_fold_and_unfold_all_dirs() {
+    use crate::app::git::log::{LogTarget, dirs_open};
+
+    let Some((mut app, root)) = history_app("git-log-fold-all", 6, false) else {
+        return;
+    };
+    for path in ["src/app/view.rs", "src/core/model.rs", "docs/guide.md"] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "text\n").unwrap();
+    }
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "spread over folders"]);
+    app.git_refresh();
+    app.run_action(Action::GitShowLog);
+    paint(&mut app);
+    app.select_log_row(0);
+    paint(&mut app);
+    let shown = app.log_file_order().len();
+    let button = |app: &App| {
+        app.hits
+            .log
+            .iter()
+            .any(|(_, t)| *t == LogTarget::FilesFoldAll)
+    };
+
+    assert!(!button(&app));
+    app.press_log(LogTarget::FilesLayout);
+    paint(&mut app);
+    assert!(button(&app));
+    assert_eq!(dirs_open(&app.log_file_layout()), Some(true));
+    app.press_log(LogTarget::FilesFoldAll);
+    paint(&mut app);
+    assert_eq!(dirs_open(&app.log_file_layout()), Some(false));
+    assert!(app.log_file_order().is_empty());
+    app.press_log(LogTarget::FilesFoldAll);
+    paint(&mut app);
+    assert_eq!(app.log_file_order().len(), shown);
+
+    // 差异的文件栏：同样切换，详情一栏的状态不受影响。
+    app.press_log(LogTarget::FilesFoldAll);
+    app.press_log(LogTarget::File(0));
+    paint(&mut app);
+    app.press_diff(DiffTarget::FilesLayout);
+    paint(&mut app);
+    assert!(
+        app.hits
+            .diff
+            .iter()
+            .any(|(_, t)| *t == DiffTarget::FilesFoldAll)
+    );
+    app.press_diff(DiffTarget::FilesFoldAll);
+    assert_eq!(dirs_open(&app.log_files_rows()), Some(false));
+    app.press_diff(DiffTarget::FilesFoldAll);
+    assert_eq!(dirs_open(&app.log_files_rows()), Some(true));
+    app.run_action(Action::GitShowLog);
+    paint(&mut app);
+    assert_eq!(dirs_open(&app.log_file_layout()), Some(false));
+    let _ = std::fs::remove_dir_all(&root);
+}

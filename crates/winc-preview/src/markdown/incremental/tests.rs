@@ -1,6 +1,7 @@
 //! 局部重解析的测试：结果与全文解析逐项相同，可能影响窗口之外的改动改为解析全文。
 
 use super::*;
+use crate::markdown::parse;
 
 /// 按 `blanks` 解析 `text`：为真时同可编辑的预览，插入空行处的空段落。
 fn full(text: &str, blanks: bool) -> Markdown {
@@ -258,4 +259,10 @@ fn random_edits_match_a_full_parse() {
     }
     // 大部分改动仍按局部重解析完成。
     assert!(local > 2000, "{local}");
+}
+
+#[test]
+fn heading_edits_refresh_contents_after_lists_were_split_for_visible_blanks() {
+    let doc = "- 第一项\n\n\n- 第二项\n\n[TOC]\n\n导语\n\n# 标题\n\n正文\n\n[[TOC]]\n";
+    check(doc, at(doc, "标题", true), "改名", true);
 }

@@ -175,6 +175,7 @@ pub(super) const TOP_LEVEL: &[Field] = &[
 
 /// `editor` 一节。
 const EDITOR: &[Field] = &[
+    bool_field!("altWheelAcceleration", alt_wheel_acceleration),
     string_field!("font", editor_font),
     Field {
         key: "size",
@@ -271,6 +272,7 @@ const EDITOR: &[Field] = &[
     bool_field!("confirmClose", confirm_close),
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
     bool_field!("quitOnLastTabClose", quit_on_last_tab_close),
+    bool_field!("closeWhenEmpty", close_when_empty),
     bool_field!("restoreFolder", restore_folder),
     bool_field!("newFileOnStartup", new_file_on_startup),
     string_field!("defaultLanguage", default_language),
@@ -420,6 +422,18 @@ const EDITOR: &[Field] = &[
     },
     bool_field!("outline", outline),
     Field {
+        key: "outlinePosition",
+        read: |config, value, name, problems| {
+            let found = (OutlinePosition::ALL.into_iter())
+                .find(|position| value.as_str() == Some(position.key()));
+            match found {
+                Some(position) => config.outline_position = Some(position),
+                None => problems.push(t!("config-outline-position-invalid", name = name)),
+            }
+        },
+        write: |config| Some(Json::String(config.outline_position?.key().into())),
+    },
+    Field {
         key: "renderWhitespace",
         read: |config, value, name, problems| {
             config.render_whitespace = match value.as_str() {
@@ -453,6 +467,7 @@ const EDITOR: &[Field] = &[
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
+    bool_field!("newFileOnDoubleClick", new_file_on_double_click),
     bool_field!("restoreWindow", restore_window),
 ];
 
@@ -539,6 +554,7 @@ const TREE: &[Field] = &[
     bool_field!("previewOnClick", preview_on_click),
     bool_field!("autoReveal", tree_auto_reveal),
     bool_field!("hideNonTextFiles", tree_hide_non_text_files),
+    bool_field!("showDetails", tree_show_details),
     Field {
         key: "sortOrder",
         read: |config, value, name, problems| {
@@ -565,14 +581,26 @@ const TREE: &[Field] = &[
 const MARKDOWN: &[Field] = &[
     Field {
         key: "splitPreviewPosition",
-        read: |config, value, name, problems| match value.as_str() {
-            Some("right") => config.split_preview_left = Some(false),
-            Some("left") => config.split_preview_left = Some(true),
-            _ => problems.push(t!("config-split-preview-position-invalid", name = name)),
+        read: |config, value, name, problems| {
+            config.split_preview_position = match value.as_str() {
+                Some("right") => Some(SplitPosition::Right),
+                Some("left") => Some(SplitPosition::Left),
+                Some("bottom") => Some(SplitPosition::Bottom),
+                Some("top") => Some(SplitPosition::Top),
+                _ => {
+                    problems.push(t!("config-split-preview-position-invalid", name = name));
+                    None
+                }
+            };
         },
         write: |config| {
-            let left = config.split_preview_left?;
-            Some(Json::String(if left { "left" } else { "right" }.into()))
+            let value = match config.split_preview_position? {
+                SplitPosition::Right => "right",
+                SplitPosition::Left => "left",
+                SplitPosition::Bottom => "bottom",
+                SplitPosition::Top => "top",
+            };
+            Some(Json::String(value.into()))
         },
     },
     bool_field!("remoteImages", markdown_remote_images),
@@ -607,6 +635,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("minimap", markdown_minimap),
     bool_field!("toc", markdown_toc),
+    bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("drag", markdown_drag),
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),
@@ -638,7 +667,10 @@ const MARKDOWN: &[Field] = &[
 ];
 
 /// `latex` 一节。
-const LATEX: &[Field] = &[string_field!("path", latex_path)];
+const LATEX: &[Field] = &[
+    string_field!("path", latex_path),
+    bool_field!("focusMode", latex_focus),
+];
 
 /// `update` 一节。
 const UPDATE: &[Field] = &[bool_field!("autoCheck", update_auto_check)];
@@ -863,6 +895,7 @@ const TERMINAL: &[Field] = &[
     string_field!("shell", terminal_shell),
     bool_field!("shellIntegration", terminal_shell_integration),
     bool_field!("confirmClose", terminal_confirm_close),
+    bool_field!("restoreOutput", terminal_restore_output),
     bool_field!("prompt", terminal_prompt),
     bool_field!("copyOnSelect", terminal_copy_on_select),
     Field {
@@ -952,6 +985,22 @@ const GIT: &[Field] = &[
     bool_field!("commitHistory", git_commit_history),
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
+    Field {
+        key: "forges",
+        read: |config, value, name, problems| {
+            read_forges(value, name, &mut config.git_forges, problems)
+        },
+        write: |config| {
+            let forges = &config.git_forges;
+            (!forges.is_empty()).then(|| {
+                Json::Object(
+                    (forges.iter())
+                        .map(|(host, forge)| (host.clone(), Json::String(forge.clone())))
+                        .collect(),
+                )
+            })
+        },
+    },
     bool_field!("stagingArea", git_staging_area),
     bool_field!("combinedDiff", git_combined_diff),
     bool_field!("generateCommitMessage", git_generate_commit_message),
@@ -1067,47 +1116,20 @@ const GIT: &[Field] = &[
     },
 ];
 
-/// `ai` 一节。
-const AI: &[Field] = &[
-    string_field!("baseUrl", ai_base_url),
-    string_field!("apiKey", ai_api_key),
-    Field {
-        key: "protocol",
-        read: |config, value, name, problems| {
-            config.ai_protocol = (value.as_str())
-                .and_then(|key| AiProtocol::ALL.into_iter().find(|p| p.key() == key));
-            if config.ai_protocol.is_none() {
-                problems.push(t!("config-ai-protocol-invalid", name = name));
-            }
-        },
-        write: |config| Some(Json::String(config.ai_protocol?.key().into())),
-    },
-    string_field!("model", ai_model),
-    Field {
-        key: "timeout",
-        read: |config, value, name, problems| {
-            let label = t!("config-label-ai-timeout");
-            let range = Config::AI_TIMEOUT_RANGE;
-            config.ai_timeout = read_number(value, name, range, label, problems)
-                .filter(|v| {
-                    let whole = v.fract() == 0.0;
-                    if !whole {
-                        let value = v.to_string();
-                        problems.push(t!("config-not-integer", name = name, value = value));
-                    }
-                    whole
-                })
-                .map(|v| v as u64)
-        },
-        write: |config| config.ai_timeout.map(|secs| Json::Number(secs as f64)),
-    },
-];
-
-/// `network` 一节。
-const NETWORK: &[Field] = &[bool_field!("systemProxy", system_proxy)];
+mod ai;
+use ai::AI;
+mod commands;
+use commands::{commands_json, read_commands, read_server_commands, server_commands_json};
+mod network;
+use network::NETWORK;
+mod servers;
+use servers::{read_servers, servers_json};
 
 /// 挪过位置的设置：（旧的节，旧的键，新的节，新的键）。旧的位置仍然读入，写回时只写新的位置。
-const MOVED: &[(&str, &str, &str, &str)] = &[("git", "systemProxy", "network", "systemProxy")];
+const MOVED: &[(&str, &str, &str, &str)] = &[
+    ("git", "systemProxy", "network", "systemProxy"),
+    ("markdown", "outline", "markdown", "toc"),
+];
 
 /// 节 `name` 中的 `key` 挪去的位置的那一项。
 fn moved_to(name: &str, key: &str) -> Option<&'static Field> {
@@ -1148,6 +1170,30 @@ const REMOTE: &[Field] = &[
         },
     },
 ];
+
+/// 把「域名 → 平台」的对象（`git.forges`）读入 `out`：域名转成小写，平台只能是 `github`、
+/// `gitlab`、`bitbucket`、`gitea` 或 `forgejo`，其余记入 `problems`。
+fn read_forges(
+    value: &Json,
+    name: &str,
+    out: &mut BTreeMap<String, String>,
+    problems: &mut Vec<String>,
+) {
+    let Some(pairs) = value.as_object() else {
+        problems.push(t!("config-not-object", name = name));
+        return;
+    };
+    for (host, forge) in pairs {
+        let entry = format!("{name}.{host}");
+        let forge = forge.as_str().map(str::to_ascii_lowercase);
+        match forge.as_deref() {
+            Some("github" | "gitlab" | "bitbucket" | "gitea" | "forgejo") => {
+                out.insert(host.trim().to_ascii_lowercase(), forge.unwrap_or_default());
+            }
+            _ => problems.push(t!("config-forge-invalid", name = entry)),
+        }
+    }
+}
 
 /// 把「远端目录 → 本机目录」的对象（`remote.localFolders`）读入 `out`，无法理解的地方记入
 /// `problems`，文案中用 `name` 指代这一项。
@@ -1210,7 +1256,7 @@ const KEYBOARD: &[Field] = &[
         key: "keymap",
         read: |config, value, name, problems| {
             config.keymap = match value.as_str() {
-                Some(key @ ("idea" | "vscode")) => Some(key.to_owned()),
+                Some(key @ ("idea" | "vscode" | "eclipse")) => Some(key.to_owned()),
                 _ => {
                     problems.push(t!("config-keymap-invalid", name = name));
                     None
@@ -1252,29 +1298,33 @@ const KEYBOARD: &[Field] = &[
 ];
 
 /// `files` 一节，用户配置和项目配置共用。
-pub(super) const FILES: &[Field] = &[Field {
-    key: "exclude",
-    read: |config, value, name, problems| {
-        let Some(items) = value.as_array() else {
-            problems.push(t!("config-not-array", name = name));
-            return;
-        };
-        let strings = items.iter().filter_map(|item| {
-            let text = item.as_str();
-            if text.is_none() {
-                problems.push(t!("config-item-not-string", name = name));
-            }
-            text.map(str::to_owned)
-        });
-        config.files_exclude = Some(strings.collect());
+pub(super) const FILES: &[Field] = &[
+    bool_field!("trimTrailingWhitespace", files_trim_trailing_whitespace),
+    bool_field!("insertFinalNewline", files_insert_final_newline),
+    Field {
+        key: "exclude",
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            let strings = items.iter().filter_map(|item| {
+                let text = item.as_str();
+                if text.is_none() {
+                    problems.push(t!("config-item-not-string", name = name));
+                }
+                text.map(str::to_owned)
+            });
+            config.files_exclude = Some(strings.collect());
+        },
+        write: |config| {
+            let patterns = config.files_exclude.as_ref()?;
+            Some(Json::Array(
+                patterns.iter().cloned().map(Json::String).collect(),
+            ))
+        },
     },
-    write: |config| {
-        let patterns = config.files_exclude.as_ref()?;
-        Some(Json::Array(
-            patterns.iter().cloned().map(Json::String).collect(),
-        ))
-    },
-}];
+];
 
 /// `format` 一节，用户配置和项目配置共用。
 ///
@@ -1326,12 +1376,20 @@ pub(super) const FORMAT: &[Field] = &[
 const LSP: &[Field] = &[
     bool_field!("enabled", lsp_enabled),
     bool_field!("autoStart", lsp_auto_start),
+    bool_field!("inlayHints", lsp_inlay_hints),
     Field {
         key: "commands",
         read: |config, value, name, problems| {
-            read_commands(value, name, &mut config.lsp_commands, problems)
+            read_server_commands(value, name, &mut config.lsp_commands, problems)
         },
-        write: |config| commands_json(&config.lsp_commands),
+        write: |config| server_commands_json(&config.lsp_commands),
+    },
+    Field {
+        key: "servers",
+        read: |config, value, name, problems| {
+            read_servers(value, name, &mut config.lsp_servers, problems)
+        },
+        write: |config| servers_json(&config.lsp_servers),
     },
 ];
 
@@ -1380,44 +1438,6 @@ pub(super) fn read_section(
     }
 }
 
-/// 把「语言 → 命令」的对象（`format.commands`、`format.fixCommands`）读入 `out`，无法理解的地方
-/// 记入 `problems`，文案中用 `name` 指代这一项。
-///
-/// 命令去掉首尾空白，空字符串视为没写，自动选择工具。两个键指向同一种语言时（如 `JSON` 和
-/// `json`），按键名排序后靠后的一条生效。
-fn read_commands(
-    value: &Json,
-    name: &str,
-    out: &mut BTreeMap<String, String>,
-    problems: &mut Vec<String>,
-) {
-    let Some(commands) = value.as_object() else {
-        problems.push(t!("config-not-object", name = name));
-        return;
-    };
-    for (language, command) in commands {
-        let Some(id) = language_id(language, name, problems) else {
-            continue;
-        };
-        let command = match command.as_str().map(str::trim) {
-            Some("") => continue,
-            Some(command) => command.to_owned(),
-            None => {
-                problems.push(t!("config-not-string", name = format!("{name}.{language}")));
-                continue;
-            }
-        };
-        if out.insert(id, command).is_some() {
-            let language = language.as_str();
-            problems.push(t!(
-                "config-duplicate-language",
-                name = name,
-                language = language
-            ));
-        }
-    }
-}
-
 /// 把「扩展名 → 语言」的对象（`editor.extensionLanguages`）读入 `out`，无法理解的地方记入
 /// `problems`，文案中用 `name` 指代这一项。
 ///
@@ -1451,14 +1471,6 @@ fn read_extension_languages(
             out.insert(extension, id);
         }
     }
-}
-
-/// 把「语言 → 命令」写成 JSON 对象，没有命令时返回 `None`，不写出。
-fn commands_json(commands: &BTreeMap<String, String>) -> Option<Json> {
-    let pairs = commands
-        .iter()
-        .map(|(id, command)| (id.as_str(), Json::String(command.clone())));
-    (!commands.is_empty()).then(|| Json::object(pairs))
 }
 
 /// 把用户写的语言（id 或名字）转成语言的 id，无法识别时记入 `problems` 并返回 `None`。

@@ -4,9 +4,13 @@ use super::*;
 use crate::layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮和搜索面板中的悬停目标；不在这些位置时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
+    /// 时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -83,28 +87,50 @@ impl App {
     /// 以外时为滑块长度的一半，使滑块跳到鼠标处。不在滚动条上或内容放得下时返回 `None`。
     ///
     /// 可点击的范围与唤出滚动条的范围相同：滚动区域右边 [`SCROLLBAR_HIT`] 以内。
-    pub(super) fn settings_scrollbar_at(&self, x: f32, y: f32) -> Option<f32> {
-        let (area, max) = self.settings_scroll_area();
-        let thumb = settings_thumb(area, self.settings.scroll, max)?;
+    pub(super) fn settings_scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
+        let layout = self.settings_layout();
+        let (bar, area, scroll, max) = if layout.nav_body.contains(x, y) {
+            (
+                Scrollbar::SettingsNav,
+                layout.nav_body,
+                layout.nav_scroll,
+                layout.nav_max_scroll,
+            )
+        } else {
+            let (area, max) = self.settings_scroll_area();
+            (Scrollbar::Settings, area, self.settings.scroll, max)
+        };
+        let thumb = settings_thumb(area, scroll, max)?;
         if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
             return None;
         }
-        Some(if (thumb.y..thumb.bottom()).contains(&y) {
+        let grab = if (thumb.y..thumb.bottom()).contains(&y) {
             y - thumb.y
         } else {
             thumb.h / 2.0
-        })
+        };
+        Some((bar, grab))
     }
 
     /// 拖动设置页滚动条的滑块到纵坐标 `y`；`grab` 为按下点相对滑块上沿的距离。
-    pub(super) fn drag_settings_scrollbar(&mut self, y: f32, grab: f32) {
-        let (area, max) = self.settings_scroll_area();
+    pub(super) fn drag_settings_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
+        let (area, max) = if bar == Scrollbar::SettingsNav {
+            let layout = self.settings_layout();
+            (layout.nav_body, layout.nav_max_scroll)
+        } else {
+            self.settings_scroll_area()
+        };
         let Some(thumb) = settings_thumb(area, 0.0, max) else {
             return;
         };
         let track = settings_track(area);
-        self.settings.scroll = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
-        self.settings.scrolled_at = Some(Instant::now());
+        let scroll = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+        if bar == Scrollbar::SettingsNav {
+            self.settings.nav_scroll = scroll;
+        } else {
+            self.settings.scroll = scroll;
+            self.settings.scrolled_at = Some(Instant::now());
+        }
         self.request_redraw();
     }
 
@@ -148,9 +174,9 @@ impl App {
 
         // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
         if part.is_none()
-            && let Some(grab) = self.settings_scrollbar_at(x, y)
+            && let Some((bar, grab)) = self.settings_scrollbar_at(x, y)
         {
-            self.grab_scrollbar(Scrollbar::Settings, grab);
+            self.grab_scrollbar(bar, grab);
             return;
         }
 
@@ -303,9 +329,33 @@ impl App {
             && !self.over_result_overflow_row(y)
     }
 
-    /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
+    /// 按下大纲中的一处：标题行、箭头、符号行按绘制时记下的位置处理，列表的空白处把焦点交给
+    /// 大纲。
+    fn click_outline(&mut self, x: f32, y: f32) {
+        if let Some(target) = hit(&self.hits.outline, x, y) {
+            // 标题行：松开时（没有拖到辅助栏）才展开或收起，按住拖动可以移到辅助栏。
+            if target == crate::app::OutlineTarget::Header {
+                self.pointer.drag = Drag::AuxTab {
+                    tab: crate::app::AuxTab::Outline,
+                    from: (x, y),
+                    moving: false,
+                };
+                return;
+            }
+            self.press_outline(target);
+        } else if self.outline_list().contains(x, y) {
+            self.focus = Focus::Outline;
+        }
+        self.request_redraw();
+    }
+
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
+        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+            self.click_outline(x, y);
+            return true;
+        }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
@@ -331,12 +381,7 @@ impl App {
             if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
                 return false;
             }
-            if let Some(target) = hit(&self.hits.outline, x, y) {
-                self.press_outline(target);
-            } else if self.outline_list().contains(x, y) {
-                self.focus = Focus::Outline;
-            }
-            self.request_redraw();
+            self.click_outline(x, y);
             return true;
         }
 
@@ -419,6 +464,8 @@ impl App {
         });
         let terminal_find =
             (self.terminal.find.as_ref()).map(|f| (Focus::TerminalFind, true, &f.field));
+        let tree_filter = (self.panels.tree.filter.as_ref())
+            .map(|f| (Focus::TreeFilter, self.layout.tree_filter.w > 0.0, f));
         let shown = self.panel_shown();
         let g = &self.panels.global;
         let panel = [
@@ -438,6 +485,7 @@ impl App {
             .chain(prompt)
             .chain(rename)
             .chain(terminal_find)
+            .chain(tree_filter)
             .chain(panel)
             .find(|(_, shown, f)| *shown && f.view.area.contains(x, y))
             .map(|(focus, ..)| focus)
@@ -552,7 +600,11 @@ impl App {
         let count = self.click_count(x, y);
 
         let on_gutter = l.gutter.contains(x, y);
-        if self.source_navigation_modifier() && count == 1 && !on_gutter {
+        let jump = self.source_navigation_modifier();
+        if !on_gutter && self.click_lsp_inlay((x, y), jump, count) {
+            return;
+        }
+        if jump && count == 1 && !on_gutter {
             self.select(pos, pos);
             // 链接先于名字：不在链接上时转到定义。
             if !self.open_link_at_caret() {

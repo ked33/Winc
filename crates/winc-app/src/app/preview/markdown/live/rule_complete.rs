@@ -19,8 +19,7 @@ impl App {
         let head = doc.selection.head.min(rope.len_chars());
         let line = rope.char_to_line(head);
         // 普通键入只检查当前行；只有精确命中 --| 才查询结构。
-        if head != rope.line_to_char(line) + 2
-            || super::super::writing::line_text(rope, line) != "--"
+        if head != rope.line_to_char(line) + 2 || crate::app::preview::line_text(rope, line) != "--"
         {
             return false;
         }
@@ -48,7 +47,7 @@ impl App {
         let end = start + 2;
         let reuse = end < rope.len_bytes()
             && line + 1 < rope.len_lines()
-            && super::super::writing::line_text(rope, line + 1)
+            && crate::app::preview::line_text(rope, line + 1)
                 .trim()
                 .is_empty();
         let ending = doc.line_ending.as_str();

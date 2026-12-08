@@ -29,8 +29,8 @@ pub struct Memo {
     key: u64,
     /// 段落的排版结果。
     pub(crate) flows: HashMap<u64, Arc<Piece>>,
-    /// 代码块每一行的排版结果和行末的词法状态。
-    pub(crate) lines: HashMap<u64, (Arc<Piece>, winc_syntax::LineState)>,
+    /// 代码块每一行的排版结果，缓存键包含对应的词法着色范围。
+    pub(crate) lines: HashMap<u64, Arc<Piece>>,
     /// 量出的（最长词宽，整段宽，最宽的不可拆分单元宽），都是逻辑像素。
     pub(crate) measures: HashMap<u64, (f32, f32, f32)>,
     /// 小公式的完整几何；按源码、字号、显示样式与颜色缓存，由 math 模块限制容量。
@@ -248,10 +248,12 @@ impl Item {
                 rect: r,
                 text,
                 diagram,
+                command,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 diagram: *diagram,
+                command: *command,
             },
             Item::Path {
                 rect: r,
@@ -425,8 +427,7 @@ mod rebind_tests {
         let mut memo = Memo::default();
         memo.prepare(key);
         memo.flows.insert(11, Arc::clone(&piece));
-        memo.lines
-            .insert(12, (Arc::clone(&piece), winc_syntax::LineState::Normal));
+        memo.lines.insert(12, Arc::clone(&piece));
         memo.measures.insert(13, (8.0, 40.0, 8.0));
         memo.math.insert(14, Arc::new(MathBox::default()));
         memo.touch(11);
@@ -440,7 +441,7 @@ mod rebind_tests {
         memo.prepare(20);
         assert_eq!(memo.len(), 4);
         assert!(Arc::ptr_eq(&memo.flows[&11], &piece));
-        assert!(Arc::ptr_eq(&memo.lines[&12].0, &piece));
+        assert!(Arc::ptr_eq(&memo.lines[&12], &piece));
         assert_eq!(memo.measures[&13], (8.0, 40.0, 8.0));
         assert!(memo.math.contains_key(&14));
         assert_eq!(&*memo.take_touched(), &[11]);

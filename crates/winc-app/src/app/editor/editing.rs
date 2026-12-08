@@ -219,6 +219,10 @@ impl App {
         self.scroll.glide = None;
         self.relayout();
         let message = match (self.config.word_wrap == Some(true), self.editor.active()) {
+            (true, _) if self.combined_active() && self.combined_wrap_refused() => {
+                t!("editor-word-wrap-on-large")
+            }
+            (true, _) if self.combined_active() => t!("editor-word-wrap-on"),
             (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }
@@ -234,6 +238,7 @@ impl App {
     /// 返回缩略图最上方显示的行和滑块的位置。
     fn minimap_place(&self) -> (usize, Rect) {
         let area = self.layout.minimap;
+        let row_height = self.layout.minimap_row_height;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
         if self.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit {
             let total = self.row_count().max(1) as f64;
@@ -254,7 +259,7 @@ impl App {
             };
             return (0, Rect::new(area.x, area.y + offset, area.w, height));
         }
-        let shown = (area.h / MINIMAP_ROW).ceil() as usize;
+        let shown = self.layout.minimap_visible_rows();
         let first = crate::layout::minimap_first_row(
             self.row_count(),
             shown,
@@ -263,9 +268,9 @@ impl App {
         );
         let slider = Rect::new(
             area.x,
-            area.y + (scroll - first as f64) as f32 * MINIMAP_ROW,
+            area.y + (scroll - first as f64) as f32 * row_height,
             area.w,
-            self.visible_lines() as f32 * MINIMAP_ROW,
+            self.visible_lines() as f32 * row_height,
         );
         (first, slider)
     }
@@ -280,17 +285,36 @@ impl App {
 
     /// 在缩略图上按下，开始拖动滑块。
     ///
-    /// 点在滑块外时视为按在滑块中心：滑块移到指针下方，之后按指针的位移继续拖动。
+    /// 点在滑块外时把缩略图上点到的显示行居中，再从新的滚动位置开始拖动；点在文档末尾之后的
+    /// 空白处时不滚动，也不开始拖动。
     pub(in crate::app) fn press_minimap(&mut self, y: f32) {
-        let (_, slider) = self.minimap_place();
+        let (first, slider) = self.minimap_place();
+        if y < slider.y || y >= slider.bottom() {
+            if self.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit {
+                let total = self.row_count().max(1) as f64;
+                let height = (total * f64::from(MINIMAP_ROW)).min(f64::from(self.layout.minimap.h));
+                if f64::from(y - self.layout.minimap.y) >= height {
+                    return;
+                }
+                let room = height - f64::from(slider.h);
+                if room > 0.0 {
+                    let ratio =
+                        (f64::from(y - self.layout.minimap.y) - f64::from(slider.h) / 2.0) / room;
+                    self.set_minimap_scroll(ratio * self.max_scroll_line());
+                }
+            } else {
+                let offset =
+                    ((y - self.layout.minimap.y) / self.layout.minimap_row_height) as usize;
+                let row = first + offset;
+                if row >= self.row_count() {
+                    return;
+                }
+                self.set_minimap_scroll(row as f64 + 0.5 - self.visible_lines() as f64 / 2.0);
+            }
+        }
+        self.scroll.glide = None;
         let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
-        let from = if y < slider.y || y >= slider.bottom() {
-            slider.y + slider.h / 2.0
-        } else {
-            y
-        };
-        self.pointer.drag = Drag::Minimap { from, scroll };
-        self.drag_minimap(y, from, scroll);
+        self.pointer.drag = Drag::Minimap { from: y, scroll };
     }
 
     /// 处理缩略图滑块的拖动：滚动位置从按下时的 `scroll` 起，按指针相对按下点 `from` 的位移变化，
@@ -299,7 +323,8 @@ impl App {
     /// 滑块的可移动距离等于滚动到底时滑块的位置，因此滑块与指针同步移动。
     pub(in crate::app) fn drag_minimap(&mut self, y: f32, from: f32, scroll: f64) {
         let total = self.row_count();
-        let shown = (self.layout.minimap.h / MINIMAP_ROW).ceil() as usize;
+        let row_height = self.layout.minimap_row_height;
+        let shown = self.layout.minimap_visible_rows();
         let max = self.max_scroll_line();
         let first = crate::layout::minimap_first_row(total, shown, max, max);
         let room = if self.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit
@@ -308,7 +333,7 @@ impl App {
             (total as f64 * f64::from(MINIMAP_ROW)).min(f64::from(self.layout.minimap.h)) as f32
                 - slider.h
         } else {
-            (max - first as f64) as f32 * MINIMAP_ROW
+            (max - first as f64) as f32 * row_height
         };
         if room > 0.0 {
             self.set_minimap_scroll(scroll + f64::from((y - from) / room) * max);
@@ -465,6 +490,7 @@ impl App {
             pad: pad.to_bits(),
             cell: cell.to_bits(),
             epoch: doc.long_lines_epoch(),
+            inlays: doc.inlay_epoch(),
         };
         if let Some((cached, max_x)) = &self.caches.max_scroll_x
             && *cached == key
@@ -481,11 +507,11 @@ impl App {
 
         // 行宽按行缓存：滚动时每帧通常只有少数行新进入可见范围。
         let widths = &mut self.caches.line_widths;
-        let widths_key = (doc.id, doc.revision, tab_width);
+        let widths_key = (doc.id, doc.revision, tab_width, doc.inlay_epoch());
         if widths.0 != widths_key {
             // 编辑不影响改动之上的行，这些行宽仍然有效：在超长行中输入时无需每次按键重新测量整屏。
-            let (id, revision, tab) = widths.0;
-            let kept = match (id, tab) == (doc.id, tab_width) {
+            let (id, revision, tab, inlays) = widths.0;
+            let kept = match (id, tab, inlays) == (doc.id, tab_width, doc.inlay_epoch()) {
                 true => doc.unchanged_lines_since(revision),
                 false => 0,
             };
@@ -520,7 +546,8 @@ impl App {
                             let slice = content.slice();
                             let cut = slice.len_chars() > MAX_LINE_CHARS;
                             let note = if cut { note_cells() } else { 0 };
-                            (head_cells(slice, tab_width) + note, true)
+                            let inlays = doc.inlay_gaps(line).before(usize::MAX);
+                            (head_cells(slice, tab_width) + inlays + note, true)
                         }
                     };
                     // 展开的行在列索引延伸到行尾之前只有估计的宽度，不缓存。
@@ -929,6 +956,15 @@ impl App {
         self.reset_blink();
         self.request_redraw();
     }
+
+    /// 选中跳转到的目标 `from..to`（搜索结果的匹配、定义处的名字）。
+    ///
+    /// Vim 模式中（插入模式除外）只把光标放在起点：选区会使 Vim 层进入可视模式，跳转之后应当
+    /// 停在原来的模式，与 Vim 中跳到匹配处相同。
+    pub(in crate::app) fn select_target(&mut self, from: usize, to: usize) {
+        let to = if self.vim_outside_insert() { from } else { to };
+        self.select(from, to);
+    }
 }
 
 /// 返回在文档 `doc` 中按 `layout` 转换 JSON 失败的提示，`problem` 是原因。
@@ -976,6 +1012,8 @@ pub(crate) struct MaxScrollKey {
     cell: u32,
     /// 超长行列索引的计数：展开的行的宽度随之变化，见 `Document::long_lines_epoch`。
     epoch: u64,
+    /// 内联提示的变化计数：提示改变行宽，见 `Document::inlay_epoch`。
+    inlays: u64,
 }
 
 /// [`App::text_max_scroll_x`] 缓存行宽的最大行数（行）；超出时清空。
@@ -983,5 +1021,6 @@ pub(crate) struct MaxScrollKey {
 /// 只需覆盖近期滚动经过的行，取值远大于一屏的行数。
 const LINE_WIDTHS_MAX: usize = 8192;
 
-/// 各行的显示宽度（显示列），以行号为键；第一项为（文档，版本号，Tab 宽度），变化时清空。
-pub(crate) type LineWidths = ((DocumentId, u64, usize), HashMap<usize, usize>);
+/// 各行的显示宽度（显示列），以行号为键；第一项为（文档，版本号，Tab 宽度，内联提示的变化计数），
+/// 变化时清空。
+pub(crate) type LineWidths = ((DocumentId, u64, usize, u64), HashMap<usize, usize>);

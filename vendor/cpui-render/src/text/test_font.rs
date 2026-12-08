@@ -55,6 +55,131 @@ pub(crate) fn font_with_kerning(family: &str, chars: &str, pairs: &[(char, char,
     build(&names, 400, false, &glyphs, pairs)
 }
 
+/// Returns a font whose `A` is drawn in color from two layers, as `COLR` version 0 lists them: the
+/// rectangle of `B` in opaque red, then that of `C` over it in half transparent blue.
+pub(crate) fn color_font() -> Vec<u8> {
+    let names = Names {
+        family: "CpuiColor",
+        subfamily: "Regular",
+        typographic_family: None,
+        typographic_subfamily: None,
+    };
+    let glyphs = [
+        ('A', 1000, None),
+        ('B', 1000, Some([0, 0, 600, 600])),
+        ('C', 1000, Some([300, 300, 900, 900])),
+    ];
+    let mut tables = font_tables(&names, 400, false, &glyphs, &[]);
+    // Glyphs follow `.notdef` in character order: A is 1, B 2 and C 3.
+    let mut colr = Vec::new();
+    for value in [0, 1] {
+        be16(&mut colr, value);
+    }
+    be32(&mut colr, 14);
+    be32(&mut colr, 20);
+    be16(&mut colr, 2);
+    for value in [1, 0, 2, 2, 0, 3, 1] {
+        be16(&mut colr, value);
+    }
+    let mut cpal = Vec::new();
+    for value in [0, 2, 1, 2] {
+        be16(&mut cpal, value);
+    }
+    be32(&mut cpal, 14);
+    be16(&mut cpal, 0);
+    // Blue, green, red and alpha.
+    cpal.extend([0, 0, 255, 255, 255, 0, 0, 128]);
+    tables.extend([(b"COLR", colr), (b"CPAL", cpal)]);
+    pack(tables)
+}
+
+/// Returns a font whose advances and the outline of A change with optical size.
+pub(crate) fn optical_font() -> Vec<u8> {
+    let names = Names {
+        family: "CpuiOptical",
+        subfamily: "Regular",
+        typographic_family: None,
+        typographic_subfamily: None,
+    };
+    let rect = Some([0, 0, 450, 700]);
+    let mut tables = font_tables(
+        &names,
+        400,
+        false,
+        &[('0', 500, rect), ('A', 500, rect)],
+        &[],
+    );
+
+    let mut fvar = Vec::new();
+    for value in [1, 0, 16, 2, 1, 20, 0, 8] {
+        be16(&mut fvar, value);
+    }
+    fvar.extend(b"opsz");
+    for value in [10, 20, 40] {
+        be32(&mut fvar, value << 16);
+    }
+    be16(&mut fvar, 0);
+    be16(&mut fvar, 256);
+
+    let mut hvar = Vec::new();
+    be16(&mut hvar, 1);
+    be16(&mut hvar, 0);
+    for value in [20, 0, 0, 0] {
+        be32(&mut hvar, value);
+    }
+    // One variation region, from the default to the maximum on the `opsz` axis.
+    be16(&mut hvar, 1);
+    be32(&mut hvar, 12);
+    be16(&mut hvar, 1);
+    be32(&mut hvar, 22);
+    for value in [1, 1, 0, 0x4000, 0x4000] {
+        be16(&mut hvar, value);
+    }
+    // Item deltas for .notdef, 0 and A, in glyph ID order.
+    for value in [3, 1, 1, 0, 0, 200, 200] {
+        be16(&mut hvar, value);
+    }
+    // Map the midpoint between the default and maximum to one quarter of their distance.
+    let mut avar = Vec::new();
+    for value in [
+        1, 0, 0, 1, 4, 0xc000, 0xc000, 0, 0, 0x2000, 0x1000, 0x4000, 0x4000,
+    ] {
+        be16(&mut avar, value);
+    }
+
+    let mut gvar = Vec::new();
+    for value in [1, 0, 1, 0] {
+        be16(&mut gvar, value);
+    }
+    be32(&mut gvar, 28);
+    be16(&mut gvar, 3);
+    be16(&mut gvar, 0);
+    be32(&mut gvar, 28);
+    // Short offsets, in two-byte units. Only glyph 2 (A) has variation data.
+    for value in [0, 0, 0, 15] {
+        be16(&mut gvar, value);
+    }
+    // One tuple with an embedded peak at maximum optical size.
+    for value in [1, 10, 19, 0xa000, 0x4000] {
+        be16(&mut gvar, value);
+    }
+    gvar.push(0); // Applies to all points.
+    // Move the two right corners of A rightward by 200 units, keeping all y positions.
+    gvar.push(0x47);
+    for value in [0, 0, 200, 200, 0, 0, 0, 0] {
+        be16(&mut gvar, value);
+    }
+    gvar.extend([0x87, 0]);
+
+    tables.extend([
+        (b"fvar", fvar),
+        (b"avar", avar),
+        (b"HVAR", hvar),
+        (b"gvar", gvar),
+    ]);
+    pack(tables)
+}
+
 /// A face's names: the legacy family of up to four styles, and the typographic names of the whole
 /// family, which some fonts omit.
 pub(crate) struct Names<'a> {
@@ -76,6 +201,16 @@ fn build(
     glyphs: &[(char, u16, Option<[i16; 4]>)],
     pairs: &[(char, char, i16)],
 ) -> Vec<u8> {
+    pack(font_tables(names, weight, italic, glyphs, pairs))
+}
+
+fn font_tables(
+    names: &Names<'_>,
+    weight: u16,
+    italic: bool,
+    glyphs: &[(char, u16, Option<[i16; 4]>)],
+    pairs: &[(char, char, i16)],
+) -> Vec<(&'static [u8; 4], Vec<u8>)> {
     let bold = weight >= 600;
     let mut sorted = glyphs.to_vec();
     sorted.sort_unstable_by_key(|&(c, ..)| c);
@@ -104,6 +239,10 @@ fn build(
     if !pairs.is_empty() {
         tables.push((b"kern", kern(&chars, pairs)));
     }
+    tables
+}
+
+fn pack(mut tables: Vec<(&[u8; 4], Vec<u8>)>) -> Vec<u8> {
     tables.sort_by_key(|(tag, _)| *tag);
 
     let count = tables.len() as u16;

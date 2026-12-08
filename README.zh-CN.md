@@ -104,7 +104,7 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 | Git | 并排差异（词级高亮）、在一个标签页中查看全部未提交的更改、按块暂存、按行勾选提交、推送、提交图、逐行追溯 |
 | 项目 | 文件树、快速打开、遵循 `.gitignore` 的项目搜索，可在侧栏或对话框中使用，结果以列表或树形显示 |
 | 终端 | 内置终端，支持拆分窗格和标签页组，自动加载项目内的 Python 虚拟环境；在 `.winc/run.json` 中保存运行配置，或在终端中直接运行当前的 Python、shell 脚本 |
-| 远程 | 实验性的 SSH 远程：在 Linux、macOS 和 Windows 主机的目录中编辑、搜索、格式化、使用 Git 和终端；Windows 上可打开 WSL 发行版中的目录 |
+| 远程 | SSH 远程：在 Linux、macOS 和 Windows 主机的目录中编辑、搜索、格式化、使用 Git 和终端；Windows 上可打开 WSL 发行版中的目录 |
 | 界面 | 十六套内置的浅色和深色主题，按分类自定义主题颜色，导入 JSON 和 VS Code 主题，完整的英文和简体中文界面 |
 | 模块 | Git、终端和 SSH 远程均可单独关闭；首次启动时在开始页设置外观、主题、语言和模块 |
 | 更新 | 从本仓库 Actions 手动下载新版便携包；本分支未配置签名的应用内更新源 |
@@ -113,8 +113,6 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 
 在源码编辑区，Ctrl 单击添加光标，Alt 单击打开链接或转到定义。macOS 上分别使用 Option 和 Command。
 在 Markdown 预览中，Ctrl 单击（macOS 为 Command 单击）打开链接，单击图片可在标签页中查看。
-
-图片、SVG 和 PDF 预览可按住 Ctrl（macOS 为 ⌘）滚动、双指捏合，或按 Ctrl/⌘ 加 `+`、`-`、`0` 缩放，鼠标所指的位置保持不动。放大后滚动或拖动查看，双击恢复适应窗口。
 
 在独立图片或 SVG 标签页中，直接滚动鼠标滚轮即可围绕指针缩放，触控板滚动和鼠标拖动用于平移。
 PDF 预览按住 Ctrl（macOS 为 ⌘）滚动鼠标滚轮可缩放。图片、SVG 和 PDF 预览也支持双指捏合和
@@ -125,6 +123,8 @@ Ctrl/⌘ 加 `+`、`-`、`0`，双击可恢复适应窗口。
 每套主题分别保存自定义值，未修改的颜色沿用内置配色。每个 HEX 输入框右侧的「恢复默认」
 仅恢复所选主题的这一项颜色；也可以一次恢复当前主题的全部默认颜色。
 切换主题后，颜色列表和预览同步更新。配置导入、导出也包含这些颜色。
+
+「设置 → 编辑器 → 显示」提供「Alt + 滚轮加速」开关，默认关闭。Markdown 表格操作工具条随表格滚动，表头仍保留吸顶。
 
 ## 下载
 
@@ -143,11 +143,17 @@ Ctrl/⌘ 加 `+`、`-`、`0`，双击可恢复适应窗口。
 
 | 平台 | 要求 | 包 |
 | --- | --- | --- |
-| macOS | macOS 11 及以上，Apple 芯片或 Intel | 磁盘映像 |
+| macOS | macOS 11 及以上，Apple 芯片或 Intel | 磁盘映像、Homebrew |
 | Linux | x86_64 或 ARM64，glibc 2.28 及以上，X11 或 Wayland | AppImage、deb、rpm、Arch 软件源 |
 | Windows | Windows 10 1809 及以上，x86_64 或 ARM64 | NSIS、MSI、便携 ZIP、winget、Scoop |
 
 可从 [winc.si](https://winc.si/zh-cn/downloads) 下载，所有版本见 [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases)。winc 主要在 macOS 上开发和测试。
+
+macOS 上也可以通过 Homebrew 安装，安装的版本在应用内更新。
+
+```sh
+brew install --cask winc
+```
 
 Windows 上也可以通过 winget 或 Scoop 安装。winget 安装的版本在应用内更新，Scoop 安装的版本用 `scoop update winc` 更新。
 
@@ -174,6 +180,7 @@ curl --proto '=https' --tlsv1.2 -fLO https://winc.si/releases/arch/install-arch.
 
 ```bash
 winc .                  # 打开当前目录
+winc -a .               # 将当前目录添加到当前窗口
 winc file.rs:12:5       # 打开文件并跳到指定的行和列
 winc --wait file        # 等标签页关闭后再退出，例如作为 Git 的编辑器
 cargo build 2>&1 | winc -   # 读取标准输入
@@ -189,8 +196,9 @@ cargo build 2>&1 | winc -   # 读取标准输入
 并行执行质量检查和 Release 构建，两项任务各自缓存依赖。质量检查保留格式、Clippy、workspace 测试、
 文档检查及内置控制台宿主测试。便携版编译和打包成功后立即上传，质量检查独立报告结果，不阻塞上传。
 
-ZIP 内保留 Windows 应用需要的 SSH 服务端和 WSL 文件监视器，构建时会交叉编译这些辅助程序，
-但不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，
+ZIP 内保留 Windows 应用需要的 WSL 文件监视器；SSH 服务端改为按需下载同版本的上游发行文件，
+下载时校验大小与 SHA-256 并复用本地缓存。启用 SSH 模块后会预取常用的 Linux x86_64 服务端。
+这不会启用官方应用更新，也不生成 Linux 或 macOS 发行包。原有[发布说明](release/README.md) 保留上游签名和发布流程，
 本分支采用上述仅产出 artifact 的工作流。
 
 云构建使用 `rust-toolchain.toml` 固定的 Rust 1.99.1；更多开发命令见[上游开发指南](https://github.com/DEEIX-AI/Winc#development)。
@@ -211,7 +219,7 @@ Actions 构建。手动运行 **Windows performance baseline** 工作流并填�
 | crate | 职责 |
 | --- | --- |
 | `winc-core` | 文本、编辑、撤销、差异等与界面无关的基础 |
-| `winc-syntax` | 语法高亮：语言定义在构建前编译成 DFA 查找表 |
+| `winc-syntax` | 语法高亮：使用 limn 分析文档，支持运行时语言定义 |
 | `winc-editor` | 文档、文件树、查找、Git、格式化等编辑器逻辑 |
 | `winc-vim` | Vim 模式的无界面部分：按键记法、命令表、命令的解析与求值 |
 | `winc-backend` | 文件系统的访问入口，区分本机路径与远端主机上的路径 |

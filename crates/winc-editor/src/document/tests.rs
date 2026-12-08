@@ -9,6 +9,7 @@ use crate::test_util::scratch;
 use std::fs;
 use std::time::SystemTime;
 
+mod large_encodings;
 mod unicode_escapes;
 
 #[cfg(unix)]
@@ -84,6 +85,29 @@ fn indentation_and_line_endings_chosen_in_the_status_bar() {
     assert!(doc.convert_indentation(false, 8).is_err());
     doc.use_indent(false, 8);
     assert_eq!(doc.indent(), Indent::Spaces(4));
+}
+
+#[test]
+fn opening_a_file_detects_the_shebang_when_the_name_is_unknown() {
+    let dir = scratch("shebang-open");
+    for (name, line, language) in [
+        ("build", "#!/bin/bash", "shell"),
+        ("example.py", "#!/bin/bash", "python"),
+        ("notes", "No interpreter", "text"),
+    ] {
+        let path = dir.join(name);
+        fs::write(&path, format!("{line}\n")).unwrap();
+        let direct = Document::open(DocumentId(1), path.clone()).unwrap();
+        let opened = Document::read_any(&path);
+        let from_background = Document::from_opened(DocumentId(2), path, opened);
+        assert_eq!(
+            from_background.highlighter.language().id,
+            language,
+            "{name}"
+        );
+        assert_eq!(direct.highlighter.language().id, language, "{name}");
+    }
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -429,7 +453,7 @@ fn tidying_keeps_every_cursor_and_its_line() {
     doc.set_selections(cursors.clone(), 1);
 
     // 自动保存：两个光标所在的行都保留行尾空白，只清理中间一行；两个光标都保留。
-    assert!(doc.tidy_for_save(None, true));
+    assert!(doc.tidy_for_save(None, true, Default::default()));
     assert_eq!(doc.text_range(0, 100).unwrap(), "a = \nb =\nc = \n");
     assert_eq!(
         doc.selections(),
@@ -440,7 +464,7 @@ fn tidying_keeps_every_cursor_and_its_line() {
     assert_eq!(doc.selections(), (cursors, 1));
 
     // 手动保存：全部清理，光标随之移动。
-    assert!(doc.tidy_for_save(None, false));
+    assert!(doc.tidy_for_save(None, false, Default::default()));
     assert_eq!(doc.text_range(0, 100).unwrap(), "a =\nb =\nc =\n");
     assert_eq!(
         doc.selections(),
@@ -684,17 +708,19 @@ fn large_files_edit_save_and_undo() {
     assert_eq!(doc.text().pos_to_line_col(start), (1, 3));
     assert_eq!(doc.text_range(start, end).unwrap(), "status");
 
-    // 选区超过 `EDIT_LIMIT`：拒绝编辑，但撤销不受限制。
+    // 选区超过 `EDIT_LIMIT`：要读出选中文字的命令拒绝执行，删除按整体替换执行（见
+    // `oversized_edits_of_a_large_file_can_be_undone`），撤销不受限制。
     doc.selection = Selection::new(0, doc.text().end_pos());
-    assert!(doc.edit_blocked(&Command::Delete { word: false }).is_some());
+    assert!(doc.edit_blocked(&Command::Indent).is_some());
+    assert!(doc.edit_blocked(&Command::Delete { word: false }).is_none());
     assert!(doc.edit_blocked(&Command::Undo).is_none());
-    // 超过上限的选区不是主选区（主选区为光标）时同样拒绝。
+    // 超过上限的选区不是主选区（主选区为光标）时同样计算。
     let end = doc.text().end_pos();
     doc.set_selections(vec![Selection::new(0, end - 1), Selection::point(end)], 1);
     assert_eq!(doc.selection, Selection::point(end));
-    assert!(doc.edit_blocked(&Command::Delete { word: false }).is_some());
+    assert!(doc.edit_blocked(&Command::Indent).is_some());
     doc.set_selections(vec![Selection::point(0), Selection::point(end)], 1);
-    assert!(doc.edit_blocked(&Command::Delete { word: false }).is_none());
+    assert!(doc.edit_blocked(&Command::Indent).is_none());
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -713,7 +739,7 @@ fn large_file_refuses_to_save_after_external_change() {
 }
 
 #[test]
-fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
+fn large_files_still_save_after_the_original_grows() {
     use std::io::Write as _;
 
     let dir = scratch("large-grow");
@@ -731,9 +757,10 @@ fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
     let saved = fs::read(&copy).unwrap();
     assert_eq!(saved, format!("a{content}").as_bytes());
 
-    // 片段原样写出原文件的字节：只能用 UTF-8 保存，带或不带 BOM。
-    assert!(!doc.can_save_with(Encoding::Utf16Le));
-    assert!(!doc.set_save_encoding(Encoding::Legacy(encoding_rs::GBK)));
+    // 原文件按需读取，也可以分块写成其他编码。
+    assert!(doc.can_save_with(Encoding::Utf16Le));
+    assert!(doc.can_save_with(Encoding::Legacy(encoding_rs::GB18030)));
+    assert!(doc.set_save_encoding(Encoding::Legacy(encoding_rs::GBK)));
     assert!(doc.set_save_encoding(Encoding::Utf8Bom));
     assert_eq!(doc.encoding, Encoding::Utf8Bom);
     fs::remove_dir_all(&dir).unwrap();
@@ -965,22 +992,6 @@ fn binary_files_reopen_with_a_chosen_encoding_and_keep_it() {
     doc.apply_reread(reread.read()).unwrap();
     assert_eq!(doc.encoding, Encoding::Utf16Le);
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "又改了一次 ok\n");
-    fs::remove_dir_all(&dir).unwrap();
-}
-
-/// 回归：文件在打开后增长到超过 `LARGE_FILE` 时，「按编码重新打开」仍把整个文件读入内存再解码。
-#[test]
-fn reopening_with_an_encoding_refuses_files_grown_past_the_large_limit() {
-    let dir = scratch("reopen-large");
-    let path = dir.join("grown.txt");
-    fs::write(&path, "short\n").unwrap();
-    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
-    fs::write(&path, "x".repeat(LARGE_FILE as usize + 1)).unwrap();
-    let error = doc
-        .reopen_with_encoding(Encoding::Legacy(encoding_rs::GBK))
-        .unwrap_err();
-    assert_eq!(error, t!("editor-large-utf8-only"));
-    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "short\n");
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1296,19 +1307,27 @@ fn a_document_on_a_remote_host_opens_saves_and_notices_changes() {
 /// 远距离跳转后精确的高亮状态尚未推算到时，近似状态按回看范围内的块注释着色。
 #[test]
 fn far_lines_get_an_approximate_highlight_state_before_the_exact_one() {
-    // 第 20000 行起是一段块注释，跳到其中的第 20005 行：每帧只推算 10 行时远未到达。
-    let mut text = "let a = 1;\n".repeat(20_000);
+    // 注释位于首次可精确分析的字节范围之外，跳转时先按窗口着色。
+    let mut text = "let a = 1;\n".repeat(50_000);
     text.push_str("/*\n");
     text.push_str(&" * note\n".repeat(10));
     text.push_str("*/\n");
     let mut doc = Document::from_text(DocumentId(1), &text);
-    doc.set_language("a.rs");
-    let line = 20_005;
-    assert_eq!(doc.highlight_state(line, 10), None);
-    let approx = doc.approx_highlight_state(line);
-    assert!(approx.is_quoted(), "{approx:?}");
-    // 精确的状态推算完成后与近似状态一致。
-    assert_eq!(doc.highlight_state(line, usize::MAX), Some(approx));
+    doc.set_language("a.ets");
+    let line = 50_005;
+    assert!(doc.prepare_highlight(line));
+    let window_context = doc.highlighter.token_context(line).unwrap();
+    let mut approx = Vec::new();
+    doc.highlight_tokens(line, &mut approx);
+    assert_eq!(doc.highlighter.known_quoted(line), Some(true));
+    assert_eq!(approx[0].kind, winc_syntax::TokenKind::Comment);
+    // 精确分析完成后着色与近似结果一致。
+    assert!(doc.prepare_highlight(25_000));
+    assert!(doc.prepare_highlight(line));
+    assert_ne!(doc.highlighter.token_context(line), Some(window_context));
+    let mut exact = Vec::new();
+    assert!(doc.known_highlight_tokens(line, &mut exact));
+    assert_eq!(exact, approx);
 }
 
 #[test]
@@ -1469,4 +1488,38 @@ fn background_save_as_changes_path_only_after_success_and_keeps_later_edits() {
     assert_eq!(doc.path.as_ref(), Some(&path));
     assert!(doc.is_dirty());
     let _ = fs::remove_dir_all(dir);
+}
+
+/// 大文件全选后粘贴、删除超过一次编辑的上限：不读出删去的文字，按整体替换执行，撤销、重做和
+/// 未保存的标记照常。
+#[test]
+fn oversized_edits_of_a_large_file_can_be_undone() {
+    let dir = scratch("large-replace");
+    let path = dir.join("big.log");
+    let content = "x\n".repeat(EDIT_LIMIT as usize / 2 + 1);
+    fs::write(&path, &content).unwrap();
+    let mut doc = Document::open(DocumentId(1), path).unwrap();
+    let all = Selection::new(0, content.len());
+    doc.execute(Command::SelectAll, 10, 4);
+    doc.execute(Command::Paste("new\n".into()), 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "new\n");
+    assert_eq!(doc.selection, Selection::point(4));
+    assert!(doc.is_dirty());
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!((doc.text().end_pos(), doc.selection), (content.len(), all));
+    assert!(!doc.is_dirty());
+    doc.execute(Command::Redo, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "new\n");
+
+    // 之后的普通编辑照常撤销，撤到底回到原文；再全选删除也能撤回。
+    doc.execute(Command::Insert("a".into()), 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().end_pos(), content.len());
+    doc.execute(Command::SelectAll, 10, 4);
+    doc.execute(Command::Backspace { word: false }, 10, 4);
+    assert_eq!(doc.text().end_pos(), 0);
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().end_pos(), content.len());
+    fs::remove_dir_all(&dir).unwrap();
 }

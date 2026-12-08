@@ -530,3 +530,25 @@ fn smooth_caret_movement_lists_its_modes() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Alt 滚轮加速默认关闭，可在编辑器设置启用、重置，并与基础滚轮距离独立。
+#[test]
+fn alt_wheel_acceleration_is_an_independent_opt_in_switch() {
+    let mut app = blank_app(false);
+    let setting = Setting::AltWheelAcceleration;
+    assert_eq!(setting.page(), SettingsPage::Editor);
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert_eq!(setting.key(), Some("editor.altWheelAcceleration"));
+    assert!(!app.switch_on(setting));
+    app.config.wheel_scroll_distance = Some(170);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(app.settings_layout().row(setting).is_some());
+    app.settings_toggle(setting);
+    assert!(app.switch_on(setting));
+    assert_eq!(app.config.alt_wheel_acceleration, Some(true));
+    app.settings_reset(setting);
+    assert!(!app.switch_on(setting));
+    assert_eq!(app.config.alt_wheel_acceleration, None);
+    assert_eq!(app.config.wheel_scroll_distance, Some(170));
+}

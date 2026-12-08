@@ -41,15 +41,6 @@ fn check_tells_a_missing_font_from_one_that_cannot_be_drawn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn a_missing_font_name_resolves_to_nothing() {
-    // No real font uses this name.
-    assert_eq!(
-        FontSpec::Name("cpui 不存在的字体 42".into()).resolve(),
-        None
-    );
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn coretext_finds_the_system_monospace_font() {

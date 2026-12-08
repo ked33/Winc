@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::text::{self, FontStyle};
+use crate::{Capture, FontSpec, FontWeight, FontWeights, Path, Stroke, StrokeStyle, SubpixelOrder};
+use crate::{DesktopAntialias, DesktopTextSettings};
 #[cfg(target_os = "macos")]
 use crate::{FontKind, FontStack};
-use crate::{FontSpec, FontWeight, FontWeights, Stroke};
 
 /// Returns the default fonts with `ui` and `mono` set.
 fn fonts(ui: &[FontSpec], mono: &[FontSpec]) -> FontSet {
@@ -72,6 +73,42 @@ fn opacity_fades_everything_drawn_inside_it() {
     let red = |x: usize| image.pixels[5 * 20 + x] & 0xff;
     assert!((126..=129).contains(&red(5)), "{}", red(5));
     assert!((62..=66).contains(&red(15)), "{}", red(15));
+}
+
+#[test]
+fn a_blended_capture_matches_on_a_canvas_that_keeps_alpha() {
+    let background = 0xf4f4f5;
+    let paint = |renderer: &mut Renderer| {
+        renderer.draw(|frame| {
+            let card = Rect::new(8.0, 8.0, 60.0, 30.0);
+            frame.rounded(card, 8.0, Color::hex(0x2563eb));
+            let mut saved = Capture::default();
+            frame.capture_into(card, &mut saved);
+            frame.blend(&saved, 8.0, 0.5, 0.9);
+        });
+    };
+    let mut opaque = Renderer::offscreen(80.0, 50.0, 1.0, Color::hex(background)).unwrap();
+    paint(&mut opaque);
+    let mut clear = Renderer::offscreen(80.0, 50.0, 1.0, Color::hex(background)).unwrap();
+    clear.set_transparent(true);
+    paint(&mut clear);
+
+    // What the premultiplied pixel shows over the background.
+    let composited = |pm: u32, shift: u32| {
+        let (alpha, color) = (pm >> 24, (pm >> shift) & 0xff);
+        color + ((255 - alpha) * ((background >> shift) & 0xff) + 127) / 255
+    };
+    let (kept, drawn) = (clear.snapshot().unwrap(), opaque.snapshot().unwrap());
+    for (i, (&pm, &drawn)) in kept.pixels.iter().zip(&drawn.pixels).enumerate() {
+        for shift in [0, 8, 16] {
+            // Off by up to 3 at the edges: each interpolation rounds, and the premultiplied
+            // result rounds again when composited.
+            assert!(
+                composited(pm, shift).abs_diff((drawn >> shift) & 0xff) <= 3,
+                "pixel {i}: {pm:08x} over the background, not {drawn:08x}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -219,11 +256,30 @@ fn cached_strokes_look_the_same_as_direct_ones() {
     let mut canvas = Canvas::new(&mut px, w, h, w);
     canvas.fill(background.argb());
     let all = IRect::new(0, 0, w as i32, h as i32);
-    let mut buffers = crate::draw::canvas::RasterBuffers::default();
+    let mut scratch = crate::vector::VectorScratch::default();
     for x in [2.25, 22.25] {
-        canvas.stroke(&icon(x), 1.25, 2.0, color.argb(), all, &mut buffers);
+        canvas.stroke(&icon(x), 1.25, 2.0, (0, 0), color.argb(), all, &mut scratch);
     }
     assert!(image.pixels == px);
+}
+
+#[test]
+fn paths_too_long_to_dash_stroke_solid() {
+    let mut renderer = Renderer::offscreen(20.0, 20.0, 1.0, Color::hex(0x000000)).unwrap();
+    renderer.draw(|frame| {
+        let clip = frame.bounds();
+        let dashes = [4.0, 4.0];
+        for (y, end) in [(5.0, 20.0), (15.0, 1e6)] {
+            let mut path = Path::new();
+            path.move_to(0.0, y).line_to(end, y);
+            let style = StrokeStyle::new(2.0).dash(&dashes, 0.0);
+            frame.stroke_path(&path, style, Color::hex(0xffffff), clip);
+        }
+    });
+    let image = renderer.snapshot().unwrap();
+    // The first gap, x 4–8.
+    assert_eq!(image.pixels[5 * 20 + 6], 0xff00_0000);
+    assert_eq!(image.pixels[15 * 20 + 6], 0xffff_ffff);
 }
 
 #[test]
@@ -268,23 +324,14 @@ fn system_outline_glyphs_sit_on_the_baseline() {
     let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
     let face = text::font::Face::open(&file).unwrap();
     let Some(system) = &face.system else {
-        return; // Older macOS PingFang is read by swash.
+        return; // Older macOS PingFang is read here.
     };
-    let charmap = face.font().charmap();
-    let zhong = system
-        .fill(charmap.map('中'), 100.0, 0.0, 0.0, 0.0)
-        .unwrap();
+    let zhong = system.fill(face.glyph('中'), 100.0, 0.0, 0.0, 0.0).unwrap();
     assert!((80..=84).contains(&zhong.top), "{}", zhong.top);
     assert!((92..=96).contains(&zhong.height), "{}", zhong.height);
-    let yi = system
-        .fill(charmap.map('一'), 100.0, 0.0, 0.0, 0.0)
-        .unwrap();
+    let yi = system.fill(face.glyph('一'), 100.0, 0.0, 0.0, 0.0).unwrap();
     assert!((40..=41).contains(&yi.top), "{}", yi.top);
-    assert!(
-        system
-            .fill(charmap.map(' '), 100.0, 0.0, 0.0, 0.0)
-            .is_none()
-    );
+    assert!(system.fill(face.glyph(' '), 100.0, 0.0, 0.0, 0.0).is_none());
     // Stroke interiors are solid.
     assert!(zhong.data.iter().any(|&a| a > 250));
 }
@@ -428,14 +475,15 @@ fn hinted_font() -> Option<FontSpec> {
     path.is_file().then_some(FontSpec::Path(path))
 }
 
-/// Hinting leaves fewer partial pixels and keeps advances.
+/// Hinting leaves fewer partial pixels at whole pixel sizes, none between, and keeps advances.
 #[test]
-fn hinting_sharpens_horizontal_stems_and_keeps_advances() {
+fn hinting_sharpens_horizontal_stems_at_whole_pixel_sizes_and_keeps_advances() {
     let Some(font) = hinted_font() else {
         return;
     };
-    // Returns the end x and the ink's total distance from empty or full; lower is sharper.
-    let draw = |hinting: bool| {
+    // Returns the end x, the ink's total distance from empty or full (lower is sharper) and the
+    // pixels.
+    let draw = |hinting: bool, size: f32| {
         let black = Color::hex(0x000000);
         let mut renderer = Renderer::offscreen_with(
             120.0,
@@ -449,19 +497,25 @@ fn hinting_sharpens_horizontal_stems_and_keeps_advances() {
         let mut end = 0.0;
         renderer.draw(|frame| {
             let (all, white) = (frame.bounds(), Color::hex(0xffffff));
-            end = frame.text(Font::mono(13.0), (4.0, 17.0), "EFHLTZ=_-+", white, all);
+            end = frame.text(Font::mono(size), (4.0, 17.0), "EFHLTZ=_-+", white, all);
         });
         let image = renderer.snapshot().unwrap();
         let ink = |p: &u32| (p & 0xff).min(255 - (p & 0xff));
-        (end, image.pixels.iter().map(ink).sum::<u32>())
+        (
+            end,
+            image.pixels.iter().map(ink).sum::<u32>(),
+            image.pixels.clone(),
+        )
     };
-    let (plain_end, plain) = draw(false);
-    let (hinted_end, hinted) = draw(true);
+    let (plain_end, plain, _) = draw(false, 13.0);
+    let (hinted_end, hinted, _) = draw(true, 13.0);
     assert_eq!(hinted_end, plain_end);
     assert!(
         (hinted as f32) < plain as f32 * 0.9,
         "unhinted {plain}, hinted {hinted}"
     );
+    // Between whole pixels, the font's instructions would snap stems as for another size.
+    assert!(draw(true, 13.25).2 == draw(false, 13.25).2);
 }
 
 #[test]
@@ -469,7 +523,7 @@ fn emoji_are_rasterized_once_whatever_the_pen_position() {
     let mut renderer = Renderer::offscreen(200.0, 60.0, 1.0, Color::hex(0xffffff)).unwrap();
     // Skip without a color emoji font; fontconfig may substitute one lacking emoji.
     let has_emoji = (renderer.fonts.0.borrow_mut().fonts.emoji_face())
-        .is_some_and(|(_, face)| face.font().charmap().map('😀') != 0);
+        .is_some_and(|(_, face)| face.glyph('😀') != 0);
     if !has_emoji {
         return;
     }
@@ -488,6 +542,38 @@ fn emoji_are_rasterized_once_whatever_the_pen_position() {
     assert_eq!(draw(&mut renderer, "a"), 4);
     assert_eq!(draw(&mut renderer, "😀"), 1);
     assert_eq!(draw(&mut renderer, "👍\u{1f3fd}"), 1);
+}
+
+/// No interface or fallback font of Windows has Hangul: it comes from the font named for its
+/// blocks, in text of either kind and weight and in outlines.
+#[cfg(windows)]
+#[test]
+fn hangul_shows_on_windows_in_text_and_outlines() {
+    // Skip where the font is not installed.
+    if !text::font_path::windows_fonts()
+        .join("malgun.ttf")
+        .is_file()
+    {
+        return;
+    }
+    let renderer = Renderer::offscreen(10.0, 10.0, 1.0, Color::hex(0)).unwrap();
+    let fonts = &mut renderer.fonts.0.borrow_mut().fonts;
+    // Syllables, compatibility jamo and conjoining jamo.
+    for c in ['가', '힣', '\u{3131}', '\u{1100}'] {
+        for kind in [crate::FontKind::Ui, crate::FontKind::Mono] {
+            let regular = fonts.resolve(kind, false, c).1;
+            // Bold is 3 hundreds above regular.
+            let bold = fonts.resolve_weighted(kind, 3, false, c).1;
+            assert!(regular != 0 && bold != 0, "{kind:?} {c}");
+        }
+    }
+    let sans = [FontSpec::Generic(crate::GenericFamily::SansSerif)];
+    let outlines = crate::OutlineFonts::new();
+    assert!(
+        outlines
+            .glyph(crate::OutlineFont::new(&sans), '가')
+            .is_some()
+    );
 }
 
 /// Results for a size do not depend on which nearby size came first.
@@ -897,6 +983,189 @@ fn cell_text_stays_in_its_cells() {
         ((left + right) as f32 / 2.0 - middle).abs() < 2.0,
         "{left} {right} {middle}"
     );
+}
+
+#[test]
+fn moves_missed_by_a_buffer_add_up_to_one() {
+    let all = IRect::new(0, 0, 200, 400);
+    let list = IRect::new(0, 40, 200, 360);
+    let strip = |y, h| {
+        let mut region = Region::EMPTY;
+        region.add(IRect::new(0, y, 200, h));
+        region
+    };
+    let history = [
+        Some(Change {
+            damage: strip(385, 15),
+            moved: Some((list, (0, -15))),
+        }),
+        Some(Change {
+            damage: strip(380, 20),
+            moved: Some((list, (0, -20))),
+        }),
+        None,
+        None,
+    ];
+    let plan = |damage, moved, age| plan(damage, moved, Some(age), false, all, &history).unwrap();
+
+    // Three frames old: one move by 45 rows, and the 45 rows they brought into view.
+    let (region, moved) = plan(strip(390, 10), Some((list, (0, -10))), 3);
+    assert_eq!(moved, Some((list, (0, -45))));
+    let bottom = IRect::new(0, 355, 200, 45);
+    assert!(region.iter().all(|r| r.intersect(bottom) == *r));
+    assert_eq!(region.area(), bottom.pixels() as i64);
+
+    // A frame that moves nothing still moves an older buffer.
+    let mut thumb = Region::EMPTY;
+    thumb.add(IRect::new(190, 80, 8, 40));
+    let (region, moved) = plan(thumb, None, 2);
+    assert_eq!(moved, Some((list, (0, -15))));
+    assert_eq!(region.area(), 200 * 15 + 8 * 40);
+
+    // Moving back cancels out: nothing moves, and only the strip in view is redrawn.
+    let (region, moved) = plan(strip(40, 15), Some((list, (0, 15))), 2);
+    assert_eq!(moved, None);
+    assert_eq!(
+        region.iter().copied().collect::<Vec<_>>(),
+        [IRect::new(0, 40, 200, 15)]
+    );
+
+    // Another rectangle moving redraws both instead.
+    let inner = IRect::new(10, 100, 180, 120);
+    let (region, moved) = plan(strip(390, 10), Some((inner, (0, -10))), 2);
+    assert_eq!(moved, None);
+    assert!(region.area() >= list.pixels() as i64);
+}
+
+#[test]
+fn subpixel_text_colors_edges_in_the_stripe_order_except_on_transparent_images() {
+    let text = |frame: &mut Frame<'_>, color: u32| {
+        let clip = frame.bounds();
+        frame.text(
+            Font::ui(16.0),
+            (4.0, 22.0),
+            "Hello",
+            Color::hex(color),
+            clip,
+        );
+    };
+    let draw_with = |antialias, desktop| {
+        let mut renderer = Renderer::offscreen(60.0, 30.0, 1.0, Color::hex(0xffffff)).unwrap();
+        renderer.set_text_antialias(antialias);
+        renderer.font_system().set_desktop_settings(desktop);
+        renderer.draw(|frame| text(frame, 0x000000));
+        renderer.snapshot().unwrap().pixels.clone()
+    };
+    let draw = |antialias| draw_with(antialias, DesktopTextSettings::default());
+    let neutral = |&p: &u32| (p >> 16) & 0xff == p & 0xff && (p >> 8) & 0xff == p & 0xff;
+    assert!(draw(TextAntialias::Grayscale).iter().all(neutral));
+    // Following the system, text takes the desktop's subpixel antialiasing.
+    let desktop = DesktopTextSettings {
+        antialias: Some(DesktopAntialias::Subpixel(SubpixelOrder::Rgb)),
+        hinting: None,
+    };
+    assert!(
+        !draw_with(TextAntialias::System, desktop)
+            .iter()
+            .all(neutral)
+    );
+    let rgb = draw(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    assert!(!rgb.iter().all(neutral));
+    // The same coverage, with red and blue stripes swapped.
+    let swapped: Vec<u32> = rgb
+        .iter()
+        .map(|&p| p & 0xff00_ff00 | (p >> 16) & 0xff | (p & 0xff) << 16)
+        .collect();
+    assert_eq!(draw(TextAntialias::Subpixel(SubpixelOrder::Bgr)), swapped);
+
+    // Without a backdrop, coverage per channel would tint the edges.
+    let mut renderer = Renderer::offscreen(60.0, 30.0, 1.0, Color::hex(0xffffff)).unwrap();
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    let image = renderer.draw_transparent(60.0, 30.0, |frame| text(frame, 0xffffff));
+    assert!(image.pixels.iter().any(|&p| p >> 24 > 0));
+    assert!(image.pixels.iter().all(neutral));
+}
+
+#[test]
+fn within_rounded_nests_clips_text_images_paths_and_matches_partial_redraws() {
+    let all = (0, 0, i32::MAX, i32::MAX);
+    let outer = Rect::new(4.0, 4.0, 72.0, 52.0);
+    let inner = Rect::new(4.0, 4.0, 40.0, 32.0);
+    let red_img = [255_u8, 0, 0, 255].repeat(4);
+    let mut path = crate::Path::new();
+    path.move_to(0.0, 0.0)
+        .line_to(80.0, 0.0)
+        .line_to(80.0, 60.0)
+        .line_to(0.0, 60.0)
+        .close();
+
+    let scene = |frame: &mut Frame<'_>| {
+        let bounds = frame.bounds();
+        // Text behind the container tests settling pending glyphs before saving corners.
+        frame.text(
+            Font::ui(16.0),
+            (2.0, 18.0),
+            "BG",
+            Color::hex(0x111111),
+            bounds,
+        );
+        frame.within_rounded(outer, 14.0, (0, 0), all, |frame| {
+            frame.rect(outer, Color::hex(0x2563eb));
+            frame.within_rounded(inner, 8.0, (0, 0), all, |frame| {
+                frame.pixels_scaled(inner, 2, 2, &red_img, bounds);
+                frame.fill_path(
+                    &path,
+                    crate::FillRule::NonZero,
+                    Color::hex(0x16a34a).alpha(0.5),
+                    bounds,
+                );
+                frame.text(
+                    Font::ui(20.0),
+                    (4.0, 20.0),
+                    "WWWW",
+                    Color::hex(0xffffff),
+                    bounds,
+                );
+            });
+        });
+    };
+
+    for transparent in [false, true] {
+        let make = || {
+            let mut r = Renderer::offscreen(80.0, 60.0, 2.0, Color::hex(0xffffff))
+                .unwrap()
+                .with_threads(4);
+            r.set_transparent(transparent);
+            if !transparent {
+                r.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+            }
+            r
+        };
+        let mut full = make();
+        full.draw(scene);
+        let expected = full.snapshot().unwrap().pixels.clone();
+
+        // Corner pixels outside the rounded arc keep the backdrop (no red/blue/white child leak).
+        let at = |x: u32, y: u32| expected[(y * 160 + x) as usize];
+        let corner_bg = at(0, 0);
+        assert_eq!(
+            at(8, 8),
+            corner_bg,
+            "outer top-left corner clipped (transparent={transparent})"
+        );
+        assert_eq!(at(151, 111), corner_bg, "outer bottom-right corner clipped");
+
+        // Partial redraw cutting straight through a rounded corner matches the full frame.
+        let mut partial = make();
+        partial.draw(scene);
+        partial.damage_next_frame(Rect::new(8.0, 4.0, 30.0, 26.0));
+        partial.draw(scene);
+        assert_eq!(
+            partial.snapshot().unwrap().pixels,
+            expected,
+            "partial corner damage matches full frame (transparent={transparent})"
+        );
+    }
 }
 
 /// 预先声明的不透明覆盖区只减少初始填充；最终整张图（包括 alpha）与原路径相同。

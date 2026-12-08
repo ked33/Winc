@@ -44,7 +44,7 @@ impl App {
             return None;
         }
         let start = rope.line_to_byte(first);
-        let open = super::super::writing::line_text(rope, first);
+        let open = crate::app::preview::line_text(rope, first);
         let at = leaf.range.start - start;
         let opening = open.get(at..)?.trim_start_matches([' ', '\t']);
         let mark = *opening.as_bytes().first()?;
@@ -55,7 +55,7 @@ impl App {
         if width < 3 {
             return None;
         }
-        let close = super::super::writing::line_text(rope, last);
+        let close = crate::app::preview::line_text(rope, last);
         let closing = close
             .trim_start_matches([' ', '\t', '>'])
             .trim_end_matches([' ', '\t']);

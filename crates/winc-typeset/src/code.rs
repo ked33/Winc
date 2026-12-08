@@ -17,7 +17,7 @@ pub fn token_font(kind: TokenKind, size: f32) -> Font {
 }
 
 /// 普通代码块的逐行进度；原文和排版条件由调用方在整个续排期间保持不变。
-/// 词法状态和字节位置随进度保存，缓存被回收也不会从头处理已完成的行。
+/// 整块着色结果与字节位置随进度保存，缓存被回收也不会从头处理已完成的行。
 #[derive(Default)]
 pub(super) struct CodeWork {
     layout: Option<CodeLayout>,
@@ -30,7 +30,7 @@ struct CodeLayout {
     cell: f32,
     row: Row,
     language: Option<&'static winc_syntax::Language>,
-    state: winc_syntax::LineState,
+    tokens: Vec<Vec<winc_syntax::Token>>,
     background: usize,
     top: f32,
     first_baseline: Option<f32>,
@@ -101,7 +101,7 @@ impl CodeWork {
                     descent: metrics.descent,
                 },
                 language,
-                state: language.map_or(winc_syntax::LineState::Normal, |l| l.start_state()),
+                tokens: language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text)),
                 background: out.len(),
                 top: y + pad,
                 first_baseline: None,
@@ -122,7 +122,12 @@ impl CodeWork {
                 .source(start)
                 .and_then(|source| u32::try_from(source).ok())
                 .unwrap_or(0);
-            let piece = cx.code_piece(line, source, layout.language, &mut layout.state, layout.row);
+            let piece = cx.code_piece(
+                line,
+                source,
+                line_tokens(&layout.tokens, layout.number - 1),
+                layout.row,
+            );
             let baseline = layout.top + piece.first_baseline.unwrap_or(0.0);
             layout.first_baseline.get_or_insert(baseline);
             if cx.line_numbers {
@@ -165,6 +170,7 @@ impl CodeWork {
             rect,
             text: text.into(),
             diagram: false,
+            command: runs_in_terminal(lang),
         });
         self.finished = true;
         Some(Flow {
@@ -172,6 +178,15 @@ impl CodeWork {
             first_baseline: layout.first_baseline,
         })
     }
+}
+
+/// 语言为 `lang`（代码块信息字符串的第一个词）的代码块是否为在终端里运行的命令：shell（`sh`、
+/// `bash`、`zsh` 等）、fish 和 PowerShell 的代码块。
+///
+/// `console` 等写着提示符和输出的会话记录不算：整段送进终端会把提示符和输出当成命令。
+pub fn runs_in_terminal(lang: &str) -> bool {
+    !lang.eq_ignore_ascii_case("console")
+        && winc_syntax::fence(lang).is_some_and(|l| matches!(l.id, "shell" | "fish" | "powershell"))
 }
 
 impl Cx<'_, '_> {
@@ -279,122 +294,107 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 排代码的一行（见 [`Cx::code_line`]），按内容、行首的词法状态和排法缓存。
+    /// 排代码的一行（见 [`Cx::code_line`]），按内容、着色范围和排法缓存。
     ///
     /// 长代码块改一行、在显示原文的大块里打字时，只重排改了的那一行。`source` 是这一行在原文
-    /// 中的位置，取出后粘贴时按它挪；`state` 换成行末的词法状态。
+    /// 中的位置，取出后粘贴时按它挪。
     pub(super) fn code_piece(
         &mut self,
         line: &str,
         source: u32,
-        language: Option<&'static winc_syntax::Language>,
-        state: &mut winc_syntax::LineState,
+        tokens: &[winc_syntax::Token],
         row: Row,
     ) -> Arc<memo::Piece> {
         let key = memo::key(|h| {
             line.hash(h);
-            state.hash(h);
-            language.map(|l| l.id).hash(h);
+            tokens.hash(h);
             row.room.to_bits().hash(h);
             row.size.to_bits().hash(h);
             row.line_h.to_bits().hash(h);
         });
         self.memo.touch(key);
-        if let Some((piece, next)) = self.memo.lines.get(&key) {
-            *state = *next;
+        if let Some(piece) = self.memo.lines.get(&key) {
             return Arc::clone(piece);
         }
-        let mut piece =
-            self.isolated(|cx, out| cx.code_line(line, Some(source), language, state, row, out));
+        let mut piece = self.isolated(|cx, out| cx.code_line(line, Some(source), tokens, row, out));
         piece.source = source;
         let piece = Arc::new(piece);
-        self.memo.lines.insert(key, (Arc::clone(&piece), *state));
+        self.memo.lines.insert(key, Arc::clone(&piece));
         piece
     }
 
     /// 排代码块的一行（坐标从 0 起），太长时在字之间折到下一行；`source` 是这一行在原文中的
-    /// 位置（相对顶层块），`state` 是行首的词法状态，排完换成行末的。
+    /// 位置（相对顶层块）。
     pub(super) fn code_line(
         &mut self,
         line: &str,
         source: Option<u32>,
-        language: Option<&'static winc_syntax::Language>,
-        state: &mut winc_syntax::LineState,
+        tokens: &[winc_syntax::Token],
         row: Row,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let mut chars: Vec<char> = line.chars().collect();
-        let mut tokens = Vec::new();
-        // 过长的行不着色，行末的状态沿用行首的，与编辑区对长行的处理相同：词法分析的耗时不随
-        // 一行的长度无限增长。
-        if let Some(language) = language.filter(|_| chars.len() <= winc_syntax::MAX_LINE_CHARS) {
-            *state = winc_syntax::highlight_text(language, line, *state, &mut tokens);
-        }
-        // 先按原文着色，再把制表符排成空格；Shell 的 <<- 结束行会区分两者。
-        for c in &mut chars {
-            if *c == '\t' {
-                *c = ' ';
+        let chars: Vec<char> = line
+            .chars()
+            .map(|c| if c == '\t' { ' ' } else { c })
+            .collect();
+        // 颜色和字体都由词法类别决定，注释斜体与源码编辑器一致。
+        let mut kinds = vec![TokenKind::Text; chars.len()];
+        for token in tokens {
+            for kind in &mut kinds[token.start.min(chars.len())..token.end.min(chars.len())] {
+                *kind = token.kind;
             }
         }
-        // 同一词法类别的字合成一段，`run` 是攒着的一段：文字、每个字的宽度、在块文字里的
-        // 起点、横坐标、词法类别、在原文中的位置。代码行与原文逐字节相同（制表符换成的空格也是
-        // 一个字节），没有不连续之处。
+        // 同一行同一词法类别的字合成一段（`run`）。代码行与原文逐字节相同（制表符换成的空格也是一个
+        // 字节），没有不连续之处。各段都从整行中截取：按整行整形，与量出的宽度一致（连续的全角
+        // 标点、emoji 之后的间距随上下文变化）。
+        let whole: Arc<str> = chars.iter().collect::<String>().into();
         let size = row.size;
         let baseline = |top: f32| top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
-        let flush = |out: &mut Vec<Item>,
-                     run: &mut (String, Vec<f32>, usize, f32, Option<TokenKind>, Option<u32>),
-                     top: f32| {
-            if !run.0.is_empty() {
-                let kind = run.4.unwrap_or(TokenKind::Text);
+        let flush = |out: &mut Vec<Item>, run: &mut Run, top: f32| {
+            if !run.range.is_empty() {
                 out.push(Item::Text {
-                    x: run.3,
+                    x: run.x,
                     baseline: baseline(top),
-                    text: std::mem::take(&mut run.0).into(),
-                    font: token_font(kind, size),
-
-                    color: (self.token)(kind),
+                    text: TextSlice::new(Arc::clone(&whole), std::mem::take(&mut run.range)),
+                    font: token_font(run.kind.unwrap_or(TokenKind::Text), size),
+                    color: (self.token)(run.kind.unwrap_or(TokenKind::Text)),
                     span: Some(Span {
-                        start: run.2,
-                        advances: std::mem::take(&mut run.1).into(),
-                        source: run.5,
+                        start: run.start,
+                        advances: std::mem::take(&mut run.widths).into(),
+                        source: run.source,
                         jumps: None,
                     }),
                 });
             }
-            run.4 = None;
+            run.kind = None;
         };
         let (mut top, mut pen) = (0.0, 0.0);
-        let mut run = (String::new(), Vec::new(), 0, 0.0, None, None);
+        let mut run = Run::default();
         let mut byte = 0;
         // emoji 序列的宽度记在第一个字符上，其余字符为 0，不会在序列中间折行。
-        let widths = self.frame.advances(Font::mono(size), &chars);
-        let mut token = 0;
+        let widths = self
+            .frame
+            .advances_in(Font::mono(size), &whole, 0..whole.len());
         for (i, &c) in chars.iter().enumerate() {
-            while tokens.get(token).is_some_and(|t| t.end <= i) {
-                token += 1;
-            }
-            let kind = tokens
-                .get(token)
-                .filter(|t| t.start <= i)
-                .map_or(TokenKind::Text, |t| t.kind);
             let w = widths[i];
             if pen + w > row.room && pen > 0.0 {
                 flush(out, &mut run, top);
                 top += row.line_h;
                 pen = 0.0;
             }
-            if run.4.is_some_and(|previous| previous != kind) {
+            if run.kind.is_some_and(|previous| previous != kinds[i]) {
                 flush(out, &mut run, top);
             }
-            if run.0.is_empty() {
-                run.2 = self.chars;
-                run.3 = pen;
-                run.5 = source.map(|s| s + byte);
+            if run.range.is_empty() {
+                run.range = byte as usize..byte as usize;
+                run.start = self.chars;
+                run.x = pen;
+                run.source = source.map(|s| s + byte);
             }
             byte += c.len_utf8() as u32;
-            run.4 = Some(kind);
-            run.0.push(c);
-            run.1.push(w);
+            run.kind = Some(kinds[i]);
+            run.range.end = byte as usize;
+            run.widths.push(w);
             self.text.push(c);
             self.chars += 1;
             pen += w;
@@ -407,7 +407,6 @@ impl Cx<'_, '_> {
                 baseline: baseline(0.0),
                 text: "".into(),
                 font: Font::mono(size),
-
                 color: (self.token)(TokenKind::Text),
                 span: Some(Span {
                     start: self.chars,
@@ -425,4 +424,26 @@ impl Cx<'_, '_> {
             first_baseline: Some(baseline(0.0)),
         }
     }
+}
+
+/// 代码行中攒着的同一词法类别的一段。
+#[derive(Default)]
+struct Run {
+    /// 在整行中的字节范围。
+    range: std::ops::Range<usize>,
+    /// 每个字的宽度。
+    widths: Vec<f32>,
+    /// 在块文字里的起点（字符）。
+    start: usize,
+    /// 横坐标。
+    x: f32,
+    /// 词法类别；还没有字时为 `None`。
+    kind: Option<TokenKind>,
+    /// 在原文中的位置。
+    source: Option<u32>,
+}
+
+/// 返回一行的着色范围。
+pub(super) fn line_tokens(lines: &[Vec<winc_syntax::Token>], row: usize) -> &[winc_syntax::Token] {
+    lines.get(row).map_or(&[], Vec::as_slice)
 }

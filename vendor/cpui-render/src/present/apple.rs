@@ -345,12 +345,22 @@ impl Presenter {
         shown.is_some_and(|surface| surface.set_purgeable(occluded))
     }
 
-    /// Whether the last frame is still shown, so an unchanged one can be skipped.
     /// Returns and resets the count of surfaces whose content the system reclaimed.
     pub(crate) fn take_reclaimed(&mut self) -> u32 {
         std::mem::take(&mut self.reclaimed)
     }
 
+    /// Shows the alpha of the frames, which are premultiplied, or covers what is behind the
+    /// layer; returns `transparent`. The window shows through only if it is not opaque either.
+    pub(crate) fn set_transparent(&mut self, transparent: bool) -> bool {
+        self.layer.setOpaque(!transparent);
+        transparent
+    }
+
+    /// Nothing to do: the layer keeps showing its surface whatever the window's state.
+    pub(crate) fn restore(&mut self) {}
+
+    /// Whether the last frame is still shown, so an unchanged one can be skipped.
     pub(crate) fn retains(&self) -> bool {
         self.shown.is_some()
     }

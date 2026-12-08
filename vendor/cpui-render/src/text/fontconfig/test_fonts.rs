@@ -246,6 +246,28 @@ fn write_config(path: &Path, dir: &Path, aliases: &[(&str, &str)]) -> std::io::R
         xml(CHAIN_REPEAT),
         xml(CHAIN_NEXT)
     ));
+    // Rendering rules: a distribution's default, then rules for a family and for small sizes.
+    rules.push_str(&format!(
+        r#"  <match target="pattern">
+    <edit name="rgba" mode="append"><const>none</const></edit>
+  </match>
+  <match target="font">
+    <test name="family"><string>{}</string></test>
+    <edit name="rgba" mode="assign"><const>bgr</const></edit>
+    <edit name="lcdfilter" mode="assign"><const>lcdlight</const></edit>
+  </match>
+  <match target="font">
+    <test name="family"><string>{}</string></test>
+    <edit name="hintstyle" mode="assign"><const>hintnone</const></edit>
+  </match>
+  <match target="font">
+    <test name="pixelsize" compare="less"><double>10</double></test>
+    <edit name="antialias" mode="assign"><bool>false</bool></edit>
+  </match>
+"#,
+        xml(TARGET),
+        xml(STYLE)
+    ));
     // Real configurations append generic fallbacks, which aliases must be told apart from.
     let fallback = xml(STYLE);
     std::fs::write(

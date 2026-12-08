@@ -161,6 +161,28 @@ fn writing_commands_edit_the_markdown_source() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 切换任务勾选框（#1193）：光标所在的一行依次加上、勾选、取消勾选，光标跟着正文；选中的各行
+/// 逐行切换，一次撤销。
+#[test]
+fn the_task_command_toggles_checkboxes_line_by_line() {
+    let (mut app, dir) = source_doc("md-writing-task", "你好\n");
+    put_caret(&mut app, "你", true);
+    for expected in ["- [ ] 你|好\n", "- [x] 你|好\n", "- [ ] 你|好\n"] {
+        assert!(app.run_action(Action::MarkdownToggleTask));
+        assert_eq!(marked(&app), expected);
+    }
+
+    let text = "正文\n- [X] 完成\n尾行\n";
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(text.into()));
+    select(&mut app, "正文\n- [X] 完成");
+    assert!(app.run_action(Action::MarkdownToggleTask));
+    assert_eq!(doc_text(&app), "- [ ] 正文\n- [ ] 完成\n尾行\n");
+    app.run(winc_editor::Command::Undo);
+    assert_eq!(doc_text(&app), text);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 拖动把手或使用右键菜单调整图片大小时，只改写该图片的原文，光标位置和显示方式不变。
 #[test]
 fn images_resize_by_dragging_the_handle_or_from_the_menu() {
@@ -220,16 +242,28 @@ fn images_resize_by_dragging_the_handle_or_from_the_menu() {
 /// 粘贴的图片按设置的目录和名字保存，链接写成相对文档的路径。
 #[test]
 fn pasted_images_follow_the_folder_and_name_settings() {
+    use crate::layout::Setting;
+
     let (mut app, dir) = source_doc("md-paste-image", "");
-    app.paste_image(b"one");
+    app.paste_image(b"one".to_vec());
     assert_eq!(marked(&app), "![[image]](images/image.png)");
     assert!(dir.join("images/image.png").is_file());
 
-    app.config.markdown_image_folder = Some("${filename}.assets".into());
-    app.config.markdown_image_name = Some("${filename}-shot".into());
+    // 在设置的「粘贴图片」一组中填写目录和名字。
+    for (setting, text) in [
+        (Setting::MarkdownImageFolder, "${filename}.assets"),
+        (Setting::MarkdownImageName, "${filename}-shot"),
+    ] {
+        app.settings_start_editing(setting);
+        app.edit_field(|f| {
+            f.set_text(text);
+            true
+        });
+        app.settings_commit_field();
+    }
     put_caret(&mut app, "png)", true);
     app.run(winc_editor::Command::Insert("\n".into()));
-    app.paste_image(b"two");
+    app.paste_image(b"two".to_vec());
     let pasted = "![image](images/image.png)\n![[NOTES-shot]](NOTES.assets/NOTES-shot.png)";
     assert_eq!(marked(&app), pasted);
     let saved = dir.join("NOTES.assets/NOTES-shot.png");
@@ -275,6 +309,63 @@ fn empty_clipboard_text_keeps_html_paste_when_there_is_no_bitmap() {
     assert!(doc_text(&app).contains("## 标题"));
     assert!(!dir.join("images").exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SSH 工作区中，界面线程不能等待远端文件操作，仍能粘贴图片并插入相对链接。
+#[test]
+fn pasting_images_into_remote_markdown_saves_files_and_inserts_links() {
+    use winc_backend::{host_path, remote, virtual_path};
+
+    #[cfg(unix)]
+    let _connections = super::super::remote::remote_test();
+
+    let dir = sample_folder("md-paste-remote");
+    let source = sample_folder("md-paste-remote-source");
+    let doc = dir.join("NOTES.md");
+    let image = source.join("copy.png");
+    std::fs::write(&doc, "").unwrap();
+    std::fs::write(&image, b"copied").unwrap();
+    let (requests, to_server) = std::io::pipe().unwrap();
+    let (replies, from_server) = std::io::pipe().unwrap();
+    let server = std::thread::spawn(move || {
+        let _ = remote::serve(requests, from_server);
+    });
+    let target = winc_backend::Target::new("md-paste-remote").unwrap();
+    remote::register(
+        target.clone(),
+        remote::Connection::over(replies, to_server).unwrap(),
+    );
+    #[cfg(not(unix))]
+    remote::forbid_blocking();
+
+    let mut app = blank_app(false);
+    app.open_folder(&virtual_path(&target, &host_path::wire(&dir)));
+    app.open_path(&virtual_path(&target, &host_path::wire(&doc)));
+    let png = winc_editor::paste::encode_png(1, 1, &[4, 124, 255, 255]).unwrap();
+    app.paste_image(png.clone());
+    assert_eq!(marked(&app), "![[image]](images/image.png)");
+    assert_eq!(std::fs::read(dir.join("images/image.png")).unwrap(), png);
+
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    put_caret(&mut app, "png)", true);
+    app.run(winc_editor::Command::Insert("\n".into()));
+    app.copy_entry(&virtual_path(&target, &host_path::wire(&image)));
+    assert!(app.run_action(Action::Paste));
+    assert_eq!(
+        marked(&app),
+        "![image](images/image.png)\n![[copy]](NOTES.assets/copy.png)"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("NOTES.assets/copy.png")).unwrap(),
+        b"copied"
+    );
+
+    row_of(&app, "NOTES.assets");
+
+    remote::disconnect(&target);
+    server.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&source);
 }
 
 /// 在 `](` 之后输入时列出目录里的文件：按输入筛选，图片只列图片；回车写入相对路径并补上 `)`，

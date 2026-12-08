@@ -101,6 +101,7 @@ impl Entry {
         if !same_folds || md.toggled != self.toggled {
             self.clear_layout();
         }
+        md.soft_breaks = self.parsed.soft_breaks();
         md.checked = Some(self.revision);
         md.cost = self.cost;
         if let Some(laid) = &mut self.layout {

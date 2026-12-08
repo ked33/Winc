@@ -1142,13 +1142,15 @@ mod tests {
                     rect: ar,
                     text: at,
                     diagram: ad,
+                    command: ac,
                 },
                 Item::Code {
                     rect: br,
                     text: bt,
                     diagram: bd,
+                    command: bc,
                 },
-            ) => assert_eq!((ar, at, ad), (br, bt, bd)),
+            ) => assert_eq!((ar, at, ad, ac), (br, bt, bd, bc)),
             (Item::Spot { rect: ar, at: aa }, Item::Spot { rect: br, at: ba }) => {
                 assert_eq!((ar, aa), (br, ba));
             }

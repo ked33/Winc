@@ -23,6 +23,52 @@ fn active_view(app: &App) -> &DiffView {
     app.editor.active().unwrap().diff.as_deref().unwrap()
 }
 
+fn assert_copied_paths(app: &mut App, expected: &Path) {
+    assert!(app.run_action(Action::CopyPath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(expected)
+    );
+    assert!(app.run_action(Action::CopyRelativePath));
+    let relative = expected.strip_prefix(app.editor.root().unwrap()).unwrap();
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(relative)
+    );
+    assert!(app.run_action(Action::CopyActivePath));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(Path::new),
+        Some(expected)
+    );
+    assert!(app.run_action(Action::CopyFileName));
+    assert_eq!(
+        app.clipboard.copied.as_deref().map(std::ffi::OsStr::new),
+        expected.file_name()
+    );
+}
+
+#[test]
+fn file_pair_copy_path_uses_the_right_file_from_either_pane() {
+    use winc_editor::diff_view::{LEFT, RIGHT};
+
+    let dir = sample_folder("compare-copy-path");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.root().unwrap();
+    let left = root.join("short.rs");
+    let right = root.join("src/main.rs");
+    std::fs::write(&right, "fn changed() {}\n").unwrap();
+    app.compare_files(&left, &right);
+    paint(&mut app);
+    for side in [LEFT, RIGHT] {
+        let parts = app.diff_parts(active_view(&app));
+        let point = (parts.panes[side].text.x + 8.0, parts.body.y + 4.0);
+        click(&mut app, point);
+        assert_eq!(active_view(&app).read_selection.unwrap().side, side);
+        assert_copied_paths(&mut app, &right);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn the_whole_file_is_compared_with_the_clipboard_and_stays_editable() {
     let (mut app, file) = main_open("compare-clipboard");
@@ -175,6 +221,15 @@ fn files_given_with_diff_open_side_by_side() {
         app.status.message.as_deref(),
         Some("「old.txt」与「same.txt」相同")
     );
+
+    // 同一文件的两种写法都能复制路径，但不能在同一文件的两侧之间转移改动。
+    for right in ["old.txt", "src/../old.txt"] {
+        app.open_diffs(&[diff("old.txt", right)]);
+        assert!(active_view(&app).file_pair.is_none());
+        assert!(!app.action_available(Action::DiffCopyToLeft));
+        assert!(!app.action_available(Action::DiffCopyToRight));
+        assert_copied_paths(&mut app, &dir.join("old.txt"));
+    }
 
     let tabs = app.editor.documents.len();
     app.open_diffs(&[diff("old.txt", "binary.bin")]);
@@ -368,4 +423,65 @@ fn copies_are_undone_and_redone_from_the_comparison() {
     );
 
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// 标签菜单中与当前标签、其他标签比较（#929）：右键的就是当前标签时前一项不可用；都有路径时
+/// 同比较两个文件，左栏是当前标签或选中的标签；有一侧未命名时比较两份快照。
+#[test]
+fn a_tab_is_compared_with_the_current_tab() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    let (mut app, main) = main_open("compare-tabs");
+    let main_id = app.editor.active().unwrap().id;
+    let short = app.editor.root().unwrap().join("short.rs");
+    std::fs::write(&short, "fn short() {}\n").unwrap();
+    app.open_path(&short);
+    let short_id = app.editor.active().unwrap().id;
+    let command = MenuCommand::CompareWithActive;
+    let offered = |app: &mut App, id| {
+        app.open_context_menu(MenuTarget::Tab(id), (0.0, 0.0));
+        let found = menu_commands(app).into_iter().find(|(c, _)| *c == command);
+        app.overlays.context_menu = None;
+        found.map(|(_, enabled)| enabled)
+    };
+    assert_eq!(offered(&mut app, short_id), Some(false));
+    assert_eq!(offered(&mut app, main_id), Some(true));
+    assert_eq!(app.menu_label(command).title, "与「short.rs」比较");
+
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    app.run_menu_command(command);
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().name(), "short.rs ↔ main.rs");
+    let pair = active_view(&app).file_pair.as_ref().unwrap();
+    assert_eq!(pair.paths, [short, main]);
+
+    assert!(app.run_action(Action::NewFile));
+    let untitled = app.editor.active().unwrap().name().into_owned();
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    app.run_menu_command(command);
+    let view = active_view(&app);
+    assert_eq!(
+        (view.old.title.as_str(), view.file_pair.is_none()),
+        (untitled.as_str(), true)
+    );
+    assert_eq!(view.new.text.to_string(), MAIN);
+
+    // 当前标签是差异，不能比较：没有「与当前标签比较」，其他能比较的标签列在子菜单里（不含右键
+    // 的标签和差异标签），左栏是选中的标签。
+    let untitled_id = (app.editor.documents.iter())
+        .find(|d| d.name() == untitled)
+        .unwrap()
+        .id;
+    let indexes = [short_id, untitled_id].map(|id| app.editor.index_of(id).unwrap());
+    assert_eq!(offered(&mut app, main_id), None);
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    let listed: Vec<usize> = (menu_commands(&app).into_iter())
+        .filter_map(|(c, _)| match c {
+            MenuCommand::CompareWithTab(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed, indexes);
+    app.run_menu_command(MenuCommand::CompareWithTab(indexes[0]));
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().name(), "short.rs ↔ main.rs");
 }

@@ -76,6 +76,32 @@ fn a_window_covering_the_usable_area_is_neither_restored_nor_recorded() {
     assert!(!covers((2581.0, 1390.0), None));
 }
 
+/// 回归 #978：1920 × 1080、150% 的显示器上，默认大小原先盖满可用区域，窗口的大小、位置和最大化
+/// 状态都没有记下。
+#[test]
+fn the_default_size_leaves_room_on_a_scaled_screen() {
+    // 底部的任务栏占 60 物理像素；主显示器在右，左边另有一台。
+    let laptop = Screen {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        scale: 1.5,
+        work: Some((1920.0, 1020.0)),
+    };
+    let placed = place_default(&[LEFT, laptop]);
+    assert!(!covers(
+        (placed.width * 1.5, placed.height * 1.5),
+        laptop.work
+    ));
+    // 记录的大小盖满可用区域时同样换成这个大小。
+    let maximized = place(
+        &frame(Some((-11.0, -11.0)), 1294.0, 694.0, 1.5),
+        &[LEFT, laptop],
+    );
+    assert_eq!(maximized, placed);
+}
+
 #[test]
 fn a_scale_change_on_a_restoring_window_keeps_its_normal_size() {
     // 最小化的无边框窗口在还原时处理缩放比例的变化，换算之前的内容区为最小化窗口的 160×28。
@@ -131,4 +157,59 @@ fn a_restored_window_below_the_minimum_size_returns_to_its_normal_size() {
         restored_size(PhysicalSize::new(1200, 800), 1.0, Some(&normal)),
         None
     );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "creates a temporary window; requires an interactive Windows desktop"]
+fn maximizing_immediately_after_a_move_keeps_the_new_normal_frame() {
+    use std::sync::Arc;
+
+    use winit::application::ApplicationHandler;
+    use winit::event::WindowEvent;
+    use winit::event_loop::EventLoop;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+    use winit::window::{Window, WindowId};
+
+    struct TestApp(bool);
+    impl ApplicationHandler for TestApp {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            let window = Arc::new(
+                event_loop
+                    .create_window(
+                        Window::default_attributes()
+                            .with_decorations(false)
+                            .with_visible(false)
+                            .with_inner_size(winit::dpi::LogicalSize::new(720.0, 480.0)),
+                    )
+                    .unwrap(),
+            );
+            let mut app = App::for_test(Default::default(), Default::default());
+            app.window.handle = Some(Arc::clone(&window));
+            assert!(crate::windows::show_cloaked(&window, false));
+            app.note_window_frame();
+            let before = app.window.frame.unwrap();
+            let (x, y) = before.position.unwrap();
+            window.set_outer_position(PhysicalPosition::new(x + 40.0, y + 30.0));
+            let pos = window.outer_position().unwrap();
+            let moved = (f64::from(pos.x), f64::from(pos.y));
+            assert_ne!(moved, (x, y));
+
+            app.window_frame_changed();
+            window.set_maximized(true);
+            let saved = app.window_frame_now().unwrap();
+            assert!(saved.maximized);
+            assert_eq!(saved.position, Some(moved));
+
+            self.0 = true;
+            event_loop.exit();
+        }
+
+        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+    }
+
+    let event_loop = EventLoop::builder().with_any_thread(true).build().unwrap();
+    let mut app = TestApp(false);
+    event_loop.run_app(&mut app).unwrap();
+    assert!(app.0);
 }

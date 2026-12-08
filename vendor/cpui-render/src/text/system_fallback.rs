@@ -1,4 +1,4 @@
-//! Windows 的按需缺字回退：DirectWrite 选择系统字体，返回本地文件供现有 swash 渲染器使用。
+//! Windows 的按需缺字回退：DirectWrite 选择系统字体，返回本地文件供CPUI 文字渲染器使用。
 //!
 //! 不枚举或逐一加载整个字体库，不下载远程字体；系统查询或文件解析失败时保留原有缺字处理。
 
@@ -104,7 +104,7 @@ impl SystemFallback {
         let mut count = 0;
         // SAFETY: count 是有效输出；None 只查询所需的文件数。
         unsafe { face.GetFiles(&mut count, None) }.ok()?;
-        // swash 读取单个 SFNT/TTC 文件，不支持多文件的旧 Type 1 字体。
+        // 文字渲染器读取单个 SFNT/TTC 文件，不支持多文件的旧 Type 1 字体。
         if count != 1 {
             return None;
         }

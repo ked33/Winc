@@ -3,6 +3,7 @@
 //! The pool runs one job at a time; jobs submitted meanwhile run serially on their submitter.
 #![allow(unsafe_code)]
 
+use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -12,6 +13,23 @@ const MAX_THREADS: usize = 4;
 
 /// Minimum work per band, in overwritten pixels.
 const MIN_BAND_PIXELS: usize = 1 << 20;
+
+/// Minimum pixels per band when moving rows.
+const MIN_MOVE_PIXELS: usize = 1 << 20;
+
+/// Most pixels saved where bands meet when moving rows.
+const MAX_SEAM_PIXELS: usize = 1 << 20;
+
+/// Start of a pixel buffer that threads write in disjoint parts.
+struct Base(*mut u32);
+// SAFETY: callers give each thread a disjoint part, as argued where they write.
+unsafe impl Sync for Base {}
+impl Base {
+    /// Makes closures capture `Base` rather than the raw pointer.
+    fn at(&self, offset: usize) -> *mut u32 {
+        self.0.wrapping_add(offset)
+    }
+}
 
 /// Helper stack size in bytes; helpers only run pixel loops.
 const STACK_SIZE: usize = 256 << 10;
@@ -198,17 +216,6 @@ pub(crate) fn bands(
     work: usize,
     f: impl Fn(usize, &mut [u32]) + Sync,
 ) {
-    /// Start of `px`.
-    struct Base(*mut u32);
-    // SAFETY: threads access only disjoint bands through it, as argued below.
-    unsafe impl Sync for Base {}
-    impl Base {
-        /// Makes the closure capture `Base` rather than the raw pointer.
-        fn at(&self, offset: usize) -> *mut u32 {
-            self.0.wrapping_add(offset)
-        }
-    }
-
     let rows = px.len().checked_div(stride).unwrap_or(0);
     let count = threads.min(work / MIN_BAND_PIXELS).min(rows);
     if count <= 1 {
@@ -232,6 +239,132 @@ pub(crate) fn bands(
         let band = unsafe { std::slice::from_raw_parts_mut(base.at(start), end - start) };
         f(index * per, band);
     });
+}
+
+/// Moves `rows` of the columns `x0..x0 + width` down by `dy` rows (up when negative): each row
+/// takes the pixels of the row `dy` above it. Rows outside `rows` are only read.
+///
+/// Bands of rows copy within themselves in parallel. The `|dy|` rows a band reads from its
+/// neighbour, which the neighbour overwrites, are first saved in `seam`. Returns `false`, leaving
+/// `px` untouched, when the area is too small for helpers or the bands too short for the shift.
+pub(crate) fn move_rows(
+    px: &mut [u32],
+    stride: usize,
+    threads: usize,
+    (x0, width): (usize, usize),
+    rows: Range<usize>,
+    dy: i32,
+    seam: &mut Vec<u32>,
+) -> bool {
+    let (shift, count) = (dy.unsigned_abs() as usize, rows.len());
+    let tiles = threads
+        .min(width * count / MIN_MOVE_PIXELS)
+        .min(MAX_THREADS);
+    if shift == 0 || tiles <= 1 {
+        return false;
+    }
+    let band = count.div_ceil(tiles);
+    // Each band copies at least one row of its own, and the last band takes no saved rows.
+    let last = count.checked_sub((tiles - 1) * band);
+    if band <= shift || last.is_none_or(|last| last < shift) {
+        return false;
+    }
+    let seam_len = (tiles - 1) * shift * width;
+    let Some(from) = rows.start.checked_add_signed(-(dy as isize)) else {
+        return false;
+    };
+    let end = rows.end.max(from + count);
+    if seam_len > MAX_SEAM_PIXELS || (end - 1) * stride + x0 + width > px.len() {
+        return false;
+    }
+
+    // Where bands `b` and `b + 1` meet, save the rows one of them reads from the other.
+    seam.clear();
+    for b in 0..tiles - 1 {
+        let meet = rows.start + (b + 1) * band;
+        let first = if dy < 0 { meet } else { meet - shift };
+        for y in first..first + shift {
+            seam.extend_from_slice(&px[y * stride + x0..][..width]);
+        }
+    }
+    let (base, seam) = (Base(px.as_mut_ptr()), &seam[..]);
+    let saved = |b: usize| &seam[b * shift * width..][..shift * width];
+    run(tiles, &|t| {
+        let y0 = rows.start + t * band;
+        let y1 = (y0 + band).min(rows.end);
+        // SAFETY: band `t` writes only rows `y0..y1`. It reads them, rows outside `rows`, which
+        // no band writes, and `seam`.
+        unsafe {
+            if dy < 0 {
+                let own = if t + 1 == tiles {
+                    y1 - y0
+                } else {
+                    y1 - y0 - shift
+                };
+                copy_rows(&base, stride, (x0, width), y0 + shift, y0, own);
+                if t + 1 < tiles {
+                    write_rows(&base, stride, (x0, width), y0 + own, saved(t));
+                }
+            } else {
+                let own = if t == 0 { y1 - y0 } else { y1 - y0 - shift };
+                copy_rows(&base, stride, (x0, width), y1 - own - shift, y1 - own, own);
+                if t > 0 {
+                    write_rows(&base, stride, (x0, width), y0, saved(t - 1));
+                }
+            }
+        }
+    });
+    true
+}
+
+/// Copies `count` rows of the columns `x0..x0 + width` from row `from` to row `to`.
+///
+/// # Safety
+///
+/// Both row ranges must lie in the buffer, and no other thread may access them meanwhile.
+unsafe fn copy_rows(
+    base: &Base,
+    stride: usize,
+    (x0, width): (usize, usize),
+    from: usize,
+    to: usize,
+    count: usize,
+) {
+    let row = |y: usize| y * stride + x0;
+    // SAFETY: as the caller guarantees; `copy` allows the ranges to overlap.
+    unsafe {
+        if x0 == 0 && width == stride {
+            std::ptr::copy(base.at(row(from)), base.at(row(to)), count * stride);
+        } else if to < from {
+            for r in 0..count {
+                std::ptr::copy(base.at(row(from + r)), base.at(row(to + r)), width);
+            }
+        } else {
+            for r in (0..count).rev() {
+                std::ptr::copy(base.at(row(from + r)), base.at(row(to + r)), width);
+            }
+        }
+    }
+}
+
+/// Writes `rows`, each `width` pixels, from row `to` on at column `x0`.
+///
+/// # Safety
+///
+/// The rows must lie in the buffer, and no other thread may access them meanwhile.
+unsafe fn write_rows(
+    base: &Base,
+    stride: usize,
+    (x0, width): (usize, usize),
+    to: usize,
+    rows: &[u32],
+) {
+    for (r, row) in rows.chunks_exact(width).enumerate() {
+        // SAFETY: as the caller guarantees; `rows` is a separate buffer.
+        unsafe {
+            std::ptr::copy_nonoverlapping(row.as_ptr(), base.at((to + r) * stride + x0), width)
+        };
+    }
 }
 
 #[cfg(test)]

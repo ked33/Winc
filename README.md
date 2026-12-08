@@ -105,7 +105,7 @@ Upstream measurements on macOS; these are not measurements of this Windows fork.
 | Git | Side-by-side diffs with word-level highlights, all uncommitted changes in one tab, staging by hunk, committing selected lines, push, a commit graph, and blame |
 | Project | A file tree, quick open, and project search that follows `.gitignore`, in the sidebar or a dialog, with results as a list or a tree |
 | Terminal | An integrated terminal with split panes and tab groups that loads project Python environments automatically; save run configurations in `.winc/run.json`, or run the current Python or shell script in the terminal |
-| Remote | Experimental SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
+| Remote | SSH remote: edit, search, format, use Git, and open terminals in folders on Linux, macOS and Windows hosts; on Windows, open folders in WSL distributions |
 | Interface | Sixteen built-in light and dark themes, categorized theme color customization, JSON and VS Code theme imports, and a complete interface in English and Simplified Chinese |
 | Modules | Git, the terminal, and SSH remote can each be turned off; the start page sets up appearance, theme, language, and modules on first launch |
 | Updates | Download new portable builds from this repository's Actions; this fork has no signed in-app update feed |
@@ -115,8 +115,6 @@ On touchscreens, tap to press buttons and place the caret, double-tap to select 
 In the source editor, Ctrl-click adds a cursor and Alt-click opens a link or goes to a definition.
 On macOS, use Option to add a cursor and Command to navigate. In Markdown preview, Ctrl-click
 (Command-click on macOS) follows a link, and clicking an image opens it in a tab.
-
-Image, SVG, and PDF previews zoom with Ctrl (⌘ on macOS) and the wheel, a pinch, or Ctrl/⌘ with `+`, `-`, and `0`, keeping the point under the pointer in place. Scroll or drag to pan, and double-click to fit the window again.
 
 In a standalone image or SVG tab, use the mouse wheel to zoom around the pointer. Scroll with the
 trackpad or drag to pan. In PDF previews, hold Ctrl (⌘ on macOS) while using the wheel to zoom.
@@ -130,6 +128,9 @@ unchanged colors retain the built-in defaults. The Reset button to the right of 
 restores only that color in the selected theme. You can also reset all colors in that theme.
 Switching themes updates the color values and previews. Settings import and export include
 these overrides.
+
+Alt + mouse-wheel acceleration is available under **Settings → Editor → Display** and is off by
+default. Markdown table operation toolbars scroll with the table, while table headers remain sticky.
 
 ## Download
 
@@ -150,11 +151,17 @@ packages remain available from [upstream](https://github.com/DEEIX-AI/Winc/relea
 
 | Platform | Requirements | Packages |
 | --- | --- | --- |
-| macOS | macOS 11 or later, Apple silicon or Intel | Disk image |
+| macOS | macOS 11 or later, Apple silicon or Intel | Disk image, Homebrew |
 | Linux | x86_64 or ARM64, glibc 2.28 or later, X11 or Wayland | AppImage, deb, rpm, Arch repository |
 | Windows | Windows 10 1809 or later, x86_64 or ARM64 | NSIS, MSI, portable ZIP, winget, Scoop |
 
 Download winc from [winc.si](https://winc.si/downloads); every version is on [GitHub Releases](https://github.com/DEEIX-AI/Winc/releases). winc is developed and tested mainly on macOS.
+
+On macOS, winc is also available through Homebrew, and Homebrew installs update in the app.
+
+```sh
+brew install --cask winc
+```
 
 On Windows, winc is also available through winget and Scoop. winget installs update in the app; Scoop installs update with `scoop update winc`.
 
@@ -181,6 +188,7 @@ The portable ZIP keeps settings and state in the `data` folder beside `winc.exe`
 
 ```bash
 winc .                  # open the current folder
+winc -a .               # add the current folder to the current window
 winc file.rs:12:5       # open a file at a line and column
 winc --wait file        # wait until the tab closes, for example as the Git editor
 cargo build 2>&1 | winc -   # read standard input
@@ -201,8 +209,10 @@ runners, each with its own dependency cache. Formatting, Clippy, workspace tests
 and bundled console-host tests run independently. The portable artifact is uploaded as soon as the
 build and packaging succeed; pending or failed quality checks do not block the upload.
 
-The ZIP includes cross-compiled SSH servers and a WSL file watcher needed by the Windows app.
-These helpers are bundled dependencies; the workflow does not produce Linux or macOS distributions.
+The ZIP includes the WSL file watcher. SSH servers are downloaded from the matching upstream
+release on demand, verified by size and SHA-256, and cached locally. Enabling SSH also prefetches
+the common Linux x86_64 server. This does not enable upstream application updates; the workflow
+does not produce Linux or macOS distributions.
 The original [release documentation](release/README.md) describes upstream signing and publishing,
 not this fork's artifact-only workflow.
 
@@ -227,7 +237,7 @@ The workspace is split into crates by responsibility:
 | Crate | Responsibility |
 | --- | --- |
 | `winc-core` | Text, editing, undo, and diffing, independent of the interface |
-| `winc-syntax` | Syntax highlighting: language definitions compiled ahead of time into DFA tables |
+| `winc-syntax` | Syntax highlighting with limn and support for runtime language definitions |
 | `winc-editor` | Editor logic: documents, file tree, search, Git, and formatting |
 | `winc-vim` | Vim mode without the interface: key notation, the command table, parsing, and evaluation |
 | `winc-backend` | File system access for local paths and for paths on remote hosts |

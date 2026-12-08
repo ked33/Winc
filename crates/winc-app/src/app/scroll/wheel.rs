@@ -1,4 +1,5 @@
-//! 滚轮与触控板的滚动：换算滚动量、按手势锁定方向、鼠标滚轮的过渡，以及按屏幕刷新安排绘制。
+//! 滚轮与触控板的滚动：换算滚动量（按住 `Alt` 时鼠标滚轮加快）、按手势锁定方向、鼠标滚轮的
+//! 过渡，以及按屏幕刷新安排绘制。
 //!
 //! 按住主修饰键时的缩放与调整字号在 `input/mouse.rs` 中处理，其余的滚轮事件交给
 //! [`App::on_wheel`] 或带手势信息的 [`App::scroll_by_wheel`]。
@@ -20,6 +21,11 @@ const WHEEL_NOTCH: f32 = 120.0;
 /// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
 #[cfg(target_os = "macos")]
 const WHEEL_LINES: u32 = 3;
+
+/// 按住 `Alt`（`⌥`）转动鼠标滚轮时每格滚动距离的倍数。
+///
+/// 取自调参：每格 3 行时加倍为 15 行，仍少于一屏的行数，连续转动时经过的内容不会整屏跳过。
+const FAST_WHEEL: f32 = 5.0;
 
 /// 两次触控板滚动事件的间隔超过该值时视为新的手势（毫秒）。
 ///
@@ -246,7 +252,7 @@ impl App {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let factor = if line {
-            self.wheel_distance_factor(target)
+            self.wheel_distance_factor(target) * self.wheel_speed()
         } else {
             1.0
         };
@@ -318,6 +324,22 @@ impl App {
     /// 此时按 `⇧Tab` 等组合键，惯性滚动会被视为横向滚动，使编辑区意外右移数列。
     fn wheel_shift(&self, dx: f32, line: bool) -> bool {
         self.pointer.modifiers.shift_key() && dx == 0.0 && line
+    }
+
+    /// 鼠标滚轮每格滚动距离的倍数：启用加速且按住 `Alt`（`⌥`）时为 [`FAST_WHEEL`]，否则为 1。
+    ///
+    /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
+    /// 终端中的程序，修饰键的含义由程序决定。
+    fn wheel_speed(&self) -> f32 {
+        let (x, y) = self.pointer.mouse;
+        if self.config.alt_wheel_acceleration == Some(true)
+            && self.pointer.modifiers.alt_key()
+            && !self.terminal_contains(x, y)
+        {
+            FAST_WHEEL
+        } else {
+            1.0
+        }
     }
 
     /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
@@ -408,10 +430,7 @@ impl App {
         }
         if !continued {
             if self.wheel_at_edge(target, shift, delta)
-                || matches!(
-                    target,
-                    ScrollTarget::Blocked | ScrollTarget::Nothing | ScrollTarget::Settings(false)
-                )
+                || matches!(target, ScrollTarget::Blocked | ScrollTarget::Nothing)
             {
                 return;
             }

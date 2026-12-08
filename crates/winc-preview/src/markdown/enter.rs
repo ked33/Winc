@@ -81,6 +81,12 @@ impl Marker<'_> {
         self.bullet[..self.bullet.len() - 1].parse().ok()
     }
 
+    /// 两个记号是否属于同一种列表：同为有序且分隔符相同，或同为无序且符号相同。
+    fn same_kind(&self, other: &Marker<'_>) -> bool {
+        self.ordered() == other.ordered()
+            && self.bullet.as_bytes().last() == other.bullet.as_bytes().last()
+    }
+
     /// 记号（连同空格、任务框）占的宽度（字节）：同一项的续行缩进到这里。
     fn width(&self) -> usize {
         self.bullet.len() + self.gap.len() + if self.task { 4 } else { 0 }
@@ -304,13 +310,18 @@ pub fn task_box(line: &str) -> Option<(usize, bool)> {
 ///
 /// `item` 是新增的一项所在的行，`below` 是其后的各行。返回的每一项依次为：行在 `below` 中的
 /// 序号、序号在该行中的范围（字节偏移）、新的序号。子项、续行和空行不改；遇到序号已经正确的
-/// 项、缩进更少的行或不是有序列表项的同层行时停止。`item` 不是有序列表项时返回空表。
+/// 项、缩进更少的行、不是有序列表项的同层行或分隔符（`.`、`)`）不同的项时停止：分隔符不同
+/// 的是另一个列表。`item` 不是有序列表项时返回空表。
 pub fn renumber<S: AsRef<str>>(
     item: &str,
     below: impl Iterator<Item = S>,
 ) -> Vec<(usize, std::ops::Range<usize>, u64)> {
     let p = parse(item);
-    let Some(mut next) = p.marker.as_ref().and_then(Marker::number) else {
+    let Some((delim, mut next)) = p
+        .marker
+        .as_ref()
+        .and_then(|m| Some((m.bullet.as_bytes().last().copied()?, m.number()?)))
+    else {
         return Vec::new();
     };
     let mut changes = Vec::new();
@@ -334,7 +345,12 @@ pub fn renumber<S: AsRef<str>>(
         if indent > p.indent.len() {
             continue;
         }
-        let Some((m, number)) = q.marker.as_ref().and_then(|m| Some((m, m.number()?))) else {
+        let Some((m, number)) = q
+            .marker
+            .as_ref()
+            .filter(|m| m.bullet.as_bytes().last() == Some(&delim))
+            .and_then(|m| Some((m, m.number()?)))
+        else {
             break;
         };
         next += 1;
@@ -399,6 +415,72 @@ pub fn renumber_from<'a>(line: &str, above: impl Iterator<Item = &'a str>) -> Ve
     }
     found.retain(|&i| i > 0 || own.marker.as_ref().is_some_and(Marker::ordered));
     found
+}
+
+/// 光标所在行是否为最外层、无内容的非任务列表项（如 `- |`、`4. |`），且记号后恰好一个空白：
+/// 退格时移除记号，光标留在行首的空行上，再退格才删去该行。
+pub fn is_empty_top_level_list_marker(before: &str, after: &str) -> bool {
+    let p = parse(before);
+    p.quote.is_empty()
+        && p.indent.is_empty()
+        && p.rest.is_empty()
+        && after.trim().is_empty()
+        && matches!(&p.marker, Some(m) if !m.task && m.gap.len() == 1)
+}
+
+/// 列表项 `below` 与 `above`（从上方最近的非空行起向上的各行）里同一层最近的一项是否属于同一
+/// 个列表：记号同种，中间只隔着上一项的子项、续行和至多一个空行。
+pub fn same_list<'a>(below: &str, above: impl Iterator<Item = &'a str>) -> bool {
+    let target = parse(below);
+    let Some(marker) = target.marker.as_ref() else {
+        return false;
+    };
+    let (quote, indent) = (depth(target.quote), target.indent.len());
+    let mut blanks = 0;
+    for text in above.take(LOOKBACK) {
+        if text.trim().is_empty() {
+            blanks += 1;
+            if blanks > 1 {
+                return false;
+            }
+            continue;
+        }
+        blanks = 0;
+        let p = parse(text);
+        if depth(p.quote) != quote {
+            return false;
+        }
+        match &p.marker {
+            Some(m) if p.indent.len() == indent => return m.same_kind(marker),
+            Some(_) if p.indent.len() > indent => {}
+            Some(_) => return false,
+            None if p.rest.len() - p.rest.trim_start_matches([' ', '\t']).len() > indent => {}
+            None => return false,
+        }
+    }
+    false
+}
+
+/// `line` 是否以缩进不超过 3 个空格的顶层列表记号开始（`ordered` 为真时找有序列表的记号），
+/// 包括记号后没有空白的空项（`-`、`1.`）；是时返回缩进的字节数。
+pub(super) fn top_level_list_marker(line: &str, ordered: bool) -> Option<usize> {
+    let p = parse(line);
+    if let Some(m) = &p.marker {
+        let top = p.quote.is_empty() && p.indent.len() <= 3 && m.ordered() == ordered;
+        return top.then_some(p.indent.len());
+    }
+    let trimmed = line.trim_start_matches(' ');
+    let indent = line.len() - trimmed.len();
+    let bare = match ordered {
+        true => {
+            let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+            (1..=9).contains(&digits)
+                && trimmed.len() == digits + 1
+                && matches!(trimmed.as_bytes()[digits], b'.' | b')')
+        }
+        false => matches!(trimmed, "-" | "*" | "+"),
+    };
+    (indent <= 3 && bare).then_some(indent)
 }
 
 /// `line` 去掉开头的引用标记（`>`）和缩进后，是否以列表记号及其后的空白开始。
@@ -558,6 +640,12 @@ pub fn backspace(before: &str, after: &str) -> Option<Edit> {
         after: 0,
         text,
     };
+    if p.marker
+        .as_ref()
+        .is_some_and(|m| !m.task && m.gap.len() > 1)
+    {
+        return None;
+    }
     if p.marker.is_some() && p.rest.trim().is_empty() && after.trim().is_empty() {
         // 空项不需要正文的续段缩进，否则残留空格会让光标进入下一项的编辑范围。
         return Some(Edit {
@@ -584,6 +672,7 @@ pub fn backspace(before: &str, after: &str) -> Option<Edit> {
             let bullet = p.quote.len() + p.indent.len() + m.bullet.len() + m.gap.len();
             Some(replace(before.len() - bullet, String::new()))
         }
+        Some(m) if m.gap.len() > 1 => None,
         Some(m) => {
             let width = m.bullet.len() + m.gap.len();
             Some(replace(width, " ".repeat(width)))
@@ -728,7 +817,7 @@ pub fn source<'a>(
     }
     let empty = p.rest.trim().is_empty() && after.trim().is_empty();
     if p.marker.is_none() && !empty {
-        return Some(Edit::insert(line_break(before)));
+        return Some(Edit::insert(line_break(before, false)));
     }
     Some(enter(before, after, next, above))
 }
@@ -777,13 +866,18 @@ pub fn inside_fence<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
 /// 返回 ⇧ 回车要插入的文字：段内换行。
 ///
 /// 位于列表项或引用中时，下一行继续同一项或同一段引用，行首带引用的 `>` 和与内容对齐的缩进。
-pub fn line_break(before: &str) -> String {
+/// `hard` 为真时写成硬换行：行尾加反斜杠，光标前已是硬换行（两个空格、未转义的反斜杠）时
+/// 不再加。
+pub fn line_break(before: &str, hard: bool) -> String {
     let p = parse(before);
     let indent = match &p.marker {
         Some(m) => format!("{}{}", p.indent, " ".repeat(m.width())),
         None => String::new(),
     };
-    format!("\n{}{indent}", p.quote)
+    let trailing = before.len() - before.trim_end_matches('\\').len();
+    let broken = before.ends_with("  ") || trailing % 2 == 1;
+    let mark = if hard && !broken { "\\" } else { "" };
+    format!("{mark}\n{}{indent}", p.quote)
 }
 
 /// 返回在开围栏（```` ```rust ````、`~~~`、`$$`）末尾按回车时要插入到光标前后的文字。
@@ -826,7 +920,7 @@ pub fn fence<'a>(
         });
         (!closed).then(|| c.to_string().repeat(n))?
     };
-    let prefix = &line_break(before)[1..];
+    let prefix = &line_break(before, false)[1..];
     Some((format!("\n{prefix}"), format!("\n{prefix}{fence}")))
 }
 

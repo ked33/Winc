@@ -112,6 +112,10 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 /// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；
 /// 需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    // 终端最大化时不按零宽区域重排，也不留下预览命中区。
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
     app.sync_markdown_image_brightness();
     let mut trace = app
         .preview
@@ -176,7 +180,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let outline = app.markdown_toc_on() && has_outline(&parsed);
     let bars = area.x + TOC_ROOM;
     let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
-    let pinned = app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
+    let pinned = outline && app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
     let (mut left, mut width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
@@ -406,6 +410,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else {
         (f32::NAN, f32::NAN)
     };
+    // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
+    let runnable = app.terminal_enabled();
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.markdown_content())
         .then(|| app.markdown_caret_source())
@@ -832,12 +838,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         align: Some(align),
                         ..
-                    } => toolbar = Some((fixed(&strip.unwrap_or(*rect)), *align)),
+                    } if overlay.is_none() => {
+                        toolbar = Some((fixed(&strip.unwrap_or(*rect)), *align));
+                    }
                     Item::Table { .. } | Item::Spot { .. } => {}
                     Item::Code {
                         rect,
                         text,
                         diagram,
+                        command,
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
@@ -859,6 +868,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     .markdown_links
                                     .push((expand, EXPAND.to_owned(), None));
                                 app.hits.markdown_expand = Some(text.clone());
+                            }
+                            // shell 等命令的复制按钮左侧另有「在终端中运行」按钮。
+                            if *command && runnable {
+                                let run = Rect {
+                                    x: button.x - button.w - 4.0,
+                                    ..button
+                                };
+                                code_button(frame, p, run, area, icons::play);
+                                app.hits.markdown_links.push((run, RUN.to_owned(), None));
                             }
                         }
                     }
@@ -1015,6 +1033,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             && app.smooth_caret() != winc_config::SmoothCaret::Off
             && app.preedit_at(Focus::Editor).is_empty()
             && app.preview.markdown.motion.is_none()
+            && app.preview.markdown.drag.session.is_none()
+            && app.preview.markdown.drag.press.is_none()
+            && app.vim_caret().is_none()
+            && selection.is_none()
             && visible.w > 0.0
             && visible.h > 0.0)
             .then(|| app.editor.active())
@@ -1170,7 +1192,7 @@ const TOC_BAR: f32 = 1.5;
 ///
 /// 取自调参：指示条在正文旁不抢眼，仍看得出各节的位置；鼠标移入后过渡到 1。
 const TOC_REST: f32 = 0.5;
-/// 标题列表一行的高度（逻辑像素）：比文件树的行（`TREE_ROW`）紧凑，标题多时一屏列得下更多。
+/// 标题列表一行的高度（逻辑像素）：紧凑显示，长文可在一屏内看到更多标题。
 const TOC_ROW: f32 = 20.0;
 /// 点过的标题在正文里铺的底色的圆角半径（逻辑像素）：底色与正文同宽，圆角取小，比列表行的
 /// 圆角（`RADIUS_ROW`）小，整行看起来不像一个按钮。
@@ -1228,10 +1250,10 @@ fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
 /// 图钉使列表在正文左侧保持展开，放不下时仍显示为指示条（见 [`draw`]）。标题少于两个时不绘制。
 /// 可点击的区域写入 `app.hits.markdown_toc`。
 fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
+    app.preview.markdown.toc_current = None;
     if !app.markdown_toc_on() {
         return;
     }
-    app.preview.markdown.toc_current = None;
     let (Some(parsed), Some(laid)) = (
         app.preview.markdown.parsed.clone(),
         app.preview.markdown.layout.as_ref(),

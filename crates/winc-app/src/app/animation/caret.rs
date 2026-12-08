@@ -46,7 +46,7 @@ struct CaretKey {
     pos: usize,
 }
 
-/// 光标在屏幕上的位置，以及它所在的文档和字符偏移。
+/// 光标在屏幕上的位置，以及它所在的文档和位置（见 [`CaretKey`]）。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CaretTarget {
     key: CaretKey,
@@ -57,7 +57,7 @@ pub(crate) struct CaretTarget {
 }
 
 impl CaretTarget {
-    /// 返回文档 `doc` 中字符偏移 `pos` 处的光标矩形 `rect`。
+    /// 返回文档 `doc` 中位置 `pos`（见 [`CaretKey`]）处的光标矩形 `rect`。
     pub(crate) fn new(doc: DocumentId, pos: usize, rect: Rect, follow_scroll: bool) -> Self {
         Self {
             key: CaretKey {
@@ -81,7 +81,7 @@ impl CaretTarget {
 /// 主光标的移动动画。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CaretMotion {
-    /// 光标所在的文档和字符偏移。
+    /// 光标所在的文档和位置。
     key: CaretKey,
     /// 动画起点和当前目标（逻辑像素）。
     from: Rect,

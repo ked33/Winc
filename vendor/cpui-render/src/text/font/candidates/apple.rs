@@ -1,7 +1,6 @@
 //! Apple platforms: the fonts macOS and iOS ship, and CoreText's pick for other characters.
 
 use super::{Candidates, Choices, Generics};
-use crate::text::font::offers;
 use crate::text::font_path::FontFile;
 
 /// Returns the fonts of iOS. Their paths vary between releases, so CoreText is asked by name.
@@ -110,37 +109,13 @@ pub(super) const GENERIC: Generics = Generics {
     system_ui: &["SF Pro", "Helvetica Neue", "PingFang SC"],
 };
 
-/// Fonts that stand in for a system pick whose marks cannot be placed here (see [`offers`]):
-/// Thonburi, the pick for Thai, has such tables only. By priority; iOS keeps its fonts in
-/// directories that changed between releases.
-fn stand_ins() -> Vec<FontFile> {
-    let named = |path: &str, postscript: &str| FontFile {
-        path: path.into(),
-        postscript: Some(postscript.to_owned()),
-        index: None,
-    };
-    vec![
-        named(
-            "/System/Library/Fonts/Supplemental/SukhumvitSet.ttc",
-            "SukhumvitSet-Text",
-        ),
-        FontFile::first("/System/Library/Fonts/Core/ThonburiUI.ttc"),
-        FontFile::first("/System/Library/Fonts/LanguageSupport/ThonburiUI.ttc"),
-        FontFile::first("/System/Library/Fonts/Supplemental/Ayuthaya.ttf"),
-    ]
-}
-
-/// Returns the font CoreText substitutes for `c`, among every installed font, or a stand-in
-/// when its marks cannot be placed here.
+/// Returns the font CoreText substitutes for `c`, among every installed font.
 pub(super) fn font_for_char(c: char) -> Option<FontFile> {
     #[cfg(target_vendor = "apple")]
-    let picked = crate::text::font_path::apple_font_for_char(c);
+    return crate::text::font_path::apple_font_for_char(c);
     #[cfg(not(target_vendor = "apple"))]
-    let picked: Option<FontFile> = None;
-    let usable = |file: &FontFile| offers(file, c) == Some((true, true));
-    if picked.as_ref().is_some_and(usable) {
-        return picked;
+    {
+        let _ = c;
+        None
     }
-    // A pick that cannot be shaped still shows the letters: better than nothing.
-    stand_ins().into_iter().find(usable).or(picked)
 }

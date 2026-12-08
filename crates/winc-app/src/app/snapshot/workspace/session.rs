@@ -471,6 +471,7 @@ fn switching_folders_keeps_each_folders_tabs() {
             MenuCommand::OpenProject,
             MenuCommand::AddFolder,
             MenuCommand::SaveProject,
+            MenuCommand::RenameGroup,
             MenuCommand::CloseFolder
         ]
     );
@@ -509,6 +510,7 @@ fn switching_folders_keeps_each_folders_tabs() {
         [
             Some(folder_icon),
             Some(folder_icon),
+            None,
             None,
             None,
             None,
@@ -1826,7 +1828,7 @@ fn finishing_a_save_queue_rechecks_earlier_files_and_new_drafts() {
     let draft = app.editor.active().unwrap().id;
     // 后一个文件已写完，最初的待保存队列现在只剩这个已保存的文件。
     app.save_then_close(SavePrompt {
-        request: CloseRequest::Quit,
+        request: Some(CloseRequest::Quit),
         dirty: vec![last],
     });
     assert!(!app.closing.quit_requested);

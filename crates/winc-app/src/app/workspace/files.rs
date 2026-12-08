@@ -13,6 +13,8 @@ use crate::app::settings::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 use crate::system;
 
 mod pick;
+mod reveal;
+mod save;
 pub use pick::Pick;
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
@@ -88,6 +90,8 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
+    pub save_into: Option<std::path::PathBuf>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
@@ -164,14 +168,16 @@ impl App {
         self.open_file(path, false, true);
     }
 
-    /// 从窗口外打开了文件 `path`（命令行、文件管理器、程序坞、拖入、「打开」面板）：记入最近
-    /// 打开的文件；目录不记。
+    /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
+    /// `path`：立即记入最近打开的文件；目录不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
         }
-        self.update_state(move |state| state.remember_file(&path));
+        (self.history.pending_recent).retain(|(file, _)| *file != path);
+        let time = super::recent::recent_time();
+        self.update_state(move |state| state.remember_file(&path, time));
     }
 
     /// 在预览标签中打开文件 `path`。
@@ -205,6 +211,7 @@ impl App {
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
         if self.preview_index() == Some(index) {
             self.preview_tab = None;
+            self.queue_recent_file(index);
             self.request_redraw();
         }
     }
@@ -290,8 +297,12 @@ impl App {
         }
 
         let replace = self.preview_index();
-        if replace.is_none() {
-            self.preview_tab = None;
+        if replace.is_none()
+            && let Some(id) = self.preview_tab.take()
+            && let Some(index) = self.editor.index_of(id)
+            && self.editor.documents[index].history.has_changes()
+        {
+            self.queue_recent_file(index);
         }
         let startup = self.startup_file_index();
         self.auto_save_active();
@@ -322,10 +333,14 @@ impl App {
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();
+        if let Some(active) = self.editor.active {
+            self.queue_recent_file(active);
+        }
         self.relayout();
         self.auto_reveal_active();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        // 打开文件保留原视口；指定位置的跳转在读取后单独执行。
+        self.clamp_scroll();
         self.reset_blink();
         self.request_redraw();
     }
@@ -362,6 +377,10 @@ impl App {
             }
         };
         self.history.files.iter_mut().for_each(relocate);
+        self.history
+            .pending_recent
+            .iter_mut()
+            .for_each(|(path, _)| relocate(path));
         self.history
             .closed
             .iter_mut()
@@ -496,26 +515,6 @@ impl App {
             self.notify(
                 NoticeKind::Error,
                 t!("workspace-open-default-app-failed", error = e.to_string()),
-            );
-        }
-    }
-
-    /// 在系统文件管理器中显示 `path`；失败时提示原因。
-    ///
-    /// 远端的文件在挂载到本机的目录之内时（配置项 `remote.localFolders`）显示本机上的那一份；
-    /// 没有挂载时说明可以怎样设置。
-    pub(in crate::app) fn reveal_in_file_manager(&mut self, path: &Path) {
-        let Some(path) = self.local_copy(path, t!("workspace-remote-reveal-unmapped")) else {
-            return;
-        };
-        if let Err(e) = system::reveal_in_file_manager(&path) {
-            self.notify(
-                NoticeKind::Error,
-                t!(
-                    "workspace-reveal-failed",
-                    action = system::reveal_label(),
-                    error = e.to_string()
-                ),
             );
         }
     }
@@ -766,41 +765,6 @@ impl App {
         }
     }
 
-    /// 保存当前文档（`⌘S`）。
-    ///
-    /// 未命名的文档和仍在读取的标准输入标签弹出「另存为」面板；开启了「保存时格式化」时先格式化
-    /// 再保存。
-    pub(in crate::app) fn save_active(&mut self) {
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let id = doc.id;
-
-        if self.reading_stdin(id) {
-            self.pick(Pick::SaveAs(id));
-        } else if doc.title.is_some() {
-            // 格式化工具的输出标签只用于查看，不可保存。
-            if let Some(reason) = doc.unwritable_reason() {
-                self.flash(reason);
-            }
-        } else if doc.path.is_none() {
-            self.pick(Pick::SaveAs(id));
-        } else if !self.confirm_overwrite(id) {
-            self.save_by_id(id);
-        }
-    }
-
-    /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
-    ///
-    /// 不检查磁盘冲突，调用方已确认可以覆盖。
-    pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        if self.prepares_on_save(id) {
-            self.format_then_save(id);
-        } else {
-            self.write_document_with(id, None, false, true);
-        }
-    }
-
     /// 设置什么时候自动保存。
     pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
         self.config.auto_save = Some(choice);
@@ -941,6 +905,19 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        self.write_document_as(id, to, quiet, background, false)
+    }
+
+    /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
+    /// `Document::tidy_for_save`），原样写出。
+    fn write_document_as(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        background: bool,
+        as_is: bool,
+    ) -> bool {
         // 就地重命名尚未结束：文本中是临时修改，结束时撤回或由服务器的编辑替换。
         if self.editor.document(id).is_some_and(|d| d.in_provisional()) {
             if !quiet {
@@ -951,7 +928,8 @@ impl App {
         // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
         // 两次写入不会先后颠倒。
         if self.saving(id) {
-            if background && to.is_none() {
+            // 排队再存的一次按普通保存整理：原样写出的不排队，等这次存完马上写。
+            if background && to.is_none() && !as_is {
                 self.disk.saves.again.insert(id, quiet);
                 return true;
             }
@@ -997,10 +975,23 @@ impl App {
             );
             return false;
         }
+        // 项目配置（`.winc/config.json`）写了的以它为准，其次是用户设置；原样写出时不整理。
+        let defaults = (!as_is).then(|| {
+            let project = self.project_format();
+            let pick = |get: fn(&winc_config::Config) -> Option<bool>| {
+                project.as_ref().and_then(get).or(get(&self.config)) == Some(true)
+            };
+            winc_editor::editorconfig::SaveDefaults {
+                trim_trailing_whitespace: pick(|c| c.files_trim_trailing_whitespace),
+                insert_final_newline: pick(|c| c.files_insert_final_newline),
+            }
+        });
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save(to.as_deref(), quiet);
+        if let Some(defaults) = defaults {
+            doc.tidy_for_save(to.as_deref(), quiet, defaults);
+        }
         // 远端主机上的文档总是由后台线程写出：界面线程不发出远端的请求。必须等写完的保存在此
         // 等待后台完成。
         let remote = doc.path.as_deref().is_some_and(winc_backend::is_remote);
@@ -1078,6 +1069,7 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
+                self.config_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1092,7 +1084,7 @@ impl App {
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                        .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }

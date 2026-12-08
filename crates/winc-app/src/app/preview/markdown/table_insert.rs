@@ -8,9 +8,9 @@ use winc_i18n::t;
 use winc_preview::markdown::paragraph;
 
 use super::App;
-use super::writing::line_text;
 use crate::app::TextField;
 use crate::app::git::form::{FormDialog, FormKind, FormPlan};
+use crate::app::preview::line_text;
 use crate::layout::DialogPart;
 
 /// 打开尺寸对话框时的插入位置；异步编辑或切换文档后不能插入到另一处。

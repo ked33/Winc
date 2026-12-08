@@ -518,3 +518,34 @@ fn a_row_that_does_not_fit_stays_above_the_tree_scrollbar() {
     let below = top + TREE_ROW + 4.0;
     assert_ne!(pixel(&app, x, below), pixel(&app, x - 20.0, below));
 }
+
+/// 打开「显示文件详情」后，文件树在后台读出各文件的大小和修改时间，鼠标停在文件上时提示；目录
+/// 没有提示。关闭后不再提示，也不再要求读出。
+#[test]
+fn the_file_details_setting_shows_size_and_time_on_hover() {
+    let dir = sample_folder("tree-details-setting");
+    let root = dir.join("project");
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    std::fs::write(root.join("a.txt"), "abc").unwrap();
+    let mut app = app_with(&root, false);
+    let row = |app: &App, name: &str| {
+        let ws = app.editor.workspace.as_ref().unwrap();
+        ws.rows().iter().position(|e| e.name == name).unwrap()
+    };
+    let file = row(&app, "a.txt");
+    assert_eq!(app.tree_details_of(file), None);
+
+    app.settings_toggle(Setting::TreeDetails);
+    assert_eq!(app.config.tree_show_details, Some(true));
+    let tip = app.tree_details_of(file).unwrap();
+    assert!(
+        tip.starts_with("3 B · ") && tip.ends_with(char::is_numeric),
+        "{tip}"
+    );
+    assert_eq!(app.tree_details_of(row(&app, "folder")), None);
+
+    app.settings_toggle(Setting::TreeDetails);
+    assert_eq!(app.tree_details_of(file), None);
+    assert!(!app.editor.workspace.as_ref().unwrap().listing().details);
+    let _ = std::fs::remove_dir_all(&dir);
+}

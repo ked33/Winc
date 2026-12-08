@@ -195,3 +195,33 @@ fn failed_images_remain_dependencies_after_pixel_state_is_released() {
     assert!(md.images.is_empty());
     assert!(parsed.blocks.iter().any(has_images));
 }
+
+#[test]
+fn a_cached_tab_is_reparsed_when_strict_breaks_changed_while_it_was_hidden() {
+    let text = "第一行\n第二行\n";
+    let mut doc = winc_editor::Document::from_text(DocumentId(1), text);
+    doc.path = Some("cached-breaks.md".into());
+    doc.set_language("cached-breaks.md");
+    let (id, revision) = (doc.id, doc.revision);
+    let mut editor = winc_editor::Editor::default();
+    editor.insert_document(doc);
+    let mut app = App::for_test(editor, winc_config::Config::default());
+    let before = Arc::new(markdown::parse(text));
+    let md = &mut app.preview.markdown;
+    md.reset(Some(id));
+    md.parsed = Some(Arc::clone(&before));
+    md.checked = Some(revision);
+
+    app.switch_markdown_document(None);
+    assert!(app.preview.markdown_cache.contains(id));
+    app.config.markdown_strict_breaks = Some(true);
+    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    app.switch_markdown_document(Some(id));
+    let md = &app.preview.markdown;
+    assert!(Arc::ptr_eq(md.parsed.as_ref().unwrap(), &before));
+    assert_eq!(md.soft_breaks, markdown::SoftBreaks::Lines);
+    assert_eq!(md.checked, Some(revision));
+    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    assert_eq!(app.preview.markdown.checked, None);
+    assert_eq!(app.preview.markdown.pending, None);
+}

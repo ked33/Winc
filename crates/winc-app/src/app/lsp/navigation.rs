@@ -95,7 +95,7 @@ impl App {
         else {
             return false;
         };
-        self.request_lsp(Feature::Navigate { goal, name }, |doc, caps| {
+        self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;
@@ -250,26 +250,27 @@ impl App {
         !locations.is_empty()
             && locations.iter().all(|location| {
                 let range = location.selection;
-                winc_lsp::file_path(&location.uri).as_deref() == Some(path)
+                self.lsp_uri_path(&location.uri).as_deref() == Some(path)
                     && (range.start..=range.end).contains(&caret)
             })
     }
 
-    /// 为已打开的文档取行预览。尚未打开的文档先以名字作预览，列出前由 [`read_previews`] 补上。
-    fn lsp_place(
+    /// 为已读入的文档取行预览。尚未读入的文档先以名字作预览，列出前由 [`read_previews`] 补上。
+    pub(super) fn lsp_place(
         &self,
         location: winc_lsp::Location,
         encoding: winc_lsp::PositionEncoding,
         name: &str,
     ) -> Option<Place> {
-        let path = winc_lsp::file_path(&location.uri)?;
+        let path = self.lsp_uri_path(&location.uri)?;
         let range = location.selection;
         let relative = winc_editor::display_path(&path, self.editor.root());
+        // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。
         if let Some(rope) = self
             .editor
             .documents
             .iter()
-            .find(|doc| doc.path.as_ref() == Some(&path))
+            .find(|doc| !doc.is_pending() && doc.path.as_ref() == Some(&path))
             .and_then(|doc| doc.text().rope())
         {
             return place_in(&path, &relative, rope, encoding, range);
@@ -294,8 +295,12 @@ fn place_in(
     encoding: winc_lsp::PositionEncoding,
     range: winc_lsp::Range,
 ) -> Option<Place> {
-    let chars = encoding.char_range(text, range)?;
     let line = range.start.line;
+    // 范围的终点可以指向文件末尾，预览的起点必须位于实际存在的行。
+    if line >= text.len_lines() {
+        return None;
+    }
+    let chars = encoding.char_range(text, range)?;
     let col = chars.start - text.line_to_char(line);
     let end = chars.end.min(text.line_to_char(line + 1));
     let mut place = local_place(path, relative, text, line, col, end - chars.start);
@@ -333,3 +338,6 @@ fn read_text(path: &Path) -> Option<Rope> {
     let text = winc_backend::fs::read_to_string(path).ok()?;
     Some(Rope::from_str(&text))
 }
+
+#[cfg(test)]
+mod tests;

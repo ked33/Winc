@@ -31,7 +31,9 @@ cmd-open-recent-files = Open Recent Files (All Workspaces)…
 cmd-open-recent-file = Open Recent File in Project…
 cmd-open-wsl-folder = Open WSL Folder
 cmd-save = Save
+cmd-save-without-formatting = Save Without Formatting
 cmd-save-as = Save As…
+cmd-save-all = Save All
 cmd-close-tab = Close Tab
 cmd-close-other-tabs = Close Other Tabs
 cmd-close-all-tabs = Close All Tabs
@@ -106,6 +108,7 @@ cmd-markdown-bullet-list = Markdown: Toggle Bulleted List
 cmd-markdown-task-list = Markdown: Insert or Toggle Task List
 cmd-markdown-contents = Markdown: Insert Table of Contents [toc]
 cmd-markdown-divider = Markdown: Insert Horizontal Rule ---
+cmd-markdown-toggle-task = Markdown: Toggle Task Checkbox
 cmd-markdown-code-block = Markdown: Code Block
 cmd-markdown-math-block = Markdown: Math Block
 cmd-markdown-table = Markdown: Insert Table
@@ -119,6 +122,7 @@ cmd-markdown-table-delete = Markdown Table: Delete Table
 cmd-markdown-link = Markdown: Insert Link
 cmd-markdown-image = Markdown: Insert Image
 cmd-markdown-focus-mode = Markdown: Toggle Focus Mode
+cmd-latex-focus-mode = LaTeX: Toggle Focus Mode
 cmd-markdown-typewriter-mode = Markdown: Toggle Typewriter Mode
 cmd-markdown-paste-plain = Markdown: Paste as Plain Text
 cmd-insert-line-below = Insert Line Below
@@ -240,6 +244,9 @@ cmd-zoom-in = Zoom In
 cmd-zoom-out = Zoom Out
 cmd-reset-zoom = Reset Zoom
 cmd-toggle-full-screen = Toggle Full Screen
+cmd-toggle-always-on-top = Toggle Always on Top
+window-always-on-top-on = The window now stays on top
+window-always-on-top-off = The window no longer stays on top
 cmd-theme-auto = Theme: Match System
 cmd-theme-light = Theme: Light
 cmd-theme-dark = Theme: Dark
@@ -362,6 +369,8 @@ cmd-show-preview-only = Show Preview Only
 
 cmd-no-selected-file = No file selected
 cmd-no-file-for-tab = The current tab has no file
+cmd-no-local-file-to-reveal = No local file to show in the file manager
+cmd-reveal-select-one-file = Select one item to show in the file manager
 cmd-no-selection = Nothing selected
 cmd-chord-unassigned = { $keys } isn’t assigned to any command
 cmd-chord-pending = { $key } was pressed. Press the second key…
@@ -385,6 +394,7 @@ cmd-cli-usage =
                             Compare two files side by side; repeatable (e.g. git difftool: winc -w -d "$LOCAL" "$REMOTE")
       -m, --merge current incoming base result
                             Three-way merge, resolving conflicts in the result file (e.g. git mergetool: winc -w -m "$LOCAL" "$REMOTE" "$BASE" "$MERGED")
+      -a, --add             Add folders to the current window’s project (e.g. winc -a .)
       -w, --wait            Exit after all of the files’ tabs are closed (e.g. git config core.editor "winc -w")
       -n, --new-instance    Start a separate process instead of handing off to the running Winc
       -h, --help            Show this help
@@ -395,6 +405,9 @@ cmd-cli-bad-ssh = Can’t open “{ $link }”: expected ssh://[user@]host[:port
 cmd-cli-ssh-mixed = ssh:// arguments must all name the same host and can’t be mixed with local paths
 cmd-cli-ssh-one-off = --wait and - can’t be used with ssh:// arguments
 cmd-cli-ssh-folders = Only one ssh:// argument can be a folder; the others must be files in it
+cmd-cli-add-needs-folder = --add requires a folder
+cmd-cli-add-conflicting-option = --wait, --diff, --merge and - can’t be used with --add
+cmd-cli-add-not-folder = “{ $path }” isn’t an existing local folder; --add adds folders only
 cmd-cli-wait-needs-file = --wait requires a file
 cmd-cli-diff-needs-files = --diff requires two files
 cmd-cli-diff-not-file = “{ $path }” doesn’t exist or isn’t a file; --diff compares existing files only
@@ -441,3 +454,4 @@ cmd-compare-selected-files = File Tree: Compare Selected Files
 cmd-lsp-log = Language Server: Show Log
 cmd-lsp-problems = Language Server: Show Problems
 cmd-close-other-terminals = Terminal: Close Other Terminals
+cmd-clear-recent = Clear Recent

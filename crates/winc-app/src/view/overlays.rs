@@ -153,6 +153,7 @@ fn draw_search_bar(
     // 按改动对齐），预览上也用不了（没有「行」），置灰。
     let on = app.bars.find.filter_lines;
     let filter_usable = app.editor.active().is_none_or(|d| d.diff.is_none())
+        && !app.combined_active()
         && !app.markdown_focused()
         && !app.markdown_live();
     draw_toggle(
@@ -308,8 +309,16 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
 /// 按层级缩进名字（有查询时按匹配度重排、改为平铺并附上淡色的上级符号）。列出最近的目录（⌃R）时，
 /// 每条是「目录名 + 淡色的上级目录」。
 ///
-/// 文件索引尚未建好时，列表区显示「正在索引文件…」。
+/// 文件索引尚未建好时，列表区显示「正在索引文件…」。结果超出列表时右端有滚动条。
 pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
+    draw_picker_card(app, frame);
+    if let Some((list, scroll, content)) = app.picker_list_extent() {
+        draw_scrollbar(app, frame, ScrollArea::Picker, 0, list, scroll, content);
+    }
+}
+
+/// 绘制选择面板的卡片和结果列表，见 [`draw_picker`]。
+fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     if app.picker_is_git() {
         super::git::picker::draw(app, frame);
         return;
@@ -323,6 +332,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
+        let bar = crate::app::workspace::picker::picker_parts(app, rect).bar;
+        let dock = crate::app::workspace::picker::places_dock_button(bar);
+        app.hits.picker_parts = vec![(dock, crate::app::PickerPart::DockPlaces)];
         return;
     }
 
@@ -375,6 +387,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if picker_goes_to_line(app_mut) {
             let total = app_mut.editor.active().map_or(0, |d| d.text().line_count());
             t!("workspace-goto-total", count = total)
+        } else if app_mut.editor.root().is_none() {
+            // 没有打开目录：只能输入完整路径，没有文件数可写。
+            String::new()
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.quick_open_len();
@@ -479,7 +494,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
-    if app.editor.root().is_none() {
+    // 没有打开目录、也没有写出存在的文件：说明可以输入完整路径或命令。
+    if app.editor.root().is_none() && app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let message = t!("workspace-picker-no-folder");
         ui_text(
@@ -1109,7 +1125,7 @@ fn draw_folder_rows(
     let list = parts.list;
     let (folders, files) = app.recent_picker_paths();
     if app.overlays.picker.hits.is_empty() {
-        let root = app.editor.root();
+        let root = app.session_path();
         let message = if app.overlays.picker.recent_file_rows.is_some() {
             if files.is_empty() {
                 t!("workspace-picker-no-recent-files")
@@ -1129,7 +1145,7 @@ fn draw_folder_rows(
 
     let mut hits = Vec::new();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
-    let parents = crate::app::parents(folders);
+    let parents = app.recent_folder_parents();
     let file_parents = crate::app::parents(files);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
@@ -1157,7 +1173,14 @@ fn draw_folder_rows(
         let x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
         let name = match entry {
             Recent::Folder(folder) => {
-                if app.recent_group(folder).is_some() {
+                if crate::app::recent_host(folder).is_some() {
+                    icons::server(
+                        frame,
+                        (x + icons::FOLDER_WIDTH / 2.0, cy),
+                        p.text_muted,
+                        clip,
+                    );
+                } else if app.recent_group(folder).is_some() {
                     icons::folders(frame, (x, cy - 6.0), p.folder, clip);
                 } else {
                     icons::folder(frame, (x, cy - 6.0), false, p.folder, clip);
@@ -1193,7 +1216,9 @@ fn draw_folder_rows(
             Recent::File(_) => None,
         };
         let tag_w = tag.map_or(0.0, |tag| 6.0 + frame.measure(Font::ui(app.fonts.ui), tag));
-        let room = (close.x - 8.0 - tag_w - (row.x + PICKER_TEXT_X)).max(0.0);
+        let width = close.x - 8.0 - (row.x + PICKER_TEXT_X);
+        let parent_w = recent_parent_space(frame, parent, app.fonts.ui_small, width);
+        let room = (width - tag_w - parent_w).max(0.0);
         let shown = ellipsize(frame, &name, app.fonts.ui, room);
         let marks = if shown.len() == name.len() {
             in_name

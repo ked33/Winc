@@ -126,10 +126,10 @@ impl Rect {
 
     /// Converts to physical pixels, rounding each edge, so adjacent rectangles leave no gap.
     pub(crate) fn to_pixels(self, scale: f32) -> IRect {
-        let x0 = pixel((self.x * scale).round());
-        let y0 = pixel((self.y * scale).round());
-        let x1 = pixel((self.right() * scale).round());
-        let y1 = pixel((self.bottom() * scale).round());
+        let x0 = pixel_round(self.x * scale);
+        let y0 = pixel_round(self.y * scale);
+        let x1 = pixel_round(self.right() * scale);
+        let y1 = pixel_round(self.bottom() * scale);
         IRect { x0, y0, x1, y1 }
     }
 
@@ -149,4 +149,18 @@ const PIXEL_LIMIT: f32 = (1 << 28) as f32;
 /// Converts a rounded coordinate, clamped to [`PIXEL_LIMIT`]; NaN gives 0.
 pub(crate) fn pixel(v: f32) -> i32 {
     v.clamp(-PIXEL_LIMIT, PIXEL_LIMIT) as i32
+}
+
+/// Rounds half toward +∞ without misrounding values just below `0.5`, so translating coordinates
+/// across zero shifts pixels identically.
+#[inline]
+pub(crate) fn round_half_up(v: f32) -> f32 {
+    let floor = v.floor();
+    if v - floor >= 0.5 { floor + 1.0 } else { floor }
+}
+
+/// Rounds `v` with [`round_half_up`] and converts to a pixel index.
+#[inline]
+pub(crate) fn pixel_round(v: f32) -> i32 {
+    pixel(round_half_up(v))
 }

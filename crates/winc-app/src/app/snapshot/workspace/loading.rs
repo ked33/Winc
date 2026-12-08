@@ -268,13 +268,16 @@ fn text_tab_activation_follows_parent_and_keeps_documents() {
         .unwrap()
         .set_alias(Some("same workspace"));
     let recent = app.state.last.clone();
-    app.run.selected = Some("same run selection".into());
+    app.run.selected = Some((dir.clone(), "same run selection".into()));
     app.open_path(&dir.join("short.rs"));
     assert_eq!(
         app.editor.workspace.as_ref().unwrap().alias(),
         Some("same workspace")
     );
-    assert_eq!(app.run.selected.as_deref(), Some("same run selection"));
+    assert_eq!(
+        app.run.selected.as_ref().map(|(_, name)| name.as_str()),
+        Some("same run selection")
+    );
     assert_eq!(app.state.last, recent);
 
     app.activate_tab(app.editor.index_of(second_id).unwrap());
@@ -406,6 +409,36 @@ fn unsupported_new_and_temporary_files_do_not_load_a_parent() {
         app.one_off.enabled = args.one_off();
         app.open_from_outside(&dir.join("a.txt"));
         assert!(app.editor.workspace.is_none());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn command_line_positions_reveal_the_target_after_layout() {
+    let dir = sample_folder("loading-launch-viewport-jump");
+    let path = dir.join("long.txt");
+    std::fs::write(&path, numbered(300)).unwrap();
+    let path = winc_config::files::canonicalize(&path).unwrap();
+    for line in [1, 221] {
+        let target = format!("{}:{line}:1", path.display());
+        let args = crate::cli::parse([target.into()]).unwrap();
+        let mut editor = Editor::default();
+        let opened = crate::open_targets(&mut editor, &args);
+        let mut app = blank_app(false);
+        app.editor = editor;
+        app.state
+            .set_place(&path, |place| place.text = Some((2, 1, 120)));
+        app.restore_text_places();
+        app.load_at_launch(opened.jumps);
+        app.prepare_frame();
+        paint(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text().pos_to_line_col(doc.selection.head),
+            (line - 1, 0)
+        );
+        assert!(doc.scroll_line <= (line - 1) as f64);
+        assert!(doc.scroll_line + app.visible_lines() as f64 > (line - 1) as f64);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

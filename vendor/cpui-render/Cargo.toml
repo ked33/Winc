@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "cpui-render"
-version = "0.1.2"
+version = "0.1.4"
 authors = [
     "Chenyme",
     "DEEIX AI",
@@ -25,7 +25,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "The rendering layer of CPUI: text shaping and glyph rasterization with swash, and CPU compositing into the window surface."
+description = "The rendering layer of CPUI: text shaping, glyph rasterization and CPU compositing into the window surface."
 homepage = "https://cpui.io"
 readme = "README.md"
 keywords = [
@@ -45,14 +45,28 @@ repository = "https://github.com/DEEIX-AI/cpui"
 name = "cpui_render"
 path = "src/lib.rs"
 
+[dependencies.harfrust]
+version = "0.16.2"
+
 [dependencies.memmap2]
 version = "0.9"
 
-[dependencies.swash]
-version = "0.2"
+[dependencies.miniz_oxide]
+version = "0.8"
+
+[dependencies.skrifa]
+version = "0.50"
 
 [dependencies.unicode-bidi]
 version = "0.3"
+
+[dependencies.unicode-properties]
+version = "0.1.5"
+features = [
+    "general-category",
+    "emoji",
+]
+default-features = false
 
 [dependencies.unicode-segmentation]
 version = "1"
@@ -61,7 +75,10 @@ version = "1"
 version = "0.30"
 features = ["android-native-activity"]
 
-[target.'cfg(not(any(target_vendor = "apple", target_arch = "wasm32")))'.dependencies.softbuffer]
+[dependencies.zeno]
+version = "0.3.3"
+
+[target.'cfg(not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))'.dependencies.softbuffer]
 version = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen]
@@ -79,6 +96,10 @@ features = [
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.web-time]
 version = "1"
+
+[target.'cfg(target_os = "android")'.dependencies.ndk]
+version = "0.9"
+default-features = false
 
 [target.'cfg(target_os = "linux")'.dependencies.fontconfig]
 version = "0.11"
@@ -165,7 +186,10 @@ default-features = false
 
 [target."cfg(windows)".dependencies.windows-sys]
 version = "0.59"
-features = ["Win32_Graphics_Gdi"]
+features = [
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+]
 
 [lints.clippy]
 dbg_macro = "warn"

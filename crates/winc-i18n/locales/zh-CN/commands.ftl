@@ -31,7 +31,9 @@ cmd-open-recent-files = 打开最近的文件（所有工作区）…
 cmd-open-recent-file = 打开项目最近的文件…
 cmd-open-wsl-folder = 打开 WSL 目录
 cmd-save = 保存
+cmd-save-without-formatting = 保存但不格式化
 cmd-save-as = 另存为…
+cmd-save-all = 全部保存
 cmd-close-tab = 关闭标签页
 cmd-close-other-tabs = 关闭其他标签页
 cmd-close-all-tabs = 关闭所有标签页
@@ -106,6 +108,7 @@ cmd-markdown-bullet-list = Markdown：切换无序列表
 cmd-markdown-task-list = Markdown：插入/切换任务列表
 cmd-markdown-contents = Markdown：插入文档目录 [toc]
 cmd-markdown-divider = Markdown：插入水平分割线 ---
+cmd-markdown-toggle-task = Markdown：切换任务勾选框
 cmd-markdown-code-block = Markdown：代码块
 cmd-markdown-math-block = Markdown：公式块
 cmd-markdown-table = Markdown：插入表格
@@ -119,6 +122,7 @@ cmd-markdown-table-delete = Markdown 表格：删除表格
 cmd-markdown-link = Markdown：插入链接
 cmd-markdown-image = Markdown：插入图片
 cmd-markdown-focus-mode = Markdown：切换专注模式
+cmd-latex-focus-mode = LaTeX：切换专注模式
 cmd-markdown-typewriter-mode = Markdown：切换打字机模式
 cmd-markdown-paste-plain = Markdown：粘贴为纯文本
 cmd-insert-line-below = 在下方插入行
@@ -240,6 +244,9 @@ cmd-zoom-in = 放大界面
 cmd-zoom-out = 缩小界面
 cmd-reset-zoom = 还原界面缩放
 cmd-toggle-full-screen = 切换全屏
+cmd-toggle-always-on-top = 切换窗口置顶
+window-always-on-top-on = 窗口已置顶
+window-always-on-top-off = 已取消窗口置顶
 cmd-theme-auto = 主题：跟随系统
 cmd-theme-light = 主题：浅色
 cmd-theme-dark = 主题：深色
@@ -362,6 +369,8 @@ cmd-show-preview-only = 仅显示预览
 
 cmd-no-selected-file = 未选中文件
 cmd-no-file-for-tab = 当前标签页未关联文件
+cmd-no-local-file-to-reveal = 没有可在文件管理器中显示的本地文件
+cmd-reveal-select-one-file = 请选择一个要在文件管理器中显示的条目
 cmd-no-selection = 未选中任何内容
 cmd-chord-unassigned = { $keys } 未分配任何命令
 cmd-chord-pending = 已按下 { $key }，请按第二个键…
@@ -385,6 +394,7 @@ cmd-cli-usage =
                             并排比较两个文件，可多次给出（例如 git difftool：winc -w -d "$LOCAL" "$REMOTE"）
       -m, --merge 当前 对方 共同祖先 结果
                             三路合并，在结果文件中解决冲突（例如 git mergetool：winc -w -m "$LOCAL" "$REMOTE" "$BASE" "$MERGED"）
+      -a, --add             将目录添加到当前窗口的项目中（例如 winc -a .）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "winc -w"）
       -n, --new-instance    不复用正在运行的 Winc，启动新进程（例如在 Winc 的终端中运行开发版本）
       -h, --help            显示帮助
@@ -395,6 +405,9 @@ cmd-cli-bad-ssh = 无法打开「{ $link }」：应为 ssh://[用户@]主机[:�
 cmd-cli-ssh-mixed = ssh:// 参数必须指向同一台主机，且不能与本机路径一起使用
 cmd-cli-ssh-one-off = --wait 和 - 不能用于 ssh:// 参数
 cmd-cli-ssh-folders = ssh:// 参数中只能有一个目录，其余应为其中的文件
+cmd-cli-add-needs-folder = --add 需要指定目录
+cmd-cli-add-conflicting-option = --wait、--diff、--merge 和 - 不能与 --add 一起使用
+cmd-cli-add-not-folder = 「{ $path }」不是已有的本机目录，--add 只能添加目录
 cmd-cli-wait-needs-file = --wait 需要指定文件
 cmd-cli-diff-needs-files = --diff 需要指定两个文件
 cmd-cli-diff-not-file = 「{ $path }」不存在或不是文件，--diff 只能比较已有的文件
@@ -441,3 +454,4 @@ cmd-compare-selected-files = 文件树：比较选中的两个文件
 cmd-lsp-log = 语言服务器：查看日志
 cmd-lsp-problems = 语言服务器：显示问题
 cmd-close-other-terminals = 终端：关闭其他终端
+cmd-clear-recent = 清空最近列表

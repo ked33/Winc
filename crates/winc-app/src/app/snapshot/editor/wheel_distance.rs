@@ -107,7 +107,7 @@ fn wheel_distance_does_not_scale_lists_or_other_viewers() {
         ScrollTarget::Tree,
         ScrollTarget::Terminal,
         ScrollTarget::Popup,
-        ScrollTarget::Settings(true),
+        ScrollTarget::Settings,
         ScrollTarget::Pdf,
         ScrollTarget::Picture,
         ScrollTarget::Table,
@@ -178,4 +178,45 @@ fn different_distances_finish_in_the_same_animation_duration() {
         assert!(app.scroll.wheel.glide.is_none());
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Alt 加速需显式开启，叠加每格距离，但不会放大触控板像素位移。
+#[test]
+fn alt_wheel_acceleration_defaults_off_and_only_scales_notches() {
+    for (name, markdown, preview) in [
+        ("alt-wheel-text", false, false),
+        ("alt-wheel-preview", true, true),
+    ] {
+        let (mut app, dir) = document(name, markdown, preview);
+        let notch = f64::from(app.wheel_step().1);
+        for enabled in [None, Some(false), Some(true)] {
+            for alt in [false, true] {
+                app.config.alt_wheel_acceleration = enabled;
+                app.config.wheel_scroll_distance = Some(150);
+                app.pointer.modifiers = if alt {
+                    ModifiersState::ALT
+                } else {
+                    ModifiersState::empty()
+                };
+                reset(&mut app, preview);
+                app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+                let acceleration = if enabled == Some(true) && alt {
+                    5.0
+                } else {
+                    1.0
+                };
+                let expected = notch * 1.5 * acceleration;
+                assert!(
+                    (pixels(&app, preview) - expected).abs() < 0.01,
+                    "{name}: {enabled:?}, {alt}"
+                );
+                reset(&mut app, preview);
+                app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                    0.0, -80.0,
+                )));
+                assert!((pixels(&app, preview) - 80.0 / f64::from(SCALE)).abs() < 0.01);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

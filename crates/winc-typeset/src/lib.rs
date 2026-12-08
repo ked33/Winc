@@ -52,6 +52,7 @@ mod table;
 mod toc;
 mod words;
 
+pub use code::runs_in_terminal;
 pub use code::{code_copy_button, token_font};
 pub use colors::Colors;
 pub use diagram::{DiagramColors, DiagramOverrides};
@@ -552,7 +553,8 @@ pub enum Item {
     },
     /// 代码块的范围和内容：鼠标悬停时右上角显示复制按钮。
     ///
-    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮。
+    /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮；`command` 为真时
+    /// 复制按钮左侧另显示「在终端中运行」按钮。
     Code {
         /// 范围。
         rect: Rect,
@@ -560,6 +562,8 @@ pub enum Item {
         text: Arc<str>,
         /// 是否为 mermaid 图。
         diagram: bool,
+        /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。
+        command: bool,
     },
     /// 表格的范围和单元格。
     ///
@@ -1363,14 +1367,12 @@ impl Cx<'_, '_> {
             ascent: m.ascent,
             descent: m.descent,
         };
-        let language = winc_syntax::find("markdown");
-        let mut state = winc_syntax::LineState::default();
         let Some((&source, before)) = blanks.split_last() else {
             return 0.0;
         };
         let gap = if before.is_empty() { 0.0 } else { size };
         let source = u32::try_from(source).unwrap_or(0);
-        let piece = self.code_piece("", source, language, &mut state, row);
+        let piece = self.code_piece("", source, &[], row);
         self.paste(&piece, x, y + gap, source, &mut out.items);
         gap + piece.height
     }

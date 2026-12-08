@@ -4,15 +4,15 @@
 
 use std::rc::Rc;
 
+use harfrust::Script;
+
 use super::{GlyphCache, SEQUENCE_ENTRIES};
 use crate::FontKind;
 use crate::cache::FastMap;
+use crate::text::shaper::Settings;
 
-/// The features programming fonts implement their ligatures with.
-const FEATURES: [(&str, u16); 2] = [("calt", 1), ("liga", 1)];
-
-/// One generation: (slot, run) to the shaped run; `None` if the font substitutes nothing.
-pub(super) type Cache = FastMap<(u8, Box<str>), Option<Rc<Ligated>>>;
+/// One generation of shaped runs, including those for which the font substitutes nothing.
+pub(super) type Cache = FastMap<(u8, i16, Box<str>), Option<Rc<Ligated>>>;
 
 /// A run shaped with ligatures, in units of the font size.
 #[derive(Debug)]
@@ -31,6 +31,7 @@ impl GlyphCache {
         &mut self,
         kind: FontKind,
         italic: bool,
+        size: f32,
         run: &str,
     ) -> Option<Rc<Ligated>> {
         let mut slot = None;
@@ -43,7 +44,10 @@ impl GlyphCache {
             slot = Some(found);
             plain.push(glyph);
         }
-        let key = (slot?, Box::<str>::from(run));
+        let slot = slot?;
+        self.fonts.face(slot)?;
+        let optical = self.optical(slot, size);
+        let key = (slot, optical, Box::<str>::from(run));
         if let Some(found) = self.ligated[0].get(&key) {
             return found.clone();
         }
@@ -53,30 +57,32 @@ impl GlyphCache {
         }
         let ligated = match self.ligated[1].remove(&key) {
             Some(kept) => kept,
-            None => self.ligate(key.0, run, &plain).map(Rc::new),
+            None => self.ligate(slot, optical, run, &plain).map(Rc::new),
         };
         self.ligated[0].insert(key, ligated.clone());
         ligated
     }
 
     /// Shapes `run` with the font of `slot`; `None` if it gives the per-character glyphs `plain`.
-    fn ligate(&mut self, slot: u8, run: &str, plain: &[u16]) -> Option<Ligated> {
+    fn ligate(&mut self, slot: u8, optical: i16, run: &str, plain: &[u16]) -> Option<Ligated> {
         let face = self.fonts.face(slot)?;
         // Clusters give byte offsets; glyphs keep character indices.
         let starts: Vec<usize> = run.char_indices().map(|(at, _)| at).collect();
-        let mut shaper = self
-            .shaper
-            .builder(face.font())
-            .size(1.0)
-            .normalized_coords(&face.coords)
-            .features(FEATURES)
-            .build();
-        shaper.add_str(run);
+        // Programming fonts implement their ligatures with `calt` and `liga`.
+        let settings = Settings {
+            slot,
+            optical,
+            script: Script::COMMON,
+            rtl: false,
+            ligatures: true,
+        };
         let mut glyphs = Vec::with_capacity(plain.len());
-        shaper.shape_with(|cluster| {
-            let at = starts.partition_point(|&start| start < cluster.source.start as usize);
-            glyphs.extend(cluster.glyphs.iter().map(|g| (at, g.id, g.x, g.y)));
-        });
+        let scale = 1.0 / face.units_per_em();
+        self.shaper
+            .shape(&face.at(optical), settings, run, scale, |source, shaped| {
+                let at = starts.partition_point(|&start| start < source.start as usize);
+                glyphs.extend(shaped.iter().map(|&(id, x, y, _)| (at, id, x, y)));
+            });
         let same = glyphs.iter().map(|g| g.1).eq(plain.iter().copied());
         (!same && !glyphs.is_empty()).then_some(Ligated { slot, glyphs })
     }

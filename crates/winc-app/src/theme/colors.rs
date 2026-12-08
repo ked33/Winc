@@ -218,6 +218,7 @@ color_keys! {
     (SyntaxFunction, "syntax_function", Syntax, (syntax_function)),
     (SyntaxDecorator, "syntax_decorator", Syntax, (syntax_decorator)),
     (SyntaxProperty, "syntax_property", Syntax, (syntax_property)),
+    (SyntaxInterpolation, "syntax_interpolation", Syntax, (syntax_interpolation)),
     (Badge1Bg, "badge_1_bg", Badges, (badges[0].0)),
     (Badge1Text, "badge_1_text", Badges, (badges[0].1)),
     (Badge2Bg, "badge_2_bg", Badges, (badges[1].0)),
