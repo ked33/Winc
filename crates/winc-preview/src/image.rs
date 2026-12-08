@@ -3,7 +3,7 @@
 //!
 //! 解码在后台线程进行，标签先打开。很大的图先缩到长边不超过 `KEEP_MAX`（2560 像素）再保留：
 //! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。PNG 边解码边缩小；macOS
-//! 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码（见 `image/imageio.rs`）。
+//! 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码，Windows 使用 WIC（见 `image/wic.rs`）。
 //! 复制到剪贴板时按原图解码全部像素（[`load_full`]）。
 
 use std::io::Cursor;
@@ -15,6 +15,8 @@ use crate::svg::Drawing;
 
 #[cfg(target_os = "macos")]
 mod imageio;
+#[cfg(windows)]
+mod wic;
 
 /// 解码后保留的图片最大边长（像素）。
 ///
@@ -551,7 +553,7 @@ impl Scatter {
 /// 解码 JPEG：长边缩到不超过 `max`（像素），返回缩小后的图和原图的大小。
 ///
 /// macOS 上要缩小的交给 `ImageIO` 按目标大小解码（见 [`imageio`]），不先解出整张原图；`ImageIO`
-/// 解不出来时改用 zune-jpeg 解出整张再缩小。
+/// 解不出来时改用 zune-jpeg 解出整张再缩小。Windows 同样先尝试 WIC 的目标尺寸解码。
 fn decode_jpeg_fitted(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
     #[cfg(target_os = "macos")]
     {
@@ -562,13 +564,22 @@ fn decode_jpeg_fitted(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), St
             return Ok((pixels, (width, height)));
         }
     }
+    #[cfg(windows)]
+    {
+        let size = jpeg_size(bytes)?;
+        if size.0.max(size.1) > max
+            && let Some(pixels) = wic::decode_scaled(bytes, size, max)
+        {
+            return Ok((pixels, size));
+        }
+    }
     let pixels = decode_jpeg(bytes)?;
     let size = (pixels.width, pixels.height);
     Ok((shrink(pixels, max), size))
 }
 
 /// 只读 JPEG 的头，返回图片大小；大小不合要求（见 [`check_size`]）时返回原因。
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn jpeg_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
 

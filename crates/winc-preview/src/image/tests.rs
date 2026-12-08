@@ -487,3 +487,56 @@ fn interlaced_pngs_shrink_without_decoding_the_whole_picture() {
     // 数据不足时返回错误，不 panic。
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_jpeg_scaled_decode_preserves_size_orientation_and_full_copy() {
+    let bytes = include_bytes!("../../testdata/quadrants-2800x1600.jpg");
+    let original = jpeg_size(bytes).unwrap();
+    assert_eq!(original, (2800, 1600));
+    let scaled = wic::decode_scaled(bytes, original, KEEP_MAX).expect("WIC JPEG decode");
+    let (preview, size) = decode_jpeg_fitted(bytes, KEEP_MAX).unwrap();
+    assert_eq!(size, original);
+    assert_eq!(
+        (preview.width, preview.height),
+        kept_size(2800, 1600, KEEP_MAX)
+    );
+    assert_eq!(preview, scaled);
+    let whole = shrink(decode_jpeg(bytes).unwrap(), KEEP_MAX);
+    let pixel = |image: &Pixels, x: u32, y: u32| {
+        let at = ((y * image.width + x) * 4) as usize;
+        [
+            image.rgba[at],
+            image.rgba[at + 1],
+            image.rgba[at + 2],
+            image.rgba[at + 3],
+        ]
+    };
+    for (x, y) in [(640, 360), (1920, 360), (1280, 1080)] {
+        assert!(
+            pixel(&preview, x, y)
+                .iter()
+                .zip(pixel(&whole, x, y))
+                .all(|(a, b)| a.abs_diff(b) <= 8)
+        );
+    }
+    // EXIF rotation stays ignored, matching the existing zune path and raw dimensions.
+    let exif: &[u8] = &[
+        69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0,
+        0, 0, 0, 0, 0,
+    ];
+    let mut oriented = bytes[..2].to_vec();
+    oriented.extend_from_slice(&[0xff, 0xe1]);
+    oriented.extend_from_slice(&((exif.len() + 2) as u16).to_be_bytes());
+    oriented.extend_from_slice(exif);
+    oriented.extend_from_slice(&bytes[2..]);
+    assert_eq!(
+        wic::decode_scaled(&oriented, original, KEEP_MAX).unwrap(),
+        scaled
+    );
+    let (full, size) = decode_jpeg_fitted(bytes, FULL).unwrap();
+    assert_eq!(size, original);
+    assert_eq!((full.width, full.height), original);
+    assert_eq!(full.rgba.len(), 2800 * 1600 * 4);
+    assert!(decode_jpeg_fitted(b"not a jpeg", KEEP_MAX).is_err());
+}
