@@ -58,7 +58,7 @@ fn image_at_source(laid: &Laid, block: usize, source: usize, upstream: bool) -> 
             .filter(|(.., span, _, _)| span.source.is_some_and(|s| (s as usize) < source))
             .max_by_key(|(.., span, _, _)| span.source)
             .is_some_and(|(.., span, _, text)| {
-                span.char_at_source(text, source) == Some(span.advances.len())
+                span.source_of(text, span.advances.len()) == Some(source)
             })
         {
             return None;
@@ -263,14 +263,15 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         let (y, h) = line_box(laid.tops[block] + baseline, caret.1);
         return Some((x, laid.pad + y, h));
     }
-    // 光标应画在上一显示行的末尾：取原文位置在它之前的最后一段，该段正好在此结束时用其末尾。
+    // 光标应画在上一显示行末尾：只有原文边界完全相同才使用前一段的末尾。
+    // char_at_source 会把之后的位置钳制到段尾，不能据此跨过表格分隔符移到相邻单元格。
     if upstream
         && let Some((top, x, baseline, size, span, text)) = laid
             .spans(block..block + 1)
             .filter(|(.., span, _, _)| span.source.is_some_and(|s| (s as usize) < source))
             .max_by_key(|(.., span, _, _)| span.source)
             .map(|(top, _, x, baseline, size, span, _, text)| (top, x, baseline, size, span, text))
-        && span.char_at_source(text, source) == Some(span.advances.len())
+        && span.source_of(text, span.advances.len()) == Some(source)
     {
         let x = x + span.advances.iter().sum::<f32>();
         let (y, h) = line_box(top + baseline, size);

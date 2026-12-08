@@ -353,6 +353,75 @@ fn clicking_an_empty_table_cell_puts_the_caret_in_it() {
 }
 
 #[test]
+fn clicking_the_lower_half_of_a_tall_empty_cell_keeps_the_caret_in_that_cell() {
+    use crate::app::preview::markdown::laid;
+    use winc_preview::markdown::cells;
+
+    let source = "### 调料\n\n\
+| 名称 | 评价<br>最高五🌟<br>🌶️：辣<br>🧂：咸<br>🍋：酸 | 参考价（元）/含量（g） | 配料表 | 营养成分表（项目 - 每100g含量 - NRV%） |\n\
+| --- | --- | --- | --- | --- |\n\
+| 翠宏 香辣蘸料    | 🌟🌟🌟🌟⭐<br>🌶️🌶️🌶️、🧂🧂🧂<br>拌✅、汤✅ |  | 辣椒、味精、鲜味固态复合调味料、菜籽油、豌豆、大豆、花生、花椒、食用盐、芝麻、香辛料调味品、鸡精调味料、白砂糖、孜然 |  |\n\
+| 翠宏 麻辣蘸料 | 🌟🌟🌟🌟⭐<br>🌶️、🧂<br>拌✅、汤✅ |  |  |  |\n";
+    let row_start = source.find("| 翠宏 香辣蘸料").unwrap();
+    let row = source[row_start..].lines().next().unwrap();
+    let expected = row_start + cells::cells(row)[4].content.start;
+    let cell_box = |app: &App| {
+        let (block, item, ..) = table_boxes(app)[0];
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let mut cell = crate::view::preview::markdown::tests::table_cells(app)[1][4];
+        cell.x -= laid.shift(block, item).0;
+        cell
+    };
+
+    for (width, zoom, horizontal) in [(980.0, 100, false), (500.0, 125, true)] {
+        let (mut app, dir) = live_doc("md-table-tall-empty-cell", source);
+        resize_table_view(&mut app, (width, 1000.0));
+        app.config.ui_zoom = Some(zoom);
+        app.apply_zoom();
+        settle(&mut app);
+        if horizontal {
+            let area = app.preview.markdown.area;
+            let y = cell_box(&app).y + 10.0;
+            assert!(laid::scroll_table(
+                &mut app,
+                area.x + area.w / 2.0,
+                y,
+                -10000.0
+            ));
+            settle(&mut app);
+        }
+        let cell = cell_box(&app);
+        assert!(cell.h > app.fonts.line_height * 2.0, "{cell:?}");
+        for vertical in [0.2, 0.65, 0.93] {
+            for horizontal in [0.2, 0.8] {
+                let cell = cell_box(&app);
+                let at = (cell.x + cell.w * horizontal, cell.y + cell.h * vertical);
+                assert!(app.preview.markdown.area.contains(at.0, at.1));
+                assert_eq!(laid::source_at(&app, at.0, at.1), Some(expected));
+                super::click(&mut app, at);
+                settle(&mut app);
+                assert_eq!(app.live_caret_source(), Some(expected));
+                // 源位置正确仍可能画错：必须检查真实编辑光标也留在被点击的格内。
+                let caret = app.ime.cursor.expect("空单元格中的编辑光标");
+                let cell = cell_box(&app);
+                assert!(
+                    cell.contains(caret.x, caret.y + caret.h / 2.0),
+                    "zoom={zoom}, click={at:?}, cell={cell:?}, caret={caret:?}"
+                );
+            }
+        }
+        app.run(winc_editor::Command::Insert("盐".into()));
+        settle(&mut app);
+        let mut edited = source.to_owned();
+        edited.insert_str(expected, "盐");
+        assert_eq!(doc_text(&app), edited);
+        app.run(winc_editor::Command::Undo);
+        assert_eq!(doc_text(&app), source);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn every_table_cell_takes_one_click_from_anywhere() {
     use winc_preview::markdown::cells;
     let filler = "前文\n\n".repeat(40);
