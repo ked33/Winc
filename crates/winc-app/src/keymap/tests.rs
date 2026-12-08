@@ -3,6 +3,10 @@
 
 use super::*;
 
+fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
+    RowQuery::new(query, os, recorded).matches(row)
+}
+
 #[test]
 fn preview_mode_keys_are_listed_in_both_presets() {
     for os in ALL_OS {
@@ -1592,5 +1596,55 @@ fn additional_commands_are_unbound_and_keep_their_custom_scope() {
     for query in ["命令面板", "Command Palette", "command palette"] {
         assert!(row_matches(&row, query, Os::Windows, false));
         assert!(!row_matches(&row, query, Os::Windows, true));
+    }
+}
+
+#[test]
+fn common_commands_are_searchable_by_familiar_names() {
+    for (action, aliases) in [
+        (Action::QuickOpen, &["快速打开", "Quick Open"][..]),
+        (Action::Settings, &["首选项", "Preferences"][..]),
+        (Action::KeyboardShortcuts, &["热键", "Keybindings"][..]),
+        (Action::FindInFiles, &["全局搜索", "Project Search"][..]),
+    ] {
+        let row = Row {
+            action,
+            when: When::Global,
+            keys: Vec::new(),
+        };
+        for alias in aliases {
+            assert!(row_matches(&row, alias, Os::Windows, false));
+        }
+    }
+}
+
+#[test]
+fn shortcut_search_accepts_equivalent_modifier_orders_and_chords() {
+    for os in [Os::Mac, Os::Windows, Os::Linux] {
+        let (spec, reordered) = if os == Os::Mac {
+            ("cmd+shift+p", "Shift+Command+P")
+        } else {
+            ("ctrl+shift+p", "Shift+Control+P")
+        };
+        let (first, _) = parse_spec(spec).unwrap();
+        let row = Row {
+            action: Action::ShowCommands,
+            when: When::Global,
+            keys: vec![first.label(os)],
+        };
+        assert!(row_matches(&row, reordered, os, false));
+        assert!(!row_matches(&row, "ctrl+alt+p", os, false));
+        assert!(row_matches(&row, "shift", os, false));
+        assert!(row_matches(&row, &first.label(os), os, true));
+
+        let (first, second) = parse_spec("ctrl+shift+k ctrl+alt+s").unwrap();
+        let row = Row {
+            action: Action::KeyboardShortcuts,
+            when: When::Global,
+            keys: vec![format!("{} {}", first.label(os), second.unwrap().label(os))],
+        };
+        assert!(row_matches(&row, "shift+ctrl+k alt+ctrl+s", os, false));
+        assert!(row_matches(&row, "shift+ctrl+k", os, false));
+        assert!(!row_matches(&row, "shift+ctrl+k alt+ctrl+x", os, false));
     }
 }

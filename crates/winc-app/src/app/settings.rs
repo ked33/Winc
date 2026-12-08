@@ -617,7 +617,8 @@ impl App {
     pub(crate) fn keys_layout_with(&self, rows: KeyRows) -> KeysLayout {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
-        let keep = |row: &keymap::Row| keymap::row_matches(row, query, Os::CURRENT, recorded);
+        let query = keymap::RowQuery::new(query, Os::CURRENT, recorded);
+        let keep = |row: &keymap::Row| query.matches(row);
         let body = self.settings_layout().body;
         let scroll = self.settings.scroll;
         let layout = KeysLayout::compute(body, keymap::current_rows(), keep, rows, scroll);

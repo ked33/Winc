@@ -943,6 +943,10 @@ impl Action {
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
             Action::ShowCommands => &["命令面板", "Command Palette"],
+            Action::QuickOpen => &["快速打开", "Quick Open"],
+            Action::Settings => &["首选项", "Preferences"],
+            Action::KeyboardShortcuts => &["热键", "Keybindings", "Hotkeys"],
+            Action::FindInFiles => &["全局搜索", "项目搜索", "Project Search"],
             _ => &[],
         }
     }

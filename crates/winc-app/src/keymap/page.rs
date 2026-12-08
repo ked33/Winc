@@ -69,51 +69,97 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
         .collect()
 }
 
-/// 返回 `row` 是否匹配「快捷键」页的搜索词 `query`。
+/// 一次快捷键列表筛选的查询：规范化和完整按键解析在遍历各行之前完成。
 ///
-/// 普通搜索匹配命令的中英文名或键（如 `cmd k`、`ctrl+shift+p`），不区分大小写，忽略空格和加号。
-/// `recorded` 为 `true` 时，`query` 是录制的键（`⌘K`、`⌘K ⌘S`），只匹配以所录各段开头的键，
-/// 不匹配名字。
-pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
-    let query = query.trim();
-    if query.is_empty() {
-        return true;
-    }
-    if recorded {
-        let wanted: Vec<&str> = query.split(' ').collect();
-        return row.keys.iter().any(|k| {
-            let strokes: Vec<&str> = k.split(' ').collect();
-            strokes.len() >= wanted.len() && strokes[..wanted.len()] == wanted[..]
-        });
-    }
-    let lower = query.to_lowercase();
-    if row.action.title().to_lowercase().contains(&lower)
-        || row.action.english().to_lowercase().contains(&lower)
-        || row
-            .action
-            .aliases()
-            .iter()
-            .any(|name| name.to_lowercase().contains(&lower))
-    {
-        return true;
-    }
-    let wanted = normalize_keys(query, os);
-    !wanted.is_empty()
-        && row
-            .keys
-            .iter()
-            .any(|k| normalize_keys(k, os).contains(&wanted))
+/// 普通搜索匹配命令的中英文名、别名或键，不区分大小写，按键忽略空格和加号；完整按键查询
+/// 还会规范化修饰键的顺序。录制模式只按所录各段的前缀匹配，不匹配命令名称。
+pub struct RowQuery<'a> {
+    query: &'a str,
+    lower: String,
+    keys: String,
+    strokes: Option<(String, Option<String>)>,
+    recorded: bool,
+    os: Os,
 }
 
-/// 返回当前键位表中名称或键与 `query` 相符的命令个数（见 [`row_matches`]）；`query` 为空时为 0。
+impl<'a> RowQuery<'a> {
+    /// 准备查询；录制模式只按所录各段的前缀匹配。
+    pub fn new(query: &'a str, os: Os, recorded: bool) -> Self {
+        let query = query.trim();
+        let ordinary = !recorded && !query.is_empty();
+        let strokes = if ordinary {
+            parse_spec(query)
+                .filter(|(first, _)| first.key != KeyCode::Tap)
+                .map(|(first, second)| (first.label(os), second.map(|stroke| stroke.label(os))))
+        } else {
+            None
+        };
+        Self {
+            query,
+            lower: if ordinary {
+                query.to_lowercase()
+            } else {
+                String::new()
+            },
+            keys: if ordinary {
+                normalize_keys(query, os)
+            } else {
+                String::new()
+            },
+            strokes,
+            recorded,
+            os,
+        }
+    }
+
+    /// 当前行是否匹配查询；完整按键查询忽略修饰键顺序，其余输入保留文字匹配。
+    pub fn matches(&self, row: &Row) -> bool {
+        if self.query.is_empty() {
+            return true;
+        }
+        if self.recorded {
+            return row.keys.iter().any(|key| {
+                let mut strokes = key.split(' ');
+                self.query
+                    .split(' ')
+                    .all(|wanted| strokes.next() == Some(wanted))
+            });
+        }
+        if [row.action.title(), row.action.english()]
+            .into_iter()
+            .chain(row.action.aliases().iter().copied())
+            .any(|name| name.to_lowercase().contains(&self.lower))
+        {
+            return true;
+        }
+        if let Some((first, second)) = &self.strokes
+            && row.keys.iter().any(|key| {
+                let mut strokes = key.split(' ');
+                strokes.next() == Some(first.as_str())
+                    && second
+                        .as_deref()
+                        .is_none_or(|second| strokes.next() == Some(second))
+            })
+        {
+            return true;
+        }
+        !self.keys.is_empty()
+            && row
+                .keys
+                .iter()
+                .any(|key| normalize_keys(key, self.os).contains(&self.keys))
+    }
+}
+
+/// 返回当前键位表中名称或键与 `query` 相符的命令个数（见 [`RowQuery::matches`]）；`query` 为空时为 0。
 pub fn count_matches(query: &str) -> usize {
     if query.trim().is_empty() {
         return 0;
     }
     let rows = super::current_rows();
     let all = rows.iter().flat_map(|(_, rows)| rows);
-    all.filter(|row| row_matches(row, query, Os::CURRENT, false))
-        .count()
+    let query = RowQuery::new(query, Os::CURRENT, false);
+    all.filter(|row| query.matches(row)).count()
 }
 
 /// 把键规范化后再比较：转小写，去掉空格和加号，macOS 上把 cmd、shift 等词换成对应符号。
