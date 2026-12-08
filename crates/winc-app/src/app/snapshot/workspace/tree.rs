@@ -637,6 +637,8 @@ fn the_tree_follows_the_current_file_only_when_set_to() {
 
 #[test]
 fn untitled_tabs_show_an_empty_sidebar_without_losing_the_workspace() {
+    use winit::keyboard::{Key, NamedKey};
+
     use crate::app::input::context_menu::{MenuCommand, MenuTarget};
     use crate::keymap::Action;
 

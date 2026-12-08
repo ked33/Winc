@@ -255,6 +255,14 @@ impl App {
         }
     }
 
+    /// 当前文档的语言服务器是否已有可查看的日志。
+    pub(in crate::app) fn lsp_log_available(&self) -> bool {
+        self.editor
+            .active()
+            .and_then(|doc| self.lsp.key(doc.id))
+            .is_some_and(|key| self.lsp_hub().borrow().get(key).is_some())
+    }
+
     /// 将协议日志、标准错误和退出说明放入只读标签。
     fn show_lsp_log(&mut self, key: &ServerKey) {
         let hub = self.lsp_hub();

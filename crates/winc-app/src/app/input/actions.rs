@@ -806,14 +806,7 @@ impl App {
             {
                 return false;
             }
-            Action::LspLog => {
-                return self.lsp_enabled()
-                    && self
-                        .editor
-                        .active()
-                        .and_then(|doc| self.lsp.key(doc.id))
-                        .is_some_and(|key| self.lsp_hub().borrow().get(key).is_some());
-            }
+            Action::LspLog if !self.lsp_log_available() => return false,
             Action::LspProblems if !self.lsp_running() => return false,
             Action::Save | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
