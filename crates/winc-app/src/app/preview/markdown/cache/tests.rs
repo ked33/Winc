@@ -93,7 +93,12 @@ fn reset_clears_interactions_from_the_previous_document() {
     let mut md = MarkdownPreview {
         doc: Some(DocumentId(1)),
         selection: Some((2, 8)),
-        live_drag: Some(((2, 8), true, Some(2))),
+        live_drag: Some(LiveDrag {
+            origin: (2, 8),
+            mode: LiveDragMode::Word,
+            before: Some(2),
+            layout_before: Some(2),
+        }),
         goal: Some((20.0, 8)),
         line_end: Some((8, 1)),
         synced: Some((DocumentId(1), 3.0, 100.0)),

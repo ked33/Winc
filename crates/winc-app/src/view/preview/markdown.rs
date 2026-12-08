@@ -223,7 +223,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.mark_detail(Phase::PrepareGeometry);
     }
     let keep_scroll = app.live_selection_keeps_scroll();
-    let caret_leaf = app.live_editing().then(|| app.live_leaf()).flatten();
+    let caret_leaf = app.live_editing().then(|| app.live_layout_leaf()).flatten();
     let live = caret_leaf
         .as_ref()
         .filter(|leaf| !leaf.table || !app.live_table_selection_keeps_layout());
@@ -430,7 +430,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .then(|| app.live_caret_source())
         .flatten()
         .filter(|_| editing);
-    if !keep_scroll && let Some(source) = live_caret {
+    let layout_caret = live_caret.and_then(|_| app.live_layout_source());
+    if !keep_scroll && let Some(source) = layout_caret {
         laid.follow_caret(source);
     }
     let sticky = laid.sticky_header(area, scroll, motion.as_ref());
@@ -485,7 +486,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .partition_point(|&t| origin_y + t <= area.y)
         .saturating_sub(1);
     // 专注模式：光标所在的块以外画得淡一些。
-    let focused = live_caret.filter(|_| focus).and_then(|source| {
+    let focused = layout_caret.filter(|_| focus).and_then(|source| {
         let i = laid
             .ranges
             .partition_point(|r| r.start <= source)

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// 选区用于布局的位置；`reveal` 为假时只定位，不把末尾的围栏或表格边界切换为源码。
+struct LayoutPosition {
+    source: usize,
+    reveal: bool,
+}
+
 impl App {
     /// 可编辑的预览中文字光标的原文位置（字节偏移，按当前文字计算）。
     pub(crate) fn live_caret_source(&self) -> Option<usize> {
@@ -48,16 +54,94 @@ impl App {
     /// 光标在第一个叶子块之前时取第一个。拖动选择文字时取按下处（选区的起点）所在的块：
     /// 拖到其他块上时该块不切换回排版，鼠标下方的内容不移位。
     pub(crate) fn live_leaf(&self) -> Option<LiveLeaf> {
+        let caret = match self.preview.markdown.live_drag {
+            Some(drag) if self.live_dragging() => drag.before?,
+            _ => self.live_caret_source()?,
+        };
+        self.live_leaf_at(caret)
+    }
+
+    /// 布局使用选区内的位置，不把下一行首的排他终点当作待输入的光标。
+    /// 真正的选区和编辑位置保持不变，复制、删除仍包含整行换行符。
+    pub(crate) fn live_layout_source(&self) -> Option<usize> {
+        self.live_layout_position().map(|position| position.source)
+    }
+
+    fn live_layout_position(&self) -> Option<LayoutPosition> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let head = doc.selection.head.min(rope.len_chars());
+        let line_start = head == rope.line_to_char(rope.char_to_line(head));
+        let at = if head > doc.selection.anchor && line_start {
+            head - 1
+        } else {
+            head
+        };
+        let source = rope.char_to_byte(at);
+        let head_source = rope.char_to_byte(head);
+        // 选区跨过多个分隔空行时，前一字符仍可能落在空白中。只退回原叶子之外临时延展的
+        // 空行；段落内部的换行和解析器已有的空段落仍按原来的结构布局。
+        if !doc.selection.is_empty()
+            && let Some(leaf) = self.live_leaf_at(source)
+        {
+            // 表格内部整行选区的端点也可能在行尾竖线之外，尚未到达整个表格的末尾。
+            // 只选择边界不进入源码编辑；格内选择和真正单击分隔符仍沿用原来的行为。
+            if leaf.table
+                && (line_start || self.live_table_cell_at(leaf.leaf.start, source).is_none())
+            {
+                return Some(LayoutPosition {
+                    source,
+                    reveal: false,
+                });
+            }
+            if head_source < leaf.parsed_end || leaf.parsed_end <= leaf.leaf.start {
+                return Some(LayoutPosition {
+                    source,
+                    reveal: true,
+                });
+            }
+            let end = rope.byte_to_char(leaf.parsed_end.min(rope.len_bytes()));
+            let last = rope.char_to_byte(end.saturating_sub(1));
+            // 原叶子之后的物理行才是临时空行；代码、表格后的分隔同样处理，不能依赖
+            // 只描述正文字体的 LiveLeaf::blank。零长度空段和原叶子内部的行首不回退。
+            // 用真实终点判断边界；仅选到块末尾换行时，归一化后的 source 已在上一行。
+            if rope.byte_to_line(head_source) > rope.byte_to_line(last) {
+                // 选区端点在代码或表格后的分隔中时仅定位；回退到围栏/尾列后进入源码编辑
+                // 也会改变块高。真正点击这些边界时仍按原来的编辑路径显示源码。
+                let reveal = self.live_leaf_at(last).is_some_and(|leaf| leaf.prose);
+                return Some(LayoutPosition {
+                    source: last,
+                    reveal,
+                });
+            }
+        }
+        Some(LayoutPosition {
+            source,
+            reveal: true,
+        })
+    }
+
+    /// 用于排版的叶子块；鼠标按住时优先保留按下前的布局位置。
+    pub(crate) fn live_layout_leaf(&self) -> Option<LiveLeaf> {
+        let caret = match self.preview.markdown.live_drag {
+            Some(drag) if self.live_dragging() => drag.layout_before?,
+            _ => {
+                let position = self.live_layout_position()?;
+                if !position.reveal {
+                    return None;
+                }
+                position.source
+            }
+        };
+        self.live_leaf_at(caret)
+    }
+
+    /// 以当前原文中的字节位置寻找叶子块，编辑和布局分别传入各自的端点。
+    fn live_leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
         let doc = self.editor.active()?;
         let parsed = self.preview.markdown.parsed.as_ref()?;
         let rope = doc.text().rope()?;
         let len = rope.len_bytes();
-        // 按住鼠标期间按按下之前的光标查找，显示原文的块和标记保持不变，鼠标下方的文字不移动；
-        // 否则按下时该块切换为原文，文字移位，单击会变成选中一段。未开始编辑时全部按排版显示。
-        let caret = match self.preview.markdown.live_drag {
-            Some((.., before)) if self.live_dragging() => before?,
-            _ => self.live_caret_source()?,
-        };
         // 解析结果中的范围先换算为当前文字中的位置，再与光标比较。
         let drift = self.markdown_drift();
         let start = |at: usize| drift.moved_start(at).min(len);
@@ -719,7 +803,12 @@ impl App {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
             return false;
         };
-        let Some((_, y, h)) = laid.caret_point(source) else {
+        // 整行选区的真实终点可能是未显示的分隔空行；只有该位置没有几何时才回退。
+        let point = laid.caret_point(source).or_else(|| {
+            self.live_layout_source()
+                .and_then(|source| laid.caret_point(source))
+        });
+        let Some((_, y, h)) = point else {
             return false;
         };
         // 横坐标取内容一栏之外：命中的是该行最左、最右的字缝。
@@ -817,7 +906,12 @@ impl App {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
             return;
         };
-        let Some((x, y, h)) = laid.caret_point(source) else {
+        // 整行选区的真实终点可能是未显示的分隔空行；只有该位置没有几何时才回退。
+        let point = laid.caret_point(source).or_else(|| {
+            self.live_layout_source()
+                .and_then(|source| laid.caret_point(source))
+        });
+        let Some((x, y, h)) = point else {
             return;
         };
         let head = self.editor.active().map_or(0, |d| d.selection.head);
@@ -903,9 +997,13 @@ impl App {
         // 按下之前的光标位置：未开始编辑时为 `None`，按住鼠标期间整篇按排版显示。
         let editing = self.editor.active().map(|d| d.id) == self.preview.markdown.editing;
         let rendered_table = self.live_table_selection_keeps_layout()
-            && self.live_leaf().is_some_and(|leaf| leaf.table);
+            && self.live_layout_leaf().is_some_and(|leaf| leaf.table);
         let before = self
             .live_caret_source()
+            .filter(|_| editing && !rendered_table);
+        let layout_before = self
+            .live_layout_leaf()
+            .map(|leaf| leaf.at)
             .filter(|_| editing && !rendered_table);
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
@@ -920,15 +1018,9 @@ impl App {
         let count = self.click_count(x, y);
         let shift = self.pointer.modifiers.shift_key();
         let upstream = count == 1 && self.live_row_affinity(source, y);
-        // 三击选中一行时不含预览中不显示的块标记：随后输入的文字不会替换掉列表记号。
-        let hidden = self
-            .editor
-            .active()
-            .and_then(|d| d.text().rope())
-            .map_or(0, |rope| {
-                let line = rope.byte_to_line(source.min(rope.len_bytes()));
-                self.live_hidden_prefix(line)
-            });
+        let Some(line_span) = self.live_line_span(source) else {
+            return;
+        };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -941,39 +1033,57 @@ impl App {
         doc.goal_cell = None;
         doc.record_cursors();
         doc.collapse_selections();
-        let (origin, by_word) = match count {
-            2 => (winc_core::movement::word_at(doc.text(), pos), true),
-            3 => {
-                let line = doc.text().pos_to_line_col(pos).0;
-                let span = doc.text().line_span(line);
-                (
-                    (span.start + hidden.min(span.end - span.start), span.end),
-                    true,
-                )
-            }
-            _ if shift => ((doc.selection.anchor, doc.selection.anchor), false),
-            _ => ((pos, pos), false),
+        let (origin, mode) = match count {
+            2 => (
+                winc_core::movement::word_at(doc.text(), pos),
+                LiveDragMode::Word,
+            ),
+            3 => (line_span, LiveDragMode::Line),
+            _ if shift => (
+                (doc.selection.anchor, doc.selection.anchor),
+                LiveDragMode::Character,
+            ),
+            _ => ((pos, pos), LiveDragMode::Character),
         };
-        doc.selection = if by_word {
-            winc_core::Selection::new(origin.0, origin.1)
-        } else {
+        doc.selection = if mode == LiveDragMode::Character {
             winc_core::Selection::new(origin.0, pos)
+        } else {
+            winc_core::Selection::new(origin.0, origin.1)
         };
-        self.preview.markdown.live_drag = Some((origin, by_word, before));
+        self.preview.markdown.live_drag = Some(LiveDrag {
+            origin,
+            mode,
+            before,
+            layout_before,
+        });
         self.pointer.drag = crate::app::Drag::MarkdownText;
         self.start_live_editing();
         self.reset_blink();
     }
 
+    /// 一行可见正文的原文范围（字符偏移），保留行尾换行，跳过列表或引用的隐藏标记。
+    fn live_line_span(&self, source: usize) -> Option<(usize, usize)> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let line = rope.byte_to_line(source.min(rope.len_bytes()));
+        let span = doc.text().line_span(line);
+        let hidden = self.live_hidden_prefix(line);
+        Some((span.start + hidden.min(span.end - span.start), span.end))
+    }
+
     /// 处理可编辑预览上的拖动选择：选区从按下处延伸到鼠标下方的字。
     pub(super) fn drag_live(&mut self, x: f32, y: f32) {
-        let Some((origin, by_word, _)) = self.preview.markdown.live_drag else {
+        let Some(drag) = self.preview.markdown.live_drag else {
             return;
         };
+        let origin = drag.origin;
         let Some(source) = crate::app::preview::markdown::laid::source_at(self, x, y) else {
             return;
         };
-        let upstream = !by_word && self.live_row_affinity(source, y);
+        let upstream = drag.mode == LiveDragMode::Character && self.live_row_affinity(source, y);
+        let line_span = (drag.mode == LiveDragMode::Line)
+            .then(|| self.live_line_span(source))
+            .flatten();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -982,12 +1092,26 @@ impl App {
         };
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
-        doc.selection = if !by_word {
-            winc_core::Selection::new(origin.0, pos)
-        } else if pos < origin.0 {
-            winc_core::Selection::new(origin.1, winc_core::movement::word_at(doc.text(), pos).0)
-        } else {
-            winc_core::Selection::new(origin.0, winc_core::movement::word_at(doc.text(), pos).1)
+        doc.selection = match drag.mode {
+            LiveDragMode::Character => winc_core::Selection::new(origin.0, pos),
+            LiveDragMode::Word if pos < origin.0 => {
+                winc_core::Selection::new(origin.1, winc_core::movement::word_at(doc.text(), pos).0)
+            }
+            LiveDragMode::Word => {
+                winc_core::Selection::new(origin.0, winc_core::movement::word_at(doc.text(), pos).1)
+            }
+            LiveDragMode::Line => {
+                let Some((start, end)) = line_span else {
+                    return;
+                };
+                if end <= origin.0 {
+                    winc_core::Selection::new(origin.1, start)
+                } else if start >= origin.1 {
+                    winc_core::Selection::new(origin.0, end)
+                } else {
+                    winc_core::Selection::new(origin.0, origin.1)
+                }
+            }
         };
         self.reset_blink();
     }
@@ -1085,6 +1209,7 @@ impl App {
             byte(end.saturating_sub(1).max(start)),
             byte(end),
         );
+        let layout_head = self.live_layout_source().unwrap_or(head);
         let md = &mut self.preview.markdown;
         // 后台解析尚未追上当前文档时保留请求，避免按旧排版的位置跳转。
         if md.doc != Some(id) || md.checked != Some(revision) {
@@ -1097,10 +1222,10 @@ impl App {
         // 表格可能被用户横向滚离匹配；缓存记录的是上一次的光标，显式跳转需要重新计算。
         laid.followed = None;
         laid.caret.set(None);
-        laid.follow_caret(head);
+        laid.follow_caret(layout_head);
         laid.follow_caret(first);
         // 太长的匹配优先显示开头，后续常规光标跟随不再把它滚到末尾。
-        laid.followed = Some(head);
+        laid.followed = Some(layout_head);
         let Some((_, y, h)) = laid.caret_point(first) else {
             md.pending_find = None;
             return;
@@ -1160,7 +1285,10 @@ impl App {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {
             return;
         };
-        let Some(point @ (_, y, h)) = laid.caret_point(source) else {
+        let Some(point @ (_, y, h)) = self
+            .live_layout_source()
+            .and_then(|source| laid.caret_point(source))
+        else {
             return;
         };
         // 点击或编辑吸顶表头时，光标已在可见的副本中，不跳回表格的自然起点。

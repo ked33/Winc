@@ -139,6 +139,25 @@ pub(crate) struct LiveLeaf {
     pub edge: Option<usize>,
 }
 
+/// 可编辑预览拖选的单位，三击后继续按整行扩展。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveDragMode {
+    Character,
+    Word,
+    Line,
+}
+
+/// 按住鼠标期间保留按下前的编辑位置和布局位置，避免选区改变时内容在鼠标下移动。
+#[derive(Clone, Copy)]
+struct LiveDrag {
+    /// 按下时的选区（字符偏移）。
+    origin: (usize, usize),
+    mode: LiveDragMode,
+    /// 按下前真实选区端点和用于布局的端点（字节偏移）；尚未编辑时均为 None。
+    before: Option<usize>,
+    layout_before: Option<usize>,
+}
+
 /// 可编辑的预览在界面线程上解析的时间预算：60 Hz 下一帧（约 16.7 ms）的四分之一。
 ///
 /// 上一次解析不超过该预算时，输入后在绘制之前直接解析，同一帧即按最新的结构排版；超过时
@@ -340,11 +359,8 @@ pub(crate) struct MarkdownPreview {
     /// 左侧滚动（滚轮、光标移出屏幕、输入）或预览重排后，下一帧按左侧重新对齐右侧；
     /// 在右侧滚动时直接对齐左侧，并记录该状态。
     pub synced: Option<(DocumentId, f64, f32)>,
-    /// 可编辑的预览中拖动选择文字的状态。
-    ///
-    /// 依次为起点（字符偏移，双击时为起始词的范围）、是否按词扩展、
-    /// 按下之前光标的原文位置（字节偏移，见 [`App::live_leaf`]）。
-    live_drag: Option<((usize, usize), bool, Option<usize>)>,
+    /// 可编辑预览中拖动选择文字的范围、单位和按下前的位置。
+    live_drag: Option<LiveDrag>,
     /// 可编辑的预览中 ↑↓ 移动的目标横坐标（相对内容左边）和移动后光标的位置（字符偏移）：
     /// 光标仍在该位置时继续按该横坐标移动，经过短行后仍能回到原来的列。
     pub(in crate::app) goal: Option<(f32, usize)>,

@@ -392,7 +392,7 @@ impl App {
                     return false;
                 }
                 let Some((_, y, h)) = self
-                    .live_caret_source()
+                    .live_layout_source()
                     .and_then(|source| laid.caret_point(source))
                 else {
                     // 首次分帧排版尚未排到光标时保留定位请求，不能把缺失位置当作文首。

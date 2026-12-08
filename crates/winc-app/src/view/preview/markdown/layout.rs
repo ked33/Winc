@@ -250,7 +250,7 @@ pub(super) fn resolve_layout(
             // 光标目标可能在文档末尾，首次也直接优先排该块，不先从头追赶。
             if window.is_none() {
                 window = app
-                    .live_caret_source()
+                    .live_layout_source()
                     .and_then(|at| {
                         parsed
                             .ranges

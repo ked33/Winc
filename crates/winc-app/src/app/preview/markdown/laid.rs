@@ -445,7 +445,7 @@ pub(crate) fn old_caret(
     })?;
     let source = app
         .markdown_live()
-        .then(|| app.live_caret_source())
+        .then(|| app.live_layout_source())
         .flatten()?;
     if clicked == Some(source) && !app.scroll.keyed {
         return None;
