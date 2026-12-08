@@ -796,6 +796,28 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             right -= 16.0;
         }
 
+        if let Some(reason) = app
+            .overlays
+            .picker
+            .command_reasons
+            .get(i)
+            .copied()
+            .flatten()
+        {
+            let left = row.x + PICKER_TEXT_X;
+            let room = (right - left).max(0.0);
+            let title = ellipsize(frame, action.title(), app.fonts.ui, room * 0.45);
+            let x = ui_text(frame, app, left, row, &title, p.text_dim, clip);
+            let reason = ellipsize(
+                frame,
+                reason,
+                app.fonts.ui_small,
+                (right - x - 12.0).max(0.0),
+            );
+            ui_text_small(frame, app, x + 12.0, row, &reason, p.text_muted, clip);
+            continue;
+        }
+
         // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
         let title = action.title();
         let marked = app.palette_matched(title);

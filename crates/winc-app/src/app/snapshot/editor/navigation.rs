@@ -1292,3 +1292,121 @@ fn commands_typed_in_quick_open_keep_the_tree_target() {
     app.panels.name_input = None;
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn searched_unavailable_commands_explain_their_requirements_without_running() {
+    use crate::keymap::Action;
+
+    let dir = navigation_folder("palette-unavailable");
+    let mut app = app_with(&dir.join("main.py"), false);
+    let document = app.editor.active().unwrap().id;
+    app.open_palette();
+    assert!(
+        app.overlays
+            .picker
+            .command_reasons
+            .iter()
+            .all(Option::is_none)
+    );
+    assert!(
+        !app.overlays
+            .picker
+            .hits
+            .iter()
+            .any(|&i| palette()[i] == Action::CompareSelectedFiles)
+    );
+
+    app.overlays.picker.input.set_text(">file");
+    app.picker_refresh();
+    let reasons = &app.overlays.picker.command_reasons;
+    assert_eq!(reasons.len(), app.overlays.picker.hits.len());
+    let first_disabled = reasons.iter().position(Option::is_some).unwrap();
+    assert!(first_disabled > 0);
+    assert!(reasons[first_disabled..].iter().all(Option::is_some));
+
+    app.overlays
+        .picker
+        .input
+        .set_text(&format!(">{}", Action::CompareSelectedFiles.english()));
+    app.picker_refresh();
+    let selected = app
+        .overlays
+        .picker
+        .hits
+        .iter()
+        .position(|&i| palette()[i] == Action::CompareSelectedFiles)
+        .unwrap();
+    app.overlays.picker.selected = selected;
+    assert_eq!(
+        app.overlays.picker.command_reasons[selected],
+        Some(winc_i18n::t!("cmd-unavailable-compare-files"))
+    );
+    paint(&mut app);
+    app.palette_accept();
+    assert!(app.overlays.picker.open);
+    assert_eq!(app.focus, Focus::Picker);
+    assert!(app.history.commands.is_empty());
+    assert_eq!(app.editor.active().unwrap().id, document);
+
+    app.overlays
+        .picker
+        .input
+        .set_text(&format!(">{}", Action::LspProblems.english()));
+    app.picker_refresh();
+    let selected = app
+        .overlays
+        .picker
+        .hits
+        .iter()
+        .position(|&i| palette()[i] == Action::LspProblems)
+        .unwrap();
+    assert_eq!(
+        app.overlays.picker.command_reasons[selected],
+        Some(winc_i18n::t!("cmd-unavailable-lsp-module"))
+    );
+
+    app.overlays.picker.input.set_text(">");
+    app.picker_refresh();
+    assert!(
+        app.overlays
+            .picker
+            .command_reasons
+            .iter()
+            .all(Option::is_none)
+    );
+    assert!(
+        !app.overlays
+            .picker
+            .hits
+            .iter()
+            .any(|&i| palette()[i] == Action::LspProblems)
+    );
+    // 列表显示后可用性变化，执行入口必须再次校验，不能沿用缓存执行旧状态。
+    app.overlays
+        .picker
+        .input
+        .set_text(&format!(">{}", Action::EnableTerminal.english()));
+    app.picker_refresh();
+    let selected = app
+        .overlays
+        .picker
+        .hits
+        .iter()
+        .position(|&i| palette()[i] == Action::EnableTerminal)
+        .unwrap();
+    app.overlays.picker.selected = selected;
+    assert!(app.overlays.picker.command_reasons[selected].is_none());
+    app.config.terminal_enabled = Some(true);
+    app.palette_accept();
+    assert!(app.overlays.picker.open);
+    assert!(app.history.commands.is_empty());
+    assert_eq!(
+        app.overlays.picker.command_reasons[app.overlays.picker.selected],
+        Some(winc_i18n::t!("cmd-unavailable-terminal-enabled"))
+    );
+    app.config.terminal_enabled = Some(false);
+
+    app.close_picker();
+    assert!(app.overlays.picker.command_reasons.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

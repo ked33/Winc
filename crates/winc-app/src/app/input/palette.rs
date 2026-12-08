@@ -174,7 +174,7 @@ impl App {
         self.picker_in_text_mode() && self.overlays.picker.input.text().starts_with('>')
     }
 
-    /// 按当前查询刷新命令列表；查询为空时，最近执行过的命令排在最前。
+    /// 按当前查询刷新命令列表；空查询列出可用命令和最近使用，主动搜索时附上禁用命令及原因。
     pub(in crate::app) fn palette_refresh(&mut self) {
         let query = self
             .overlays
@@ -183,27 +183,34 @@ impl App {
             .text()
             .trim_start_matches('>')
             .to_owned();
-        let mut hits = search_palette(&query);
+        let searching = !query.trim().is_empty();
         // 查询框持有键盘焦点，命令的可用性仍按打开前的控件与其选中目标判断。
         let focus = self.focus;
         self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
-        // 关着的模块的命令不列出来。
-        hits.retain(|&i| self.action_available(palette()[i]));
+        let mut rows: Vec<_> = search_palette(&query)
+            .into_iter()
+            .map(|i| (i, self.action_unavailable_reason(palette()[i])))
+            .filter(|(_, reason)| searching || reason.is_none())
+            .collect();
+        self.focus = focus;
         self.overlays.picker.recent = 0;
-        if query.trim().is_empty() {
-            let recent: Vec<usize> = self
+        if searching {
+            // 稳定排序保留各组内的匹配度，绘制只读本次查询缓存的原因。
+            rows.sort_by_key(|(_, reason)| reason.is_some());
+        } else {
+            let recent: Vec<_> = self
                 .history
                 .commands
                 .iter()
-                .filter(|&&a| self.action_available(a))
-                .filter_map(|&a| palette().iter().position(|&e| e == a))
+                .filter_map(|&action| rows.iter().find(|&&(i, _)| palette()[i] == action).copied())
                 .collect();
-            hits.retain(|i| !recent.contains(i));
+            rows.retain(|row| !recent.contains(row));
             self.overlays.picker.recent = recent.len();
-            hits.splice(0..0, recent);
+            rows.splice(0..0, recent);
         }
-        self.focus = focus;
+        let (hits, reasons) = rows.into_iter().unzip();
         self.overlays.picker.hits = hits;
+        self.overlays.picker.command_reasons = reasons;
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
@@ -217,6 +224,24 @@ impl App {
         else {
             return;
         };
+        // 后台状态可能已变化，执行前按原上下文重新校验；禁用项留在面板内供用户查看原因。
+        let focus = self.focus;
+        self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
+        let unavailable = self.action_unavailable_reason(action).is_some();
+        self.focus = focus;
+        if unavailable {
+            self.palette_refresh();
+            self.overlays.picker.selected = self
+                .overlays
+                .picker
+                .hits
+                .iter()
+                .position(|&i| palette()[i] == action)
+                .unwrap_or(0);
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         self.close_picker();
         if self.run_action(action) {
             self.history.commands.retain(|&a| a != action);

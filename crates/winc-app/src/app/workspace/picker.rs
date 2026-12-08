@@ -175,6 +175,7 @@ impl App {
         self.overlays.picker.goto = None;
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
+        self.overlays.picker.command_reasons.clear();
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -366,6 +367,7 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        self.overlays.picker.command_reasons.clear();
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
@@ -835,6 +837,8 @@ pub struct Picker {
     pub(crate) input: TextField,
     /// 当前查询命中的文件索引下标。
     pub(crate) hits: Vec<usize>,
+    /// 命令模式中各结果的不可用原因，与 `hits` 对齐；只在刷新查询时计算。
+    pub(crate) command_reasons: Vec<Option<&'static str>>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -914,6 +918,7 @@ impl Default for Picker {
             origin_focus: None,
             input: TextField::default(),
             hits: Vec::new(),
+            command_reasons: Vec::new(),
             selected: 0,
             default: None,
             recent: 0,

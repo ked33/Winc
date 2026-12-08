@@ -25,3 +25,11 @@ fn commands_match_chinese_and_english_names() {
     assert!(titles("区分大小写").is_empty());
     assert!(titles("快捷键").contains(&"快捷键"));
 }
+
+#[test]
+fn quick_open_is_found_by_its_common_names() {
+    for query in ["快速打开", "quick open", "QUICKOPEN"] {
+        let hits = search_palette(query);
+        assert_eq!(palette()[hits[0]], Action::QuickOpen);
+    }
+}

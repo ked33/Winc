@@ -776,8 +776,31 @@ impl App {
         true
     }
 
-    /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
+    /// 命令当前是否可用；执行和命令面板共用同一组条件。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        self.action_unavailable_reason(action).is_none()
+    }
+
+    /// 命令不可用的原因；可用时返回 `None`。只读取当前状态，不启动任务。
+    pub(in crate::app) fn action_unavailable_reason(&self, action: Action) -> Option<&'static str> {
+        use crate::keymap::Module;
+
+        // 模块关闭时先说明启用入口，不继续检查该模块的文档或面板状态。
+        match action.module() {
+            Some(Module::Git) if !self.git_enabled() => {
+                return Some(t!("cmd-unavailable-git-module"));
+            }
+            Some(Module::Terminal) if !self.terminal_enabled() => {
+                return Some(t!("cmd-unavailable-terminal-module"));
+            }
+            Some(Module::Remote) if !self.remote_enabled() => {
+                return Some(t!("cmd-unavailable-remote-module"));
+            }
+            Some(Module::Lsp) if !self.lsp_enabled() => {
+                return Some(t!("cmd-unavailable-lsp-module"));
+            }
+            _ => {}
+        }
         if !self.sidebar_has_folder()
             && (action.group() == Group::Tree
                 || action == Action::CopyAsPrompt
@@ -787,74 +810,95 @@ impl App {
                         Action::Cut | Action::Copy | Action::Paste | Action::SelectAll
                     ))
         {
-            return false;
+            return Some(t!("cmd-unavailable-folder"));
         }
         match action {
             Action::CompareSelectedFiles
                 if self.focus != Focus::Tree || self.tree_selected_files().len() != 2 =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-compare-files"));
             }
-            Action::OpenWithDefaultApp if self.shortcut_target().is_none() => return false,
+            Action::OpenWithDefaultApp if self.shortcut_target().is_none() => {
+                return Some(t!("cmd-unavailable-file"));
+            }
             Action::CloseTabsLeft | Action::CloseTabsRight | Action::CloseSavedTabs
                 if self.editor.active.is_none() =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-tab"));
             }
             Action::CloseOtherTerminals
                 if self.terminal.tab().is_none() || self.terminal.tabs.len() < 2 =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-terminal-tabs"));
             }
-            Action::LspLog if !self.lsp_log_available() => return false,
-            Action::LspProblems if !self.lsp_running() => return false,
+            Action::LspLog if !self.lsp_log_available() => {
+                return Some(t!("cmd-unavailable-lsp-log"));
+            }
+            Action::LspProblems if !self.lsp_running() => {
+                return Some(t!("cmd-unavailable-lsp-running"));
+            }
             Action::Save | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-text-document"));
             }
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
-                return false;
+                return Some(t!("cmd-unavailable-file-comparison"));
             }
-            Action::RunConfiguration if self.editor.root().is_none() => return false,
+            Action::RunConfiguration if self.editor.root().is_none() => {
+                return Some(t!("cmd-unavailable-folder"));
+            }
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
-                return self.focus == Focus::Tree
-                    && self
+                return (self.focus != Focus::Tree
+                    || self
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.current_path().is_some());
+                        .is_none_or(|ws| ws.current_path().is_none()))
+                .then(|| t!("cmd-unavailable-tree-selection"));
             }
-            Action::RunCurrentFile if !self.may_run_active_file() => return false,
+            Action::RunCurrentFile if !self.may_run_active_file() => {
+                return Some(t!("cmd-unavailable-runnable-file"));
+            }
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
-                return self.editor.active().is_some_and(|doc| doc.can_preview());
+                return self
+                    .editor
+                    .active()
+                    .is_none_or(|doc| !doc.can_preview())
+                    .then(|| t!("cmd-unavailable-preview"));
             }
             Action::ToggleOtherTerminalPanel
                 if !self
                     .terminal
                     .dock_has_tabs(crate::app::terminal::Dock::Other) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-other-terminal-panel"));
             }
             // 两侧面板都在用时，各终端分别移到另一侧，不再整体换位置。
-            Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => return false,
+            Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => {
+                return Some(t!("cmd-unavailable-terminal-position"));
+            }
             Action::MoveTerminalToEditor | Action::MoveTerminalToOtherDock
                 if self.terminal.editor_at(self.terminal.group_at).is_some()
                     || self.terminal.tab().is_none() =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-panel-terminal"));
             }
             Action::MoveTerminalToPanel
                 if !self.terminal_in_editor()
                     || !self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-editor-terminal"));
             }
             // 编辑提交说明只在日志里可用；其余位置同一个键执行其他命令。
-            Action::GitRewordCommit if !self.log_focused() => return false,
+            Action::GitRewordCommit if !self.log_focused() => {
+                return Some(t!("cmd-unavailable-git-log"));
+            }
             // 日志中的 F2 只编辑提交说明，不重命名符号。
-            Action::LspRename if self.log_focused() => return false,
+            Action::LspRename if self.log_focused() => {
+                return Some(t!("cmd-unavailable-editor-focus"));
+            }
             // 语言服务器作用于编辑区文档的命令在 Git 面板中不可用，同一个键交给面板处理。
             Action::LspNextProblem
             | Action::LspPreviousProblem
@@ -864,10 +908,12 @@ impl App {
             | Action::LspRename
                 if self.focus == Focus::GitPanel =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-editor-focus"));
             }
             // 没有支持代码操作的服务器时不可用：IDEA 方案中同一个键 `⌥↩` 选中全部匹配。
-            Action::LspCodeActions if !self.lsp_code_actions_available() => return false,
+            Action::LspCodeActions if !self.lsp_code_actions_available() => {
+                return Some(t!("cmd-unavailable-lsp-code-actions"));
+            }
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel
@@ -882,46 +928,54 @@ impl App {
                         | Action::GitGoToRevision
                 ) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-editor-focus"));
             }
             // 转到子提交、父提交只在日志的提交列表上可用：文件列表里 `←` 是返回。
             Action::GitGoToChildCommit | Action::GitGoToParentCommit
                 if !self.log_list_focused() =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-git-log-list"));
             }
             // 只有打开的目录还不是仓库时才能初始化。
             Action::GitInit if self.editor.root().is_none() || self.git.root.is_some() => {
-                return false;
+                return Some(t!("cmd-unavailable-non-repository"));
             }
-            Action::StopConfiguration if !self.run_config_running() => return false,
+            Action::StopConfiguration if !self.run_config_running() => {
+                return Some(t!("cmd-unavailable-running-config"));
+            }
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
             // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode | Action::MarkdownTypewriterMode => {
                 if !self.markdown_writing() {
-                    return false;
+                    return Some(t!("cmd-unavailable-markdown"));
                 }
             }
             Action::InsertLineAbove | Action::InsertLineBelow if self.markdown_table_context() => {
-                return false;
+                return Some(t!("cmd-unavailable-markdown-table-insert"));
             }
             action if action.markdown_table_op().is_some() => {
                 if !self.markdown_table_context() {
-                    return false;
+                    return Some(t!("cmd-unavailable-markdown-table"));
                 }
             }
-            action if action.markdown_only() && !self.markdown_keys() => return false,
-            Action::EditRunConfigurations if self.editor.root().is_none() => return false,
+            action if action.markdown_only() && !self.markdown_keys() => {
+                return Some(t!("cmd-unavailable-markdown-keys"));
+            }
+            Action::EditRunConfigurations if self.editor.root().is_none() => {
+                return Some(t!("cmd-unavailable-folder"));
+            }
             // 只在 `.http` 请求文件中可用；其余文件中同一个键执行其他命令。
-            Action::SendHttpRequest if !self.active_is_http() => return false,
+            Action::SendHttpRequest if !self.active_is_http() => {
+                return Some(t!("cmd-unavailable-http"));
+            }
             // 窗格的命令只在有东西可拆、可换时可用，否则同一个键执行其他命令或交给终端。
             Action::SplitRight | Action::SplitDown if self.editor.active.is_none() => {
-                return false;
+                return Some(t!("cmd-unavailable-tab"));
             }
             Action::MoveToSplitRight | Action::MoveToSplitDown
                 if self.editor.active.is_none() || self.editor.tab_count() < 2 =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-multiple-tabs"));
             }
             Action::MoveToNewWindow
                 if !self
@@ -929,7 +983,7 @@ impl App {
                     .active()
                     .is_some_and(crate::app::workspace::tab_windows::movable) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-movable-tab"));
             }
             Action::Unsplit
             | Action::NextPane
@@ -937,36 +991,32 @@ impl App {
             | Action::ToggleExpandedPane
                 if !self.editor.panes.is_split() =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-split"));
             }
             Action::NextTerminalPane | Action::PreviousTerminalPane
                 if self.terminal.tab().is_none_or(|t| t.pane_count() < 2) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-split-terminal"));
             }
             // 只有打开的目录在远端主机上时才有连接可断开。
             Action::RemoteDisconnect
                 if !self.editor.root().is_some_and(winc_backend::is_remote) =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-remote-folder"));
             }
             // 模块已经启用时没有要启用的；启用后内置终端的各条命令列出。
-            Action::EnableTerminal if self.terminal_enabled() => return false,
+            Action::EnableTerminal if self.terminal_enabled() => {
+                return Some(t!("cmd-unavailable-terminal-enabled"));
+            }
             // Windows 安装包、deb 包已经把 `winc` 放进 `PATH`，没有要安装的。
             Action::InstallShellCommand | Action::UninstallShellCommand
                 if crate::shell_command::placement().is_none() =>
             {
-                return false;
+                return Some(t!("cmd-unavailable-shell-placement"));
             }
             _ => {}
         }
-        match action.module() {
-            Some(crate::keymap::Module::Git) => self.git_enabled(),
-            Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
-            Some(crate::keymap::Module::Remote) => self.remote_enabled(),
-            Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
-            None => true,
-        }
+        None
     }
 
     /// 打开文件树中选中的条目：目录切换展开状态，文件在编辑区打开，选中了多项时打开其中的
