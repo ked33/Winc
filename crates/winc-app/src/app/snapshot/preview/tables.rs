@@ -373,8 +373,11 @@ fn clicking_the_lower_half_of_a_tall_empty_cell_keeps_the_caret_in_that_cell() {
         cell
     };
 
-    for (width, zoom, horizontal) in [(980.0, 100, false), (500.0, 125, true)] {
+    for (width, zoom, horizontal) in [(980.0, 100, false), (320.0, 125, true)] {
         let (mut app, dir) = live_doc("md-table-tall-empty-cell", source);
+        app.config.ui_animations = Some(false);
+        // live_doc 会打开父目录；固定预览宽度，避免侧栏挤占窄视口。
+        app.set_sidebar(false);
         resize_table_view(&mut app, (width, 1000.0));
         app.config.ui_zoom = Some(zoom);
         app.apply_zoom();
@@ -395,8 +398,20 @@ fn clicking_the_lower_half_of_a_tall_empty_cell_keeps_the_caret_in_that_cell() {
         for vertical in [0.2, 0.65, 0.93] {
             for horizontal in [0.2, 0.8] {
                 let cell = cell_box(&app);
+                let md = &app.preview.markdown;
+                let y = cell.y + cell.h * vertical;
+                // 缩放后高行可能超出视口；滚动到同一格内比例处，再读取窗口坐标。
+                let scroll = (md.scroll() + y - (md.area.y + md.area.h / 2.0))
+                    .clamp(0.0, (md.height - md.area.h).max(0.0));
+                table_scroll_to(&mut app, scroll);
+                settle(&mut app);
+                let cell = cell_box(&app);
                 let at = (cell.x + cell.w * horizontal, cell.y + cell.h * vertical);
-                assert!(app.preview.markdown.area.contains(at.0, at.1));
+                let area = app.preview.markdown.area;
+                assert!(
+                    area.contains(at.0, at.1),
+                    "zoom={zoom}, vertical={vertical}, horizontal={horizontal}, cell={cell:?}, area={area:?}, click={at:?}"
+                );
                 assert_eq!(laid::source_at(&app, at.0, at.1), Some(expected));
                 super::click(&mut app, at);
                 settle(&mut app);
