@@ -1168,7 +1168,29 @@ fn backspace_on_a_new_empty_item_removes_the_marker_then_the_line() {
     assert_eq!(with_caret(&app), "1. aa\n2. bb\n3.   |\n4. cc\n");
     press_live(&mut app, Backspace);
     assert_eq!(with_caret(&app), "1. aa\n2. bb\n|\n3. cc\n");
-    assert!(live_caret_x(&app).abs() < 0.5);
+    let doc = app.editor.active().unwrap();
+    let rope = doc.text().rope().unwrap();
+    assert_eq!(
+        doc.selection,
+        winc_core::Selection::point(rope.line_to_char(2))
+    );
+    let source = doc_text(&app);
+    let caret = app.live_caret_source().unwrap();
+    let blank = laid(&app).caret_point(caret).unwrap();
+    let above = laid(&app).caret_point(source.find("bb").unwrap()).unwrap();
+    let below = laid(&app).caret_point(source.find("cc").unwrap()).unwrap();
+    // 单个空行仍在同一个列表中，沿用正文缩进；只有额外的空行才会成为靠左的顶层空段落。
+    assert!((blank.0 - above.0).abs() < 0.5, "{blank:?} {above:?}");
+    assert!(
+        above.1 < blank.1 && blank.1 < below.1,
+        "{above:?} {blank:?} {below:?}"
+    );
+    settle(&mut app);
+    let settled = laid(&app).caret_point(caret).unwrap();
+    assert!(
+        (settled.0 - blank.0).abs() < 0.5 && (settled.1 - blank.1).abs() < 0.5,
+        "空行光标在重绘后应保持位置：{blank:?} {settled:?}"
+    );
     press_live(&mut app, Backspace);
     assert_eq!(with_caret(&app), "1. aa\n2. bb|\n3. cc\n");
     let _ = std::fs::remove_dir_all(&dir);
