@@ -55,6 +55,9 @@ impl Cost {
                     && over.as_deref().is_none_or(|node| self.node(node, next))
                     && under.as_deref().is_none_or(|node| self.node(node, next))
             }
+            Node::XArrow(_, above, below) => {
+                self.node(above, next) && below.as_deref().is_none_or(|node| self.node(node, next))
+            }
             Node::Fenced(left, body, right) => {
                 self.text(left) && self.text(right) && self.node(body, next)
             }
@@ -110,6 +113,7 @@ mod tests {
             "x^2 + y^2 = z^2",
             r"\frac{a+b}{c} + \sqrt{x}",
             r"\sum_{i=1}^{n} i",
+            r"a \xrightarrow[b]{c} d",
             r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}",
         ] {
             assert!(idle_math(tex), "{tex}");
@@ -140,6 +144,13 @@ mod tests {
             part;
             TEXT_BYTES / PART_BYTES + 1
         ])));
+        let long_label = "x".repeat(PART_BYTES + 1);
+        for tex in [
+            format!(r"\xrightarrow{{\text{{{long_label}}}}}"),
+            format!(r"\xrightarrow[\text{{{long_label}}}]{{a}}"),
+        ] {
+            assert!(!idle_math(&tex), "上下标签都必须遵守文本预算");
+        }
         assert!(bounded(&grid(4, 8)));
         assert!(!bounded(&grid(5, 8)));
         assert!(!bounded(&grid(9, 1)));

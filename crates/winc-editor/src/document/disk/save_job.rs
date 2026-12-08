@@ -238,7 +238,7 @@ impl Document {
             }
             Content::Large(large) => Snapshot::Large {
                 text: Box::new(large.try_clone()?),
-                bom: self.encoding == Encoding::Utf8Bom,
+                encoding: self.encoding,
             },
         };
         Ok(SaveJob {
