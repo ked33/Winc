@@ -663,9 +663,15 @@ fn untitled_tabs_show_an_empty_sidebar_without_losing_the_workspace() {
     assert!(app.tree_sticky().is_empty());
     assert_eq!(app.tree_row_at(app.layout.tree.y + 8.0), None);
     app.open_context_menu(MenuTarget::Project, (0.0, 0.0));
-    assert!(!menu_commands(&app).iter().any(|(command, _)| matches!(
+    let commands = menu_commands(&app);
+    assert!(commands.contains(&(MenuCommand::CloseFolder, false)));
+    assert!(!commands.iter().any(|(command, _)| matches!(
         command,
-        MenuCommand::CloseFolder | MenuCommand::CloseProject
+        MenuCommand::CloseProject
+            | MenuCommand::AddFolder
+            | MenuCommand::SaveProject
+            | MenuCommand::SaveProjectAs
+            | MenuCommand::RenameGroup
     )));
     app.overlays.context_menu = None;
     app.focus = Focus::Tree;
@@ -691,6 +697,12 @@ fn untitled_tabs_show_an_empty_sidebar_without_losing_the_workspace() {
     paint(&mut app);
     assert!(app.sidebar_has_folder());
     assert!(!app.hits.tree_tools.is_empty());
+    app.open_context_menu(MenuTarget::Project, (0.0, 0.0));
+    let commands = menu_commands(&app);
+    assert!(commands.contains(&(MenuCommand::CloseFolder, true)));
+    assert!(commands.contains(&(MenuCommand::AddFolder, true)));
+    assert!(commands.contains(&(MenuCommand::SaveProject, true)));
+    app.overlays.context_menu = None;
     assert!(app.editor.document(file).unwrap().is_dirty());
     assert_eq!(
         app.editor

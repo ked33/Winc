@@ -345,7 +345,7 @@ impl App {
             return;
         };
         let mut group = Vec::new();
-        if self.can_add_folder() {
+        if workspace.is_some() {
             group.push(MenuEntry::Item(MenuCommand::AddFolder, true));
             // 单独打开着一组中的打开的目录：可以就地恢复这一组。
             let current = (self.editor.root())
