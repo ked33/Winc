@@ -137,17 +137,41 @@ flowchart TD
 ";
 
 #[test]
-fn wide_diagrams_shrink_to_fit_the_page() {
+fn wide_diagrams_fit_without_shrinking_below_readable_type() {
     let (mut app, dir) = live_doc(
         "md-mermaid-wide",
         &format!("前文\n\n{WIDE_DIAGRAM}\n后文\n"),
     );
-    // 只显示预览和分栏（较窄）时都完整显示整张图：缩小字号重排，左侧的空白不计入宽度。
+    // 宽视口完整放下，窄分栏遵守上游字号下限；不能为了强行塞下固定边距把文字继续缩小。
     for mode in [PreviewMode::Preview, PreviewMode::Split] {
         app.set_preview_mode(mode);
         settle(&mut app);
         let over = crate::view::preview::markdown::tests::overflow(&app);
-        assert!(over <= 0.5, "{mode:?} 超出 {over}");
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let label_size = laid
+            .blocks
+            .iter()
+            .flat_map(|block| block.block.items.iter())
+            .find_map(|item| match item {
+                winc_typeset::Item::Text { text, font, .. } if text.contains("Next.js") => {
+                    Some(font.size)
+                }
+                _ => None,
+            })
+            .expect("流程图中保留节点文字");
+        let minimum = laid.key.base * 0.875 * 0.5;
+        assert!(
+            label_size >= minimum - 0.01,
+            "{mode:?}: {label_size} < {minimum}"
+        );
+        if mode == PreviewMode::Preview {
+            assert!(over <= 0.5, "宽视口超出 {over}");
+        } else if over > 0.5 {
+            assert!(
+                (label_size - minimum).abs() < 0.01,
+                "仅到达字号下限时允许溢出"
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

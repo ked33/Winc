@@ -607,6 +607,12 @@ fn status_bar_menus_sit_above_the_status_bar() {
     }
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    // 固定项目根目录，打开 src/main.rs 时仍从含 80 个文件的根目录弹出菜单。
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("fixture.winc-project")));
     app.open_path(&root.join("src/main.rs"));
     paint(&mut app);
     let bar = app.layout.status;
@@ -615,6 +621,7 @@ fn status_bar_menus_sit_above_the_status_bar() {
     paint(&mut app);
     let level = &app.popup().unwrap().levels[0];
     assert!(level.rect.bottom() <= bar.y, "{:?} {bar:?}", level.rect);
+    assert!(level.rows.len() >= 80, "菜单必须包含根目录中的文件");
     assert!(level.content > level.rect.h, "放不下的部分滚动");
     app.dismiss_popup();
 

@@ -116,6 +116,7 @@ impl App {
     /// 移动超过 [`THRESHOLD`] 后进入拖动状态：在标签栏上按鼠标位置调整标签顺序，在其他位置记下
     /// 松开后放到哪里。
     pub(in crate::app) fn drag_tab(&mut self, (x, y): (f32, f32)) {
+        let tree_shown = self.sidebar_has_folder();
         let Some(drag) = &mut self.tabs.drag else {
             return;
         };
@@ -129,6 +130,9 @@ impl App {
         self.pointer.expand_tab = None;
         if let Some(id) = gather {
             self.gather_tab_group(id);
+        }
+        if self.sidebar_has_folder() != tree_shown {
+            self.relayout();
         }
         let outside = self.outside_tab_bar((x, y));
         let Some(drag) = &mut self.tabs.drag else {
@@ -193,10 +197,14 @@ impl App {
 
     /// 结束拖动但不放到其他窗格（切到其他应用时收不到松开）。
     pub(in crate::app) fn cancel_tab_drag(&mut self) {
+        let tree_shown = self.sidebar_has_folder();
         self.panes.drop = None;
         self.tabs.save_into = None;
         self.tabs.drag = None;
         self.finish_terminal_drag_panel();
+        if self.sidebar_has_folder() != tree_shown {
+            self.relayout();
+        }
         self.request_redraw();
     }
 
@@ -204,9 +212,18 @@ impl App {
     ///
     /// 没有形成拖动（仍是单击）时不移动；按在多选的标签上时只选它。
     pub(in crate::app) fn release_tab(&mut self) {
-        let Some(drag) = self.tabs.drag.take() else {
+        let Some(drag) = self.tabs.drag else {
             return;
         };
+        // 未命名标签结束拖动后文件树会重新隐藏，先按仍显示的树计算另存目标。
+        let save_into = (drag.moving && drag.outside)
+            .then(|| self.tab_save_dir_at(&self.dragged_block(drag), self.pointer.mouse))
+            .flatten();
+        let tree_shown = self.sidebar_has_folder();
+        self.tabs.drag = None;
+        if self.sidebar_has_folder() != tree_shown {
+            self.relayout();
+        }
         if !drag.moving {
             if drag.grouped {
                 self.tabs.marked.clear();
@@ -224,7 +241,7 @@ impl App {
                     .any(|id| self.editor.document(*id).is_some_and(|doc| !doc.terminal));
             self.panes.drop = None;
             self.tabs.save_into = None;
-            if let Some(dir) = self.tab_save_dir_at(&docs, self.pointer.mouse) {
+            if let Some(dir) = save_into {
                 self.start_save_entry(drag.id, dir);
             } else if let Some((mut drop, _)) = self.editor_terminal_panel_drop(&docs) {
                 for document in docs {

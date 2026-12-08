@@ -217,16 +217,41 @@ fn dropping_an_untitled_tab_on_a_folder_saves_it_there() {
     app.run(winc_editor::Command::Insert("draft".into()));
     let id = app.editor.active().unwrap().id;
     paint(&mut app);
+    assert!(!app.sidebar_has_folder());
     let (x, y) = tab_point(&app, 0);
     app.on_mouse_move(x, y);
     app.on_mouse_down(MouseButton::Left);
-    let (x, y) = tree_row_center(&app, 0);
+    app.on_mouse_move(x + 10.0, y);
+    paint(&mut app);
+    assert!(app.sidebar_has_folder(), "拖动期间露出保存目标");
+    app.cancel_tab_drag();
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        !app.sidebar_has_folder(),
+        "取消拖动后恢复未命名文件的空侧栏"
+    );
+
+    paint(&mut app);
+    let (x, y) = tab_point(&app, 0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 10.0, y);
+    paint(&mut app);
+    let (x, y) = tree_row_center(&app, row_of(&app, "src"));
     app.on_mouse_move(x, y);
     app.on_mouse_up(MouseButton::Left);
+    assert!(app.sidebar_has_folder(), "输入另存名字期间保持目标目录可见");
     let src = dir.join("src");
     let input = app.panels.name_input.as_ref().unwrap();
     assert_eq!((&input.dir, input.field.text()), (&src, "untitled.txt"));
 
+    app.close_name_input();
+    assert!(!app.sidebar_has_folder());
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.editor.document(id).unwrap().is_dirty());
+    assert!(!src.join("untitled.txt").exists());
+    app.start_save_entry(id, src.clone());
+    assert!(app.sidebar_has_folder());
     app.submit_name_input();
     let path = src.join("untitled.txt");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
@@ -438,7 +463,7 @@ fn image_bytes_16() -> Vec<u8> {
 }
 
 #[test]
-fn close_tab_key_closes_the_window_once_no_tab_is_left() {
+fn close_tab_key_closes_a_macos_window_and_preserves_other_platforms_start_page() {
     use crate::app::snapshot::editor::navigation::press;
     use crate::keymap::KeyCode::Char;
 
@@ -461,12 +486,10 @@ fn close_tab_key_closes_the_window_once_no_tab_is_left() {
     app.run_action(crate::keymap::Action::CloseTab);
     assert!(!app.window.hidden && !app.closing.quit_requested);
 
-    // 没有标签时再按一次：关闭窗口（#850）。macOS 上应用不退出（留在程序坞中）；其他系统上关的是
-    // 最后一个窗口，应用退出。
+    // 没有标签时再按一次：macOS 关闭窗口并保留应用；其他平台保留开始页，避免重复按键退出。
     close(&mut app);
-    let macos = cfg!(target_os = "macos");
-    assert_eq!(app.window.hidden, macos);
-    assert_eq!(app.closing.quit_requested, !macos);
+    assert_eq!(app.window.hidden, cfg!(target_os = "macos"));
+    assert!(!app.closing.quit_requested);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -764,20 +787,25 @@ fn double_clicking_the_empty_tab_area_opens_an_untitled_file() {
 }
 
 #[test]
-fn close_tab_key_closes_the_window_once_no_tab_is_left_without_quitting() {
+fn a_custom_close_tab_key_preserves_the_empty_window_policy() {
     use crate::app::snapshot::editor::navigation::press;
-    use crate::keymap::KeyCode::Char;
+    use crate::keymap::{Action, KeyCode, Mods, Os, Stroke};
 
-    let dir = search_folder("close-tab-key");
+    let dir = search_folder("close-tab-key-custom");
     let mut app = app_with(&dir.join("Cargo.toml"), false);
     app.config.quit_on_last_tab_close = Some(false);
-    app.config.quit_on_last_tab_close = Some(false);
-    assert_eq!(app.editor.documents.len(), 1);
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
-    let close = |app: &mut App| match cfg!(target_os = "macos") {
-        true => press(app, &["cmd"], Char('w')),
-        false => press(app, &["ctrl"], crate::keymap::KeyCode::F(4)),
+    let stroke = Stroke {
+        key: KeyCode::F(12),
+        mods: Mods::CTRL | Mods::ALT,
     };
+    app.config.shortcuts.insert(
+        Action::CloseTab.id(),
+        vec![crate::keymap::binding_spec(stroke, None, Os::CURRENT)],
+    );
+    assert!(crate::keymap::install_from(&app.config).is_empty());
+    assert_eq!(app.editor.documents.len(), 1);
+    // 自定义按键也走相同的空窗口策略，而不是只处理内置的 ⌘W / Ctrl+F4。
+    let close = |app: &mut App| press(app, &["ctrl", "alt"], KeyCode::F(12));
 
     // 有标签时关闭标签，窗口不关。
     assert!(close(&mut app));

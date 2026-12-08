@@ -90,6 +90,13 @@ fn opening_a_restored_file_reuses_its_tab_and_keeps_the_requested_position() {
     };
     let app = launch(&args, state, None);
     assert_eq!(app.editor.documents.len(), 2);
+    let restored_paths: Vec<_> = app
+        .editor
+        .documents
+        .iter()
+        .filter_map(|doc| doc.path.as_ref())
+        .collect();
+    assert_eq!(restored_paths, paths.iter().collect::<Vec<_>>());
     let active = app.editor.active().unwrap();
     assert_eq!(active.path.as_deref(), Some(paths[1].as_path()));
     assert_eq!(

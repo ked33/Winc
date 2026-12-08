@@ -543,11 +543,13 @@ fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     let new = dir.join("new.txt");
     std::fs::write(&a, "a").unwrap();
     std::fs::write(&new, "new").unwrap();
-    let mut app = blank_app(false);
-    app.open_path(&a);
-    app.open_path(&b);
+    // 直接建立无目录的旧现场；普通打开文件会按本地规则跟随父目录。
+    let mut editor = Editor::default();
+    editor.open(&a);
+    editor.open(&b);
+    editor.active = Some(0);
+    let app = App::for_test(editor, Config::default());
     assert!(app.editor.root().is_none());
-    app.activate_tab(0);
     let template = crate::winc::Template {
         config_path: None,
         state_path: Some(state_path.clone()),

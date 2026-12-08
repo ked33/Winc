@@ -148,6 +148,19 @@ fn rendered_search_resumes_after_the_deferred_text_is_ready() {
     app.search_changed();
     assert!(app.preview.markdown.find_doc.is_none());
     finish_document(&mut app);
+    assert!(
+        app.bars.search.current_match().is_some() || app.bars.find.pending_jump.is_some(),
+        "补齐全文后应立即重放定位，未扫描到结果时保留分帧查找请求"
+    );
+    // 排版完成后，全文查找仍按每帧预算推进，须等待扫描到文档尾部。
+    for _ in 0..32 {
+        if app.bars.search.is_complete() && app.bars.find.pending_jump.is_none() {
+            break;
+        }
+        draw_once(&mut app);
+    }
+    assert!(app.bars.search.is_complete());
+    assert!(app.bars.find.pending_jump.is_none());
     assert_eq!(app.bars.search.matches().len(), 1);
     assert_eq!(app.markdown_selected_text().as_deref(), Some("Tail marker"));
     assert!(app.preview.markdown.scroll() > app.preview.markdown.area.h);

@@ -417,17 +417,6 @@ pub fn renumber_from<'a>(line: &str, above: impl Iterator<Item = &'a str>) -> Ve
     found
 }
 
-/// 光标所在行是否为最外层、无内容的非任务列表项（如 `- |`、`4. |`），且记号后恰好一个空白：
-/// 退格时移除记号，光标留在行首的空行上，再退格才删去该行。
-pub fn is_empty_top_level_list_marker(before: &str, after: &str) -> bool {
-    let p = parse(before);
-    p.quote.is_empty()
-        && p.indent.is_empty()
-        && p.rest.is_empty()
-        && after.trim().is_empty()
-        && matches!(&p.marker, Some(m) if !m.task && m.gap.len() == 1)
-}
-
 /// 列表项 `below` 与 `above`（从上方最近的非空行起向上的各行）里同一层最近的一项是否属于同一
 /// 个列表：记号同种，中间只隔着上一项的子项、续行和至多一个空行。
 pub fn same_list<'a>(below: &str, above: impl Iterator<Item = &'a str>) -> bool {
@@ -640,12 +629,6 @@ pub fn backspace(before: &str, after: &str) -> Option<Edit> {
         after: 0,
         text,
     };
-    if p.marker
-        .as_ref()
-        .is_some_and(|m| !m.task && m.gap.len() > 1)
-    {
-        return None;
-    }
     if p.marker.is_some() && p.rest.trim().is_empty() && after.trim().is_empty() {
         // 空项不需要正文的续段缩进，否则残留空格会让光标进入下一项的编辑范围。
         return Some(Edit {

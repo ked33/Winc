@@ -111,8 +111,10 @@ fn search_finds_settings_on_every_page() {
         Setting::AutoPair(winc_config::AutoPair::Cjk),
     ]);
     all.extend(page.into_iter().flat_map(|section| section.items));
+    // 保存时清理的说明明确排除 Markdown，也会命中搜索。
+    all.push(Setting::TrimTrailingWhitespace);
     assert_eq!(rows, all);
-    assert_eq!(titles, ["外观", "编辑器", "Markdown"]);
+    assert_eq!(titles, ["外观", "编辑器", "Markdown", "格式化"]);
 
     search(&mut app, "中键");
     assert_eq!(

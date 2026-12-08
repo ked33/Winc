@@ -253,7 +253,9 @@ pub(super) const COMMON: &[PresetRow] = &[
     ),
     row(InsertLineBelow, EditorText, &["cmd+enter"], &["ctrl+enter"]),
     row(InsertLineAbove, EditorText, &["alt+enter"], &["alt+enter"]),
-    // Markdown 的写作命令：两套方案都按专门的 Markdown 编辑器的默认键。
+    // Markdown 的写作命令：各方案共用，不受 Eclipse 对普通编辑命令的保留键限制。
+    // 粗体与 VS Code 侧栏开关同键：没有选区时让给侧栏开关。
+    row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownHeading1, Markdown, &["cmd+1"], &["ctrl+1"]),
     row(MarkdownHeading2, Markdown, &["cmd+2"], &["ctrl+2"]),
     row(MarkdownHeading3, Markdown, &["cmd+3"], &["ctrl+3"]),
@@ -334,7 +336,6 @@ pub(super) const COMMON_LINUX: &[PresetRow] = &[
 /// IDEA 方案。
 pub(super) const IDEA: &[PresetRow] = &[
     row(MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]),
-    row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(MarkdownCode, Markdown, &["shift+cmd+c"], &["ctrl+shift+c"]),
     row(
@@ -763,8 +764,6 @@ pub(super) const VSCODE: &[PresetRow] = &[
         &[],
     ),
     row(RevealInFinder, NotEditor, &["alt+cmd+r"], &["shift+alt+r"]),
-    // 与侧栏开关同键：没有选区时让给侧栏开关。
-    row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(CopyActivePath, Global, &["cmd+k p"], &["ctrl+k p"]),
     row(RevealActiveFile, Global, &["cmd+k r"], &["ctrl+k r"]),

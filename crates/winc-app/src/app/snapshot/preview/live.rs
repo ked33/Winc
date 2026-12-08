@@ -1155,10 +1155,9 @@ fn enter_in_the_middle_of_a_list_leaves_the_items_below_rendered() {
     }
 }
 
-/// 列表中新增的空项上退格：先逐个删去多打的空格，再去掉记号、光标回到行首的空行，最后才删去
-/// 该行回到上一项的末尾。
+/// 列表中新增的空项上退格：一次移除空白与记号，光标留在原有空行；再退格才删除空行。
 #[test]
-fn backspace_on_a_new_empty_item_steps_back_one_level_at_a_time() {
+fn backspace_on_a_new_empty_item_removes_the_marker_then_the_line() {
     use winit::keyboard::NamedKey::{Backspace, Enter};
 
     let (mut app, dir) = live_doc("md-list-backspace", "1. aa\n2. bb\n3. cc\n");
@@ -1167,15 +1166,8 @@ fn backspace_on_a_new_empty_item_steps_back_one_level_at_a_time() {
     app.insert_typed_text("  ".into());
     settle(&mut app);
     assert_eq!(with_caret(&app), "1. aa\n2. bb\n3.   |\n4. cc\n");
-    for expected in [
-        "1. aa\n2. bb\n3.  |\n4. cc\n",
-        "1. aa\n2. bb\n3. |\n4. cc\n",
-    ] {
-        press_live(&mut app, Backspace);
-        assert_eq!(with_caret(&app), expected);
-    }
     press_live(&mut app, Backspace);
-    assert_eq!(with_caret(&app), "1. aa\n2. bb\n\n|\n3. cc\n");
+    assert_eq!(with_caret(&app), "1. aa\n2. bb\n|\n3. cc\n");
     assert!(live_caret_x(&app).abs() < 0.5);
     press_live(&mut app, Backspace);
     assert_eq!(with_caret(&app), "1. aa\n2. bb|\n3. cc\n");
@@ -1195,11 +1187,14 @@ fn task_items_draw_one_box_each() {
 
     let (mut app, dir) = live_doc("md-task-delete", "- [ ] dd\n- [ ] gg\n- [ ] hh\n");
     put_caret(&mut app, "gg", true);
-    for _ in 0..4 {
+    // 两次删去正文，第三次整体移除空任务项的标记。
+    for _ in 0..3 {
         press_live(&mut app, Backspace);
     }
-    assert_eq!(with_caret(&app), "- [ ] dd\n\n|\n- [ ] hh\n");
+    assert_eq!(with_caret(&app), "- [ ] dd\n|\n- [ ] hh\n");
     let laid_text = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     assert!(!laid_text.contains("[ ]"), "{laid_text:?}");
+    press_live(&mut app, Backspace);
+    assert_eq!(with_caret(&app), "- [ ] dd|\n- [ ] hh\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

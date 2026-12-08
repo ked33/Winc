@@ -160,9 +160,16 @@ fn moving_within_the_same_slot_still_requests_a_redraw() {
     let (mut app, dir) = drag_doc("md-block-redraw", "甲\n\n乙\n");
     let (hx, y) = hover_block(&mut app, 0);
     app.on_mouse_down(MouseButton::Left);
+    // 先跨过拖动阈值，再验证同一个插入目标里的微小移动。
+    app.on_mouse_move(hx, y + 4.0);
     paint(&mut app);
+    let target = app.preview.markdown.drag.session.as_ref().unwrap().target;
     app.clear_frame_dirty();
-    app.on_mouse_move(hx, y + 2.0);
+    app.on_mouse_move(hx, y + 6.0);
+    assert_eq!(
+        app.preview.markdown.drag.session.as_ref().unwrap().target,
+        target
+    );
     assert!(app.frame_dirty(), "同一插入目标内移动也要重绘浮层");
     app.on_mouse_up(MouseButton::Left);
     settle(&mut app);

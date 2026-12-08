@@ -403,6 +403,18 @@ pub(crate) fn restore_prepared(
         }
     }
 
+    // 已经打开的文件也按现场中的位置排列；open_pending 复用标签时不会移动它。
+    // 拆分现场随后按各窗格自己的顺序重排；这里只有前台标签可移动。
+    let mut ordered = Vec::new();
+    for id in opened.iter().flatten().copied() {
+        if !ordered.contains(&id)
+            && let Some(from) = editor.index_of(id).filter(|&at| at < editor.tab_count())
+        {
+            editor.move_document(from, ordered.len());
+            ordered.push(id);
+        }
+    }
+
     let mut terminal_active = None;
     if let Some(session) = session {
         let markers = restore_session_panes(editor, session, &opened, &[]);

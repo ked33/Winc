@@ -125,6 +125,9 @@ fn backspace_on_an_empty_list_line_removes_the_marker_without_padding() {
         ("+ |", "|"),
         ("10. |", "|"),
         ("12) |", "|"),
+        ("-  |", "|"),
+        ("- \t| \t", "|"),
+        ("1.   |", "|"),
         ("  - |", "  |"),
         ("> - |", "> |"),
         ("> >   10. |  ", "> >   |"),
@@ -420,18 +423,10 @@ fn task_boxes_are_found_after_quotes_and_markers() {
 
 #[test]
 fn extra_spaces_after_a_marker_are_deleted_one_by_one() {
-    // 记号后多于一个空格时按普通删除逐个删空格，不提前移除记号。
+    // 有正文的列表项仍逐个删除多打的空格；空项则由整项退出规则处理。
     assert_eq!(delete("-  "), None);
     assert_eq!(delete("1.   "), None);
-    assert_eq!(backspace("-  ", ""), None);
-    assert_eq!(backspace("- \t", " \t"), None);
-    assert_eq!(backspace("1.   ", ""), None);
-    assert!(is_empty_top_level_list_marker("- ", ""));
-    assert!(is_empty_top_level_list_marker("4. ", "  "));
-    assert!(!is_empty_top_level_list_marker("4.  ", ""));
-    assert!(!is_empty_top_level_list_marker("  - ", ""));
-    assert!(!is_empty_top_level_list_marker("- [ ] ", ""));
-    assert!(!is_empty_top_level_list_marker("- ", "乙"));
+    assert_eq!(backspace("- \t", "正文"), None);
 }
 
 /// 去掉中间的空行后，下一项与上一项是否属于同一个列表：记号同种才算。

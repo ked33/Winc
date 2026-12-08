@@ -134,13 +134,19 @@ impl TreeMotion {
 }
 
 impl App {
-    /// 侧栏是否显示目录；未命名文档显示空状态，工作区和会话仍保留供切回文件时使用。
+    /// 未命名文档平时显示空状态；拖动标签及输入另存名字期间露出保留的目录作为目标。
     pub(crate) fn sidebar_has_folder(&self) -> bool {
         self.editor.workspace.is_some()
-            && !self
-                .editor
-                .active()
-                .is_some_and(|doc| doc.path.is_none() && doc.title.is_none() && !doc.terminal)
+            && (self.tab_dragging()
+                || self
+                    .panels
+                    .name_input
+                    .as_ref()
+                    .is_some_and(|input| input.save.is_some())
+                || !self
+                    .editor
+                    .active()
+                    .is_some_and(|doc| doc.path.is_none() && doc.title.is_none() && !doc.terminal))
     }
 
     /// 返回侧栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
@@ -1008,7 +1014,11 @@ impl App {
         // 焦点不能留在已经不存在的输入框上；跳转条同样使用 `Focus::Prompt`，
         // 跳转条打开时保持焦点不变。
         if self.focus == Focus::Prompt && self.bars.goto_input.is_none() {
-            self.focus = Focus::Tree;
+            self.focus = if self.sidebar_has_folder() {
+                Focus::Tree
+            } else {
+                Focus::Editor
+            };
         }
         self.relayout();
         self.request_redraw();

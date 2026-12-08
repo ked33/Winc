@@ -78,10 +78,15 @@ pub(in crate::keymap) const ECLIPSE: &[PresetRow] = &[
         &["shift+alt+down"],
     ),
     row(JumpToBracket, Editor, &["shift+cmd+p"], &["ctrl+shift+p"]),
-    row(InsertLineBelow, Editor, &["shift+enter"], &["shift+enter"]),
+    row(
+        InsertLineBelow,
+        EditorText,
+        &["shift+enter"],
+        &["shift+enter"],
+    ),
     row(
         InsertLineAbove,
-        Editor,
+        EditorText,
         &["shift+cmd+enter"],
         &["ctrl+shift+enter"],
     ),
