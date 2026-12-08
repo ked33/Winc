@@ -504,6 +504,10 @@ workspace-stdin-truncated = 仅读取了标准输入的前 { $size } MB
 workspace-backup-locked = 此目录已在另一个 Winc 窗口中打开，此窗口未保存的修改不会自动备份
 workspace-backup-failed = 无法备份未保存的修改：{ $error }
 
+watcher-start-failed = { $name } 等 { $count } 个目录的实时监视暂不可用：{ $error }。将自动重试，也可使用“从磁盘重新加载”。
+
+## 命令不可用原因
+
 cmd-unavailable-git-module = 请先在设置中启用 Git 模块
 cmd-unavailable-terminal-module = 请先在设置中启用终端模块
 cmd-unavailable-remote-module = 请先在设置中启用 SSH 远程模块
@@ -543,4 +547,7 @@ cmd-unavailable-remote-folder = 请先打开 SSH 远端目录
 cmd-unavailable-terminal-enabled = 终端模块已经启用
 cmd-unavailable-shell-placement = 当前安装方式不支持此操作
 
-watcher-start-failed = { $name } 等 { $count } 个目录的实时监视暂不可用：{ $error }。将自动重试，也可使用“从磁盘重新加载”。
+close-wait-saving = 正在保存或备份，完成后关闭…
+close-wait-cancel = 取消关闭
+close-wait-not-saved = 文档仍有未保存的修改，已取消关闭。
+close-wait-backup-interrupted = 备份任务未完成，保留文档并重新确认保存。

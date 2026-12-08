@@ -607,6 +607,10 @@ workspace-stdin-truncated = Only the first { $size } MB of standard input was re
 workspace-backup-locked = This folder is open in another Winc window; unsaved changes in this window won’t be backed up automatically
 workspace-backup-failed = Couldn’t back up unsaved changes: { $error }
 
+watcher-start-failed = Live monitoring is unavailable for { $count } folder(s), including { $name }: { $error }. Retrying automatically; you can also Reload from Disk.
+
+## Command availability
+
 cmd-unavailable-git-module = Enable the Git module in Settings
 cmd-unavailable-terminal-module = Enable the terminal module in Settings
 cmd-unavailable-remote-module = Enable the SSH remote module in Settings
@@ -646,4 +650,7 @@ cmd-unavailable-remote-folder = Open a folder on an SSH host
 cmd-unavailable-terminal-enabled = The terminal module is already enabled
 cmd-unavailable-shell-placement = This installation does not support this operation
 
-watcher-start-failed = Live monitoring is unavailable for { $count } folder(s), including { $name }: { $error }. Retrying automatically; you can also Reload from Disk.
+close-wait-saving = Saving or backing up before closing…
+close-wait-cancel = Cancel Closing
+close-wait-not-saved = Closing was canceled because the document still has unsaved changes.
+close-wait-backup-interrupted = The backup did not complete. Keeping the document open for save confirmation.

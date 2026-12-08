@@ -59,10 +59,13 @@ fn discarding_a_tab_waits_for_its_pending_backup() {
     });
 
     app.close_tab(index);
+    assert!(app.closing_pending() && app.closing.prompt.is_none());
+    worker.join().unwrap();
+    app.collect_backups(false);
+    app.resume_pending_close();
     assert!(app.closing.prompt.is_some());
     app.answer_save_prompt(SaveChoice::Discard);
     assert!(app.backup.job.is_none());
-    worker.join().unwrap();
     assert!(!file.exists());
     drop(app);
     let _ = std::fs::remove_dir_all(root);
@@ -318,4 +321,40 @@ fn terminal_editor_disabled_module_does_not_leave_restored_empty_tabs() {
     assert!(app.editor.documents.is_empty());
     assert!(!app.terminal_in_editor());
     assert!(app.terminal.groups.is_empty());
+}
+
+#[test]
+fn changed_or_interrupted_backups_cannot_authorize_closing() {
+    let root = std::env::temp_dir().join(backup::untitled_name());
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.backup.root = Some(root.clone());
+    app.editor.new_untitled();
+    app.run(winc_editor::Command::Insert("draft".into()));
+    let (writes, removes, _) = app.backup_plan(false);
+    let [(id, revision, snapshot)] = writes.as_slice() else {
+        panic!("one draft")
+    };
+    let id = *id;
+    let file = snapshot.file.clone();
+    app.mark_written(
+        id,
+        file.clone(),
+        *revision,
+        Some(snapshot.header().to_owned()),
+    );
+    assert!(write_backups(writes, removes).is_empty());
+    app.run(winc_editor::Command::Insert(" newer".into()));
+    assert!(!app.completed_closing_backups().contains(&id));
+
+    let (send, done) = mpsc::channel();
+    app.backup.job = Some(BackupJob {
+        done,
+        files: vec![(id, file)],
+    });
+    drop(send);
+    app.collect_backups(false);
+    assert!(!app.backup.written.contains_key(&id));
+    assert!(!app.completed_closing_backups().contains(&id));
+    drop(app);
+    let _ = std::fs::remove_dir_all(root);
 }

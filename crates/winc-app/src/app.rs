@@ -1037,6 +1037,10 @@ impl App {
     ///
     /// 事件循环与测试中就地运行的任务都经由此处，事件与结果处理函数的对应关系只在此处定义。
     fn finished(&mut self, done: UserEvent) {
+        let closing_ready = matches!(
+            done,
+            UserEvent::Saved | UserEvent::BackedUp | UserEvent::FileWorked
+        );
         match done {
             UserEvent::GitStatus => self.poll_git(),
             UserEvent::GitContent => self.poll_git_content(),
@@ -1071,6 +1075,9 @@ impl App {
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
+        }
+        if closing_ready {
+            self.resume_pending_close();
         }
     }
 

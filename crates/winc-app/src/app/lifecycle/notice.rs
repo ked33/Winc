@@ -37,6 +37,8 @@ pub enum NoticeAction {
     Reconnect(PathBuf),
     /// 「取消」：取消正在进行的到远端主机的连接。
     CancelConnect,
+    /// 「取消关闭」：保留正在进行的写入，只撤销之后的关闭。
+    CancelClose,
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
     /// 在系统文件管理器中显示这个路径，如刚下载到本机的文件。
@@ -70,7 +72,10 @@ pub enum NoticeKind {
 impl NoticeAction {
     /// 是否这条提示说明的事情正在进行：提示条上显示转动的图标，而不是提醒图标。
     pub fn in_progress(&self) -> bool {
-        matches!(self, NoticeAction::CancelConnect | NoticeAction::CancelCopy)
+        matches!(
+            self,
+            NoticeAction::CancelConnect | NoticeAction::CancelCopy | NoticeAction::CancelClose
+        )
     }
 
     /// 按钮上显示的文字。
@@ -90,6 +95,7 @@ impl NoticeAction {
             NoticeAction::CancelConnect | NoticeAction::CancelCopy => {
                 t!("workspace-notice-cancel")
             }
+            NoticeAction::CancelClose => t!("close-wait-cancel"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::Reveal(_) => crate::system::reveal_label(),
             NoticeAction::SaveAsAdmin(_) => t!("workspace-save-admin"),
@@ -337,6 +343,7 @@ impl App {
             }
             NoticeAction::CancelConnect => self.cancel_remote(),
             NoticeAction::CancelCopy => self.cancel_copies(),
+            NoticeAction::CancelClose => self.cancel_pending_close(),
             NoticeAction::Reveal(path) => self.reveal_in_file_manager(&path),
             NoticeAction::SaveAsAdmin(id) => self.save_as_admin(id),
             NoticeAction::ReleaseNotes(previous) => {

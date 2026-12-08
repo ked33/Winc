@@ -933,7 +933,7 @@ impl App {
     /// 返回是否保存成功；行为与 [`App::write_document`] 相同，但 `background` 为 `true` 时在后台
     /// 写出（见 `background_save.rs`），返回值表示是否已经开始写，保存结果在完成后再提示。
     ///
-    /// 只有 `⌘S` 和自动保存使用后台写出：其他保存随后要关闭、提交，必须等写完。
+    /// `⌘S`、自动保存和关闭流程使用后台写出；关闭由完成事件继续，提交等同步调用仍等写完。
     pub(in crate::app) fn write_document_with(
         &mut self,
         id: DocumentId,
@@ -1020,6 +1020,27 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
+        if background && let Some(path) = &to {
+            match doc.begin_save_as(path.clone()) {
+                Ok(job) => {
+                    self.disk.saves.renamed.insert(id);
+                    self.save_in_background(id, job, quiet);
+                    return true;
+                }
+                Err(error) => {
+                    let name = doc.name().into_owned();
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-save-failed",
+                            name = name,
+                            error = error.to_string()
+                        ),
+                    );
+                    return false;
+                }
+            }
+        }
         if (background || remote) && to.is_none() {
             match doc.begin_save() {
                 Ok(Some(job)) => {
@@ -1431,10 +1452,10 @@ impl App {
             Pick::ImportTheme => self.preview_theme_import(&path, None),
             Pick::ImportSettings => self.import_settings(&path),
             Pick::SaveAs(id) => {
-                if self.save_picked(id, path)
-                    && let Some(prompt) = continuation
-                {
-                    self.save_then_close(prompt);
+                if let Some(prompt) = continuation {
+                    self.save_as_for_close(prompt, id, path);
+                } else {
+                    self.save_picked(id, path);
                 }
             }
         }

@@ -646,7 +646,7 @@ impl App {
     /// 已弹出确认框或正在确认时返回真。用户确认后，由 [`UserEvent::TerminalQuit`] 继续处理
     /// 关闭请求 `request`；用户取消时不执行任何操作。
     pub(super) fn confirm_terminal_quit(&mut self, request: CloseRequest) -> bool {
-        if self.closing.confirming.is_some() {
+        if self.closing_pending() {
             return true;
         }
         if self.config.terminal_confirm_close == Some(false) {

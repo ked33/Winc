@@ -845,6 +845,10 @@ impl App {
         let Some(name) = self.editor.document(id).map(|d| d.name().into_owned()) else {
             return;
         };
+        if let Some(prompt) = closing {
+            self.save_for_close(prompt);
+            return;
+        }
         if !self.save_document(id, None) {
             return;
         }
@@ -852,9 +856,6 @@ impl App {
             let notes: Vec<String> = notes.into_iter().map(|(_, note)| note).collect();
             let notes = notes.join(t!("format-note-separator"));
             self.flash(t!("format-saved-with-notes", name = name, notes = notes));
-        }
-        if let Some(prompt) = closing {
-            self.save_then_close(prompt);
         }
     }
 

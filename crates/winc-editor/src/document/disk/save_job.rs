@@ -23,6 +23,8 @@ pub struct SaveJob {
     version: u64,
     /// 发起时的文档版本号（`revision`）。
     revision: u64,
+    /// 另存为时发起前的路径；普通保存为 `None`。
+    rename_from: Option<Option<PathBuf>>,
 }
 
 /// 发起保存时的内容。
@@ -33,7 +35,7 @@ enum Snapshot {
     Rope {
         rope: Rope,
         encoding: Encoding,
-        known: (Option<Stamp>, u64),
+        known: Option<(Option<Stamp>, u64)>,
         /// 按 Unicode 转义保存时各行原来的写法。
         origin: Option<std::sync::Arc<super::charset::EscapeOrigin>>,
     },
@@ -47,6 +49,8 @@ pub struct Saved {
     result: io::Result<Written>,
     /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
     changed: Option<(Option<Stamp>, u64)>,
+    rename_from: Option<Option<PathBuf>>,
+    config: Option<FileConfig>,
 }
 
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
@@ -81,6 +85,8 @@ impl HandedSave {
             revision: self.revision,
             result,
             changed: None,
+            rename_from: None,
+            config: None,
         }
     }
 }
@@ -94,6 +100,11 @@ struct Written {
 }
 
 impl SaveJob {
+    /// 此次保存的目标路径，用于选择本机或远端的后台执行队列。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
@@ -118,7 +129,10 @@ impl SaveJob {
             } => {
                 let found = winc_backend::fs::metadata(&self.target).ok();
                 let found = found.map(|metadata| (metadata.modified, metadata.len));
-                if found.is_some_and(|found| found != *known) {
+                if known
+                    .as_ref()
+                    .is_some_and(|known| found.is_some_and(|found| found != *known))
+                {
                     changed = found;
                     Err(io::Error::other(t!("editor-original-changed")))
                 } else {
@@ -131,18 +145,22 @@ impl SaveJob {
                 }
             }
         };
+        let config = (self.rename_from.is_some() && result.is_ok())
+            .then(|| editorconfig::lookup(&self.path));
         Saved {
             path: self.path,
             version: self.version,
             revision: self.revision,
             result,
             changed,
+            rename_from: self.rename_from,
+            config,
         }
     }
 }
 
 impl Document {
-    /// 发起后台保存；本机上的普通文档返回 `None`。
+    /// 发起后台保存；普通文档共用 rope 快照，大文件共用原文件的片段。
     ///
     /// 返回的 [`SaveJob`] 在后台线程上调用 `SaveJob::run`，写完交给 [`Document::finish_save`]；
     /// 返回 `None` 时调用方走 [`Document::save`]。
@@ -162,11 +180,10 @@ impl Document {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
         let text = match &self.text {
-            Content::Rope(_) if !winc_backend::is_remote(path) => return Ok(None),
             Content::Rope(rope) => Snapshot::Rope {
                 rope: rope.clone(),
                 encoding: self.encoding,
-                known: (self.disk_mtime, self.disk_len),
+                known: Some((self.disk_mtime, self.disk_len)),
                 origin: self.escape_origin.clone(),
             },
             Content::Large(large) if large.original_changed() => {
@@ -183,7 +200,43 @@ impl Document {
             text,
             version: self.history.seal(),
             revision: self.revision,
+            rename_from: None,
         }))
+    }
+
+    /// 在后台另存为，写入成功后再改变文档路径；期间的编辑仍保留为未保存内容。
+    ///
+    /// # Errors
+    ///
+    /// 文档自身只读、大文件源已改变或无法复制其句柄时返回错误。写入失败由
+    /// [`Document::finish_save`] 返回，不改变文档原来的路径和语言。
+    pub fn begin_save_as(&mut self, path: PathBuf) -> io::Result<SaveJob> {
+        if let Some(reason) = self.unwritable_reason() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
+        }
+        let text = match &self.text {
+            Content::Rope(rope) => Snapshot::Rope {
+                rope: rope.clone(),
+                encoding: self.encoding,
+                known: None,
+                origin: self.escape_origin.clone(),
+            },
+            Content::Large(large) if large.original_changed() => {
+                return Err(io::Error::other(t!("editor-original-changed")));
+            }
+            Content::Large(large) => Snapshot::Large {
+                text: Box::new(large.try_clone()?),
+                bom: self.encoding == Encoding::Utf8Bom,
+            },
+        };
+        Ok(SaveJob {
+            target: winc_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone()),
+            path,
+            text,
+            version: self.history.seal(),
+            revision: self.revision,
+            rename_from: Some(self.path.clone()),
+        })
     }
 
     /// 发起交给另一个进程的保存：把内容按当前的编码写到 `copy`，返回之后用的 [`HandedSave`]。
@@ -229,10 +282,19 @@ impl Document {
             self.conflict = true;
         }
         let written = saved.result?;
-        if self.path.as_deref() != Some(saved.path.as_path()) {
+        let expected = saved
+            .rename_from
+            .as_ref()
+            .map_or(Some(saved.path.as_path()), |path| path.as_deref());
+        if self.path.as_deref() != expected {
             return Err(io::Error::other(t!("editor-moved-while-saving")));
         }
-        if self.revision == saved.revision {
+        let unchanged = self.revision == saved.revision;
+        if let Some(config) = saved.config {
+            self.set_path_with(saved.path, config);
+            self.opened_path = None;
+        }
+        if unchanged {
             // 期间没改过：和 `save` 一样封口，之后的键入另起一个撤销单元。
             self.history.mark_saved();
             if let Some(fresh) = written.fresh {

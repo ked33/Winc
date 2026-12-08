@@ -877,12 +877,6 @@ fn large_files_save_in_the_background_while_editing() {
     fs::write(&path, line.repeat(count)).unwrap();
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     assert!(doc.is_large());
-    // 普通文件不经过后台：返回 `None`，调用方按正常流程保存。
-    let small = dir.join("small.txt");
-    fs::write(&small, "x").unwrap();
-    let mut plain = Document::open(DocumentId(2), small).unwrap();
-    assert!(plain.begin_save().unwrap().is_none());
-
     // 修改一处后发起保存，写入期间再修改一处。
     doc.selection = Selection::point(0);
     doc.execute(Command::Insert("A".into()), 10, 4);
@@ -1423,4 +1417,53 @@ fn restoring_an_untitled_backup_keeps_an_empty_baseline() {
     output.execute(Command::SelectAll, 10, 4);
     output.execute(Command::Backspace { word: false }, 10, 4);
     assert!(output.is_dirty());
+}
+
+#[test]
+fn local_background_save_preserves_newer_edits_and_rejects_external_changes() {
+    let dir = scratch("local-background");
+    let path = dir.join("small.txt");
+    fs::write(&path, b"\xef\xbb\xbfhello\r\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("A".into()), 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+    doc.execute(Command::Insert("B".into()), 10, 4);
+    doc.finish_save(job.run()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"\xef\xbb\xbfAhello\r\n");
+    assert!(doc.is_dirty());
+    doc.execute(Command::Undo, 10, 4);
+    assert!(!doc.is_dirty());
+    doc.execute(Command::Redo, 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+    fs::write(&path, "external changes with a different length").unwrap();
+    assert!(doc.finish_save(job.run()).is_err());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "external changes with a different length"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn background_save_as_changes_path_only_after_success_and_keeps_later_edits() {
+    let dir = scratch("background-save-as");
+    let path = dir.join("draft.rs");
+    let mut doc = Document::from_text(DocumentId(1), "draft");
+    let job = doc.begin_save_as(path.clone()).unwrap();
+    assert!(doc.path.is_none());
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("new ".into()), 10, 4);
+    doc.finish_save(job.run()).unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "draft");
+    assert!(doc.is_dirty());
+
+    let blocked = dir.join("missing").join("failed.py");
+    let job = doc.begin_save_as(blocked).unwrap();
+    assert!(doc.finish_save(job.run()).is_err());
+    assert_eq!(doc.path.as_ref(), Some(&path));
+    assert!(doc.is_dirty());
+    let _ = fs::remove_dir_all(dir);
 }

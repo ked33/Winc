@@ -734,7 +734,7 @@ impl App {
     pub(crate) fn backup_tick(&mut self, now: Instant) -> Option<Instant> {
         self.collect_backups(false);
         // 已经提出退出请求时，备份已在退出流程中写好，不再改动。
-        if self.closing.quit_requested {
+        if self.closing.quit_requested || self.closing_pending() {
             return None;
         }
         if !self.backup_pending() {
@@ -753,6 +753,15 @@ impl App {
         self.backup.due = None;
 
         let (writes, removes, _) = self.backup_plan(false);
+        self.start_backup_job(writes, removes);
+        None
+    }
+
+    fn start_backup_job(
+        &mut self,
+        writes: Vec<(DocumentId, u64, Snapshot)>,
+        removes: Vec<(DocumentId, PathBuf)>,
+    ) {
         for (id, revision, snapshot) in &writes {
             let header = Some(snapshot.header().to_owned());
             self.mark_written(*id, snapshot.file.clone(), *revision, header);
@@ -770,7 +779,6 @@ impl App {
         self.spawn_then(UserEvent::BackedUp, move || {
             let _ = send.send(write_backups(writes, removes));
         });
-        None
     }
 
     /// 收取后台写完的一批备份的结果；`wait` 为 `true` 时阻塞等待写完。
@@ -789,8 +797,19 @@ impl App {
                 Err(mpsc::TryRecvError::Disconnected) => None,
             }
         };
+        let failed = failed.unwrap_or_else(|| {
+            job.files
+                .iter()
+                .map(|(id, _)| {
+                    (
+                        *id,
+                        winc_i18n::t!("close-wait-backup-interrupted").to_owned(),
+                    )
+                })
+                .collect()
+        });
         self.backup.job = None;
-        self.backup_failed(failed.unwrap_or_default());
+        self.backup_failed(failed);
     }
 
     /// 用户已决定关闭这些标签。仍在其他窗格中显示的文档继续保留备份。
@@ -878,6 +897,51 @@ impl App {
         self.config.hot_exit != Some(false)
             && Backups::wanted(doc)
             && self.backup.written.contains_key(&doc.id)
+    }
+
+    /// 为交互式关闭立即开始一批后台备份；已完成的旧批次须先收取。
+    pub(super) fn start_closing_backup(&mut self) -> bool {
+        let (writes, removes, _) = self.backup_plan(true);
+        if writes.is_empty() && removes.is_empty() {
+            return false;
+        }
+        self.start_backup_job(writes, removes);
+        true
+    }
+
+    /// 只保留已经成功写入、版本和路径仍与当前文档一致的备份。
+    pub(super) fn completed_closing_backups(&mut self) -> HashSet<DocumentId> {
+        let done: HashSet<DocumentId> = self
+            .backup
+            .root
+            .as_deref()
+            .map(|root| {
+                let backups = Backups::new(root, self.editor.root());
+                self.editor
+                    .documents
+                    .iter()
+                    .filter(|doc| Backups::wanted(doc))
+                    .filter(|doc| {
+                        self.backup
+                            .written
+                            .get(&doc.id)
+                            .is_some_and(|written| written.current(doc, backups.dir()))
+                    })
+                    .map(|doc| doc.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.backup.kept = Some(done.clone());
+        done
+    }
+
+    /// 再核对先前已同意保留的备份；明确放弃的文档不保留，也不扩大原来的保留集合。
+    pub(super) fn recheck_kept_backups(&mut self, discarded: &[DocumentId]) -> HashSet<DocumentId> {
+        let previous = self.backup.kept.take().unwrap_or_default();
+        let mut kept = self.completed_closing_backups();
+        kept.retain(|id| previous.contains(id) && !discarded.contains(id));
+        self.backup.kept = Some(kept.clone());
+        kept
     }
 
     /// 退出前备份全部未保存的内容：等待后台正在写的一批完成，再同步写入内容或头部有变化的文档

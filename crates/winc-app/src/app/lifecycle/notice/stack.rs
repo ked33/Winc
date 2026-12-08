@@ -34,6 +34,8 @@ pub enum NoticeKey {
     Copy,
     /// 可以打开的项目文件。
     ProjectFile,
+    /// 关闭前的保存或备份。
+    Closing,
     /// 隐藏状态栏时改为提示的状态栏消息：与状态栏中一样只有一条，新消息替换旧消息。
     Flash,
 }

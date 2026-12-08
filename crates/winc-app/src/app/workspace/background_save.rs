@@ -1,8 +1,8 @@
 //! 在后台保存文档（见 winc-editor 的 `Document::begin_save`）。
 //!
-//! [`App::write_document_with`] 传入 `background` 时走后台，`⌘S` 和自动保存不会阻塞界面。关闭标签、
-//! 关闭窗口、退出、提交和合并之前的保存需要立即知道结果，仍在界面线程上完成，开始之前先等该文档在
-//! 后台的那次保存完成（[`App::wait_for_save`]），两次写入不会颠倒。后台保存期间不同步磁盘，否则
+//! [`App::write_document_with`] 传入 `background` 时走后台，`⌘S`、自动保存和关闭前保存不在界面
+//! 线程写出内容。关闭通过完成事件继续；提交、合并等需要立即知道结果的操作仍使用
+//! [`App::wait_for_save`]，两次写入不会颠倒。后台保存期间不同步磁盘，否则
 //! 自己写出的文件会被当成其他程序的修改而报冲突，此时文档仍算未保存。
 
 use std::collections::{HashMap, HashSet};
@@ -24,6 +24,8 @@ pub(crate) struct BackgroundSaves {
     pub(in crate::app) running: HashSet<DocumentId>,
     /// 保存期间又请求保存的文档，以及那次请求是否不提示：本次保存完成后再保存一次。
     pub(in crate::app) again: HashMap<DocumentId, bool>,
+    /// 后台另存为完成后还需更新文件树与其他同路径标签。
+    pub(in crate::app) renamed: HashSet<DocumentId>,
     results: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
 }
 
@@ -32,6 +34,7 @@ impl Default for BackgroundSaves {
         Self {
             running: HashSet::new(),
             again: HashMap::new(),
+            renamed: HashSet::new(),
             results: mpsc::channel(),
         }
     }
@@ -47,13 +50,11 @@ impl App {
     pub(in crate::app) fn save_in_background(&mut self, id: DocumentId, job: SaveJob, quiet: bool) {
         self.disk.saves.running.insert(id);
         let sender = self.disk.saves.results.0.clone();
+        let remote = winc_backend::is_remote(job.path());
         let save = move || {
             let _ = sender.send((id, quiet, job.run()));
         };
         // 远端的文件与改名、移动、删除在同一个线程上按顺序执行。
-        let remote = (self.editor.document(id))
-            .and_then(|doc| doc.path.as_deref())
-            .is_some_and(winc_backend::is_remote);
         if remote {
             self.spawn_ordered_then(UserEvent::Saved, save);
         } else {
@@ -112,12 +113,14 @@ impl App {
 
     fn saved_in_background(&mut self, (id, quiet, saved): Done) {
         self.disk.saves.running.remove(&id);
+        let renamed = self.disk.saves.renamed.remove(&id);
         let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
+        let result = doc.finish_save(saved);
         let name = doc.name().into_owned();
         let path = doc.path.clone();
-        match doc.finish_save(saved) {
+        match result {
             Ok(()) => {
                 if !quiet {
                     self.flash(winc_i18n::t!("workspace-saved", name = name));
@@ -135,6 +138,21 @@ impl App {
                         .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
                 {
                     self.rescan_tree_paths(std::slice::from_ref(path));
+                }
+                if renamed && let Some(path) = &path {
+                    // 等待期间对方可能已被编辑：只移除仍然没有修改的重复标签。
+                    let clean: Vec<_> = self
+                        .editor
+                        .documents
+                        .iter()
+                        .filter(|doc| {
+                            doc.id != id && doc.path.as_ref() == Some(path) && !doc.is_dirty()
+                        })
+                        .map(|doc| doc.id)
+                        .collect();
+                    self.close_documents(&clean);
+                    self.rescan_tree_paths(std::slice::from_ref(path));
+                    self.picker_touched(vec![path.clone()]);
                 }
                 self.request_redraw();
             }

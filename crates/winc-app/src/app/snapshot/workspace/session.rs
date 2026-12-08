@@ -1748,3 +1748,89 @@ fn switching_folders_recovers_file_edits_and_untitled_drafts() {
         std::fs::remove_dir_all(path).unwrap();
     }
 }
+
+#[test]
+fn closing_waits_for_background_saves_and_cancel_keeps_the_tab() {
+    let dir = sample_folder("close-pending-save");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.config.quit_on_last_tab_close = Some(false);
+    let id = app.editor.active().unwrap().id;
+    app.disk.saves.running.insert(id);
+    app.close_tab(0);
+    assert!(app.closing_pending());
+    assert!(app.editor.document(id).is_some());
+    app.config.confirm_close = Some(true);
+    app.ask_quit();
+    assert!(app.overlays.alert.is_none());
+    assert!(app.closing.confirming.is_none());
+    assert!(app.confirm_terminal_quit(CloseRequest::Quit));
+    app.cancel_pending_close();
+    app.disk.saves.running.remove(&id);
+    app.resume_pending_close();
+    assert!(!app.closing_pending());
+    assert!(app.editor.document(id).is_some());
+
+    app.disk.saves.running.insert(id);
+    app.close_tab(0);
+    assert!(app.closing_pending());
+    app.disk.saves.running.remove(&id);
+    app.resume_pending_close();
+    assert!(!app.closing_pending());
+    assert!(app.editor.document(id).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn closing_a_draft_waits_for_save_as_success_and_keeps_failures_open() {
+    let dir = sample_folder("close-draft-save-as");
+    let mut app = blank_app(false);
+    app.config.quit_on_last_tab_close = Some(false);
+    app.new_file();
+    app.run(Command::Insert("saved draft".into()));
+    let id = app.editor.active().unwrap().id;
+    app.close_tab(0);
+    app.answer_save_prompt(SaveChoice::Save);
+    assert!(app.closing.continuation.is_some());
+    let path = dir.join("new-draft.rs");
+    app.on_picked(Pick::SaveAs(id), Some(path.clone()));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "saved draft");
+    assert!(app.editor.document(id).is_none());
+    assert!(!app.closing_pending());
+
+    app.new_file();
+    app.run(Command::Insert("keep this draft".into()));
+    let id = app.editor.active().unwrap().id;
+    app.close_tab(0);
+    app.answer_save_prompt(SaveChoice::Save);
+    app.on_picked(Pick::SaveAs(id), Some(dir.join("missing").join("draft.rs")));
+    let doc = app.editor.document(id).unwrap();
+    assert!(doc.path.is_none() && doc.is_dirty());
+    assert!(!app.closing_pending());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn finishing_a_save_queue_rechecks_earlier_files_and_new_drafts() {
+    let dir = sample_folder("close-save-queue-recheck");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.config.hot_exit = Some(false);
+    let first = app.editor.active().unwrap().id;
+    app.open_path(&dir.join("short.rs"));
+    let last = app.editor.active().unwrap().id;
+    app.activate_tab(app.editor.index_of(first).unwrap());
+    app.run(Command::Insert("edited while saving another file".into()));
+    app.new_file();
+    app.run(Command::Insert("new draft during save".into()));
+    let draft = app.editor.active().unwrap().id;
+    // 后一个文件已写完，最初的待保存队列现在只剩这个已保存的文件。
+    app.save_then_close(SavePrompt {
+        request: CloseRequest::Quit,
+        dirty: vec![last],
+    });
+    assert!(!app.closing.quit_requested);
+    let prompt = app.closing.prompt.as_ref().unwrap();
+    assert!(prompt.dirty.contains(&first) && prompt.dirty.contains(&draft));
+    assert!(app.editor.document(first).unwrap().is_dirty());
+    assert!(app.editor.document(draft).unwrap().is_dirty());
+    let _ = std::fs::remove_dir_all(dir);
+}

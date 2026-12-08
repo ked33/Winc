@@ -129,7 +129,7 @@ impl App {
     /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`UserEvent::CloseConfirmed`] 继续
     /// `request`；没开、窗口已隐藏时返回假。
     fn ask_before_close(&mut self, request: CloseRequest) -> bool {
-        if self.closing.confirming.is_some() {
+        if self.closing_pending() {
             return true;
         }
         if self.config.confirm_close != Some(true) || self.window.hidden {
@@ -196,6 +196,7 @@ impl App {
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
+            || self.closing.waiting.is_some()
     }
 
     /// 是否正在为退出询问（要不要保存、要不要结束终端里的程序），而不是为别的关闭。
@@ -206,6 +207,11 @@ impl App {
             || quits(&self.closing.continuation)
             || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
+            || self
+                .closing
+                .waiting
+                .as_ref()
+                .is_some_and(|waiting| waiting.request() == &CloseRequest::Quit)
     }
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
@@ -223,37 +229,124 @@ impl App {
     ///
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
-        // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
-        if self.format.then_close.is_some() {
+        if self.format.then_close.is_some()
+            || self.closing.prompt.is_some()
+            || self.closing.continuation.is_some()
+            || self.closing.waiting.is_some()
+        {
             return;
         }
-        // 后台在存的文档先存完：要不要问、备份哪些，都按存完以后的样子算。只关几个标签时只等
-        // 这几个文档：别的文档的保存（经远端连接的、在等系统授权的）不应拦住无关的标签。
-        match &request {
-            CloseRequest::Tabs(ids) => ids
-                .clone()
-                .into_iter()
-                .for_each(|id| self.wait_for_save(id)),
-            _ => self.wait_for_saves(),
-        }
-        // 已经在询问时（例如提示框打开期间再次按 `⌘Q`）不再询问第二次。
-        if self.closing.prompt.is_some() {
-            return;
-        }
+        self.prepare_close(request);
+    }
 
-        // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
-        let backed_up = match request {
-            CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow | CloseRequest::Switch(_)
-                if self.editor.workspace.is_some() =>
-            {
-                self.back_up_for_quit()
-            }
-            _ => {
-                self.keep_no_backups();
-                Default::default()
-            }
+    fn prepare_close(&mut self, request: CloseRequest) {
+        // 后台保存和备份仍由原来的工作线程完成；事件循环继续响应取消与编辑。
+        if self.close_saves_pending(&request) || self.backup.job.is_some() {
+            self.wait_to_close(CloseWait::Prepare(request));
+            return;
+        }
+        let keep = match request {
+            CloseRequest::Quit => true,
+            CloseRequest::CloseWindow | CloseRequest::Switch(_) => self.editor.workspace.is_some(),
+            _ => false,
         };
+        if keep && self.config.hot_exit != Some(false) {
+            self.wait_to_close(CloseWait::Backup(request));
+            if !self.start_closing_backup() {
+                self.resume_pending_close();
+            }
+        } else {
+            self.keep_no_backups();
+            self.close_after_backup(request, &Default::default());
+        }
+    }
+
+    fn close_saves_pending(&self, request: &CloseRequest) -> bool {
+        match request {
+            CloseRequest::Tabs(ids) => ids.iter().any(|&id| self.close_save_pending(id)),
+            _ => !self.disk.saves.running.is_empty() || !self.disk.file_work.deferred.is_empty(),
+        }
+    }
+
+    fn close_save_pending(&self, id: DocumentId) -> bool {
+        self.saving(id)
+            || self
+                .disk
+                .file_work
+                .deferred
+                .iter()
+                .any(|(known, _)| *known == id)
+    }
+
+    fn wait_to_close(&mut self, waiting: CloseWait) {
+        self.closing.waiting = Some(waiting);
+        self.pin_notice(
+            NoticeKey::Closing,
+            t!("close-wait-saving"),
+            NoticeAction::CancelClose,
+        );
+    }
+
+    /// 取消本次关闭；已开始的写入照常收取，草稿和文档保持打开。
+    pub(in crate::app) fn cancel_pending_close(&mut self) {
+        if self.closing.waiting.take().is_some() {
+            self.keep_no_backups();
+            self.dismiss_notice(NoticeKey::Closing);
+            quit_abandoned();
+        }
+    }
+
+    /// 后台保存或备份完成后继续关闭，只收当前请求；取消后的完成事件不再关闭任何内容。
+    pub(in crate::app) fn resume_pending_close(&mut self) {
+        let Some(waiting) = self.closing.waiting.as_ref() else {
+            return;
+        };
+        let pending = match waiting {
+            CloseWait::Prepare(request) => {
+                self.close_saves_pending(request) || self.backup.job.is_some()
+            }
+            CloseWait::Backup(_) => self.backup.job.is_some(),
+            CloseWait::Save(prompt) => prompt
+                .dirty
+                .first()
+                .is_some_and(|&id| self.close_save_pending(id)),
+        };
+        if pending {
+            return;
+        }
+        let Some(waiting) = self.closing.waiting.take() else {
+            return;
+        };
+        self.dismiss_notice(NoticeKey::Closing);
+        match waiting {
+            CloseWait::Prepare(request) => self.prepare_close(request),
+            CloseWait::Backup(request) => {
+                // 完成期间又编辑过或改了路径的文档不算已备份，仍走保存询问。
+                let backed_up = self.completed_closing_backups();
+                self.close_after_backup(request, &backed_up);
+            }
+            CloseWait::Save(prompt) => {
+                if prompt
+                    .dirty
+                    .first()
+                    .and_then(|&id| self.editor.document(id))
+                    .is_some_and(|doc| doc.is_dirty())
+                {
+                    self.keep_no_backups();
+                    quit_abandoned();
+                    self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
+                } else {
+                    self.save_then_close(prompt);
+                }
+            }
+        }
+    }
+
+    fn close_after_backup(
+        &mut self,
+        request: CloseRequest,
+        backed_up: &std::collections::HashSet<DocumentId>,
+    ) {
         let dirty: Vec<DocumentId> = self
             .editor
             .documents
@@ -368,7 +461,28 @@ impl App {
 
         match choice {
             SaveChoice::Cancel => {}
-            SaveChoice::Discard => self.finish_close(prompt.request),
+            SaveChoice::Discard => {
+                let backed_up = self.recheck_kept_backups(&prompt.dirty);
+                let changed = self.editor.documents.iter().any(|doc| {
+                    let requested = match &prompt.request {
+                        CloseRequest::Tabs(ids) => {
+                            ids.contains(&doc.id) && !self.editor.panes.elsewhere(doc.id)
+                        }
+                        _ => true,
+                    };
+                    requested
+                        && needs_save_prompt(doc)
+                        && !prompt.dirty.contains(&doc.id)
+                        && !backed_up.contains(&doc.id)
+                });
+                if changed {
+                    self.keep_no_backups();
+                    quit_abandoned();
+                    self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
+                } else {
+                    self.finish_close(prompt.request);
+                }
+            }
             SaveChoice::Save => self.save_then_close(prompt),
         }
 
@@ -397,13 +511,49 @@ impl App {
                 self.format_then_save(id);
                 return;
             }
-            if !self.save_document(id, None) {
-                return;
-            }
-            prompt.dirty.remove(0);
+            self.save_for_close(prompt);
+            return;
         }
 
-        self.finish_close(prompt.request);
+        // 保存队列为空并不表示整次请求仍可关闭：保存后一个文件期间，前面的文件或原来
+        // 干净的文件可能又被编辑，也可能新增了草稿。按当前完整状态重新检查和备份。
+        self.prepare_close(prompt.request);
+    }
+
+    /// 关闭流程已完成格式化后，把当前文档写入后台；写完再继续其余文档。
+    pub(in crate::app) fn save_for_close(&mut self, prompt: SavePrompt) {
+        let Some(&id) = prompt.dirty.first() else {
+            self.prepare_close(prompt.request);
+            return;
+        };
+        self.wait_to_close(CloseWait::Save(prompt));
+        if !self.write_document_with(id, None, false, true) {
+            self.cancel_pending_close();
+        } else if self.closing.waiting.is_some() {
+            self.resume_pending_close();
+        }
+    }
+
+    /// 用户选定另存为路径后在后台写入；只有完成事件确认成功后才继续关闭。
+    pub(in crate::app) fn save_as_for_close(
+        &mut self,
+        prompt: SavePrompt,
+        id: DocumentId,
+        path: PathBuf,
+    ) {
+        // 尚在读取的标准输入带有输出标签的转换语义，沿用其已有保存入口。
+        if self.reading_stdin(id) {
+            if self.save_picked(id, path) {
+                self.save_then_close(prompt);
+            }
+            return;
+        }
+        self.wait_to_close(CloseWait::Save(prompt));
+        if !self.write_document_with(id, Some(path), false, true) {
+            self.cancel_pending_close();
+        } else if self.closing.waiting.is_some() {
+            self.resume_pending_close();
+        }
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
@@ -680,6 +830,22 @@ impl App {
     }
 }
 
+/// 后台写入完成后继续的关闭阶段。
+enum CloseWait {
+    Prepare(CloseRequest),
+    Backup(CloseRequest),
+    Save(SavePrompt),
+}
+
+impl CloseWait {
+    fn request(&self) -> &CloseRequest {
+        match self {
+            Self::Prepare(request) | Self::Backup(request) => request,
+            Self::Save(prompt) => &prompt.request,
+        }
+    }
+}
+
 /// 关闭与退出流程的状态：进行中的保存确认、终端确认，以及是否已可以退出。
 #[derive(Default)]
 pub struct Closing {
@@ -692,6 +858,8 @@ pub struct Closing {
     ///
     /// 为 `Some` 期间，退出流程尚未得出结果（见 [`crate::winc`]）。
     pub(crate) confirming: Option<CloseRequest>,
+    /// 等待后台保存或备份完成，取消时只撤销关闭而不停止写入。
+    waiting: Option<CloseWait>,
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
 }
