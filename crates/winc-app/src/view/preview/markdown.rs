@@ -57,7 +57,7 @@ fn note_images(
         );
         let ready = matches!(slots.get(path), Some(ImageSlot::Ready { pixels, .. })
             if pixels.iter().any(|px| (px.width, px.height) == size));
-        if !ready {
+        if !ready && !matches!(slots.get(path), Some(ImageSlot::Failed)) {
             wanted.push((path.clone(), size));
         }
         shown.push(path.clone());
@@ -745,7 +745,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             Some(px) => {
                                 frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area)
                             }
-                            None => wanted.push((path.clone(), size)),
+                            None if !matches!(md.images.get(path), Some(ImageSlot::Failed)) => {
+                                wanted.push((path.clone(), size));
+                            }
+                            None => {}
                         }
                         // 图片不占预览文字字符，按原文范围绘制选中态，覆盖层保留图片细节。
                         if let Some((a, b)) = live_selection
@@ -773,7 +776,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         }
                         images.push(path.clone());
                         // 文件与已下载的图片可在独立标签中打开。
-                        if visible.w > 0.0 && visible.h > 0.0 && md.picture_can_open(path) {
+                        if visible.w > 0.0
+                            && visible.h > 0.0
+                            && (md.picture_can_open(path)
+                                || matches!(md.images.get(path), Some(ImageSlot::Failed)))
+                        {
                             app.hits.markdown_pictures.push((visible, path.clone()));
                         }
                     }

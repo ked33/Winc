@@ -420,7 +420,8 @@ fn a_shared_image_updates_every_dependent_block_and_reuses_unrelated_text() {
     let failed = app.preview.markdown.layout.as_ref().unwrap();
     assert!(failed.blocks[0].block.text.contains("first image"));
     assert!(failed.blocks[2].block.text.contains("second image"));
-    assert!(!failed.blocks[0].block.has_images() && !failed.blocks[2].block.has_images());
+    // 失败占位保留图片依赖，才能在单张图片重试后局部更新。
+    assert!(failed.blocks[0].block.has_images() && failed.blocks[2].block.has_images());
     assert!(Arc::ptr_eq(&ready[1].block, &failed.blocks[1].block));
     assert!(!failed.pending());
     let _ = std::fs::remove_dir_all(&dir);
@@ -483,7 +484,7 @@ fn an_image_can_change_its_items_without_changing_document_positions() {
     app.preview.markdown.loaded.push(image);
     draw_once(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    assert!(!laid.pending() && !laid.blocks[0].block.has_images());
+    assert!(!laid.pending() && laid.blocks[0].block.has_images());
     assert!(laid.blocks[0].block.text.contains("small image"));
     assert_eq!(laid.height.to_bits(), height);
     assert_eq!(
@@ -548,7 +549,7 @@ fn out_of_order_image_completions_match_a_fresh_layout() {
         app.preview.markdown.catch_up.budget = budget;
         draw_once(&mut app);
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        assert!(!laid.blocks[middle].block.has_images());
+        assert!(laid.blocks[middle].block.has_images());
         if budget.is_some() {
             assert!(laid.pending());
             assert!(Arc::ptr_eq(
@@ -640,7 +641,7 @@ fn an_image_not_yet_reached_by_staged_layout_still_invalidates_its_progress() {
     let shown = laid::full_text(&app).unwrap();
     assert!(shown.contains("late image alternative") && shown.contains("Tail marker"));
     assert!(
-        !app.preview.markdown.layout.as_ref().unwrap().blocks[0]
+        app.preview.markdown.layout.as_ref().unwrap().blocks[0]
             .block
             .has_images()
     );
@@ -705,7 +706,7 @@ fn shed_image_dependencies_survive_restore_and_later_image_results() {
             .text
             .contains("distant image alternative")
     );
-    assert!(!laid.blocks[index].block.has_images());
+    assert!(laid.blocks[index].block.has_images());
     assert!(!laid.pending());
     let _ = std::fs::remove_dir_all(&dir);
 }

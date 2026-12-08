@@ -261,3 +261,6 @@ menu-shortcut-reset = Reset to Default
 
 menu-hex-copy-text = Copy as Text
 menu-hex-go-to = Go to Offset…
+
+menu-retry-image = Retry Image
+menu-image-failure = Show Failure Reason

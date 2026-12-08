@@ -627,7 +627,10 @@ impl App {
                 if picture || image {
                     menu.push(MenuEntry::Separator);
                 }
-                if picture {
+                if self.markdown_menu_image_failed() {
+                    menu.push(MenuEntry::Item(MenuCommand::RetryImage, true));
+                    menu.push(MenuEntry::Item(MenuCommand::ImageFailure, true));
+                } else if picture {
                     menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
                     menu.push(MenuEntry::Item(MenuCommand::CopyImage, true));
                 }
@@ -664,7 +667,13 @@ impl App {
                     MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
-                if self.preview.markdown.menu_picture.is_some() {
+                if self.markdown_menu_image_failed() {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::RetryImage, true),
+                        MenuEntry::Item(MenuCommand::ImageFailure, true),
+                    ]);
+                } else if self.preview.markdown.menu_picture.is_some() {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::OpenImage, true),

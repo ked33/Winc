@@ -3,7 +3,70 @@
 use super::diagnostics::images::{Kind, Sample, Stage, Ticket};
 use super::*;
 
+/// 给用户看的图片失败类型；避免把地址、文件路径或下载器输出带进提示。
+#[derive(Clone, Copy)]
+pub(super) enum ImageFailure {
+    /// 无法下载远程图片。
+    Download,
+    /// 无法读取或解码图片内容。
+    ReadDecode,
+}
+
+impl ImageFailure {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Download => t!("preview-markdown-image-download-failed"),
+            Self::ReadDecode => t!("preview-markdown-image-read-failed"),
+        }
+    }
+}
+
 impl App {
+    /// 图片菜单是否针对失败的图片。
+    pub(in crate::app) fn markdown_menu_image_failed(&self) -> bool {
+        self.preview
+            .markdown
+            .menu_picture
+            .as_ref()
+            .is_some_and(|path| {
+                matches!(
+                    self.preview.markdown.images.get(path),
+                    Some(ImageSlot::Failed)
+                )
+            })
+    }
+
+    /// 显示单张图片失败的简短原因，仅由显式操作触发。
+    pub(in crate::app) fn show_markdown_image_failure(&mut self, path: &Path) {
+        let reason = self
+            .preview
+            .markdown
+            .image_failures
+            .get(path)
+            .copied()
+            .unwrap_or(ImageFailure::ReadDecode);
+        self.flash(reason.message());
+    }
+
+    /// 重试单张失败图片，保留解析、其它图片及阅读位置。
+    pub(in crate::app) fn retry_markdown_image(&mut self, path: &Path) {
+        let md = &mut self.preview.markdown;
+        if !matches!(md.images.get(path), Some(ImageSlot::Failed)) {
+            return;
+        }
+        let Some(url) = md.urls.get(path).cloned() else {
+            return;
+        };
+        if is_remote(&url) && self.config.markdown_remote_images == Some(false) {
+            return;
+        }
+        md.images.remove(path);
+        md.image_failures.remove(path);
+        md.loaded.push(path.to_path_buf());
+        self.start_markdown_image(path, &url, true);
+        self.request_redraw();
+    }
+
     /// 亮度只影响缓存像素；保留图片尺寸与排版，不改变文档位置。
     pub(crate) fn sync_markdown_image_brightness(&mut self) {
         let brightness = self.config.markdown_image_brightness();
@@ -26,6 +89,11 @@ impl App {
 
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
+        self.start_markdown_image(path, url, false);
+    }
+
+    /// 首次加载或由用户重试；重试时只刷新此网络图片的磁盘缓存。
+    fn start_markdown_image(&mut self, path: &Path, url: &str, retry: bool) {
         if self.preview.markdown.images.contains_key(path) {
             return;
         }
@@ -41,7 +109,7 @@ impl App {
             self.link.proxy.clone(),
             path.to_path_buf(),
         );
-        let read = self.markdown_image_reader(&path, url);
+        let read = self.markdown_image_reader(&path, url, retry);
         let load = move || {
             let mut sample = ticket.and_then(Ticket::start);
             let result = read(sample.as_deref_mut()).map(Arc::new);
@@ -69,12 +137,17 @@ impl App {
         &self,
         path: &Path,
         url: &str,
-    ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, String> + Send + 'static {
+        retry: bool,
+    ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, ImageFailure> + Send + 'static {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
         move |mut sample: Option<&mut Sample>| {
             if let Some(url) = remote.as_ref().filter(|_| embedded.is_none()) {
+                if retry && image_path(None, url, true).as_ref() == Some(&path) {
+                    // 只删除按当前网址算出的专用缓存，磁盘操作始终在后台进行。
+                    let _ = winc_backend::fs::remove_file(&path);
+                }
                 let started = sample.as_deref().and_then(Sample::clock);
                 let result = match sample.as_deref_mut() {
                     Some(sample) => targets::download_profiled(url, &path, Some(sample)),
@@ -83,7 +156,7 @@ impl App {
                 if let Some(sample) = sample.as_deref_mut() {
                     sample.finish_stage(Stage::Download, started);
                 }
-                result?;
+                result.map_err(|_| ImageFailure::Download)?;
             }
             let started = sample.as_deref().and_then(Sample::clock);
             let result = match (&remote, embedded) {
@@ -100,7 +173,7 @@ impl App {
             if let Some(sample) = sample {
                 sample.finish_stage(Stage::ReadDecode, started);
             }
-            result
+            result.map_err(|_| ImageFailure::ReadDecode)
         }
     }
 
@@ -132,7 +205,7 @@ impl App {
         let url = self.preview.markdown.urls.get(path).cloned();
         let reread = picture.is_none().then(|| {
             let url = url.as_deref().unwrap_or_default();
-            (is_remote(url), self.markdown_image_reader(path, url))
+            (is_remote(url), self.markdown_image_reader(path, url, false))
         });
         let (sender, proxy, path) = (
             self.preview.markdown.sender.clone(),
@@ -147,7 +220,7 @@ impl App {
             let picture = match (picture, reread) {
                 (Some(picture), _) => Ok(picture),
                 (None, Some((_, read))) => read(sample.as_deref_mut()).map(Arc::new),
-                (None, None) => Err(String::new()),
+                (None, None) => Err(ImageFailure::ReadDecode),
             };
             let done = match picture {
                 Ok(picture) => {
@@ -161,11 +234,11 @@ impl App {
                     }
                     Done::Drawn(path, version, pixels, sample)
                 }
-                Err(_) => {
+                Err(reason) => {
                     if let Some(sample) = &mut sample {
                         sample.finish_worker();
                     }
-                    Done::Undrawn(path, version, size, sample)
+                    Done::Undrawn(path, version, size, reason, sample)
                 }
             };
             if sender.send(done).is_ok()

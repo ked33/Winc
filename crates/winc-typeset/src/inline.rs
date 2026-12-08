@@ -79,7 +79,7 @@ enum AtomKind {
 }
 
 /// 一段样式解析好以后的字体、字号和颜色。
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct RunStyle {
     /// 字体：正文用正文字体，行内代码用等宽字体；字号以逻辑像素计。
     font: Font,
@@ -91,6 +91,8 @@ struct RunStyle {
     link: u16,
     /// 基线上移多少（脚注编号是上标）。
     rise: f32,
+    /// 失败图片的替代文字；排版时保留命中与依赖，允许局部重试。
+    failed_image: Option<PathBuf>,
 }
 
 /// 一条显示行的边界，以及分别接到上一行、下一行的高亮原子范围。
@@ -177,6 +179,7 @@ impl Cx<'_, '_> {
                 let code = code.then_some(self.colors.code_inline_text).flatten();
                 highlight.or(code).unwrap_or(color)
             },
+            failed_image: None,
             flags: style.flags,
             link: style.link,
             rise: if note || sup {
@@ -254,7 +257,7 @@ impl Cx<'_, '_> {
         for (range, style) in inline.runs() {
             let run = runs.len();
             let st = self.style_of(style, para);
-            runs.push(st);
+            runs.push(st.clone());
             if style.has(Style::MATH) {
                 let tex = &inline.text[range.clone()];
                 let b = self.math(tex, st.font.size, false, st.color);
@@ -319,8 +322,25 @@ impl Cx<'_, '_> {
                             } else {
                                 &image.alt
                             };
+                            let url = match &image.dark {
+                                Some(dark) if self.dark => dark,
+                                _ => &image.url,
+                            };
+                            let failed = (self.image_path)(url).filter(|path| {
+                                matches!(self.images.get(path), Some(ImageSlot::Failed))
+                            });
+                            let alt_run = if let Some(path) = failed {
+                                let index = runs.len();
+                                runs.push(RunStyle {
+                                    failed_image: Some(path),
+                                    ..st.clone()
+                                });
+                                index
+                            } else {
+                                run
+                            };
                             for c in alt.chars() {
-                                Self::push_char(&mut atoms, c, run, source);
+                                Self::push_char(&mut atoms, c, alt_run, source);
                             }
                         }
                     }
@@ -542,7 +562,7 @@ impl Cx<'_, '_> {
                         math_below = math_below.max(b.desc + para.size * 0.15);
                     }
                     AtomKind::Char(_) => {
-                        let st = runs[atom.run];
+                        let st = &runs[atom.run];
                         if st.font.size > para.size {
                             let m = self.frame.metrics(st.font);
                             ascent = ascent.max(m.ascent);
@@ -645,7 +665,7 @@ impl Cx<'_, '_> {
         let mut i = 0;
         while i < atoms.len() {
             let run = atoms[i].run;
-            let st = runs[run];
+            let st = &runs[run];
             let group = out.len();
             let start = *pen;
             let at = baseline - st.rise;
@@ -720,6 +740,24 @@ impl Cx<'_, '_> {
                 .map(|a| a.width)
                 .sum();
             let end = *pen - trailing;
+            if let Some(path) = &st.failed_image
+                && end > start
+            {
+                // 文字仍参与复制、查找和原文映射；此项只记命中范围与图片依赖。
+                let metrics = self.frame.metrics(st.font);
+                out.push(Item::Image {
+                    rect: Rect::new(
+                        start,
+                        at - metrics.ascent,
+                        end - start,
+                        metrics.ascent + metrics.descent,
+                    ),
+                    path: path.clone(),
+                    at: None,
+                    source_end: None,
+                    caret: (baseline, st.font.size),
+                });
+            }
             if st.flags & Style::CODE != 0 && end > start {
                 let m = self.frame.metrics(st.font);
                 let pad = st.font.size * 0.2;
@@ -851,7 +889,7 @@ fn flush_text(
     out: &mut Vec<Item>,
     text: &mut Pending,
     baseline: f32,
-    st: RunStyle,
+    st: &RunStyle,
     paragraph: &Arc<str>,
 ) {
     let pending = std::mem::take(text);

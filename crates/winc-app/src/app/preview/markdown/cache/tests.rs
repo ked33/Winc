@@ -58,7 +58,13 @@ fn reset_isolates_new_preview_from_previous_workers() {
 
     assert!(
         old_worker
-            .send(Done::Undrawn(path.clone(), 0, (10, 20), None))
+            .send(Done::Undrawn(
+                path.clone(),
+                0,
+                (10, 20),
+                super::super::images::ImageFailure::ReadDecode,
+                None
+            ))
             .is_err()
     );
     assert!(matches!(
@@ -67,12 +73,18 @@ fn reset_isolates_new_preview_from_previous_workers() {
     ));
     assert!(
         md.sender
-            .send(Done::Undrawn(path.clone(), 0, (30, 40), None))
+            .send(Done::Undrawn(
+                path.clone(),
+                0,
+                (30, 40),
+                super::super::images::ImageFailure::ReadDecode,
+                None
+            ))
             .is_ok()
     );
     assert!(matches!(
         md.receiver.try_recv(),
-        Ok(Done::Undrawn(received, 0, (30, 40), None)) if received == path
+        Ok(Done::Undrawn(received, 0, (30, 40), _, None)) if received == path
     ));
 }
 

@@ -139,7 +139,13 @@ fn stale_render_results_cannot_replace_pixels_or_clear_new_requests() {
     );
     assert!(
         md.sender
-            .send(Done::Undrawn(path.clone(), 6, (2, 2), None))
+            .send(Done::Undrawn(
+                path.clone(),
+                6,
+                (2, 2),
+                ImageFailure::ReadDecode,
+                None
+            ))
             .is_ok()
     );
     app.poll_markdown();
@@ -245,4 +251,81 @@ fn changing_brightness_invalidates_only_rendered_pixels_and_is_idempotent() {
     };
     assert!(Arc::ptr_eq(&rendered[0], &pixels));
     assert_eq!(drawing, &[(4, 4)]);
+}
+
+#[test]
+fn retry_keeps_remote_images_disabled_and_coalesces_pending_requests() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let url = "https://example.invalid/never-requested.png";
+    let path = image_path(None, url, true).unwrap();
+    app.preview
+        .markdown
+        .images
+        .insert(path.clone(), ImageSlot::Failed);
+    app.preview.markdown.urls.insert(path.clone(), url.into());
+    app.config.markdown_remote_images = Some(false);
+    app.retry_markdown_image(&path);
+    assert!(matches!(
+        app.preview.markdown.images.get(&path),
+        Some(ImageSlot::Failed)
+    ));
+    assert!(app.preview.markdown.loaded.is_empty());
+    assert!(matches!(
+        app.preview.markdown.receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    // A pending load is never replaced by another retry.
+    app.config.markdown_remote_images = Some(true);
+    app.preview
+        .markdown
+        .images
+        .insert(path.clone(), ImageSlot::Loading);
+    app.retry_markdown_image(&path);
+    assert!(app.preview.markdown.loaded.is_empty());
+    assert!(matches!(
+        app.preview.markdown.receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn released_image_read_failure_stops_repeated_background_requests() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let path = std::env::temp_dir().join(format!("winc-missing-reread-{}.png", std::process::id()));
+    app.preview.markdown.images.insert(
+        path.clone(),
+        ImageSlot::Ready {
+            width: 2,
+            height: 2,
+            density: 1,
+            picture: None,
+            pixels: Vec::new(),
+            drawing: Vec::new(),
+        },
+    );
+    app.request_markdown_pixels(&path, (2, 2));
+    let done = app
+        .preview
+        .markdown
+        .receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(app.preview.markdown.sender.send(done).is_ok());
+    app.poll_markdown();
+    assert!(matches!(
+        app.preview.markdown.images.get(&path),
+        Some(ImageSlot::Failed)
+    ));
+    assert_eq!(app.preview.markdown.loaded, vec![path.clone()]);
+    app.request_markdown_pixels(&path, (2, 2));
+    assert!(matches!(
+        app.preview.markdown.receiver.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
 }

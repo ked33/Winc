@@ -80,7 +80,7 @@ enum Done {
     /// 图片（解析后的本地路径）、读取结果。
     Loaded(
         PathBuf,
-        Result<Arc<Picture>, String>,
+        Result<Arc<Picture>, images::ImageFailure>,
         Option<Box<diagnostics::images::Sample>>,
     ),
     /// 图片、像素配置版本、按显示大小（物理像素）绘制的像素。
@@ -95,6 +95,7 @@ enum Done {
         PathBuf,
         u64,
         (u32, u32),
+        images::ImageFailure,
         Option<Box<diagnostics::images::Sample>>,
     ),
 }
@@ -225,6 +226,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) minimap: minimap::Minimap,
     /// 用到的图片，键为解析后的本地路径。
     pub images: HashMap<PathBuf, ImageSlot>,
+    /// 图片失败的简短分类；不保留服务器响应、路径或原始错误文本。
+    image_failures: HashMap<PathBuf, images::ImageFailure>,
     /// 已应用到图片像素缓存的亮度百分比；不参与排版缓存键。
     image_brightness: u8,
     /// 亮度改变时递增，丢弃仍在后台生成的旧亮度像素。
@@ -477,6 +480,7 @@ impl Default for MarkdownPreview {
             memo: Default::default(),
             minimap: Default::default(),
             images: HashMap::new(),
+            image_failures: HashMap::new(),
             image_brightness: winc_config::Config::MARKDOWN_IMAGE_BRIGHTNESS,
             pixels_version: 0,
             urls: HashMap::new(),
@@ -633,6 +637,7 @@ impl MarkdownPreview {
             diagnostics.reset();
         }
         self.images.clear();
+        self.image_failures.clear();
         self.urls.clear();
         self.images_version += 1;
     }
@@ -1097,7 +1102,10 @@ impl App {
                             pixels: Vec::new(),
                             drawing: Vec::new(),
                         },
-                        Err(_) => ImageSlot::Failed,
+                        Err(reason) => {
+                            md.image_failures.insert(path.clone(), reason);
+                            ImageSlot::Failed
+                        }
                     };
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
@@ -1122,7 +1130,7 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, version, size, sample) => {
+                Done::Undrawn(path, version, size, reason, sample) => {
                     let applied = version == md.pixels_version
                         && matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
@@ -1131,8 +1139,13 @@ impl App {
                     if !applied {
                         continue;
                     }
-                    if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path) {
-                        drawing.retain(|&d| d != size);
+                    // 屏外图片重新读取失败也保留可重试状态，避免每帧重复读坏文件。
+                    if matches!(md.images.get(&path), Some(ImageSlot::Ready { drawing, .. })
+                        if drawing.contains(&size))
+                    {
+                        md.images.insert(path.clone(), ImageSlot::Failed);
+                        md.image_failures.insert(path.clone(), reason);
+                        md.loaded.push(path);
                     }
                 }
             }
@@ -1446,6 +1459,13 @@ impl App {
 
     /// 在普通标签中打开图片。SVG 也直接显示图片预览。
     pub(in crate::app) fn open_markdown_picture(&mut self, path: &Path) {
+        if matches!(
+            self.preview.markdown.images.get(path),
+            Some(ImageSlot::Failed)
+        ) {
+            self.show_markdown_image_failure(path);
+            return;
+        }
         if image::is_svg(path) {
             self.open_path_then(path, |app| {
                 if app.editor.active().is_some_and(|doc| {

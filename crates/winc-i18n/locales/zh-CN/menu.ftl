@@ -251,3 +251,6 @@ menu-shortcut-reset = 恢复默认
 
 menu-hex-copy-text = 按文字复制
 menu-hex-go-to = 转到偏移…
+
+menu-retry-image = 重试图片
+menu-image-failure = 查看失败原因

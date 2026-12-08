@@ -188,3 +188,6 @@ preview-table-insert-columns = Columns
 preview-table-insert-confirm = Insert
 preview-table-insert-invalid = Enter 1–100 rows and 1–32 columns, up to 1000 cells in total
 preview-table-insert-stale = The document or insertion point changed. Close and try again.
+
+preview-markdown-image-download-failed = Image download failed. Check your connection and try again.
+preview-markdown-image-read-failed = Cannot read or decode the image. Check that the file exists and its format is supported.

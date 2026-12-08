@@ -671,6 +671,10 @@ pub enum MenuCommand {
     OpenImage,
     /// 把图片的像素复制到剪贴板：图片预览、Markdown 预览中的图片、文件树中的图片文件。
     CopyImage,
+    /// 重新加载右键点击的失败图片。
+    RetryImage,
+    /// 显示右键点击的图片加载失败原因。
+    ImageFailure,
     /// 复制预览链接的显示文字。
     CopyLinkText,
     /// 复制预览链接的地址。
@@ -992,6 +996,8 @@ impl MenuCommand {
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImage => t!("menu-copy-image"),
+            MenuCommand::RetryImage => t!("menu-retry-image"),
+            MenuCommand::ImageFailure => t!("menu-image-failure"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkUrl => t!("menu-copy-link-url"),
             MenuCommand::ImageWidth(percent) => match percent {

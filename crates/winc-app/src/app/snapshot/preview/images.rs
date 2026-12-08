@@ -707,3 +707,82 @@ fn markdown_keeps_only_the_images_on_screen() {
     settle(&mut app);
     assert_eq!(held(&app).1, top);
 }
+
+#[test]
+fn failed_images_offer_a_targeted_retry_without_reparsing_the_document() {
+    use crate::app::preview::markdown::ImageSlot;
+    use std::sync::Arc;
+
+    let source = "![missing picture](retry.svg)
+
+Unrelated text
+
+![other picture](other.svg)
+";
+    let (mut app, dir) = image_document("md-image-targeted-retry", source);
+    let path = app
+        .editor
+        .active()
+        .unwrap()
+        .path
+        .as_ref()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("retry.svg");
+    let other = path.with_file_name("other.svg");
+    assert!(matches!(
+        app.preview.markdown.images.get(&path),
+        Some(ImageSlot::Failed)
+    ));
+    assert!(
+        crate::app::preview::markdown::laid::full_text(&app)
+            .unwrap()
+            .contains("missing picture")
+    );
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let text_block = Arc::clone(&app.preview.markdown.layout.as_ref().unwrap().blocks[1].block);
+    let rect = app
+        .hits
+        .markdown_pictures
+        .iter()
+        .find(|(_, p)| p == &path)
+        .unwrap()
+        .0;
+    right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::RetryImage, true)));
+    assert!(menu_commands(&app).contains(&(MenuCommand::ImageFailure, true)));
+    assert!(
+        !menu_commands(&app)
+            .iter()
+            .any(|(command, _)| *command == MenuCommand::CopyImage)
+    );
+    app.run_menu_command(MenuCommand::ImageFailure);
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(winc_i18n::t!("preview-markdown-image-read-failed"))
+    );
+    // Restore just this file; the second missing image must remain failed.
+    std::fs::write(&path, LOGO).unwrap();
+    right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    app.run_menu_command(MenuCommand::RetryImage);
+    settle(&mut app);
+    assert!(matches!(
+        app.preview.markdown.images.get(&path),
+        Some(ImageSlot::Ready { .. })
+    ));
+    assert!(matches!(
+        app.preview.markdown.images.get(&other),
+        Some(ImageSlot::Failed)
+    ));
+    assert!(Arc::ptr_eq(
+        &parsed,
+        app.preview.markdown.parsed.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(
+        &text_block,
+        &app.preview.markdown.layout.as_ref().unwrap().blocks[1].block
+    ));
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -153,6 +153,16 @@ impl App {
                 MenuCommand::Table(op) => {
                     self.live_table_tool(op);
                 }
+                MenuCommand::RetryImage => {
+                    if let Some(path) = self.preview.markdown.menu_picture.take() {
+                        self.retry_markdown_image(&path);
+                    }
+                }
+                MenuCommand::ImageFailure => {
+                    if let Some(path) = self.preview.markdown.menu_picture.take() {
+                        self.show_markdown_image_failure(&path);
+                    }
+                }
                 MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
                 MenuCommand::PastePlain => self.paste_plain(),
                 MenuCommand::OpenImage => {

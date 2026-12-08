@@ -184,3 +184,6 @@ preview-table-insert-columns = 列数
 preview-table-insert-confirm = 插入
 preview-table-insert-invalid = 请输入有效尺寸：1–100 行、1–32 列，最多 1000 个单元格
 preview-table-insert-stale = 文档或插入位置已改变，请关闭后重新插入
+
+preview-markdown-image-download-failed = 图片下载失败，请检查网络后重试。
+preview-markdown-image-read-failed = 无法读取或解码图片，请检查文件是否存在及格式是否受支持。
