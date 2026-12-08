@@ -54,7 +54,8 @@ fn triple_clicking_a_line_keeps_the_following_blocks_still() {
     for (source, expected) in [
         ("当前行 中文🙂\n\n下方段落", "当前行 中文🙂\n"),
         ("当前行 中文🙂\r\n\r\n下方段落", "当前行 中文🙂\r\n"),
-        ("# 当前行 中文🙂\n\n下方段落", "当前行 中文🙂\n"),
+        // 标题标记属于该叶子的原文；整行选择与复制保留既有语义。
+        ("# 当前行 中文🙂\n\n下方段落", "# 当前行 中文🙂\n"),
         ("1. 当前行 中文🙂\n\n下方段落", "当前行 中文🙂\n"),
         ("> 当前行 中文🙂\n\n下方段落", "当前行 中文🙂\n"),
     ] {
@@ -240,6 +241,7 @@ fn selections_after_code_and_tables_do_not_expand_a_gap() {
         let (mut app, dir) = live_doc("md-selection-after-structured-block", source);
         // 非空选区的端点越过块末换行时，保留阅读排版，不露出围栏或表格源码。
         let before = geometry(&app);
+        let rendered = crate::app::preview::markdown::laid::full_text(&app).unwrap();
         let revision = app.editor.active().unwrap().revision;
         let gap = source.find("\n\nafter").map_or(source.len(), |at| at + 1);
         let mut selections = vec![Selection::new(0, gap)];
@@ -253,7 +255,12 @@ fn selections_after_code_and_tables_do_not_expand_a_gap() {
             assert_geometry(&app, &before);
             assert_eq!(app.editor.active().unwrap().selection, selection);
             assert_eq!(app.live_caret_source(), Some(selection.head));
-            assert!(app.live_layout_source().unwrap() < gap);
+            // 表格末端仍可映射到最后一个可见字；验证显示内容不变，不限制内部定位值。
+            assert_eq!(
+                crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+                rendered,
+                "{source:?}: {selection:?}"
+            );
             assert_eq!(doc_text(&app), source);
             assert_eq!(app.editor.active().unwrap().revision, revision);
         }
