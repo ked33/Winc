@@ -1802,7 +1802,9 @@ fn closing_a_draft_waits_for_save_as_success_and_keeps_failures_open() {
     let id = app.editor.active().unwrap().id;
     app.close_tab(0);
     app.answer_save_prompt(SaveChoice::Save);
-    app.on_picked(Pick::SaveAs(id), Some(dir.join("missing").join("draft.rs")));
+    let parent = dir.join("not-a-directory");
+    std::fs::write(&parent, "occupied").unwrap();
+    app.on_picked(Pick::SaveAs(id), Some(parent.join("draft.rs")));
     let doc = app.editor.document(id).unwrap();
     assert!(doc.path.is_none() && doc.is_dirty());
     assert!(!app.closing_pending());

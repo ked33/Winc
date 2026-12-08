@@ -740,6 +740,7 @@ Unrelated text
             .unwrap()
             .contains("missing picture")
     );
+    put_caret(&mut app, "Unrelated text", false);
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
     let text_block = Arc::clone(&app.preview.markdown.layout.as_ref().unwrap().blocks[1].block);
     let rect = app
@@ -749,7 +750,14 @@ Unrelated text
         .find(|(_, p)| p == &path)
         .unwrap()
         .0;
-    right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    let source_at = crate::app::preview::markdown::laid::source_at(&app, at.0, at.1).unwrap();
+    assert_ne!(app.live_caret_source(), Some(source_at));
+    // 左键仍按替代文字放置光标，右键提供失败图片的操作。
+    click(&mut app, at);
+    assert_eq!(app.live_caret_source(), Some(source_at));
+    assert_eq!(app.editor.tab_count(), 1);
+    right_click(&mut app, at);
     assert!(menu_commands(&app).contains(&(MenuCommand::RetryImage, true)));
     assert!(menu_commands(&app).contains(&(MenuCommand::ImageFailure, true)));
     assert!(

@@ -1446,8 +1446,19 @@ impl App {
         self.place_caret_at_source(source);
     }
 
-    /// 返回预览中最上层可打开图片的命中序号。
+    /// 返回预览中最上层可打开图片的命中序号；失败图片的替代文字仍可单击编辑。
     pub(in crate::app) fn markdown_picture_at(&self, x: f32, y: f32) -> Option<usize> {
+        let index = self.markdown_picture_hit_at(x, y)?;
+        let path = &self.hits.markdown_pictures[index].1;
+        (!matches!(
+            self.preview.markdown.images.get(path),
+            Some(ImageSlot::Failed)
+        ))
+        .then_some(index)
+    }
+
+    /// 图片及失败占位的共同命中区，供右键菜单提供针对单张图片的操作。
+    fn markdown_picture_hit_at(&self, x: f32, y: f32) -> Option<usize> {
         if !self.preview.markdown.area.contains(x, y) {
             return None;
         }
@@ -1485,7 +1496,7 @@ impl App {
     /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
     /// （点在文档的选区内时不移动）。
     pub(in crate::app) fn markdown_context_target(&mut self, x: f32, y: f32) -> bool {
-        let picture = self.markdown_picture_at(x, y);
+        let picture = self.markdown_picture_hit_at(x, y);
         self.preview.markdown.menu_picture =
             picture.map(|i| self.hits.markdown_pictures[i].1.clone());
         let on_control = self

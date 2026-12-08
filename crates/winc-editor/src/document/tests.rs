@@ -1460,7 +1460,10 @@ fn background_save_as_changes_path_only_after_success_and_keeps_later_edits() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "draft");
     assert!(doc.is_dirty());
 
-    let blocked = dir.join("missing").join("failed.py");
+    // 保存会创建缺失的父目录；用普通文件占据父路径，保证写入确实失败。
+    let parent = dir.join("not-a-directory");
+    fs::write(&parent, "occupied").unwrap();
+    let blocked = parent.join("failed.py");
     let job = doc.begin_save_as(blocked).unwrap();
     assert!(doc.finish_save(job.run()).is_err());
     assert_eq!(doc.path.as_ref(), Some(&path));
