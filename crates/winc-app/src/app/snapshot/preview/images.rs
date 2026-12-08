@@ -741,8 +741,6 @@ Unrelated text
             .contains("missing picture")
     );
     put_caret(&mut app, "Unrelated text", false);
-    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
-    let text_block = Arc::clone(&app.preview.markdown.layout.as_ref().unwrap().blocks[1].block);
     let rect = app
         .hits
         .markdown_pictures
@@ -773,6 +771,10 @@ Unrelated text
     // Restore just this file; the second missing image must remain failed.
     std::fs::write(&path, LOGO).unwrap();
     right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    // 光标移动本身会改变编辑态排版；仅比较重试前后是否复用无关块。
+    settle(&mut app);
+    let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
+    let text_block = Arc::clone(&app.preview.markdown.layout.as_ref().unwrap().blocks[1].block);
     app.run_menu_command(MenuCommand::RetryImage);
     settle(&mut app);
     assert!(matches!(
