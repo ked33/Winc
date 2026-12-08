@@ -1283,6 +1283,9 @@ impl App {
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
     pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
+        if !self.sidebar_has_folder() {
+            return;
+        }
         let shift = self.pointer.modifiers.shift_key();
         let plain = !(self.pointer.modifiers.super_key()
             || self.pointer.modifiers.control_key()

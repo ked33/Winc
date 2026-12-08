@@ -131,6 +131,15 @@ impl TreeMotion {
 }
 
 impl App {
+    /// 侧栏是否显示目录；未命名文档显示空状态，工作区和会话仍保留供切回文件时使用。
+    pub(crate) fn sidebar_has_folder(&self) -> bool {
+        self.editor.workspace.is_some()
+            && !self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.path.is_none() && doc.title.is_none() && !doc.terminal)
+    }
+
     /// 返回侧栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub(in crate::app) fn sidebar_shown(&self) -> f32 {
         let target = if self.panels.sidebar.visible {
@@ -518,6 +527,9 @@ impl App {
     /// 已不在文件树中，对应 [`TreeSlot::Removed`]；新建时插入的那一行也不是条目，
     /// 对应 [`TreeSlot::Inserted`]。
     fn tree_slot_at(&self, y: f32) -> TreeSlot {
+        if !self.sidebar_has_folder() {
+            return TreeSlot::Empty;
+        }
         let Some(ws) = self.editor.workspace.as_ref() else {
             return TreeSlot::Empty;
         };
@@ -598,6 +610,9 @@ impl App {
     /// 固定该行自己。目录最后一行的下沿滚到固定位置之下时，该目录被向上推；被推上去的这一层
     /// 之下不再固定其他目录。
     pub(crate) fn tree_sticky(&self) -> Vec<StickyRow> {
+        if !self.sidebar_has_folder() {
+            return Vec::new();
+        }
         let Some(ws) = self.editor.workspace.as_ref() else {
             return Vec::new();
         };
@@ -1063,6 +1078,9 @@ impl App {
 
     /// 执行文件树工具栏上的工具 `tool`。
     pub(in crate::app) fn run_tree_tool(&mut self, tool: TreeTool) {
+        if !self.sidebar_has_folder() {
+            return;
+        }
         match tool {
             TreeTool::NewFile => self.start_new_entry(false),
             TreeTool::NewFolder => self.start_new_entry(true),

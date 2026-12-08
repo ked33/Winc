@@ -44,6 +44,7 @@ impl App {
             return;
         }
         self.finish_name_input();
+        self.remember_picker_focus();
         self.overlays.picker.places = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;

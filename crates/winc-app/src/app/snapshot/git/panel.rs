@@ -254,3 +254,52 @@ fn shoot_git_panel() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[test]
+fn command_palette_keeps_the_git_log_context() {
+    use crate::app::input::palette::palette;
+
+    let Some((mut app, root)) = panel_app("git-panel-palette-context", false) else {
+        return;
+    };
+    for placement in [
+        winc_config::LogPlacement::Panel,
+        winc_config::LogPlacement::Editor,
+    ] {
+        app.set_log_placement(placement);
+        app.focus = app.log_focus();
+        let origin = app.focus;
+        app.open_palette();
+        for action in [
+            Action::GitRewordCommit,
+            Action::GitGoToChildCommit,
+            Action::GitGoToParentCommit,
+        ] {
+            assert!(
+                app.overlays
+                    .picker
+                    .hits
+                    .iter()
+                    .any(|&i| palette()[i] == action)
+            );
+        }
+        assert_eq!(app.focus, Focus::Picker);
+        app.close_picker();
+        assert_eq!(app.focus, origin);
+
+        let before = app.log_view().unwrap().selected;
+        app.open_palette();
+        app.overlays.picker.selected = app
+            .overlays
+            .picker
+            .hits
+            .iter()
+            .position(|&i| palette()[i] == Action::GitGoToParentCommit)
+            .unwrap();
+        app.palette_accept();
+        assert_eq!(app.focus, origin);
+        assert_ne!(app.log_view().unwrap().selected, before);
+        assert_eq!(app.history.commands[0], Action::GitGoToParentCommit);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

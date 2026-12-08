@@ -32,6 +32,7 @@ pub enum Action {
     RecordKeys,
 
     NewFile,
+    OpenWithDefaultApp,
     NewWindow,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
     ReloadFromDisk,
@@ -53,6 +54,9 @@ pub enum Action {
     SaveAs,
     CloseTab,
     CloseOtherTabs,
+    CloseTabsLeft,
+    CloseTabsRight,
+    CloseSavedTabs,
     CloseAllTabs,
     ReopenClosed,
     NextTab,
@@ -293,6 +297,10 @@ pub enum Action {
     PreviousResult,
 
     RenameFile,
+    NewFolder,
+    RefreshTree,
+    CollapseTree,
+    CompareSelectedFiles,
     DeleteFile,
     DeleteFilePermanently,
     OpenSelected,
@@ -340,6 +348,8 @@ pub enum Action {
     LspStop,
     /// 重启当前文档的语言服务器。
     LspRestart,
+    LspLog,
+    LspProblems,
     /// 跳到当前文档的下一处诊断。
     LspNextProblem,
     /// 跳到当前文档的上一处诊断。
@@ -458,6 +468,7 @@ pub enum Action {
     /// 在当前编辑器窗格新建终端，不打开终端面板（见 `App::new_editor_terminal`）。
     NewEditorTerminal,
     CloseTerminal,
+    CloseOtherTerminals,
     NextTerminal,
     PreviousTerminal,
     SplitTerminal,
@@ -558,6 +569,17 @@ impl Action {
         use Action::*;
         match self {
             ShowCommands => t!("cmd-show-commands"),
+            CloseTabsLeft => t!("cmd-close-tabs-left"),
+            CloseTabsRight => t!("cmd-close-tabs-right"),
+            CloseSavedTabs => t!("cmd-close-saved-tabs"),
+            NewFolder => t!("cmd-new-folder"),
+            RefreshTree => t!("cmd-refresh-tree"),
+            CollapseTree => t!("cmd-collapse-tree"),
+            OpenWithDefaultApp => t!("cmd-open-with-default-app"),
+            CompareSelectedFiles => t!("cmd-compare-selected-files"),
+            LspLog => t!("cmd-lsp-log"),
+            LspProblems => t!("cmd-lsp-problems"),
+            CloseOtherTerminals => t!("cmd-close-other-terminals"),
             QuickOpen => t!("cmd-quick-open"),
             GoToSymbol => t!("cmd-go-to-symbol"),
             GoToLine => t!("cmd-go-to-line"),
@@ -917,6 +939,14 @@ impl Action {
         }
     }
 
+    /// 用于搜索命令的别名，兼容常见的中英文称呼。
+    pub fn aliases(self) -> &'static [&'static str] {
+        match self {
+            Action::ShowCommands => &["命令面板", "Command Palette"],
+            _ => &[],
+        }
+    }
+
     /// 返回命令在配置文件中的名字：变体名，首字母小写（如 `quickOpen`）。
     pub fn id(self) -> String {
         let name = format!("{self:?}");
@@ -967,7 +997,11 @@ impl Action {
             | CopyKeyPath | RevealActiveFile | RevealActiveInTree | OpenInTerminal | Quit => {
                 Group::File
             }
-            NewWindow
+            CloseTabsLeft
+            | CloseTabsRight
+            | CloseSavedTabs
+            | OpenWithDefaultApp
+            | NewWindow
             | ReloadFromDisk
             | Restart
             | OpenRecent
@@ -1102,7 +1136,11 @@ impl Action {
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | OpenSearchDialog | ReplaceInFiles
             | ReplaceAllInFiles | NextResult | PreviousResult => Group::Find,
-            RenameFile
+            NewFolder
+            | RefreshTree
+            | CollapseTree
+            | CompareSelectedFiles
+            | RenameFile
             | DeleteFile
             | DeleteFilePermanently
             | OpenSelected
@@ -1138,6 +1176,8 @@ impl Action {
             | LspStart
             | LspStop
             | LspRestart
+            | LspLog
+            | LspProblems
             | LspNextProblem
             | LspPreviousProblem
             | LspHover
@@ -1205,6 +1245,7 @@ impl Action {
             | NewTerminal
             | NewEditorTerminal
             | CloseTerminal
+            | CloseOtherTerminals
             | NextTerminal
             | PreviousTerminal
             | SplitTerminal
@@ -1326,8 +1367,17 @@ impl Action {
             When::EditorText
         } else if self == Action::SelectAllMatches {
             When::FindInput
-        } else if self == Action::CopyAsPrompt {
+        } else if matches!(
+            self,
+            Action::CopyAsPrompt
+                | Action::NewFolder
+                | Action::RefreshTree
+                | Action::CollapseTree
+                | Action::CompareSelectedFiles
+        ) {
             When::Tree
+        } else if self == Action::CloseOtherTerminals {
+            When::Terminal
         } else if matches!(
             self,
             Action::DiffCopyToLeft | Action::DiffCopyToRight | Action::LspCodeActions
@@ -1486,6 +1536,7 @@ impl Action {
             | Action::NewTerminal
             | Action::NewEditorTerminal
             | Action::CloseTerminal
+            | Action::CloseOtherTerminals
             | Action::NextTerminal
             | Action::PreviousTerminal
             | Action::SplitTerminal
@@ -1521,6 +1572,8 @@ impl Action {
             Action::LspStart
             | Action::LspStop
             | Action::LspRestart
+            | Action::LspLog
+            | Action::LspProblems
             | Action::LspNextProblem
             | Action::LspPreviousProblem
             | Action::LspHover

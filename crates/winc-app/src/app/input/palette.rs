@@ -37,6 +37,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
         .filter_map(|(i, action)| {
             let best = [action.title(), action.english()]
                 .into_iter()
+                .chain(action.aliases().iter().copied())
                 .filter_map(|text| rate(&needle, text))
                 .min()?;
             Some((best, i))
@@ -114,6 +115,13 @@ pub(in crate::app) fn matched(needle: &[char], text: &str) -> Vec<usize> {
 }
 
 impl App {
+    /// 记下命令的调用上下文；在快速打开的各模式间切换时保留首次打开前的焦点。
+    pub(in crate::app) fn remember_picker_focus(&mut self) {
+        if self.focus != Focus::Picker {
+            self.overlays.picker.origin_focus = Some(self.focus);
+        }
+    }
+
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
         matched(
@@ -127,6 +135,7 @@ impl App {
     /// 命令面板即预填 `>` 的快速打开；删除 `>` 后回到文件列表。
     pub(in crate::app) fn open_palette(&mut self) {
         self.finish_name_input();
+        self.remember_picker_focus();
         self.overlays.picker.places = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
@@ -175,6 +184,9 @@ impl App {
             .trim_start_matches('>')
             .to_owned();
         let mut hits = search_palette(&query);
+        // 查询框持有键盘焦点，命令的可用性仍按打开前的控件与其选中目标判断。
+        let focus = self.focus;
+        self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
         // 关着的模块的命令不列出来。
         hits.retain(|&i| self.action_available(palette()[i]));
         self.overlays.picker.recent = 0;
@@ -190,6 +202,7 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
+        self.focus = focus;
         self.overlays.picker.hits = hits;
     }
 
@@ -205,10 +218,11 @@ impl App {
             return;
         };
         self.close_picker();
-        self.history.commands.retain(|&a| a != action);
-        self.history.commands.insert(0, action);
-        self.history.commands.truncate(5);
-        self.run_action(action);
+        if self.run_action(action) {
+            self.history.commands.retain(|&a| a != action);
+            self.history.commands.insert(0, action);
+            self.history.commands.truncate(5);
+        }
         self.request_redraw();
     }
 }

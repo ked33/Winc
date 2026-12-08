@@ -129,12 +129,13 @@ pub(in crate::view) struct ContextBar {
 impl ContextBar {
     /// 读出当前的项目名，并量出完整显示时的文字宽度。
     pub(in crate::view) fn new(app: &App, frame: &mut Frame<'_>) -> Self {
-        let opened = app.editor.workspace.is_some();
+        let opened = app.sidebar_has_folder();
         let project = app
             .project_name()
+            .filter(|_| opened)
             .unwrap_or_else(|| t!("workspace-sidebar-no-folder").to_owned());
         let project_w = frame.measure(Font::ui(app.fonts.ui), &project);
-        let unsaved = app.project_unsaved().then(|| {
+        let unsaved = (opened && app.project_unsaved()).then(|| {
             let tag = t!("workspace-project-unsaved").to_owned();
             let width = frame.measure(Font::ui(app.fonts.ui), &tag);
             (tag, width)
@@ -271,7 +272,11 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*palette;
     let tree = app.layout.tree;
 
-    let Some(ws) = app.editor.workspace.as_ref() else {
+    let shown = app.sidebar_has_folder();
+    let Some(ws) = app.editor.workspace.as_ref().filter(|_| shown) else {
+        app.hits.tree_segments.clear();
+        app.panels.tree.overflow = None;
+        app.panels.tree.content_w = 0.0;
         // 顶部已经显示「未打开目录」，这里只提示打开方式，并与该文本左对齐。
         let row = Rect::new(tree.x, tree.y + 4.0, tree.w, TREE_ROW);
         let x = app.layout.sidebar_header.x + 14.0;

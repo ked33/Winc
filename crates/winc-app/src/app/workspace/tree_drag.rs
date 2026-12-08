@@ -369,6 +369,9 @@ impl App {
     /// - 鼠标在文件行上：该文件所在的目录。
     /// - 鼠标在文件树的空白处：根目录。
     pub(super) fn tree_dir_at(&self, x: f32, y: f32) -> Option<PathBuf> {
+        if !self.sidebar_has_folder() {
+            return None;
+        }
         let ws = self.editor.workspace.as_ref()?;
         if !self.layout.tree.contains(x, y) && !self.in_tree_overflow(x, y) {
             return None;

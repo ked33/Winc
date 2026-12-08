@@ -391,10 +391,10 @@ fn command_palette_runs_commands_and_remembers_them() {
     // Markdown 的写作命令只在编辑 Markdown 时列出，预览显示方式只在能预览的文件中列出。
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
-            DiffCopyToLeft, DiffCopyToRight, InstallShellCommand, MoveToSplitDown,
-            MoveToSplitRight, NextPane, PreviousPane, SendHttpRequest, ShowPreviewOnly,
-            ShowPreviewSource, ShowPreviewSplit, ToggleExpandedPane, UninstallShellCommand,
-            Unsplit,
+            CompareSelectedFiles, DiffCopyToLeft, DiffCopyToRight, InstallShellCommand,
+            MoveToSplitDown, MoveToSplitRight, NextPane, PreviousPane, SendHttpRequest,
+            ShowPreviewOnly, ShowPreviewSource, ShowPreviewSplit, ToggleExpandedPane,
+            UninstallShellCommand, Unsplit,
         };
         // 窗格、HTTP 请求和复制改动的命令按当前标签和界面状态显示。
         !a.markdown_only()
@@ -412,6 +412,7 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | ShowPreviewSource
                     | ShowPreviewSplit
                     | ShowPreviewOnly
+                    | CompareSelectedFiles
                     | DiffCopyToLeft
                     | DiffCopyToRight
             )
@@ -1266,4 +1267,28 @@ fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
         assert_eq!(lines(&app), expected, "{input}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn commands_typed_in_quick_open_keep_the_tree_target() {
+    use crate::keymap::Action;
+
+    let dir = sample_folder("palette-tree-context");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let selected = row_of(&app, "src");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .select(Some(selected));
+    app.focus = Focus::Tree;
+    app.open_picker();
+    app.overlays.picker.input.set_text(">new folder");
+    app.picker_refresh();
+    assert_eq!(palette()[app.overlays.picker.hits[0]], Action::NewFolder);
+    app.palette_accept();
+    assert_eq!(app.panels.name_input.as_ref().unwrap().dir, dir.join("src"));
+    assert_eq!(app.focus, Focus::Prompt);
+    app.panels.name_input = None;
+    std::fs::remove_dir_all(dir).unwrap();
 }

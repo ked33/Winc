@@ -127,6 +127,7 @@ impl App {
         }
 
         self.finish_name_input();
+        self.remember_picker_focus();
         self.overlays.picker.places = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
@@ -161,6 +162,14 @@ impl App {
     /// 位置浮窗关闭后淡出：按关闭时的状态再绘制 100 ms（见 [`PlacesGhost`]）。
     pub(in crate::app) fn close_picker(&mut self) {
         let form = self.picker_chooses_form_base();
+        let commands = self.picker_lists_commands()
+            && self.editor.active().map(|doc| doc.id) == self.overlays.picker.doc;
+        let origin = self
+            .overlays
+            .picker
+            .origin_focus
+            .take()
+            .filter(|_| commands);
         self.drop_symbols();
         self.end_goto_preview(false);
         self.overlays.picker.goto = None;
@@ -202,7 +211,11 @@ impl App {
         }
 
         if self.focus == Focus::Picker {
-            self.focus = if form { Focus::Dialog } else { Focus::Editor };
+            self.focus = if form {
+                Focus::Dialog
+            } else {
+                origin.unwrap_or(Focus::Editor)
+            };
         }
         if form {
             self.pointer.drag = crate::app::Drag::None;
@@ -816,6 +829,8 @@ pub struct Picker {
     pub(crate) open: bool,
     /// 面板打开时的当前文档；当前文档变化后关闭面板（见 `relayout`）。
     pub(crate) doc: Option<DocumentId>,
+    /// 打开文件、符号或命令列表前的焦点；命令按该上下文筛选和执行。
+    pub(in crate::app) origin_focus: Option<Focus>,
     /// 快速打开面板中的查询输入。
     pub(crate) input: TextField,
     /// 当前查询命中的文件索引下标。
@@ -896,6 +911,7 @@ impl Default for Picker {
             index: FileIndex::default(),
             open: false,
             doc: None,
+            origin_focus: None,
             input: TextField::default(),
             hits: Vec::new(),
             selected: 0,

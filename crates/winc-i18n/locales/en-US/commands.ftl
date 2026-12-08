@@ -429,3 +429,15 @@ cmd-group-edit = Edit
 cmd-group-find = Find
 cmd-group-tree = File Tree
 cmd-group-view = View
+
+cmd-close-tabs-left = Close Tabs to the Left
+cmd-close-tabs-right = Close Tabs to the Right
+cmd-close-saved-tabs = Close Saved Tabs
+cmd-new-folder = File Tree: New Folder…
+cmd-refresh-tree = File Tree: Refresh
+cmd-collapse-tree = File Tree: Collapse All
+cmd-open-with-default-app = Open with Default Application
+cmd-compare-selected-files = File Tree: Compare Selected Files
+cmd-lsp-log = Language Server: Show Log
+cmd-lsp-problems = Language Server: Show Problems
+cmd-close-other-terminals = Terminal: Close Other Terminals

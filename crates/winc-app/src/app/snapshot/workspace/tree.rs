@@ -634,3 +634,73 @@ fn the_tree_follows_the_current_file_only_when_set_to() {
     std::fs::remove_dir_all(&dir).unwrap();
     let _ = std::fs::remove_dir_all(elsewhere.parent().unwrap());
 }
+
+#[test]
+fn untitled_tabs_show_an_empty_sidebar_without_losing_the_workspace() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use crate::keymap::Action;
+
+    let dir = sample_folder("untitled-empty-sidebar");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let file = app.editor.active().unwrap().id;
+    app.run(Command::Insert("unsaved file".into()));
+    let selected = row_of(&app, "short.rs");
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .select(Some(selected));
+    let root = app.editor.root().unwrap().to_path_buf();
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let draft = app.editor.active().unwrap().id;
+    paint(&mut app);
+    assert!(!app.sidebar_has_folder());
+    assert_eq!(app.editor.root(), Some(root.as_path()));
+    assert!(app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none());
+    assert!(app.tree_sticky().is_empty());
+    assert_eq!(app.tree_row_at(app.layout.tree.y + 8.0), None);
+    app.open_context_menu(MenuTarget::Project, (0.0, 0.0));
+    assert!(!menu_commands(&app).iter().any(|(command, _)| matches!(
+        command,
+        MenuCommand::CloseFolder | MenuCommand::CloseProject
+    )));
+    app.overlays.context_menu = None;
+    app.focus = Focus::Tree;
+    for action in [
+        Action::DeleteFile,
+        Action::RenameFile,
+        Action::CopyAsPrompt,
+        Action::NewFolder,
+        Action::RefreshTree,
+        Action::CollapseTree,
+        Action::Paste,
+    ] {
+        assert!(!app.run_action(action));
+    }
+    app.on_key_tree(&Key::Named(NamedKey::ArrowDown));
+    assert_eq!(
+        app.editor.workspace.as_ref().unwrap().selected,
+        Some(selected)
+    );
+    assert!(app.panels.name_input.is_none());
+    assert!(dir.join("short.rs").exists());
+    app.activate_tab(app.editor.index_of(file).unwrap());
+    paint(&mut app);
+    assert!(app.sidebar_has_folder());
+    assert!(!app.hits.tree_tools.is_empty());
+    assert!(app.editor.document(file).unwrap().is_dirty());
+    assert_eq!(
+        app.editor
+            .document(draft)
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "draft"
+    );
+    app.activate_tab(app.editor.index_of(draft).unwrap());
+    assert!(!app.sidebar_has_folder());
+    std::fs::remove_dir_all(dir).unwrap();
+}

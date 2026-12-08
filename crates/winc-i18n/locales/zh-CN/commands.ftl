@@ -429,3 +429,15 @@ cmd-group-edit = 编辑
 cmd-group-find = 查找
 cmd-group-tree = 文件树
 cmd-group-view = 视图
+
+cmd-close-tabs-left = 关闭左侧标签
+cmd-close-tabs-right = 关闭右侧标签
+cmd-close-saved-tabs = 关闭已保存标签
+cmd-new-folder = 文件树：新建文件夹…
+cmd-refresh-tree = 文件树：刷新
+cmd-collapse-tree = 文件树：全部折叠
+cmd-open-with-default-app = 使用默认应用打开
+cmd-compare-selected-files = 文件树：比较选中的两个文件
+cmd-lsp-log = 语言服务器：查看日志
+cmd-lsp-problems = 语言服务器：显示问题
+cmd-close-other-terminals = 终端：关闭其他终端

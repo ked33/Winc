@@ -282,7 +282,7 @@ impl App {
     ///
     /// 列出本窗口使用的服务器报告的问题：本窗口关联的文档按当前文本定位，未在任何窗口中打开的
     /// 文件按缓存的诊断列出；其他窗口关联的文件不列出。
-    fn open_lsp_problems(&mut self) {
+    pub(in crate::app) fn open_lsp_problems(&mut self) {
         let mut problems = Vec::new();
         let hub = self.lsp_hub();
         let hub = hub.borrow();

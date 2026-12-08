@@ -905,7 +905,7 @@ impl App {
         }
 
         let tree = self.layout.tree;
-        if self.panels.sidebar.visible && tree.contains(x, y) {
+        if self.panels.sidebar.visible && self.sidebar_has_folder() && tree.contains(x, y) {
             let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
             let content = (rows as f32 + 1.0) * TREE_ROW;
 
@@ -1057,7 +1057,8 @@ impl App {
     /// 窗口坐标 (`x`, `y`)（逻辑像素）是否位于文件树中显示不全的文件名
     /// 向右展开、覆盖到编辑区上方的区域内。
     pub(in crate::app) fn in_tree_overflow(&self, x: f32, y: f32) -> bool {
-        self.panels.sidebar.view == SidebarView::Files
+        self.sidebar_has_folder()
+            && self.panels.sidebar.view == SidebarView::Files
             && self
                 .panels
                 .tree

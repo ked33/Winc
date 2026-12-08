@@ -54,7 +54,7 @@ impl App {
     /// 按这一帧的终点布局（`TreeState::tools`、`TreeState::more`）推进工具栏的收起动画；
     /// 没有打开目录时清空，下次打开时直接到位。
     pub(crate) fn step_tool_fold(&mut self) {
-        if self.editor.workspace.is_none() {
+        if !self.sidebar_has_folder() {
             self.motion.tool_fold = ToolFold::default();
             return;
         }

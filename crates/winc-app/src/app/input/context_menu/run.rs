@@ -826,7 +826,7 @@ impl App {
         }
     }
 
-    fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
+    pub(in crate::app) fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
         if self.editor.document(id).is_some_and(|doc| doc.terminal) {
             match command {
                 MenuCommand::MoveTerminalToPanel => {
@@ -985,6 +985,9 @@ impl App {
 
     /// 文件树里选中的文件（不含目录），按显示顺序。
     pub(in crate::app) fn tree_selected_files(&self) -> Vec<PathBuf> {
+        if !self.sidebar_has_folder() {
+            return Vec::new();
+        }
         let Some(ws) = self.editor.workspace.as_ref() else {
             return Vec::new();
         };
@@ -1397,6 +1400,9 @@ impl App {
     /// 返回文件树里选中的各项（去掉上级目录也选中了的，见 `Workspace::selection_roots`）；没有
     /// 打开目录或没有选中时为空。
     pub(in crate::app) fn tree_targets(&self) -> Vec<PathBuf> {
+        if !self.sidebar_has_folder() {
+            return Vec::new();
+        }
         self.editor
             .workspace
             .as_ref()
@@ -1417,6 +1423,9 @@ impl App {
                 .map(|(path, _)| path.clone());
         }
         if self.focus == Focus::Tree {
+            if !self.sidebar_has_folder() {
+                return None;
+            }
             return self
                 .editor
                 .workspace

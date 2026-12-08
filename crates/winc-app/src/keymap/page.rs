@@ -89,6 +89,11 @@ pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
     let lower = query.to_lowercase();
     if row.action.title().to_lowercase().contains(&lower)
         || row.action.english().to_lowercase().contains(&lower)
+        || row
+            .action
+            .aliases()
+            .iter()
+            .any(|name| name.to_lowercase().contains(&lower))
     {
         return true;
     }

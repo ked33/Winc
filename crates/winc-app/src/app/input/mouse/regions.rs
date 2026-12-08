@@ -473,6 +473,9 @@ impl App {
     /// 不打开文件、不拖动。按在已经多选的一行上时先保留选区，好拖动全部；松开时没有拖动才只选
     /// 这一行。
     pub(super) fn click_tree(&mut self, x: f32, y: f32) {
+        if !self.sidebar_has_folder() {
+            return;
+        }
         self.focus = Focus::Tree;
         let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
 

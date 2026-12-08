@@ -8,6 +8,17 @@ impl Action {
         use Action::*;
         match self {
             ShowCommands => "Show All Commands",
+            CloseTabsLeft => "Close Tabs to the Left",
+            CloseTabsRight => "Close Tabs to the Right",
+            CloseSavedTabs => "Close Saved Tabs",
+            NewFolder => "File Tree: New Folder…",
+            RefreshTree => "File Tree: Refresh",
+            CollapseTree => "File Tree: Collapse All",
+            OpenWithDefaultApp => "Open with Default Application",
+            CompareSelectedFiles => "File Tree: Compare Selected Files",
+            LspLog => "Language Server: Show Log",
+            LspProblems => "Language Server: Show Problems",
+            CloseOtherTerminals => "Terminal: Close Other Terminals",
             QuickOpen => "Go to File",
             GoToSymbol => "Go to Symbol in Editor",
             GoToLine => "Go to Line",

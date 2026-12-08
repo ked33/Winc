@@ -165,6 +165,7 @@ fn terminal_reserved(action: Action) -> bool {
             | Action::NewTerminal
             | Action::NewEditorTerminal
             | Action::CloseTerminal
+            | Action::CloseOtherTerminals
             | Action::NextTerminal
             | Action::PreviousTerminal
             | Action::MoveTerminalToEditor

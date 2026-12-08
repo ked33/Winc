@@ -1514,3 +1514,83 @@ fn macos_character_palette_stroke_is_unbound() {
         );
     }
 }
+
+/// 命令枚举新增条目后必须登记，才能由配置 ID、快捷键设置和命令面板访问。
+#[test]
+fn every_declared_command_is_registered() {
+    let declaration = include_str!("action.rs")
+        .split_once("pub enum Action {")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let declared: Vec<_> = declaration
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(','))
+        .filter(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .collect();
+    assert_eq!(declared.len(), ACTIONS.len());
+    for name in declared {
+        assert!(
+            ACTIONS.iter().any(|action| format!("{action:?}") == name),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn additional_commands_are_unbound_and_keep_their_custom_scope() {
+    for os in ALL_OS {
+        for preset in Preset::ALL {
+            for (action, context) in [
+                (Action::NewEditorTerminal, Context::Editor),
+                (Action::CloseTabsLeft, Context::Editor),
+                (Action::CloseTabsRight, Context::Editor),
+                (Action::CloseSavedTabs, Context::Editor),
+                (Action::NewFolder, Context::Tree),
+                (Action::RefreshTree, Context::Tree),
+                (Action::CollapseTree, Context::Tree),
+                (Action::CompareSelectedFiles, Context::Tree),
+                (Action::OpenWithDefaultApp, Context::Editor),
+                (Action::LspLog, Context::Editor),
+                (Action::LspProblems, Context::Editor),
+                (Action::CloseOtherTerminals, Context::Terminal),
+            ] {
+                assert!(!preset.bindings(os).iter().any(|b| b.action == action));
+                assert!(
+                    rows(&preset.bindings(os), os)
+                        .iter()
+                        .flat_map(|(_, rows)| rows)
+                        .any(|row| row.action == action && row.keys.is_empty())
+                );
+                let stroke = Stroke {
+                    key: KeyCode::F(12),
+                    mods: Mods::CTRL | Mods::ALT,
+                };
+                let mut custom = Custom::default();
+                custom.set(action, vec![(stroke, None)]);
+                let (reloaded, problems) = Custom::from_config(&custom.to_config(os));
+                assert!(problems.is_empty());
+                let table = reloaded.apply(preset, os);
+                assert_eq!(
+                    lookup(&table, stroke, None, context),
+                    Lookup::Run(vec![action])
+                );
+                if matches!(context, Context::Tree | Context::Terminal) {
+                    assert!(!matches!(lookup(&table, stroke, None, Context::Editor),
+                        Lookup::Run(actions) if actions.contains(&action)));
+                }
+            }
+        }
+    }
+    let row = Row {
+        action: Action::ShowCommands,
+        when: When::Global,
+        keys: Vec::new(),
+    };
+    for query in ["命令面板", "Command Palette", "command palette"] {
+        assert!(row_matches(&row, query, Os::Windows, false));
+        assert!(!row_matches(&row, query, Os::Windows, true));
+    }
+}

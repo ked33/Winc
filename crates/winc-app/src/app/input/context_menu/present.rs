@@ -131,7 +131,7 @@ impl App {
         } else if self.panels.sidebar.visible
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
-            && self.editor.workspace.is_some()
+            && self.sidebar_has_folder()
         {
             let row = self.tree_row_at(y);
             let segment = row.and_then(|i| self.tree_segment_at(i, x));
@@ -479,7 +479,7 @@ impl App {
                 tool_menu(task, id, install, removable)
             }
             MenuTarget::Project => {
-                let root = self.editor.root();
+                let root = self.editor.root().filter(|_| self.sidebar_has_folder());
                 let current = root.and_then(|r| self.state.recent.iter().position(|p| p == r));
                 let mut menu: Vec<MenuEntry> = Vec::new();
                 menu.extend(project_menu(

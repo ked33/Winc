@@ -11,7 +11,7 @@ use winit::keyboard::NamedKey;
 use super::*;
 use crate::field::TextField;
 use crate::keymap::{Action, Context, Group};
-use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView};
+use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView, TreeTool};
 
 impl App {
     /// 执行 `action`，返回是否已处理。
@@ -174,6 +174,16 @@ impl App {
                     self.close_tabs(others.filter(|&other| other != id).collect());
                 }
             }
+            CloseTabsLeft | CloseTabsRight | CloseSavedTabs => {
+                if let Some(id) = self.editor.active().map(|doc| doc.id) {
+                    let command = match action {
+                        CloseTabsLeft => MenuCommand::CloseLeft,
+                        CloseTabsRight => MenuCommand::CloseRight,
+                        _ => MenuCommand::CloseSaved,
+                    };
+                    self.run_tab_command(command, id);
+                }
+            }
             CloseAllTabs => {
                 let all = self.editor.tabs().iter().map(|d| d.id).collect();
                 self.close_tabs(all);
@@ -224,6 +234,19 @@ impl App {
                     .map_or_else(Vec::new, winc_editor::Workspace::selection);
                 self.copy_as_prompt(paths);
             }
+            OpenWithDefaultApp => {
+                if let Some(path) = self.shortcut_target() {
+                    self.open_with_default_app(&path);
+                }
+            }
+            CompareSelectedFiles => {
+                if let [left, right] = &self.tree_selected_files()[..] {
+                    self.compare_files(left, right);
+                }
+            }
+            NewFolder => self.run_tree_tool(TreeTool::NewFolder),
+            RefreshTree => self.run_tree_tool(TreeTool::Refresh),
+            CollapseTree => self.run_tree_tool(TreeTool::CollapseAll),
             CopyKeyPath => self.copy_key_path(),
             CopyReference => self.copy_reference(false),
             CopyAbsoluteReference => self.copy_reference(true),
@@ -568,16 +591,18 @@ impl App {
             // 差异标签里在两侧的改动之间跳；普通文件里在行号栏标出的改动之间跳。
             LspHover => self.show_lsp_hover(),
             LspComplete => self.show_lsp_completion(),
+            LspProblems => self.open_lsp_problems(),
             LspCodeActions => self.show_lsp_actions(),
             LspRename => self.show_lsp_rename(),
             LspNextProblem | LspPreviousProblem => self.step_lsp_problem(action == LspNextProblem),
-            LspStart | LspStop | LspRestart => {
+            LspStart | LspStop | LspRestart | LspLog => {
                 let Some(id) = self.editor.active().map(|doc| doc.id) else {
                     return false;
                 };
                 let command = match action {
                     LspStart => crate::app::MenuCommand::LspStart,
                     LspStop => crate::app::MenuCommand::LspStop,
+                    LspLog => crate::app::MenuCommand::LspLog,
                     _ => crate::app::MenuCommand::LspRestart,
                 };
                 self.run_lsp_command(command, id);
@@ -715,6 +740,11 @@ impl App {
             NewTerminal => self.new_default_terminal_tab(),
             NewEditorTerminal => self.new_editor_terminal(None),
             CloseTerminal => self.close_terminal_pane(),
+            CloseOtherTerminals => {
+                if let Some(id) = self.terminal.tab().map(|tab| tab.id) {
+                    self.close_other_terminal_tabs(id);
+                }
+            }
             NextTerminal => self.cycle_terminal_tab(true),
             PreviousTerminal => self.cycle_terminal_tab(false),
             FocusTerminal1 | FocusTerminal2 | FocusTerminal3 | FocusTerminal4 | FocusTerminal5
@@ -748,7 +778,43 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if !self.sidebar_has_folder()
+            && (action.group() == Group::Tree
+                || action == Action::CopyAsPrompt
+                || self.focus == Focus::Tree
+                    && matches!(
+                        action,
+                        Action::Cut | Action::Copy | Action::Paste | Action::SelectAll
+                    ))
+        {
+            return false;
+        }
         match action {
+            Action::CompareSelectedFiles
+                if self.focus != Focus::Tree || self.tree_selected_files().len() != 2 =>
+            {
+                return false;
+            }
+            Action::OpenWithDefaultApp if self.shortcut_target().is_none() => return false,
+            Action::CloseTabsLeft | Action::CloseTabsRight | Action::CloseSavedTabs
+                if self.editor.active.is_none() =>
+            {
+                return false;
+            }
+            Action::CloseOtherTerminals
+                if self.terminal.tab().is_none() || self.terminal.tabs.len() < 2 =>
+            {
+                return false;
+            }
+            Action::LspLog => {
+                return self.lsp_enabled()
+                    && self
+                        .editor
+                        .active()
+                        .and_then(|doc| self.lsp.key(doc.id))
+                        .is_some_and(|key| self.lsp_hub().borrow().get(key).is_some());
+            }
+            Action::LspProblems if !self.lsp_running() => return false,
             Action::Save | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
