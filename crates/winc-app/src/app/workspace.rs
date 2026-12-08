@@ -72,9 +72,11 @@ pub(crate) struct DiskState {
     /// 正在后台读取备份、等着恢复标签的目录；读好的内容由 `App::poll_prepared_tabs` 取走。
     pub(in crate::app) restoring: Option<PathBuf>,
     pub(in crate::app) prepared: session::PreparedTabs,
-    /// 正在后台启动监视的目录，和启动的结果（失败时为 `None`），见 `App::poll_watchers`。
+    /// 正在后台启动监视的目录，和启动的结果（保留失败原因），见 `App::poll_watchers`。
     pub(in crate::app) starting: Vec<PathBuf>,
     pub(in crate::app) started: watch::Started,
+    /// 监视启动失败后的有限退避，以及丢弃旧工作区启动结果的代号。
+    pub(in crate::app) watch_recovery: watch::WatchRecovery,
     /// 打开的目录属于一组目录，但这个窗口单独打开了它，没有恢复附加的目录。
     pub(in crate::app) solo: bool,
     /// 下一次打开这个目录时单独打开，不恢复它那一组附加的目录。

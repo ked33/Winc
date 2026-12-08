@@ -645,3 +645,5 @@ cmd-unavailable-split-terminal = Split the current terminal first
 cmd-unavailable-remote-folder = Open a folder on an SSH host
 cmd-unavailable-terminal-enabled = The terminal module is already enabled
 cmd-unavailable-shell-placement = This installation does not support this operation
+
+watcher-start-failed = Live monitoring is unavailable for { $count } folder(s), including { $name }: { $error }. Retrying automatically; you can also Reload from Disk.

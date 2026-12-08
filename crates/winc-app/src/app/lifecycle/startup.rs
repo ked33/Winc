@@ -208,6 +208,7 @@ impl App {
                 prepared: Arc::default(),
                 starting: Vec::new(),
                 started: Arc::default(),
+                watch_recovery: Default::default(),
                 solo: false,
                 open_alone: None,
                 project_offer: None,

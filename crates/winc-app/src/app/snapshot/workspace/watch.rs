@@ -656,3 +656,34 @@ fn focus_rechecks_git_with_a_live_local_watcher() {
     drop(app);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn watcher_failures_are_reported_once_and_old_workspaces_are_ignored() {
+    let dir = sample_folder("watch-start-failure");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.root().unwrap().to_path_buf();
+    let generation = app.disk.watch_recovery.generation;
+    let fail = |app: &mut App, generation| {
+        app.disk.started.lock().unwrap().push((
+            generation,
+            root.clone(),
+            Err("test watcher failure".to_owned()),
+        ));
+        app.poll_watchers();
+    };
+    fail(&mut app, generation);
+    let notice = app.notices.top().unwrap().id;
+    assert!(
+        app.notices
+            .top()
+            .unwrap()
+            .text
+            .contains("test watcher failure")
+    );
+    fail(&mut app, generation);
+    assert_eq!(app.notices.top().unwrap().id, notice);
+    app.disk.watch_recovery.generation += 1;
+    fail(&mut app, generation);
+    assert_eq!(app.notices.top().unwrap().id, notice);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -542,3 +542,5 @@ cmd-unavailable-split-terminal = 请先拆分当前终端
 cmd-unavailable-remote-folder = 请先打开 SSH 远端目录
 cmd-unavailable-terminal-enabled = 终端模块已经启用
 cmd-unavailable-shell-placement = 当前安装方式不支持此操作
+
+watcher-start-failed = { $name } 等 { $count } 个目录的实时监视暂不可用：{ $error }。将自动重试，也可使用“从磁盘重新加载”。

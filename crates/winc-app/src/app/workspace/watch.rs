@@ -6,6 +6,7 @@
 //! 收到系统通知后立即唤醒界面，但等待 [`SETTLE`] 之后才处理：切换分支、解压、格式化整个
 //! 项目等操作产生的密集改动合并为一批，只更新一次。
 
+use std::collections::HashMap;
 use std::sync::{PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -64,8 +65,33 @@ impl Default for Rereads {
     }
 }
 
-/// 后台启动好的监视：目录和监视器，启动失败时为 `None`。
-pub(in crate::app) type Started = Arc<Mutex<Vec<(PathBuf, Option<Watcher>)>>>;
+/// 后台启动好的监视：工作区代号、目录和启动结果。
+pub(in crate::app) type Started = Arc<Mutex<Vec<WatchStarted>>>;
+type WatchStarted = (u64, PathBuf, Result<Watcher, String>);
+
+/// 启动失败后的有限重试；成功或不再监视该目录时清除。
+#[derive(Default)]
+pub(in crate::app) struct WatchRecovery {
+    pub(in crate::app) root: Option<PathBuf>,
+    pub(in crate::app) generation: u64,
+    failures: HashMap<PathBuf, WatchFailure>,
+}
+
+struct WatchFailure {
+    attempts: usize,
+    due: Option<Instant>,
+}
+
+impl WatchFailure {
+    fn failed(&mut self, now: Instant) {
+        // 自动重试三次后只等用户刷新，持续故障不会维持后台轮询。
+        const DELAYS: [u64; 3] = [1, 5, 30];
+        self.due = DELAYS
+            .get(self.attempts)
+            .map(|seconds| now + Duration::from_secs(*seconds));
+        self.attempts += 1;
+    }
+}
 
 /// 后台重读的一批目录：各目录的读取代号（按读取顺序）、目录内容，和读好后要继续做的事的编号。
 type ScanBack = (Vec<u64>, DirListing, Option<u64>);
@@ -129,9 +155,13 @@ impl App {
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
         let root = self.editor.root().map(Path::to_path_buf);
-        if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
+        if self.disk.watch_recovery.root == root {
             return;
         }
+        self.disk.watch_recovery.root.clone_from(&root);
+        self.disk.watch_recovery.generation += 1;
+        self.disk.watch_recovery.failures.clear();
+        self.disk.starting.clear();
         self.disk.watcher = None;
         self.disk.changes_due = None;
         // 换了目录或关闭了目录：原来附加的目录不再监视。
@@ -177,14 +207,15 @@ impl App {
             return;
         }
         self.disk.starting.push(folder.clone());
+        let generation = self.disk.watch_recovery.generation;
         let started = Arc::clone(&self.disk.started);
         self.spawn_blocking_then(UserEvent::WatcherStarted, move || {
             let wake = move || {
                 let _ = proxy.send_event(UserEvent::FilesChanged);
             };
-            let watcher = Watcher::start(&folder, wake).ok();
+            let watcher = Watcher::start(&folder, wake).map_err(|error| error.to_string());
             let mut started = started.lock().unwrap_or_else(PoisonError::into_inner);
-            started.push((folder, watcher));
+            started.push((generation, folder, watcher));
         });
     }
 
@@ -200,11 +231,35 @@ impl App {
         let mut extra = self.extra_folders();
         extra.extend(self.expanded_links());
         let mut watching = false;
-        for (folder, watcher) in started {
-            self.disk.starting.retain(|starting| *starting != folder);
-            let Some(watcher) = watcher else {
+        let mut failed = Vec::new();
+        for (generation, folder, watcher) in started {
+            if generation != self.disk.watch_recovery.generation {
                 continue;
+            }
+            self.disk.starting.retain(|starting| *starting != folder);
+            if Some(folder.as_path()) != self.editor.root() && !extra.contains(&folder) {
+                continue;
+            }
+            let watcher = match watcher {
+                Ok(watcher) => watcher,
+                Err(error) => {
+                    let failure = self
+                        .disk
+                        .watch_recovery
+                        .failures
+                        .entry(folder.clone())
+                        .or_insert(WatchFailure {
+                            attempts: 0,
+                            due: None,
+                        });
+                    if failure.attempts == 0 {
+                        failed.push((folder, error));
+                    }
+                    failure.failed(Instant::now());
+                    continue;
+                }
             };
+            self.disk.watch_recovery.failures.remove(&folder);
             let watched = |w: &Watcher| w.root() == folder;
             if Some(folder.as_path()) == self.editor.root() {
                 self.disk.watcher = Some(watcher);
@@ -214,10 +269,60 @@ impl App {
                 watching = true;
             }
         }
+        if let Some((folder, error)) = failed.first() {
+            self.notify(
+                NoticeKind::Warning,
+                winc_i18n::t!(
+                    "watcher-start-failed",
+                    name = winc_editor::display_name(folder),
+                    count = failed.len(),
+                    error = error.as_str()
+                ),
+            );
+        }
         if watching {
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
         }
+    }
+
+    /// 只在失败目录的重试期限到达时唤醒；成功或达到重试上限后不再安排定时唤醒。
+    pub(in crate::app) fn watcher_retry_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self
+            .disk
+            .watch_recovery
+            .failures
+            .values()
+            .filter_map(|failure| failure.due)
+            .min()?;
+        if now < due {
+            return Some(due);
+        }
+        let mut wanted = self.extra_folders();
+        wanted.extend(self.expanded_links());
+        if let Some(root) = self.editor.root() {
+            wanted.push(root.to_path_buf());
+        }
+        self.disk
+            .watch_recovery
+            .failures
+            .retain(|folder, _| wanted.contains(folder));
+        let mut retry = Vec::new();
+        let mut next = None;
+        for (folder, failure) in &mut self.disk.watch_recovery.failures {
+            if let Some(due) = failure.due {
+                if now >= due {
+                    failure.due = None;
+                    retry.push(folder.clone());
+                } else {
+                    next = Some(next.map_or(due, |known: Instant| known.min(due)));
+                }
+            }
+        }
+        for folder in retry {
+            self.start_watcher(folder);
+        }
+        next
     }
 
     /// 记录系统发来的目录变化通知，并在 [`SETTLE`] 之后统一处理。
@@ -274,9 +379,16 @@ impl App {
     pub(in crate::app) fn watch_extra_folders(&mut self) {
         let mut folders = self.extra_folders();
         folders.extend(self.expanded_links());
+        let root = self.editor.root();
+        self.disk
+            .watch_recovery
+            .failures
+            .retain(|folder, _| root == Some(folder.as_path()) || folders.contains(folder));
         (self.disk.extra_watchers).retain(|watcher| folders.iter().any(|f| f == watcher.root()));
         for folder in folders {
-            if !self.disk.extra_watchers.iter().any(|w| w.root() == folder) {
+            if !self.disk.extra_watchers.iter().any(|w| w.root() == folder)
+                && !self.disk.watch_recovery.failures.contains_key(&folder)
+            {
                 self.start_watcher(folder);
             }
         }
@@ -287,9 +399,21 @@ impl App {
     /// 状态；中断的监视重新启动。
     ///
     /// 与监视报告丢失通知时的处理相同，用于补上监视漏掉的变化；读取在后台进行，不重建窗口。
-    pub(in crate::app) fn reload_from_disk(&mut self) {
+    /// 手动刷新时重新尝试缺失的监视，不等待或增加自动重试次数。
+    pub(in crate::app) fn retry_folder_watchers(&mut self) {
+        self.disk.watch_recovery.failures.clear();
+        if self.disk.watcher.is_none()
+            && let Some(root) = self.editor.root().map(Path::to_path_buf)
+        {
+            self.start_watcher(root);
+        }
         self.restart_exited_watcher();
         self.watch_extra_folders();
+    }
+
+    /// 从磁盘重新加载全部视图，并重新尝试启动失败的监视。
+    pub(in crate::app) fn reload_from_disk(&mut self) {
+        self.retry_folder_watchers();
         self.apply_changes(Changes {
             rescan: true,
             git: true,
@@ -644,4 +768,22 @@ struct DiskReport {
     changed: bool,
     /// 当前文档的光标跟随到了新的末尾。
     follow: bool,
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn failed_watchers_back_off_and_stop_automatic_retries() {
+        let now = Instant::now();
+        let mut failure = WatchFailure {
+            attempts: 0,
+            due: None,
+        };
+        for seconds in [Some(1), Some(5), Some(30), None, None] {
+            failure.failed(now);
+            assert_eq!(failure.due, seconds.map(|n| now + Duration::from_secs(n)));
+        }
+    }
 }

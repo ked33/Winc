@@ -1085,6 +1085,7 @@ impl App {
             TreeTool::NewFile => self.start_new_entry(false),
             TreeTool::NewFolder => self.start_new_entry(true),
             TreeTool::Refresh => {
+                self.retry_folder_watchers();
                 self.rescan_tree(|_| {});
                 self.picker_invalidate();
             }
