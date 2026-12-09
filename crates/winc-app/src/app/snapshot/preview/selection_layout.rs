@@ -117,6 +117,116 @@ fn triple_clicking_table_rows_keeps_the_table_rendered() {
     }
 }
 
+/// 这些样本只含普通列表：Fill/Path 是圆点，不能选择的 Text 是序号。
+/// 同时记录正文和标记的位置，避免仅检查总高度而漏掉重复圆点、源码或错误缩进。
+fn list_items(app: &App) -> Vec<(String, bool, [f32; 4])> {
+    use winc_typeset::Item;
+
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    laid.blocks
+        .iter()
+        .zip(&laid.tops)
+        .flat_map(|(block, top)| {
+            block.block.items.iter().filter_map(move |item| match item {
+                Item::Text {
+                    text,
+                    x,
+                    baseline,
+                    span,
+                    ..
+                } => Some((
+                    text.to_string(),
+                    span.is_none(),
+                    [*x, top + baseline, 0.0, 0.0],
+                )),
+                Item::Fill { rect, .. } | Item::Path { rect, .. } => {
+                    Some((String::new(), true, [rect.x, top + rect.y, rect.w, rect.h]))
+                }
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn triple_clicking_at_the_end_of_adjacent_list_items_keeps_text_and_markers() {
+    for (source, ending, words) in [
+        ("- aaa\n- bbb", "\n", "aaa bbb"),
+        ("- aaa\n- bbb\n", "\n", "aaa bbb"),
+        ("- aaa\r\n- bbb", "\r\n", "aaa bbb"),
+        ("- aaa\r\n- bbb\r\n", "\r\n", "aaa bbb"),
+        ("1. aaa\r\n2. bbb\r\n", "\r\n", "aaa bbb"),
+        ("- outer\r\n  - aaa\r\n  - bbb", "\r\n", "outer aaa bbb"),
+    ] {
+        let (mut app, dir) = live_doc("md-tight-list-line-selection", source);
+        assert_eq!(doc_text(&app), source, "测试必须保留实际的 CRLF/LF");
+        put_caret(&mut app, "aaa", true);
+        app.start_live_editing();
+        settle(&mut app);
+        let caret = source.find("aaa").unwrap() + "aaa".len();
+        assert_eq!(app.live_caret_source(), Some(caret));
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let (x, y, h) = laid.caret_point(caret).unwrap();
+        let point = (
+            laid.left + x,
+            app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.0,
+        );
+        assert_eq!(
+            crate::app::preview::markdown::laid::source_at(&app, point.0, point.1),
+            Some(caret),
+            "真实鼠标位置应命中 aaa 尾部：{source:?}"
+        );
+        let before = geometry(&app);
+        let items = list_items(&app);
+        let revision = app.editor.active().unwrap().revision;
+        assert_eq!(
+            items.iter().filter(|(_, marker, _)| *marker).count(),
+            words.split_whitespace().count()
+        );
+        let assert_rendered = |app: &App| {
+            let shown = crate::app::preview::markdown::laid::full_text(app).unwrap();
+            assert_eq!(
+                shown.split_whitespace().collect::<Vec<_>>().join(" "),
+                words,
+                "选择不应泄露列表源码或复制相邻项：{source:?}: {shown:?}"
+            );
+            let now = list_items(app);
+            assert_eq!(
+                now.len(),
+                items.len(),
+                "正文与圆点/序号的数量应稳定：{source:?}\n{items:?}\n{now:?}"
+            );
+            for ((text, marker, position), (old_text, old_marker, old_position)) in
+                now.iter().zip(&items)
+            {
+                assert_eq!((text, marker), (old_text, old_marker), "{source:?}");
+                for (a, b) in position.iter().zip(old_position) {
+                    assert!(
+                        (a - b).abs() < 0.5,
+                        "列表项位置变化：{source:?}\n{items:?}\n{now:?}"
+                    );
+                }
+            }
+            assert_geometry(app, &before);
+            assert_eq!(doc_text(app), source);
+            assert_eq!(app.editor.active().unwrap().revision, revision);
+        };
+        assert_rendered(&app);
+        app.pointer.last_click = None;
+        for count in 1..=3 {
+            press_again(&mut app, point);
+            assert_eq!(app.pointer.last_click.unwrap().count, count);
+            paint(&mut app);
+            assert_rendered(&app);
+            app.on_mouse_up(MouseButton::Left);
+            settle(&mut app);
+            assert_rendered(&app);
+        }
+        assert_eq!(selected(&app), format!("aaa{ending}"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[test]
 fn keyboard_selection_across_a_line_ending_does_not_add_a_display_line() {
     for ending in ["\n", "\r\n"] {

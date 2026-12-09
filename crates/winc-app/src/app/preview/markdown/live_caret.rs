@@ -71,9 +71,12 @@ impl App {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let head = doc.selection.head.min(rope.len_chars());
-        let line_start = head == rope.line_to_char(rope.char_to_line(head));
+        let line = rope.char_to_line(head);
+        let line_start = head == rope.line_to_char(line);
         let at = if head > doc.selection.anchor && line_start {
-            head - 1
+            // 回到上一行正文的末尾，完整跳过 CRLF。只减一会停在 LF 上，超出紧凑列表
+            // 当前项的叶子范围，从而误认下一项并把两项的源码一起展开。
+            line_end(rope, line - 1)
         } else {
             head
         };
