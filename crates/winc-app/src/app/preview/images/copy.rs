@@ -202,8 +202,10 @@ mod tests {
             assert!(
                 pixels
                     .rgba
-                    .chunks_exact(4)
-                    .all(|pixel| pixel == [12, 34, 56, 255])
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|pixel| *pixel == [12, 34, 56, 255])
             );
         }
     }
