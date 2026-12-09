@@ -184,3 +184,55 @@ fn multiline_html_image_ranges_include_original_container_prefixes() {
         }
     }
 }
+
+#[test]
+fn image_attributes_preserve_unquoted_urls_and_ignore_quoted_fake_attributes() {
+    use crate::data_image::ImageUrl;
+    for (source, url) in [
+        (
+            "<img src=data:image/png;base64,//// alt=图片>",
+            "data:image/png;base64,////",
+        ),
+        (
+            "<img src=https://host/path/image.png />",
+            "https://host/path/image.png",
+        ),
+        (
+            "<img alt=\" src='https://host/fake.png'\" src='https://host/real.png'>",
+            "https://host/real.png",
+        ),
+        (
+            "<IMG\r\n ALT='图 > 片'\r\n SRC = \"data:image/png;base64,////\"\r\n/>",
+            "data:image/png;base64,////",
+        ),
+        (
+            "<img SRC='data:image/svg+xml;base64,PHN2Zy8+' />",
+            "data:image/svg+xml;base64,PHN2Zy8+",
+        ),
+    ] {
+        let parsed = parse(source);
+        let Block::Paragraph(inline) = &parsed.blocks[0] else {
+            panic!("图片标签应形成段落: {source}");
+        };
+        assert_eq!(inline.images.len(), 1, "{source}");
+        assert_eq!(inline.images[0].url, ImageUrl::from(url), "{source}");
+        assert_eq!(image_sources(source), [source]);
+    }
+}
+
+#[test]
+fn picture_srcset_candidate_ends_at_any_html_whitespace() {
+    for whitespace in [" ", "\t", "\r\n"] {
+        let source = format!(
+            "<picture><source media='light' srcset='https://host/first.png{whitespace}1x, https://host/second.png 2x'><img src='fallback.png'></picture>"
+        );
+        let parsed = parse(&source);
+        let Block::Paragraph(inline) = &parsed.blocks[0] else {
+            panic!("picture 应形成图片段落");
+        };
+        assert_eq!(
+            inline.images[0].url, "https://host/first.png",
+            "{whitespace:?}"
+        );
+    }
+}

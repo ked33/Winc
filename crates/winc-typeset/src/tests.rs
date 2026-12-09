@@ -4,6 +4,7 @@ use super::*;
 use cpui_render::{FontSet, FontSpec, Renderer};
 
 mod code_background;
+mod html_images;
 
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);
@@ -56,6 +57,20 @@ fn lay_sized_in(
     bleed: (f32, f32),
     base: f32,
 ) -> Vec<(Out, f32)> {
+    lay_sized_raw_in(renderer, markdown, width, images, bleed, base, &mut |_| {
+        None
+    })
+}
+
+fn lay_sized_raw_in(
+    renderer: &mut Renderer,
+    markdown: &str,
+    width: f32,
+    images: &HashMap<PathBuf, ImageSlot>,
+    bleed: (f32, f32),
+    base: f32,
+    raw: &mut dyn FnMut(std::ops::Range<usize>) -> Option<Raw>,
+) -> Vec<(Out, f32)> {
     let parsed = winc_preview::markdown::parse(markdown);
     let toggled = HashSet::new();
     let mut memo = Memo::default();
@@ -91,7 +106,8 @@ fn lay_sized_in(
             color: TEXT,
             depth: 0,
         };
-        for block in &parsed.blocks {
+        for (block, range) in parsed.blocks.iter().zip(&parsed.ranges) {
+            cx.raw = raw(range.clone());
             let mut out = Out::default();
             let flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
             laid.push((out, flow.height));

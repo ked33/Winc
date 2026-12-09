@@ -1,0 +1,104 @@
+//! HTML 图片编辑时复用图片布局；普通 HTML 和代码仍保持源码编辑。
+
+use super::*;
+
+fn with_caret(text: &str, html_images: bool) -> Vec<(Out, f32)> {
+    let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+    let images = images();
+    lay_sized_raw_in(
+        &mut renderer,
+        text,
+        500.0,
+        &images,
+        (0.0, 0.0),
+        16.0,
+        &mut |range| {
+            let source = &text[range];
+            let caret = source.find("src").or_else(|| source.find('<')).unwrap_or(0);
+            let mut raw = Raw::new(
+                source.into(),
+                0..source.len(),
+                source.len(),
+                Drift::NONE,
+                caret,
+                false,
+                None,
+            );
+            raw.html_images = html_images;
+            Some(raw)
+        },
+    )
+}
+
+fn images() -> HashMap<PathBuf, ImageSlot> {
+    HashMap::from([(
+        PathBuf::from("a.png"),
+        ImageSlot::Ready {
+            width: 120,
+            height: 80,
+            density: 1,
+            picture: None,
+            pixels: Vec::new(),
+            drawing: Vec::new(),
+        },
+    )])
+}
+
+#[test]
+fn image_html_keeps_height_and_rendering_when_caret_enters() {
+    for text in [
+        "<img src='a.png'>\n",
+        "<img\n src='a.png'\n alt='image'\n>\n",
+        "<picture><source media='light' srcset='a.png'><img src='fallback.png'></picture>\n",
+        "<div><p>before</p><img src='a.png'><p>between</p><img src='a.png'></div>\n",
+        "> <img src='a.png'>\n",
+        "- item\n\n  <div><img src='a.png'></div>\n",
+    ] {
+        for ending in ["\n", "\r\n"] {
+            let text = text.replace('\n', ending);
+            let plain = lay_with(&text, 500.0, &images());
+            let active = with_caret(&text, true);
+            assert_eq!(active.len(), plain.len(), "{text:?}");
+            let mut count = 0;
+            for ((before, before_height), (after, after_height)) in plain.iter().zip(&active) {
+                assert_eq!(before_height, after_height, "{text:?}");
+                assert_eq!(texts(before), texts(after), "{text:?}");
+                let geometry = |out: &Out| {
+                    out.items
+                        .iter()
+                        .filter_map(|item| match item {
+                            Item::Image { rect, .. } => Some((rect.x, rect.y, rect.w, rect.h)),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let expected = geometry(before);
+                count += expected.len();
+                assert_eq!(geometry(after), expected, "{text:?}");
+                assert!(
+                    after.preview.is_none(),
+                    "HTML image must not add a source preview: {text:?}"
+                );
+            }
+            assert!(count > 0, "fixture must render an image: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn ordinary_html_and_fenced_html_keep_source_editing() {
+    for text in [
+        "<div>ordinary text</div>\n",
+        "```html\n<img src='a.png'>\n```\n",
+    ] {
+        let active = with_caret(text, false);
+        let shown: String = active
+            .iter()
+            .flat_map(|(out, _)| texts(out).into_iter().map(|(_, _, _, text)| text))
+            .collect();
+        assert!(
+            shown.contains('<'),
+            "general HTML and fenced examples remain source-editable: {text:?}"
+        );
+    }
+}

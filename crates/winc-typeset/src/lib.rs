@@ -797,6 +797,10 @@ pub struct Raw {
     pub drift: Drift,
     /// 光标所在叶子块是否按表格单元格编辑；生成的表格还需核对是否有原文位置。
     pub table: bool,
+    /// 当前 HTML 叶子包含已解析的图片：始终保留渲染，光标进入不显示整个标签或 base64。
+    ///
+    /// 由调用方依据现有解析结果和叶子范围设置；无需重新扫描或散列图片正文。
+    pub html_images: bool,
     /// 当前文字的版本是否尚未解析；表格结构暂不匹配时保留最近一次有效排版。
     pub pending: bool,
     /// 已经显示过：同一个叶子块里排出的其余块（HTML 块里的几段、表格的其余单元格）不再显示。
@@ -840,6 +844,7 @@ impl Raw {
             parsed_end: parsed_end.max(leaf.start),
             drift,
             table: false,
+            html_images: false,
             pending: false,
             leaf,
             done: false,

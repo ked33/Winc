@@ -12,6 +12,12 @@ const PNGS: [&str; 3] = [
     "iVBORw0KGgoAAAANSUhEUgAAAAMAAAABCAIAAACUgoPjAAAADUlEQVR4nGNgYPgPQQAL/gL+kc2Z/gAAAABJRU5ErkJggg==",
 ];
 
+// 用户报告中的 24 × 24 PNG；保持完整原字节，覆盖带图片元数据的实际样例。
+const HTML_IMAGE_DATA: &str = concat!(
+    "data:image/png;base64,",
+    "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABHNCSVQICAgIfAhkiAAAAAlwSFlzAAAApgAAAKYB3X3/OAAAABl0RVh0U29mdHdhcmUAd3d3Lmlua3NjYXBlLm9yZ5vuPBoAAANCSURBVEiJtZZPbBtFFMZ/M7ubXdtdb1xSFyeilBapySVU8h8OoFaooFSqiihIVIpQBKci6KEg9Q6H9kovIHoCIVQJJCKE1ENFjnAgcaSGC6rEnxBwA04Tx43t2FnvDAfjkNibxgHxnWb2e/u992bee7tCa00YFsffekFY+nUzFtjW0LrvjRXrCDIAaPLlW0nHL0SsZtVoaF98mLrx3pdhOqLtYPHChahZcYYO7KvPFxvRl5XPp1sN3adWiD1ZAqD6XYK1b/dvE5IWryTt2udLFedwc1+9kLp+vbbpoDh+6TklxBeAi9TL0taeWpdmZzQDry0AcO+jQ12RyohqqoYoo8RDwJrU+qXkjWtfi8Xxt58BdQuwQs9qC/afLwCw8tnQbqYAPsgxE1S6F3EAIXux2oQFKm0ihMsOF71dHYx+f3NND68ghCu1YIoePPQN1pGRABkJ6Bus96CutRZMydTl+TvuiRW1m3n0eDl0vRPcEysqdXn+jsQPsrHMquGeXEaY4Yk4wxWcY5V/9scqOMOVUFthatyTy8QyqwZ+kDURKoMWxNKr2EeqVKcTNOajqKoBgOE28U4tdQl5p5bwCw7BWquaZSzAPlwjlithJtp3pTImSqQRrb2Z8PHGigD4RZuNX6JYj6wj7O4TFLbCO/Mn/m8R+h6rYSUb3ekokRY6f/YukArN979jcW+V/S8g0eT/N3VN3kTqWbQ428m9/8k0P/1aIhF36PccEl6EhOcAUCrXKZXXWS3XKd2vc/TRBG9O5ELC17MmWubD2nKhUKZa26Ba2+D3P+4/MNCFwg59oWVeYhkzgN/JDR8deKBoD7Y+ljEjGZ0sosXVTvbc6RHirr2reNy1OXd6pJsQ+gqjk8VWFYmHrwBzW/n+uMPFiRwHB2I7ih8ciHFxIkd/3Omk5tCDV1t+2nNu5sxxpDFNx+huNhVT3/zMDz8usXC3ddaHBj1GHj/As08fwTS7Kt1HBTmyN29vdwAw+/wbwLVOJ3uAD1wi/dUH7Qei66PfyuRj4Ik9is+hglfbkbfR3cnZm7chlUWLdwmprtCohX4HUtlOcQjLYCu+fzGJH2QRKvP3UNz8bWk1qMxjGTOMThZ3kvgLI5AzFfo379UAAAAASUVORK5CYII=",
+);
+
 fn uri(index: usize) -> String {
     format!("data:image/png;base64,{}", PNGS[index])
 }
@@ -21,6 +27,9 @@ fn unsaved_preview(source: &str) -> App {
     app.config.markdown_remote_images = Some(false);
     app.new_file();
     app.use_language(winc_syntax::find("markdown").unwrap());
+    if source.contains("\r\n") {
+        app.editor.active_mut().unwrap().line_ending = winc_core::LineEnding::CrLf;
+    }
     app.run(Command::Insert(source.into()));
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
@@ -39,6 +48,108 @@ fn copied_size(app: &App) -> (u32, u32) {
     let bytes = app.clipboard.copied_image.as_deref().unwrap();
     let picture = winc_preview::image::load_bytes(bytes).unwrap();
     (picture.width, picture.height)
+}
+
+fn image_layout(app: &App) -> (Rect, Vec<f32>, f32, f32) {
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(app.hits.markdown_pictures.len(), 1);
+    (
+        app.hits.markdown_pictures[0].0,
+        laid.tops.clone(),
+        app.preview.markdown.height,
+        app.preview.markdown.scroll(),
+    )
+}
+
+#[test]
+fn html_data_images_keep_their_layout_when_the_caret_enters_attributes_or_the_closing_tag() {
+    for tag in [
+        format!("<img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\" width=\"24\" height=\"24\">"),
+        format!(
+            "<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  width=\"24\"\n  height=\"24\"\n>"
+        ),
+        format!(
+            "<picture>\n<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  style=\"width: 24px; height: 24px\"\n>\n</picture>"
+        ),
+        format!(
+            "<picture>\n<source media=\"(prefers-color-scheme: dark)\" srcset=\"{HTML_IMAGE_DATA}\">\n<img src=\"{HTML_IMAGE_DATA}\" width=\"24\" height=\"24\">\n</picture>"
+        ),
+        format!(
+            "<div><p>前置说明</p><img src=\"{HTML_IMAGE_DATA}\" width=\"24\" height=\"24\"><p>后置说明</p></div>"
+        ),
+        format!("> <img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\" width=\"24\" height=\"24\">"),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let source = format!("前文\n\n{tag}\n\n后文\n").replace('\n', newline);
+            let mut app = unsaved_preview(&source);
+            put_caret(&mut app, "后文", true);
+            let baseline = image_layout(&app);
+            assert_eq!((baseline.0.w, baseline.0.h), (24.0, 24.0));
+            let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+            assert!(!shown.contains("<img") && !shown.contains("base64"));
+            let revision = app.editor.active().unwrap().revision;
+            let start = source.find("<img").unwrap();
+            let close = start + source[start..].find('>').unwrap();
+            let payload = start + source[start..].find("iVBORw0KGgo").unwrap() + 48;
+            for byte in [start, payload, close, close + 1] {
+                let doc = app.editor.active_mut().unwrap();
+                let pos = doc.text().rope().unwrap().byte_to_char(byte);
+                doc.selection = winc_core::Selection::point(pos);
+                app.start_live_editing();
+                settle(&mut app);
+                assert_eq!(image_layout(&app), baseline, "caret at {byte}");
+                assert_eq!(
+                    crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+                    shown,
+                    "caret at {byte}"
+                );
+                assert_eq!(doc_text(&app), source);
+                assert_eq!(app.editor.active().unwrap().revision, revision);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_multiline_html_data_image_can_open_and_localize_from_its_preview() {
+    let source = format!(
+        "前文\n\n<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  width=\"24\" height=\"24\"\n>\n\n后文\n"
+    );
+    let (mut app, dir) = live_doc("html-data-image-menu", &source);
+    put_caret(&mut app, "iVBORw0KGgo", true);
+    app.start_live_editing();
+    settle(&mut app);
+    let markdown = app.editor.active().unwrap().id;
+    let point = image_point(&app);
+    right_click(&mut app, point);
+    assert!(menu_commands(&app).contains(&(MenuCommand::OpenImage, true)));
+    assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
+    app.run_menu_command(MenuCommand::OpenImage);
+    app.wait_for_images();
+    let picture = app.shown_picture().unwrap().0;
+    assert_eq!((picture.width, picture.height), (24, 24));
+    assert!(app.editor.active().unwrap().picture_memory.is_some());
+
+    app.activate_tab(app.editor.index_of(markdown).unwrap());
+    settle(&mut app);
+    let point = image_point(&app);
+    right_click(&mut app, point);
+    app.run_menu_command(MenuCommand::LocalizeImage);
+    app.wait_for_localized_image();
+    let expected = source.replace(HTML_IMAGE_DATA, "./images/image.png");
+    assert_eq!(doc_text(&app), expected);
+    let bytes = ImageUrl::from(HTML_IMAGE_DATA)
+        .data()
+        .unwrap()
+        .bytes()
+        .unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("images/image.png"))
+            .unwrap()
+            .as_slice(),
+        &*bytes
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

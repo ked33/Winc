@@ -859,9 +859,9 @@ fn images_open_in_a_tab_from_the_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// HTML 块显示原文和恢复排版时，渲染结果在过渡的第一帧位于原来的位置。
+/// HTML 图片块在光标进入和离开时持续显示图片，不展开源码或改变布局。
 #[test]
-fn source_and_rendering_swap_without_a_jump() {
+fn html_image_blocks_keep_their_rendering_without_a_jump() {
     let dir = sample_folder("md-swap-slide");
     let png = winc_editor::paste::encode_png(200, 80, &[90; 200 * 80 * 4]).unwrap();
     std::fs::write(dir.join("logo.png"), png).unwrap();
@@ -876,30 +876,29 @@ fn source_and_rendering_swap_without_a_jump() {
     let image_y = |app: &App| app.hits.markdown_pictures[0].0.y;
     let rendered = image_y(&app);
 
-    // 从图片开始拖选会显示原文：第一帧图片位于原处，过渡结束时位于代码框下方。
-    app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
+    let height = app.preview.markdown.height;
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    assert!(!shown.contains("<img"));
+    // 图片点击和属性内部光标均沿用渲染排版，不再附加 HTML 代码框。
     let image = app.hits.markdown_pictures[0].0;
     app.click_markdown(image.x + 10.0, image.y + 10.0);
     app.on_mouse_up(MouseButton::Left);
-    paint(&mut app);
-    assert_eq!(image_y(&app), rendered);
-    // 冻结的时钟不前进：移除过渡后检查最终位置。
-    app.preview.markdown.frozen = None;
-    app.preview.markdown.motion = None;
-    settle(&mut app);
-    let below = image_y(&app);
-    assert!(below > rendered + 20.0, "{below} <= {rendered}");
-
-    // 光标移到别处后恢复排版：第一帧图片位于代码框下方，过渡结束时回到原处。
-    app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
-    put_caret(&mut app, "后文", true);
-    paint(&mut app);
-    assert_eq!(image_y(&app), below);
-    // 冻结的时钟不前进：移除过渡后检查最终位置。
-    app.preview.markdown.frozen = None;
-    app.preview.markdown.motion = None;
+    app.start_live_editing();
     settle(&mut app);
     assert_eq!(image_y(&app), rendered);
+    assert_eq!(app.preview.markdown.height, height);
+    for needle in ["logo.png", "align=", "后文"] {
+        put_caret(&mut app, needle, true);
+        app.start_live_editing();
+        settle(&mut app);
+        assert_eq!(image_y(&app), rendered);
+        assert_eq!(app.preview.markdown.height, height);
+        assert_eq!(
+            crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+            shown
+        );
+    }
+    assert_eq!(doc_text(&app), text);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

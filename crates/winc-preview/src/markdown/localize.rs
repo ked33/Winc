@@ -302,7 +302,9 @@ fn first_candidate(value: &str) -> Range<usize> {
     {
         trimmed.find(char::is_whitespace).unwrap_or(trimmed.len())
     } else {
-        trimmed.find([',', ' ']).unwrap_or(trimmed.len())
+        trimmed
+            .find(|c: char| c == ',' || c.is_whitespace())
+            .unwrap_or(trimmed.len())
     };
     start..start + trimmed[..end].trim_end_matches(',').len()
 }

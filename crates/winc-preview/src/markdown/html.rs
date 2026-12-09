@@ -140,7 +140,8 @@ impl Builder<'_> {
                     let end = if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) {
                         s.find(char::is_whitespace).unwrap_or(s.len())
                     } else {
-                        s.find([',', ' ']).unwrap_or(s.len())
+                        s.find(|c: char| c == ',' || c.is_whitespace())
+                            .unwrap_or(s.len())
                     };
                     let url = s[..end].trim_end_matches(',');
                     (!url.is_empty()).then(|| url.to_owned())
@@ -456,27 +457,57 @@ pub(super) fn tag_end(text: &str, from: usize) -> Option<usize> {
 
 /// 取 HTML 标签 `tag`（尖括号里的内容）中属性 `key` 的值；引号可有可无。
 pub(super) fn attribute(tag: &str, key: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find(key) {
-        let at = from + i;
-        from = at + key.len();
-        // 属性名前面必须是空白，后面（跳过空白）必须是 `=`。
-        if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
+    let bytes = tag.as_bytes();
+    let mut at = bytes
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(bytes.len());
+    while at < bytes.len() {
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let name_start = at;
+        while bytes
+            .get(at)
+            .is_some_and(|b| !b.is_ascii_whitespace() && !b"=/".contains(b))
+        {
+            at += 1;
+        }
+        if at == name_start {
+            return None;
+        }
+        let name = &tag[name_start..at];
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        // 布尔属性没有等号；继续处理下一个属性，不搜索其他属性值里的同名片段。
+        if bytes.get(at) != Some(&b'=') {
             continue;
         }
-        let Some(value) = tag[from..].trim_start().strip_prefix('=') else {
-            continue;
+        at += 1;
+        while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let value = if let Some(&quote @ (b'\'' | b'"')) = bytes.get(at) {
+            at += 1;
+            let start = at;
+            while bytes.get(at).is_some_and(|b| *b != quote) {
+                at += 1;
+            }
+            let value = &tag[start..at];
+            at += usize::from(at < bytes.len());
+            value
+        } else {
+            let start = at;
+            // HTML 未加引号的属性值以空白结束；斜杠是 URL/base64 正文的一部分。
+            while bytes.get(at).is_some_and(|b| !b.is_ascii_whitespace()) {
+                at += 1;
+            }
+            &tag[start..at]
         };
-        let value = value.trim_start();
-        let value = match value.chars().next() {
-            Some(quote @ ('"' | '\'')) => value[1..].split(quote).next().unwrap_or_default(),
-            _ => value
-                .split(|c: char| c.is_whitespace() || c == '/')
-                .next()
-                .unwrap_or_default(),
-        };
-        return Some(decode_entities(value));
+        if name.eq_ignore_ascii_case(key) {
+            return Some(decode_entities(value));
+        }
     }
     None
 }

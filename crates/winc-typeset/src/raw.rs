@@ -21,6 +21,12 @@ impl Cx<'_, '_> {
         let Some(raw) = &mut self.raw else {
             return RawState::Laid;
         };
+        // HTML 图片沿用解析后的布局和源码映射；即使引用/列表前缀令 guess() 识别为 Plain，
+        // 光标进入标签或长 base64 也不展开源码。标为完成，避免调用方再用原文兜底。
+        if raw.html_images {
+            raw.done = true;
+            return RawState::Laid;
+        }
         let start = match block {
             // 空段落（块之间多出的空行）没有对照，取段落的起点。
             Block::Paragraph(inline) | Block::Heading(_, inline) => {

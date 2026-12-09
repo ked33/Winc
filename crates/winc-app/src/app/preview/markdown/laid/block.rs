@@ -36,6 +36,8 @@ pub(super) struct LiveRaw {
     /// 叶子块是否按表格单元格编辑，以及其当前版本是否仍等待解析。
     table: bool,
     pending: bool,
+    /// 已解析叶子中含图片：HTML 保持渲染，不展开编码或标签源码。
+    html_images: bool,
     /// 输入法正在组合的文字；只排入正文和表格。
     preedit: Option<Arc<str>>,
 }
@@ -60,10 +62,60 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
         drift: live.drift.within(parsed_start),
         caret: snap(live.at).saturating_sub(start),
         prose: live.prose,
+        html_images: !live.prose && !live.table && leaf_has_image(parsed, live),
         table: live.table,
         pending: app.preview.markdown.checked != Some(live.revision),
         preedit: ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit)),
     })
+}
+
+/// 用已解析的图片原文位置判断当前叶子，不重新解析或散列长 data URI。
+/// 一个 HTML 叶子可能生成多个顶层块，因此同时检查与叶子范围相交的块。
+fn leaf_has_image(parsed: &Markdown, live: &LiveLeaf) -> bool {
+    use winc_preview::markdown::{IMAGE_MARK, Inline};
+
+    for (block, range) in parsed.blocks.iter().zip(&parsed.ranges) {
+        if live.drift.moved(range.end) <= live.leaf.start
+            || live.drift.moved_start(range.start) >= live.parsed_end
+        {
+            continue;
+        }
+        let has_image = |inline: &Inline| {
+            !inline.images.is_empty()
+                && inline.text.match_indices(IMAGE_MARK).any(|(at, _)| {
+                    inline.source_of(at).is_some_and(|source| {
+                        let source = live.drift.moved(range.start + source);
+                        live.leaf.start <= source && source < live.parsed_end
+                    })
+                })
+        };
+        let mut pending = vec![block];
+        while let Some(block) = pending.pop() {
+            let found = match block {
+                Block::Paragraph(inline) | Block::Heading(_, inline) => has_image(inline),
+                Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+                    pending.extend(blocks);
+                    false
+                }
+                Block::List(_, items) => {
+                    pending.extend(items.iter().flat_map(|item| &item.blocks));
+                    false
+                }
+                Block::Table(_, rows, _) => rows.iter().flatten().any(has_image),
+                Block::Details {
+                    summary, blocks, ..
+                } => {
+                    pending.extend(blocks);
+                    has_image(summary)
+                }
+                Block::Code { .. } | Block::Math(..) | Block::Rule(_) => false,
+            };
+            if found {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// 块中是否有开合状态（`<details>` 折叠块、mermaid 图）：这样的块按内容相同的块中的序号区分
@@ -183,6 +235,7 @@ pub(super) fn lay_block(
         );
         raw.table = r.table;
         raw.pending = r.pending;
+        raw.html_images = r.html_images;
         raw
     });
     cx.preedit = false;

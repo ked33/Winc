@@ -170,3 +170,17 @@ fn stale_positions_code_and_ambiguous_html_cannot_be_rewritten() {
     let text = "<img alt=\" src='https://host/fake.png'\" src='https://host/real.png'>";
     assert!(replace_image_url(text, 0, "https://host/fake.png", "./images/x.png", false).is_none());
 }
+
+#[test]
+fn localizing_picture_srcset_preserves_tab_and_crlf_descriptors() {
+    for whitespace in ["\t", "\r\n"] {
+        let text = format!(
+            "<picture><source media='light' srcset='https://host/first.png{whitespace}1x, https://host/second.png 2x'><img src='fallback.png'></picture>"
+        );
+        let at = text.find("<img").unwrap();
+        assert_eq!(
+            rewrite(&text, at, "https://host/first.png"),
+            text.replace("https://host/first.png", "./images/local.png"),
+        );
+    }
+}
