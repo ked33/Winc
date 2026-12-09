@@ -192,3 +192,7 @@ preview-table-insert-stale = The document or insertion point changed. Close and 
 
 preview-markdown-image-download-failed = Image download failed. Check your connection and try again.
 preview-markdown-image-read-failed = Cannot read or decode the image. Check that the file exists and its format is supported.
+
+preview-markdown-image-localized = Image converted to a local file.
+preview-markdown-image-localize-failed = Cannot convert the image to a local file: { $error }
+preview-markdown-image-localize-stale = The image was saved and kept on disk. The document changed or is no longer editable, so its source was not modified.

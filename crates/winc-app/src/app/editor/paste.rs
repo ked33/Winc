@@ -356,7 +356,7 @@ impl App {
     }
 
     /// 粘贴时在磁盘上新建了文件 `paths`：更新文件树和快速打开的文件表。
-    fn files_created(&mut self, paths: Vec<PathBuf>) {
+    pub(in crate::app) fn files_created(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
             return;
         }
@@ -468,7 +468,7 @@ fn work_place<'a>(folder: &'a Path, mut paths: impl Iterator<Item = &'a PathBuf>
 }
 
 /// 返回当前本地时间，格式为 `20261119-153012`，用于图片名中的 `${date}`。
-fn local_stamp() -> String {
+pub(in crate::app) fn local_stamp() -> String {
     let (y, mo, d, h, mi, sec) = crate::system::local_time();
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{sec:02}")
 }

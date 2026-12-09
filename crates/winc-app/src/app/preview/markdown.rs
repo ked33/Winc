@@ -45,6 +45,7 @@ pub(crate) mod laid;
 pub(crate) mod links;
 mod live;
 mod live_caret;
+mod localize;
 pub(crate) mod minimap;
 mod paste;
 mod places;
@@ -404,6 +405,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) links: links::LinkChecks,
     /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
     pub(crate) menu_picture: Option<PathBuf>,
+    /// 右键时捕获的可本地化图片，包含精确原文位置与版本。
+    menu_localize: Option<localize::Target>,
     /// 右键点击的图片，供菜单「图片大小」使用。
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 正在拖动把手的图片。
@@ -563,6 +566,7 @@ impl Default for MarkdownPreview {
             suggest: Default::default(),
             links: Default::default(),
             menu_picture: None,
+            menu_localize: None,
             menu_image: None,
             resizing: None,
             drag: drag::DragState::default(),
@@ -701,6 +705,7 @@ impl MarkdownPreview {
         }
         self.pending_anchor_jump = None;
         self.enter_place();
+        self.menu_localize = None;
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.lines = None;
@@ -1569,6 +1574,7 @@ impl App {
         let picture = self.markdown_picture_hit_at(x, y);
         self.preview.markdown.menu_picture =
             picture.map(|i| self.hits.markdown_pictures[i].1.clone());
+        self.prepare_localize_image(x, y);
         let on_control = self
             .markdown_link_at(x, y)
             .is_some_and(|i| self.markdown_link_is_control(i));

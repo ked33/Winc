@@ -706,6 +706,8 @@ pub enum MenuCommand {
     OpenImage,
     /// 把图片的像素复制到剪贴板：图片预览、Markdown 预览中的图片、文件树中的图片文件。
     CopyImage,
+    /// 把 Markdown 中右键点击的远程或内嵌图片保存为本地文件并改写这一处引用。
+    LocalizeImage,
     /// 重新加载右键点击的失败图片。
     RetryImage,
     /// 显示右键点击的图片加载失败原因。
@@ -1055,6 +1057,7 @@ impl MenuCommand {
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImage => t!("menu-copy-image"),
+            MenuCommand::LocalizeImage => t!("menu-localize-image"),
             MenuCommand::RetryImage => t!("menu-retry-image"),
             MenuCommand::ImageFailure => t!("menu-image-failure"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),

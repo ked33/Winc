@@ -1548,6 +1548,7 @@ mod table_math;
 mod toc;
 pub(crate) use html::named_entity;
 use syntax::{link_url, options};
+pub mod localize;
 pub mod math;
 pub mod mermaid;
 pub mod paragraph;

@@ -136,24 +136,83 @@ fn doc_stem(doc: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// 把 PNG 图片 `png` 以 `name` 为名存入目录 `dir`（不存在时创建），返回新文件的路径。
+/// 把图片原始字节 `bytes` 以 `name` 为名存入目录 `dir`（不存在时创建），返回新文件的路径。
 ///
 /// 重名时依次加 `-1`、`-2`……，不覆盖已有文件。
 ///
 /// # Errors
 ///
-/// 创建目录、文件或写入失败时返回对应的 `std::io::Error`；写入中途失败时删除未写完的文件。
-pub fn save_image(dir: &Path, name: &str, png: &[u8]) -> io::Result<PathBuf> {
+/// `name` 不是单独的文件名时返回 `InvalidInput`；创建目录、文件或写入失败时返回对应的
+/// `std::io::Error`；写入中途失败时删除未写完的文件。
+pub fn save_image(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    check_image_name(name)?;
     winc_backend::fs::create_dir_all(dir)?;
     loop {
         let path = free_path(dir, OsStr::new(name), false, Naming::Numbered);
-        match winc_backend::fs::create_new(&path, png) {
+        match winc_backend::fs::create_new(&path, bytes) {
             Ok(()) => return Ok(path),
             // 取名与创建之间文件名可能已被其他程序占用：此时换下一个名字。
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
     }
+}
+
+/// 图片保存只接收单个文件名：拒绝目录跳转、绝对路径和 Windows 流名称。
+fn check_image_name(name: &str) -> io::Result<()> {
+    let mut parts = Path::new(name).components();
+    if !matches!(parts.next(), Some(Component::Normal(_)))
+        || parts.next().is_some()
+        || name.bytes().any(|b| matches!(b, b'/' | b'\\' | b':' | 0))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid image file name",
+        ));
+    }
+    Ok(())
+}
+
+/// 把已识别格式的图片原始字节保存到 Markdown 文档旁的 `images` 目录。
+///
+/// `name` 由 [`image_name`] 生成，扩展名按解码器识别的 `format`（`Picture::format`）替换，
+/// 不依赖 URL 或 MIME 声明，不重新编码图片。重名时编号，返回创建的路径及 `./images/...`
+/// 相对引用；引用中的文件名单段按 [`link_segment`] 转义，可用于 Markdown 或 HTML 图片地址。
+///
+/// # Errors
+///
+/// 格式不受支持、名字非法或写入失败时返回错误；失败前不替换文档中的引用。
+pub fn save_markdown_image(
+    doc: &Path,
+    name: &str,
+    format: &str,
+    bytes: &[u8],
+) -> io::Result<(PathBuf, String)> {
+    let extension = match format {
+        "PNG" => "png",
+        "JPEG" => "jpg",
+        "GIF" => "gif",
+        "WebP" => "webp",
+        "BMP" => "bmp",
+        "ICO" => "ico",
+        "CUR" => "cur",
+        "SVG" => "svg",
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsupported image format",
+            ));
+        }
+    };
+    check_image_name(name)?;
+    let name = Path::new(name).with_extension(extension);
+    let name = name
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid image file name"))?;
+    let folder = image_folder(doc, None);
+    let path = save_image(&folder, name, bytes)?;
+    let target = format!("./images/{}", link_segment(&file_name_of(&path)));
+    Ok((path, target))
 }
 
 /// 把文本粘贴为新文件时建议的文件名（不含目录）。

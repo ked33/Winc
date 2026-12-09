@@ -66,6 +66,7 @@ pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) 
         })
         .collect();
     clip(&mut hits.markdown_pictures, cover);
+    clip(&mut hits.markdown_picture_sources, cover);
     // 缩放把手依赖图片的完整范围；被盖住的图片本帧不提供把手。
     hits.markdown_images.retain(|image| {
         let cut = image.rect.intersect(cover);

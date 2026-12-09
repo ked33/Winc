@@ -43,6 +43,69 @@ fn saved_images_never_overwrite() {
 }
 
 #[test]
+fn markdown_image_localization_preserves_format_and_uses_relative_numbered_paths() {
+    let dir = scratch("localize-image");
+    let doc = dir.join("notes.md");
+    let bytes = br#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="1"/>"#;
+    let first = save_markdown_image(&doc, "my image#1.png", "SVG", bytes).unwrap();
+    let second = save_markdown_image(&doc, "my image#1.png", "SVG", bytes).unwrap();
+    assert_eq!(first.0, dir.join("images/my image#1.svg"));
+    assert_eq!(first.1, "./images/my%20image%231.svg");
+    assert_eq!(second.0, dir.join("images/my image#1-1.svg"));
+    assert_eq!(second.1, "./images/my%20image%231-1.svg");
+    assert_eq!(fs::read(&first.0).unwrap(), bytes);
+    assert_eq!(fs::read(&second.0).unwrap(), bytes);
+
+    let png = encode_png(1, 1, &[10, 20, 30, 255]).unwrap();
+    let saved = save_markdown_image(&doc, "remote.jpg", "PNG", &png).unwrap();
+    assert_eq!(saved.0, dir.join("images/remote.png"));
+    assert_eq!(saved.1, "./images/remote.png");
+    assert_eq!(fs::read(saved.0).unwrap(), png);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_saving_rejects_paths_and_unknown_formats_before_creating_files() {
+    let dir = scratch("invalid-image-name");
+    let images = dir.join("images");
+    let doc = dir.join("notes.md");
+    for name in [
+        "",
+        ".",
+        "..",
+        "../image.png",
+        "/image.png",
+        "a/b.png",
+        r"a\b.png",
+        "C:image.png",
+        "image:stream",
+        "bad\0.png",
+    ] {
+        assert_eq!(
+            save_image(&images, name, b"image").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            save_markdown_image(&doc, name, "PNG", b"image")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+    assert_eq!(
+        save_markdown_image(&doc, "image.png", "unknown", b"image")
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert!(
+        !images.exists(),
+        "invalid input must not create the images directory"
+    );
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn image_folder_and_name_follow_the_settings() {
     let doc = Path::new("/p/docs/notes.md");
     assert_eq!(image_folder(doc, None), Path::new("/p/docs/images"));

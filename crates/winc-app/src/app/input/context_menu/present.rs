@@ -748,6 +748,9 @@ impl App {
                     menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
                     menu.push(MenuEntry::Item(MenuCommand::CopyImage, true));
                 }
+                if let Some(enabled) = self.markdown_localize_image_available() {
+                    menu.push(MenuEntry::Item(MenuCommand::LocalizeImage, enabled));
+                }
                 if image {
                     use crate::app::preview::markdown::resize::PRESETS;
                     let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
@@ -793,6 +796,9 @@ impl App {
                         MenuEntry::Item(MenuCommand::OpenImage, true),
                         MenuEntry::Item(MenuCommand::CopyImage, true),
                     ]);
+                }
+                if let Some(enabled) = self.markdown_localize_image_available() {
+                    menu.push(MenuEntry::Item(MenuCommand::LocalizeImage, enabled));
                 }
                 // docx、EPUB 的阅读视图由转换得到，阅读标签只有排版后的内容：都没有可以显示的
                 // 源代码。

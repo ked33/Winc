@@ -168,6 +168,7 @@ impl App {
                         self.show_markdown_image_failure(&path);
                     }
                 }
+                MenuCommand::LocalizeImage => self.localize_markdown_image(),
                 MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
                 MenuCommand::PastePlain => self.paste_plain(),
                 MenuCommand::OpenImage => {

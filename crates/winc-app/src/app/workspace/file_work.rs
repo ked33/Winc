@@ -61,6 +61,24 @@ impl App {
             then(self, outcome);
             return;
         }
+        self.queue_file_work(work, then, false);
+    }
+
+    /// 强制在后台顺序执行文件操作；包含下载、解码或较大本地写入时也不阻塞界面。
+    pub(in crate::app) fn file_work_in_background<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut App, T) + 'static,
+    ) {
+        self.queue_file_work(work, then, true);
+    }
+
+    fn queue_file_work<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        then: impl FnOnce(&mut App, T) + 'static,
+        background: bool,
+    ) {
         let id = self.disk.file_work.next;
         self.disk.file_work.next += 1;
         let then: Then = Box::new(move |app, outcome| {
@@ -71,10 +89,16 @@ impl App {
         });
         self.disk.file_work.pending.insert(id, then);
         let sender = self.disk.file_work.results.0.clone();
-        self.spawn_ordered_then(UserEvent::FileWorked, move || {
+        let job = move || {
             let outcome: Outcome = Box::new(work());
             let _ = sender.send((id, outcome));
-        });
+        };
+        if background && self.link.proxy.is_none() {
+            // 无窗口事件循环的测试/无界面调用同样延迟交付，由 poll_file_work 收下结果。
+            winc_editor::background::spawn_blocking(job);
+        } else {
+            self.spawn_ordered_then(UserEvent::FileWorked, job);
+        }
     }
 
     /// 处理后台完成的文件操作。
@@ -91,7 +115,27 @@ impl App {
         }
     }
 
-    /// 是否有尚未完成的远端文件操作。
+    /// 测试用：等待图片本地化使用的顺序文件队列并交付结果。
+    ///
+    /// # Panics
+    ///
+    /// 后台任务十秒内没有完成或结果通道关闭时 panic。
+    #[cfg(test)]
+    pub(crate) fn wait_for_localized_image(&mut self) {
+        while self.file_work_pending() {
+            let done = self
+                .disk
+                .file_work
+                .results
+                .1
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("图片本地化超时");
+            assert!(self.disk.file_work.results.0.send(done).is_ok());
+            self.poll_file_work();
+        }
+    }
+
+    /// 是否有尚未完成的后台文件操作。
     pub(in crate::app) fn file_work_pending(&self) -> bool {
         !self.disk.file_work.pending.is_empty()
     }

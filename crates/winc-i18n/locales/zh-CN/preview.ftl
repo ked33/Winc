@@ -188,3 +188,7 @@ preview-table-insert-stale = 文档或插入位置已改变，请关闭后重新
 
 preview-markdown-image-download-failed = 图片下载失败，请检查网络后重试。
 preview-markdown-image-read-failed = 无法读取或解码图片，请检查文件是否存在及格式是否受支持。
+
+preview-markdown-image-localized = 图片已转为本地图片。
+preview-markdown-image-localize-failed = 无法将图片转为本地图片：{ $error }
+preview-markdown-image-localize-stale = 图片已保存并保留。文档已改变或不可编辑，原文未修改。

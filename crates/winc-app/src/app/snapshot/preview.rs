@@ -28,6 +28,7 @@ mod insert;
 mod latex;
 mod links;
 mod live;
+mod localize_images;
 mod markdown;
 mod minimap;
 mod motion;

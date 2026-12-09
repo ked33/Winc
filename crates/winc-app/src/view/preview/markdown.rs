@@ -789,6 +789,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 || matches!(md.images.get(path), Some(ImageSlot::Failed)))
                         {
                             app.hits.markdown_pictures.push((visible, path.clone()));
+                            if let Some((_, source)) = spot
+                                && let Some(range) = laid.ranges.get(i)
+                            {
+                                app.hits
+                                    .markdown_picture_sources
+                                    .push((visible, range.start + *source as usize));
+                            }
                         }
                     }
                     Item::Link { rect, url, text } => {
