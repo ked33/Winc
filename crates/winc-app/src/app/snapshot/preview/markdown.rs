@@ -4,7 +4,17 @@ use super::*;
 
 #[test]
 fn markdown_files_get_the_three_way_switch() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    let lock_button = |app: &App| {
+        app.hits
+            .status
+            .iter()
+            .find_map(|&(rect, item)| (item == StatusItem::ReadOnly).then_some(rect))
+            .expect("源码、分栏和预览都应保留只读开关")
+    };
     let (mut app, dir) = readme("md-modes", false, PreviewMode::Split);
+    lock_button(&app);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.preview_mode(), PreviewMode::Split);
     assert!(doc.shows_text() && !doc.readonly);
@@ -26,10 +36,26 @@ fn markdown_files_get_the_three_way_switch() {
     assert!(!doc.readonly && !doc.shows_text() && doc.edits_text());
     assert!(app.markdown_live());
     assert_eq!(app.preview.markdown.area, app.layout.editor);
+    // 预览复用同一个可点击的锁菜单；锁定后仍能从这里解锁，不因编辑被禁用而消失。
+    for locked in [true, false] {
+        let rect = lock_button(&app);
+        super::click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        let menu = app.overlays.context_menu.as_ref().expect("只读菜单");
+        assert!(
+            menu.entries
+                .contains(&MenuEntry::Item(MenuCommand::ReadOnly(locked), true))
+        );
+        app.run_menu_command(MenuCommand::ReadOnly(locked));
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().is_locked(), locked);
+        assert_eq!(app.markdown_live(), !locked);
+        lock_button(&app);
+    }
     app.set_preview_mode(PreviewMode::Source);
     paint(&mut app);
     assert!(!app.editor.active().unwrap().readonly);
     assert_eq!(app.preview.markdown.area, Rect::default());
+    lock_button(&app);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

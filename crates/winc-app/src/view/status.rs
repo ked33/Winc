@@ -520,8 +520,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_missed_notices(app, frame, bar, &mut right, &mut status_hits);
 
-    // 只读开关位于远程按钮左侧；文档因自身的状态而只读时不显示。
-    if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
+    // 只读开关也适用于可编辑的 Markdown 预览；不能依赖仅表示源码区的 shows_text。
+    // 用户锁定后仍保留解锁入口，文档因自身状态只读时不显示。
+    if let Some(doc) =
+        doc.filter(|doc| doc.edits_text() && !doc.is_pending() && !combined && doc.can_lock())
+    {
         let item = StatusItem::ReadOnly;
         let (pill, center) = icon_slot(bar, &mut right, LOCK_INK, 1.0);
         let locked = doc.readonly_reason().is_some();
