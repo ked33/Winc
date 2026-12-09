@@ -14,6 +14,7 @@ use std::sync::{Arc, mpsc};
 use winc_core::Lines;
 use winc_editor::{DocumentId, PreviewKind, PreviewMode};
 use winc_i18n::t;
+use winc_preview::data_image::ImageUrl;
 use winc_preview::epub::TocEntry;
 use winc_preview::image::{self, Picture, Pixels};
 use winc_preview::latex::LineMap;
@@ -255,7 +256,7 @@ pub(crate) struct MarkdownPreview {
     /// 亮度改变时递增，丢弃仍在后台生成的旧亮度像素。
     pixels_version: u64,
     /// 各图片在文件中写的地址，键同 `images`：解码后的图片释放之后据此重新读取。
-    pub(crate) urls: HashMap<PathBuf, String>,
+    pub(crate) urls: HashMap<PathBuf, ImageUrl>,
     /// docx 包中的图片：键与 `images` 相同（按文档所在目录解析后的路径），值是图片文件的
     /// 内容；读取这些图片时用这里的内容，不读磁盘。
     embedded: HashMap<PathBuf, Arc<[u8]>>,
@@ -579,7 +580,7 @@ impl MarkdownPreview {
         diagnostics::images::ImageDiagnostics::sync(&mut self.image_diagnostics, enabled);
     }
 
-    /// 图片是否有可在独立标签打开的路径。
+    /// 图片是否能在独立标签打开；data 图片使用内存来源。
     pub(crate) fn picture_can_open(&self, path: &Path) -> bool {
         !self.embedded.contains_key(path)
     }
@@ -1045,6 +1046,7 @@ impl App {
             md.parse_serial = md.parse_serial.wrapping_add(1);
             md.pending = None;
             md.checked = Some(revision);
+            md.prune_data_images();
             return true;
         }
         if !required && md.cost.is_none_or(|c| c > INLINE_PARSE) {
@@ -1058,6 +1060,7 @@ impl App {
         md.checked = Some(revision);
         md.parsed = Some(Arc::new(parsed));
         md.parse_serial = md.parse_serial.wrapping_add(1);
+        md.prune_data_images();
         true
     }
 
@@ -1095,6 +1098,7 @@ impl App {
                     md.checked = Some(revision);
                     md.parsed = Some(Arc::new(parsed));
                     md.parse_serial = md.parse_serial.wrapping_add(1);
+                    md.prune_data_images();
                     md.lines = lines.map(Arc::new);
                 }
                 Done::Converted(id, revision, result) => {
@@ -1523,6 +1527,24 @@ impl App {
             Some(ImageSlot::Failed)
         ) {
             self.show_markdown_image_failure(path);
+            return;
+        }
+        if let Some(source) = self
+            .preview
+            .markdown
+            .urls
+            .get(path)
+            .and_then(ImageUrl::data)
+            .cloned()
+        {
+            let picture = match self.preview.markdown.images.get(path) {
+                Some(ImageSlot::Ready { picture, .. }) => picture.clone(),
+                _ => None,
+            };
+            self.open_memory_picture(source, picture);
+            return;
+        }
+        if targets::is_memory_path(path) {
             return;
         }
         if image::is_svg(path) {

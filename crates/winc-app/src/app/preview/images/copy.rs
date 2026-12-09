@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use winc_i18n::t;
+use winc_preview::data_image::DataImage;
 use winc_preview::image::{self, Picture, Pixels, Source};
 use winc_preview::svg::{self, Drawing};
 
-use super::system_glyphs;
+use super::{load_memory_picture, system_glyphs};
 use crate::app::editor::clipboard::ImageWrite;
 use crate::app::{App, NoticeKind, UserEvent};
 
@@ -20,7 +21,9 @@ pub(crate) type Copied = (u64, Result<ImageWrite, String>);
 /// 要复制的图片。
 enum Origin {
     /// 预览中正在显示的图片，以及图片所在的文件（预览缩小过时重新读取）。
-    Shown(Arc<Picture>, Option<PathBuf>),
+    Shown(Arc<Picture>, Option<PathBuf>, Option<Arc<DataImage>>),
+    /// Markdown data URI 的原始压缩来源。
+    Memory(Arc<DataImage>),
     /// 图片文件：位图或 SVG。
     File(PathBuf),
 }
@@ -43,13 +46,20 @@ impl App {
             return;
         };
         let picture = Arc::clone(picture);
-        let path = self.editor.active().and_then(|doc| doc.path.clone());
-        self.copy_image(Origin::Shown(picture, path));
+        let doc = self.editor.active();
+        let path = doc.and_then(|doc| doc.path.clone());
+        let source = doc.and_then(|doc| doc.picture_memory.clone());
+        self.copy_image(Origin::Shown(picture, path, source));
     }
 
     /// 复制图片文件 `path`（位图或 SVG，本机或远端主机上的文件）。
     pub(in crate::app) fn copy_image_file(&mut self, path: PathBuf) {
         self.copy_image(Origin::File(path));
+    }
+
+    /// 复制内存图片的原尺寸像素；来源和预览、独立查看器共用。
+    pub(in crate::app) fn copy_memory_picture(&mut self, source: Arc<DataImage>) {
+        self.copy_image(Origin::Memory(source));
     }
 
     /// 在后台线程取出 `origin` 的像素并写入剪贴板，完成后由 [`Self::poll_copied_images`] 收下。
@@ -107,16 +117,33 @@ impl App {
 /// 取出 `origin` 的全部像素；应在后台线程调用，耗时与图片大小成正比。
 fn pixels_of(origin: Origin) -> Result<Pixels, String> {
     match origin {
-        Origin::Shown(picture, path) => match &picture.source {
-            // 预览缩小过的图重新读取原文件，取得全部像素。
-            Source::Raster(pixels) => match path {
-                Some(path) if (pixels.width, pixels.height) != (picture.width, picture.height) => {
+        Origin::Shown(picture, path, memory) => match &picture.source {
+            // 预览缩小过的图从原始来源取得全部像素，内存图片不落盘中转。
+            Source::Raster(pixels)
+                if (pixels.width, pixels.height) != (picture.width, picture.height) =>
+            {
+                if let Some(source) = memory {
+                    let bytes = source.bytes()?;
+                    image::load_full_bytes(&bytes)
+                } else if let Some(path) = path {
                     image::load_full(&path)
+                } else {
+                    Ok(pixels.clone())
                 }
-                _ => Ok(pixels.clone()),
-            },
+            }
+            Source::Raster(pixels) => Ok(pixels.clone()),
             Source::Vector(drawing) => Ok(render(drawing)),
         },
+        Origin::Memory(source) => {
+            let bytes = source.bytes()?;
+            match image::load_full_bytes(&bytes) {
+                Ok(pixels) => Ok(pixels),
+                Err(error) => match load_memory_picture(&source)?.source {
+                    Source::Vector(drawing) => Ok(render(&drawing)),
+                    Source::Raster(_) => Err(error),
+                },
+            }
+        }
         Origin::File(path) if image::is_svg(&path) => {
             let drawing = read_svg(&path)?;
             Ok(render(&drawing))
@@ -147,4 +174,37 @@ fn render(drawing: &Drawing) -> Pixels {
     let scale = (svg::MAX_EDGE as f32 / width.max(height)).min(1.0);
     let size = |edge: f32| ((edge * scale).round() as u32).max(1);
     drawing.render(size(width), size(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winc_preview::data_image::ImageUrl;
+
+    #[test]
+    fn memory_image_copy_uses_original_pixels_after_preview_downsampling() {
+        // 3000 × 1 PNG: each pixel is [12, 34, 56, 255], longer than the preview limit.
+        let url = ImageUrl::from(
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAC7gAAAABCAYAAABO1+M+AAAAKklEQVR4nO3DQQ0AAAgEIAOYwhTXv5jG8AMb1ZNVVVVVVVVVVVVVVdXvB5bXWIlll+rjAAAAAElFTkSuQmCC",
+        );
+        let source = url.data().unwrap().clone();
+        let picture = Arc::new(load_memory_picture(&source).unwrap());
+        let Source::Raster(preview) = &picture.source else {
+            panic!("PNG should decode to raster pixels");
+        };
+        assert!(preview.width < picture.width);
+        for origin in [
+            Origin::Shown(picture, None, Some(source.clone())),
+            Origin::Memory(source),
+        ] {
+            let pixels = pixels_of(origin).unwrap();
+            assert_eq!((pixels.width, pixels.height), (3000, 1));
+            assert!(
+                pixels
+                    .rgba
+                    .chunks_exact(4)
+                    .all(|pixel| pixel == [12, 34, 56, 255])
+            );
+        }
+    }
 }

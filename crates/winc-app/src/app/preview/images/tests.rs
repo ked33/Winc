@@ -10,6 +10,17 @@ impl SplitPreview {
 }
 
 impl App {
+    /// 测试用：等待一次内存图片导出完成并收下结果。
+    pub(crate) fn wait_for_saved_memory_picture(&mut self) {
+        let done = self
+            .preview
+            .images
+            .saved_memory
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("内存图片导出超时");
+        self.accept_saved_memory_picture(done);
+    }
+
     /// 测试用：等分栏预览把当前的文字解析完。
     pub(crate) fn wait_for_split(&mut self) {
         let wait = std::time::Duration::from_secs(10);

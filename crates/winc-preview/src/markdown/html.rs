@@ -108,12 +108,16 @@ impl Builder<'_> {
                 // `style` 中写明的宽高优先于属性。
                 let style = attr("style").map(|s| css_size(&s)).unwrap_or_default();
                 let image = Image {
-                    url: light.take().or_else(|| attr("src")).unwrap_or_default(),
+                    url: light
+                        .take()
+                        .or_else(|| attr("src"))
+                        .unwrap_or_default()
+                        .into(),
                     alt: attr("alt").unwrap_or_default(),
                     width: style.0.or_else(|| attr("width").and_then(|v| length(&v))),
                     height: style.1.or_else(|| attr("height").and_then(|v| pixels(&v))),
                     zoom: style.2,
-                    dark: dark.take(),
+                    dark: dark.take().map(Into::into),
                     source_len: u32::try_from(source.len()).unwrap_or(0),
                 };
                 self.push_image_at(image, source.start);
@@ -132,9 +136,14 @@ impl Builder<'_> {
             ("source", false) => {
                 // `srcset` 可能写了多张（带宽度、倍数），取第一张。
                 let url = attribute(tag, "srcset").and_then(|s| {
-                    s.split([',', ' '])
-                        .find(|u| !u.is_empty())
-                        .map(str::to_owned)
+                    let s = s.trim_start();
+                    let end = if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) {
+                        s.find(char::is_whitespace).unwrap_or(s.len())
+                    } else {
+                        s.find([',', ' ']).unwrap_or(s.len())
+                    };
+                    let url = s[..end].trim_end_matches(',');
+                    (!url.is_empty()).then(|| url.to_owned())
                 });
                 let media = attribute(tag, "media").unwrap_or_default();
                 if media.contains("dark") {

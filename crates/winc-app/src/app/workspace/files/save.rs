@@ -23,7 +23,7 @@ impl App {
         };
         let id = doc.id;
 
-        if self.reading_stdin(id) {
+        if self.reading_stdin(id) || doc.picture_memory.is_some() {
             self.pick(Pick::SaveAs(id));
         } else if doc.title.is_some() {
             // 格式化工具的输出标签只用于查看，不可保存。

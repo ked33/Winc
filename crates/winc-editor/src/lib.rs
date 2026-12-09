@@ -389,8 +389,12 @@ impl Editor {
     ///
     /// 用于输出在标签开着的时候有了新内容：标签已经关闭时不再打开。
     pub fn refresh_output(&mut self, title: &str, more: Option<&str>, text: &str) -> bool {
-        let found = (self.documents.iter_mut())
-            .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
+        let found = (self.documents.iter_mut()).find(|d| {
+            !d.terminal
+                && d.picture_memory.is_none()
+                && d.path.is_none()
+                && d.title.as_deref() == Some(title)
+        });
         let Some(slot) = found else {
             return false;
         };
@@ -409,6 +413,38 @@ impl Editor {
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_reading(&mut self, title: &str, reading: Reading) -> usize {
         self.show_readonly(title, None, |id| Document::reading(id, title, reading))
+    }
+
+    /// 在只读标签中打开内存图片；同一资源复用标签，图片像素释放后仍保留可重载的来源。
+    pub fn show_memory_picture(
+        &mut self,
+        source: std::sync::Arc<winc_preview::data_image::DataImage>,
+        picture: Option<std::sync::Arc<winc_preview::image::Picture>>,
+    ) -> usize {
+        if let Some(index) = self.documents.iter().position(|doc| {
+            doc.picture_memory
+                .as_ref()
+                .is_some_and(|known| known.key() == source.key())
+        }) {
+            let index = self.bring(index);
+            let doc = &mut self.documents[index];
+            if let Some(picture) = picture {
+                doc.picture = Some(PictureState::Ready(picture));
+            } else if matches!(doc.picture, Some(PictureState::Failed(_))) {
+                doc.picture = Some(PictureState::Loading);
+            }
+            doc.remember_memory_picture_format();
+            self.active = Some(index);
+            return index;
+        }
+        let id = self.allocate_id();
+        let mut doc = Document::output(id, source.name(), "");
+        doc.picture_memory = Some(source);
+        doc.picture = Some(picture.map_or(PictureState::Loading, PictureState::Ready));
+        doc.remember_memory_picture_format();
+        let index = self.insert_tab(doc);
+        self.active = Some(index);
+        index
     }
 
     /// 新建终端标签并切换过去，返回标签序号；同名终端仍各占一个标签。
@@ -506,6 +542,7 @@ impl Editor {
         let existing = self.documents.iter().position(|d| {
             Some(d.id) != except
                 && !d.terminal
+                && d.picture_memory.is_none()
                 && d.path.is_none()
                 && d.title.as_deref() == Some(title)
         });

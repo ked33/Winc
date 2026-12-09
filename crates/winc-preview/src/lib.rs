@@ -10,6 +10,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod convert;
+pub mod data_image;
 pub mod docx;
 pub mod epub;
 pub mod image;

@@ -199,6 +199,13 @@ impl App {
     /// 仍在读取的标准输入标签保存成功后转为对应该文件的普通标签，不再接收之后的输入；保存失败时
     /// 仍为只读的输出标签，继续接收。
     pub(in crate::app) fn save_picked(&mut self, id: DocumentId, path: PathBuf) -> bool {
+        if self
+            .editor
+            .document(id)
+            .is_some_and(|doc| doc.picture_memory.is_some())
+        {
+            return self.save_memory_picture(id, path);
+        }
         let stdin = self.reading_stdin(id);
         if stdin && let Some(doc) = self.editor.document_mut(id) {
             doc.make_untitled();

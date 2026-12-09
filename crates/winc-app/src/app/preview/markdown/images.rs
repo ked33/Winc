@@ -21,6 +21,34 @@ impl ImageFailure {
     }
 }
 
+impl MarkdownPreview {
+    /// 新解析结果接受后释放已删除/改写的 data 来源，避免连续编辑大图片累积旧的编码文本。
+    pub(super) fn prune_data_images(&mut self) {
+        if !self.urls.values().any(|url| url.data().is_some()) {
+            return;
+        }
+        let mut used = HashSet::new();
+        if let Some(parsed) = &self.parsed {
+            parsed.visit_image_urls(|url| {
+                if url.data().is_some() {
+                    used.insert(url.as_str().to_owned());
+                }
+            });
+        }
+        let stale: Vec<_> = self
+            .urls
+            .iter()
+            .filter(|(_, url)| url.data().is_some() && !used.contains(url.as_str()))
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in stale {
+            self.urls.remove(&path);
+            self.images.remove(&path);
+            self.image_failures.remove(&path);
+        }
+    }
+}
+
 impl App {
     /// 图片菜单是否针对失败的图片。
     pub(in crate::app) fn markdown_menu_image_failed(&self) -> bool {
@@ -87,19 +115,35 @@ impl App {
         }
     }
 
+    /// 复制 Markdown 图片；data 图片保留压缩来源并在后台取原尺寸像素。
+    pub(in crate::app) fn copy_markdown_picture(&mut self, path: PathBuf) {
+        if let Some(source) = self
+            .preview
+            .markdown
+            .urls
+            .get(&path)
+            .and_then(ImageUrl::data)
+            .cloned()
+        {
+            self.copy_memory_picture(source);
+        } else if !targets::is_memory_path(&path) {
+            self.copy_image_file(path);
+        }
+    }
+
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
-    pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
+    pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &ImageUrl) {
         self.start_markdown_image(path, url, false);
     }
 
     /// 首次加载或由用户重试；重试时只刷新此网络图片的磁盘缓存。
-    fn start_markdown_image(&mut self, path: &Path, url: &str, retry: bool) {
+    fn start_markdown_image(&mut self, path: &Path, url: &ImageUrl, retry: bool) {
         if self.preview.markdown.images.contains_key(path) {
             return;
         }
         let md = &mut self.preview.markdown;
         md.images.insert(path.to_path_buf(), ImageSlot::Loading);
-        md.urls.insert(path.to_path_buf(), url.to_owned());
+        md.urls.insert(path.to_path_buf(), url.clone());
         let ticket = md
             .image_diagnostics
             .as_mut()
@@ -142,6 +186,13 @@ impl App {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
+        let memory = self
+            .preview
+            .markdown
+            .urls
+            .get(&path)
+            .and_then(ImageUrl::data)
+            .cloned();
         move |mut sample: Option<&mut Sample>| {
             if let Some(url) = remote.as_ref().filter(|_| embedded.is_none()) {
                 if retry && image_path(None, url, true).as_ref() == Some(&path) {
@@ -159,16 +210,23 @@ impl App {
                 result.map_err(|_| ImageFailure::Download)?;
             }
             let started = sample.as_deref().and_then(Sample::clock);
-            let result = match (&remote, embedded) {
-                (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
-                (_, Some(bytes)) => image::load_bytes(&bytes),
-                (Some(_), None) => load_downloaded(&path),
-                (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
-                (None, None) => image::load(&path),
+            let result = if let Some(source) = memory {
+                super::super::images::load_memory_picture(&source)
+            } else if targets::is_memory_path(&path) {
+                // 资源标识不是文件路径：缺少内存来源时绝不回退磁盘访问。
+                return Err(ImageFailure::ReadDecode);
+            } else {
+                match (&remote, embedded) {
+                    (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
+                    (_, Some(bytes)) => image::load_bytes(&bytes),
+                    (Some(_), None) => load_downloaded(&path),
+                    (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
+                    (None, None) => image::load(&path),
+                }
             };
             if let Some(sample) = sample {
                 sample.finish_stage(Stage::ReadDecode, started);

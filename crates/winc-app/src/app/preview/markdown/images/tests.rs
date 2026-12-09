@@ -329,3 +329,61 @@ fn released_image_read_failure_stops_repeated_background_requests() {
         Err(mpsc::TryRecvError::Empty)
     ));
 }
+
+#[test]
+fn changed_data_sources_are_pruned_and_stale_loads_are_ignored() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let old: ImageUrl = "data:image/png;base64,YQ==".into();
+    let current: ImageUrl = "data:image/png;base64,Yg==".into();
+    let old_path = image_path(None, &old, false).unwrap();
+    let current_path = image_path(None, &current, false).unwrap();
+    let file_path = PathBuf::from("unchanged.png");
+    let md = &mut app.preview.markdown;
+    md.urls.insert(old_path.clone(), old);
+    md.urls.insert(current_path.clone(), current);
+    md.urls.insert(file_path.clone(), "unchanged.png".into());
+    for path in [&old_path, &current_path, &file_path] {
+        md.images.insert(path.clone(), ImageSlot::Loading);
+    }
+    md.image_failures
+        .insert(old_path.clone(), ImageFailure::ReadDecode);
+    md.parsed = Some(Arc::new(markdown::parse(
+        "![current](data:image/png;base64,Yg==)
+",
+    )));
+    md.prune_data_images();
+    assert!(!md.urls.contains_key(&old_path));
+    assert!(!md.images.contains_key(&old_path));
+    assert!(!md.image_failures.contains_key(&old_path));
+    assert!(md.urls.contains_key(&current_path));
+    assert!(md.urls.contains_key(&file_path));
+    assert!(
+        md.sender
+            .send(Done::Loaded(
+                old_path.clone(),
+                Err(ImageFailure::ReadDecode),
+                None,
+            ))
+            .is_ok()
+    );
+    app.poll_markdown();
+    assert!(!app.preview.markdown.images.contains_key(&old_path));
+}
+
+#[test]
+fn memory_image_keys_never_fall_back_to_files_or_links() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let url: ImageUrl = "winc-data-image:unregistered".into();
+    let path = image_path(None, &url, false).unwrap();
+    assert!(app.markdown_image_reader(&path, &url, false)(None).is_err());
+    assert!(local_target(Path::new("document.md"), &url).is_none());
+    let count = app.editor.documents.len();
+    app.open_markdown_picture(&path);
+    assert_eq!(app.editor.documents.len(), count);
+}

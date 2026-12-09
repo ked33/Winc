@@ -700,10 +700,10 @@ pub struct Cx<'a, 'f> {
     pub dark: bool,
     /// 已读好的图片，按路径查。
     pub images: &'a HashMap<PathBuf, ImageSlot>,
-    /// 返回图片地址对应的本地文件；不显示该图片时返回 `None`。
+    /// 返回图片地址对应的缓存键（文件路径或内存资源键）；不显示该图片时返回 `None`。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// 排版时遇到、还没读过的图片：本地路径和文件里写的地址。
-    pub wanted: Vec<(PathBuf, String)>,
+    /// 排版时遇到、还没读过的图片：缓存键和共享图片地址；内存来源不会写入磁盘。
+    pub wanted: Vec<(PathBuf, winc_preview::data_image::ImageUrl)>,
     /// 跨次排版留着的排版缓存。
     pub memo: &'a mut Memo,
     /// 点过、和原来开合相反的折叠块（见 `details_id`）。

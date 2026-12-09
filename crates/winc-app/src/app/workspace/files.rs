@@ -692,7 +692,7 @@ impl App {
             return "untitled.txt".to_owned();
         };
         let name = doc.name();
-        if doc.path.is_some() {
+        if doc.path.is_some() || doc.picture_memory.is_some() {
             return name.into_owned();
         }
         let language = doc.highlighter.language();
@@ -818,7 +818,7 @@ impl App {
     }
 
     /// 开启「自动保存」时，在切换离开之前保存当前文档。
-    fn auto_save_active(&mut self) {
+    pub(in crate::app) fn auto_save_active(&mut self) {
         if let Some(id) = self.editor.active().map(|d| d.id) {
             self.auto_save(&[id]);
         }

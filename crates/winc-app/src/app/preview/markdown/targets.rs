@@ -33,6 +33,10 @@ pub(super) fn is_remote(url: &str) -> bool {
 /// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：本地图片见
 /// [`local_target`]；网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
 pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<PathBuf> {
+    if url.starts_with("winc-data-image:") {
+        // 仅为现有排版缓存提供短键，不创建文件；读取必须同时持有 ImageUrl 的内存来源。
+        return Some(PathBuf::from(url));
+    }
     if is_remote(url) {
         // FNV-1a：同一网址在每次启动时都映射到同一个文件，已下载的图片无需重新下载。
         let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
@@ -46,6 +50,12 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         });
     }
     local_target(doc?, url)
+}
+
+/// 内存资源键不对应任何磁盘文件。
+pub(super) fn is_memory_path(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|key| key.starts_with("winc-data-image:"))
 }
 
 /// 缓存图片的最长未使用时间（30 天），超过时删除。
@@ -251,7 +261,8 @@ pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
         None if url.is_empty()
             || url.contains("://")
             || url.starts_with("mailto:")
-            || url.starts_with("data:") =>
+            || url.starts_with("data:")
+            || url.starts_with("winc-data-image:") =>
         {
             return None;
         }

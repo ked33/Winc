@@ -4,16 +4,18 @@
 //! 因此恢复上次打开的多个图片标签时不会同时解码全部图片。
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
 
 use cpui_render::{FontSpec, FontWeight, GenericFamily, OutlineFont};
 
 use winc_editor::DocumentId;
 use winc_editor::{PictureState, PreviewKind, PreviewMode};
-use winc_preview::image::{Picture, Pixels, Source};
+use winc_preview::data_image::DataImage;
+use winc_preview::image::{self, Picture, Pixels, Source};
 use winc_preview::svg;
 
-use crate::app::{App, UserEvent};
+use crate::app::{App, NoticeKind, UserEvent};
 
 mod copy;
 mod viewport;
@@ -22,6 +24,8 @@ pub(crate) use viewport::PictureView;
 
 /// 后台完成的加载任务：文档、任务依据的文档版本号（`revision`）、加载结果。
 type Done = (DocumentId, u64, Result<Picture, String>);
+/// 一次内存图片导出：目标路径，以及后台写入结果。
+type SavedMemory = (PathBuf, Result<(), String>);
 /// 后台绘制完成的图片：文档、源图片、光栅化的结果，以及结果是否为整张图的低分辨率位图
 /// （[`PictureCache::base`]）。
 type Rendered = (DocumentId, Arc<Picture>, Raster, bool);
@@ -45,6 +49,8 @@ pub(crate) struct ImageJobs {
     copied_sender: mpsc::Sender<copy::Copied>,
     /// 后台完成的复制图片，见 [`App::copy_shown_picture`]。
     copied: mpsc::Receiver<copy::Copied>,
+    saved_memory_sender: mpsc::Sender<SavedMemory>,
+    saved_memory: mpsc::Receiver<SavedMemory>,
     /// 最近显示过的两个标签：当前标签和它之前的那一个。
     ///
     /// 其余标签解码好的图在后台释放；保留前一个，两张图之间来回切换时不必重新解码。
@@ -76,6 +82,7 @@ impl Default for ImageJobs {
         let (rendered_sender, rendered) = mpsc::channel();
         let (split_sender, split_done) = mpsc::channel();
         let (copied_sender, copied) = mpsc::channel();
+        let (saved_memory_sender, saved_memory) = mpsc::channel();
         Self {
             sender,
             receiver,
@@ -87,6 +94,8 @@ impl Default for ImageJobs {
             split_done,
             copied_sender,
             copied,
+            saved_memory_sender,
+            saved_memory,
             shown: [None; 2],
         }
     }
@@ -143,7 +152,102 @@ pub(crate) fn system_glyphs() -> Arc<dyn svg::Glyphs> {
         .clone()
 }
 
+/// 按实际内容解码内存图片；在后台调用，预览和独立查看器共用。
+pub(in crate::app) fn load_memory_picture(source: &DataImage) -> Result<Picture, String> {
+    let bytes = source.bytes()?;
+    match image::load_bytes(&bytes) {
+        Ok(picture) => Ok(picture),
+        Err(error) => match std::str::from_utf8(&bytes) {
+            Ok(text)
+                if text
+                    .trim_start_matches('\u{feff}')
+                    .trim_start()
+                    .starts_with('<') =>
+            {
+                svg::load(text, None, Some(system_glyphs()))
+            }
+            _ => Err(error),
+        },
+    }
+}
+
 impl App {
+    /// 打开没有磁盘路径的内存图片；已有预览像素时直接共享，之后按需从来源重载。
+    pub(in crate::app) fn open_memory_picture(
+        &mut self,
+        source: Arc<DataImage>,
+        picture: Option<Arc<Picture>>,
+    ) {
+        self.auto_save_active();
+        let index = self.editor.show_memory_picture(source, picture);
+        self.activate_tab(index);
+    }
+
+    /// 把内存图片的原始压缩字节导出到用户选择的路径，不改变只读标签的来源。
+    pub(in crate::app) fn save_memory_picture(&mut self, id: DocumentId, path: PathBuf) -> bool {
+        let Some(source) = self
+            .editor
+            .document(id)
+            .and_then(|doc| doc.picture_memory.clone())
+        else {
+            return false;
+        };
+        let path = self.editor.document_path(&path);
+        if self
+            .editor
+            .documents
+            .iter()
+            .any(|doc| doc.path.as_ref() == Some(&path) && doc.is_dirty())
+        {
+            let name = winc_editor::display_name(&path);
+            self.notify(
+                NoticeKind::Error,
+                winc_i18n::t!("workspace-save-as-dirty-elsewhere", name = name),
+            );
+            return false;
+        }
+        let (sender, proxy) = (
+            self.preview.images.saved_memory_sender.clone(),
+            self.link.proxy.clone(),
+        );
+        winc_editor::background::spawn_blocking(move || {
+            let result = source.bytes().and_then(|bytes| {
+                let options = winc_backend::fs::SaveOptions {
+                    in_memory: true,
+                    ..Default::default()
+                };
+                let target =
+                    winc_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                winc_backend::fs::save(&target, &options, |out| out.write_all(&bytes))
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            });
+            if sender.send((path, result)).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(UserEvent::ImageReady);
+            }
+        });
+        true
+    }
+
+    fn accept_saved_memory_picture(&mut self, (path, result): SavedMemory) {
+        let name = winc_editor::display_name(&path);
+        match result {
+            Ok(()) => {
+                if let Some(workspace) = &mut self.editor.workspace {
+                    workspace.refresh_paths(std::slice::from_ref(&path));
+                }
+                self.flash(winc_i18n::t!("workspace-saved", name = name));
+                self.picker_touched(vec![path]);
+            }
+            Err(error) => self.notify(
+                NoticeKind::Error,
+                winc_i18n::t!("workspace-save-failed", name = name, error = error),
+            ),
+        }
+    }
+
     /// 当前标签换了时，释放既不是当前标签、前一个标签，也不是其他窗格的当前标签的文档里解码
     /// 好的图。
     fn release_hidden_pictures(&mut self) {
@@ -195,8 +299,11 @@ impl App {
             return;
         }
         // 位图按路径读取；SVG 使用文档当前文本渲染，因此包含未保存的修改。
-        let job: Box<dyn FnOnce() -> Result<Picture, String> + Send> = if doc.unsupported.is_none()
+        let job: Box<dyn FnOnce() -> Result<Picture, String> + Send> = if let Some(source) =
+            doc.picture_memory.clone()
         {
+            Box::new(move || load_memory_picture(&source))
+        } else if doc.unsupported.is_none() {
             let Some(rope) = doc.text().rope() else {
                 return;
             };
@@ -345,6 +452,9 @@ impl App {
             self.request_redraw();
         }
         self.poll_copied_images();
+        while let Ok(saved) = self.preview.images.saved_memory.try_recv() {
+            self.accept_saved_memory_picture(saved);
+        }
         self.poll_markdown();
         self.poll_pdf();
         self.poll_tables();

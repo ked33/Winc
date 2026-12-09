@@ -12,6 +12,7 @@ mod backspace_boundaries;
 mod backspace_marks;
 mod blank_lines;
 mod cache;
+mod data_images;
 mod drag;
 mod drag_drop;
 mod empty_list_backspace;

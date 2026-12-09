@@ -9,6 +9,8 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
 
+use crate::data_image::ImageUrl;
+
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
 
 /// 行内图片在 [`Inline::text`] 里占的字符；第 n 个此字符对应 [`Inline::images`] 的第 n 项。
@@ -485,8 +487,8 @@ impl Style {
 /// 一张图片。
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct Image {
-    /// 地址：相对路径、绝对路径或网址，不解析、不转义。
-    pub url: String,
+    /// 图片地址：内嵌 `data:` 图片保存短资源键和共享来源；其余路径、网址保持原样。
+    pub url: ImageUrl,
     /// 替代文字：图片无法显示时显示的文字。
     pub alt: String,
     /// 写明的宽度：HTML 的 `width`、`style="width: …"`，或替代文字末尾的 `|300`。
@@ -497,7 +499,7 @@ pub struct Image {
     pub zoom: Option<u32>,
     /// 深色外观时换用的地址：`<picture>` 里 `media="(prefers-color-scheme: dark)"` 的
     /// `<source>` 的地址（README 常这样为深色主题配一张图）。
-    pub dark: Option<String>,
+    pub dark: Option<ImageUrl>,
     /// 原文中图片写法的长度（字节）。
     pub source_len: u32,
 }
@@ -580,6 +582,42 @@ impl Inline {
 }
 
 impl Markdown {
+    /// 访问所有图片的浅色、深色地址，用于解析更新后释放不再引用的图片来源。
+    pub fn visit_image_urls(&self, mut visit: impl FnMut(&ImageUrl)) {
+        let mut inline = |inline: &Inline| {
+            for image in &inline.images {
+                visit(&image.url);
+                if let Some(dark) = &image.dark {
+                    visit(dark);
+                }
+            }
+        };
+        let mut pending: Vec<_> = self.blocks.iter().collect();
+        while let Some(block) = pending.pop() {
+            match block {
+                Block::Paragraph(text) | Block::Heading(_, text) => inline(text),
+                Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
+                    pending.extend(blocks);
+                }
+                Block::List(_, items) => {
+                    pending.extend(items.iter().flat_map(|item| &item.blocks));
+                }
+                Block::Table(_, rows, _) => {
+                    for cell in rows.iter().flatten() {
+                        inline(cell);
+                    }
+                }
+                Block::Details {
+                    summary, blocks, ..
+                } => {
+                    inline(summary);
+                    pending.extend(blocks);
+                }
+                Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
+            }
+        }
+    }
+
     /// 解析时采用的软换行模式，用于校验后台结果和跨标签缓存。
     pub fn soft_breaks(&self) -> SoftBreaks {
         self.soft_breaks
@@ -1132,7 +1170,7 @@ impl Builder<'_> {
                     .is_some_and(|s| s.starts_with("[]"));
                 let end = self.end + usize::from(collapsed) * 2;
                 self.image = Some(Image {
-                    url: dest_url.to_string(),
+                    url: dest_url.to_string().into(),
                     source_len: u32::try_from(end - self.start).unwrap_or(0),
                     ..Image::default()
                 });

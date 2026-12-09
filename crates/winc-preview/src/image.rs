@@ -268,6 +268,21 @@ pub fn load_full(path: &Path) -> Result<Pixels, String> {
         .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))
 }
 
+/// 按内容识别并解码内存图片的全部像素，用于复制内嵌图片。应在后台线程调用。
+///
+/// # Errors
+///
+/// 格式未知、压缩字节过大、像素数超限或解码失败时返回原因。
+pub fn load_full_bytes(bytes: &[u8]) -> Result<Pixels, String> {
+    if bytes.len() as u64 > FILE_MAX {
+        return Err(winc_i18n::t!("preview-image-too-large").to_owned());
+    }
+    let format = sniff(bytes).ok_or(winc_i18n::t!("preview-image-format-unknown"))?;
+    decode(format, bytes, FULL)
+        .map(|(pixels, _)| pixels)
+        .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))
+}
+
 /// 读取图片文件 `path`，返回按内容识别的格式、文件内容和文件大小（字节）。
 fn read(path: &Path) -> Result<(&'static str, Vec<u8>, u64), String> {
     let named = format_of(path).ok_or(winc_i18n::t!("preview-image-format-unsupported"))?;

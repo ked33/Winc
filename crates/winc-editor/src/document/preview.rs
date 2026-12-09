@@ -4,6 +4,19 @@
 use super::*;
 
 impl Document {
+    /// 内存图片已经识别出实际格式时，用它命名标签和另存建议，不依赖 URI 的 MIME 声明。
+    pub(crate) fn remember_memory_picture_format(&mut self) {
+        if self.picture_memory.is_some()
+            && let Some(picture) = self.picture()
+        {
+            let extension = match picture.format {
+                "JPEG" => "jpg".to_owned(),
+                format => format.to_ascii_lowercase(),
+            };
+            self.title = Some(format!("image.{extension}"));
+        }
+    }
+
     /// 返回编辑区显示的图；尚未解码完成或没有图时返回 `None`。
     pub fn picture(&self) -> Option<&Arc<Picture>> {
         match &self.picture {
@@ -159,6 +172,7 @@ impl Document {
             }
             Err(reason) => self.picture = Some(PictureState::Failed(reason)),
         }
+        self.remember_memory_picture_format();
         true
     }
 

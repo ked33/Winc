@@ -554,3 +554,20 @@ fn windows_jpeg_scaled_decode_preserves_size_orientation_and_full_copy() {
     assert_eq!(full.rgba.len(), 2800 * 1600 * 4);
     assert!(decode_jpeg_fitted(b"not a jpeg", KEEP_MAX).is_err());
 }
+
+#[test]
+fn full_memory_decode_keeps_original_size_after_preview_shrinks() {
+    let width = KEEP_MAX + 1;
+    let data = [40, 80, 120, 255].repeat(width as usize);
+    let bytes = png(width, 1, png::ColorType::Rgba, &data);
+    let preview = load_bytes(&bytes).unwrap();
+    let Source::Raster(shown) = &preview.source else {
+        panic!("expected raster")
+    };
+    assert_eq!(shown.width, KEEP_MAX);
+    assert_eq!(preview.width, width);
+    let full = load_full_bytes(&bytes).unwrap();
+    assert_eq!((full.width, full.height), (width, 1));
+    assert_eq!(full.rgba, data);
+    assert!(load_full_bytes(b"not an image").is_err());
+}
