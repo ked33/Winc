@@ -236,3 +236,56 @@ fn picture_srcset_candidate_ends_at_any_html_whitespace() {
         );
     }
 }
+
+#[test]
+fn standalone_multiline_image_closing_lines_keep_the_image_and_source_range() {
+    for ending in ["\n", "\r\n"] {
+        for close in [">", " >", "  >", "/>"] {
+            for prefix in ["", "> ", "  "] {
+                let tag = format!(
+                    "<IMG{ending}{prefix} src='data:image/png;base64,////'{ending}{prefix} alt='左 > 右'{ending}{prefix}{close}"
+                );
+                let before = match prefix {
+                    "> " => "> 前 ",
+                    "  " => "- 前 ",
+                    _ => "前 ",
+                };
+                for source in [
+                    format!("{before}{tag}{ending}{ending}后文{ending}"),
+                    format!("{prefix}{tag}{ending}"),
+                ] {
+                    // 列表缩进本身不是一个容器，独立样例仍是合法的缩进段落。
+                    assert_eq!(image_sources(&source), [tag.as_str()], "{source}");
+                    let doc = parse(&source);
+                    let mut urls = Vec::new();
+                    doc.visit_image_urls(|url| urls.push(url.clone()));
+                    assert_eq!(
+                        urls,
+                        [crate::data_image::ImageUrl::from(
+                            "data:image/png;base64,////"
+                        )],
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn multiline_image_protection_keeps_literal_and_incomplete_input_unchanged() {
+    for source in [
+        "```html\n<img\n src='a.png'\n>\n```\n",
+        "    <img\n     src='a.png'\n    >\n",
+        "`<img src='a.png'>`\n",
+        "<!-- <img\n src='a.png'\n> -->\n",
+        "\\<img\n src='a.png'\n>\n",
+        "<img\n src='a.png'\n\n> 引用\n",
+        "<img\n src='unclosed\n>\n",
+        "正文\n> 引用\n",
+        "<div data-note=\"<img\n src='a.png'\n>\"></div>\n",
+    ] {
+        assert!(super::multiline::mask(source).0.is_none(), "{source}");
+        assert!(image_sources(source).is_empty(), "{source}");
+    }
+}

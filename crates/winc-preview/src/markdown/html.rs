@@ -5,6 +5,8 @@ use pulldown_cmark::TagEnd;
 
 use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
 
+pub(super) mod multiline;
+
 #[cfg(test)]
 mod tests;
 
