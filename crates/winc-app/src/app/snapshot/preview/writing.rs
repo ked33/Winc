@@ -859,6 +859,47 @@ fn images_open_in_a_tab_from_the_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// HTML 标签、文字和表格都保持排版；光标可通过渲染文字或原文选区进入同一区域。
+#[test]
+fn html_remains_rendered_with_a_mouse_or_source_caret() {
+    use crate::app::preview::markdown::laid;
+    for (html, tag) in [
+        (
+            "<div><p>Visible text</p><p>Second paragraph</p></div>",
+            "<p>",
+        ),
+        ("> <div>Visible text</div>", "<div>"),
+        ("<table><tr><td>Visible text</td></tr></table>", "<td>"),
+        ("An <u>Visible text</u> example.", "<u>"),
+    ] {
+        let text = format!("Before\n\n{html}\n\nAfter\n");
+        let (mut app, dir) = live_doc("md-rendered-html", &text);
+        let shown = laid::full_text(&app).unwrap();
+        let visible = shown[..shown.find("Visible text").unwrap()].chars().count();
+        let target = point_of(&app, visible + 1);
+        super::click(&mut app, target);
+        settle(&mut app);
+        assert_eq!(
+            laid::full_text(&app).as_deref(),
+            Some(shown.as_str()),
+            "{html}"
+        );
+        assert!(app.live_caret_shown());
+
+        let pos = text.find(tag).unwrap() + 1;
+        app.select(pos, pos);
+        app.start_live_editing();
+        settle(&mut app);
+        assert_eq!(
+            laid::full_text(&app).as_deref(),
+            Some(shown.as_str()),
+            "{html}"
+        );
+        assert_eq!(doc_text(&app), text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// HTML 图片块在光标进入和离开时持续显示图片，不展开源码或改变布局。
 #[test]
 fn html_image_blocks_keep_their_rendering_without_a_jump() {

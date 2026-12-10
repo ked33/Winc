@@ -90,7 +90,7 @@ impl Laid {
                 if block.height.to_bits() != self.blocks[i].block.height.to_bits() {
                     height_from = Some(height_from.map_or(i, |first| first.min(i)));
                     if let Ok(index) = parsed.toc_blocks.binary_search(&i) {
-                        self.toc[index].1 = block.height;
+                        self.toc[index].height = block.height;
                     }
                 }
                 self.blocks[i].block = Arc::new(block);

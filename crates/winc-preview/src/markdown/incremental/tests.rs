@@ -129,7 +129,7 @@ fn local_heading_edits_refresh_all_contents_markers() {
     check(doc, at(doc, "标题", false), "# ", true);
     let doc = "[[toc]]\n\n导语\n\n# 标题\n\n正文\n";
     let start = doc.find("# 标题").unwrap();
-    check(doc, start..start + 2, "", false);
+    check(doc, start..start + 2, "", true);
 }
 
 #[test]

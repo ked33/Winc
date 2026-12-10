@@ -36,8 +36,8 @@ pub(super) struct LiveRaw {
     /// 叶子块是否按表格单元格编辑，以及其当前版本是否仍等待解析。
     table: bool,
     pending: bool,
-    /// 已解析叶子中含图片：HTML 保持渲染，不展开编码或标签源码。
-    html_images: bool,
+    /// HTML 沿用解析后的排版和原文映射。
+    render_html: bool,
     /// 输入法正在组合的文字；只排入正文和表格。
     preedit: Option<Arc<str>>,
 }
@@ -62,73 +62,11 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
         drift: live.drift.within(parsed_start),
         caret: snap(live.at).saturating_sub(start),
         prose: live.prose,
-        html_images: leaf_has_image(parsed, live),
+        render_html: live.html,
         table: live.table,
         pending: app.preview.markdown.checked != Some(live.revision),
         preedit: ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit)),
     })
-}
-
-/// 用原始叶子类型和已解析图片位置判断 HTML 图片，不重新解析或散列长 data URI。
-/// 一个 HTML 叶子可能生成多个顶层块，因此同时检查与叶子范围相交的块。
-pub(in crate::app::preview::markdown) fn leaf_has_image(
-    parsed: &Markdown,
-    live: &LiveLeaf,
-) -> bool {
-    use winc_preview::markdown::{IMAGE_MARK, Inline};
-
-    // 光标落到 HTML 后的分隔空行时 live.prose 会变为 true；仍按原叶子类型保护图片。
-    // GFM 单元格和真正的正文由行内编辑处理，代码示例不在这里隐藏。
-    if !parsed.leaves.iter().any(|leaf| {
-        !leaf.prose
-            && !leaf.table
-            && !leaf.code
-            && live.drift.moved(leaf.range.end) == live.parsed_end
-    }) {
-        return false;
-    }
-    for (block, range) in parsed.blocks.iter().zip(&parsed.ranges) {
-        if live.drift.moved(range.end) <= live.leaf.start
-            || live.drift.moved_start(range.start) >= live.parsed_end
-        {
-            continue;
-        }
-        let has_image = |inline: &Inline| {
-            !inline.images.is_empty()
-                && inline.text.match_indices(IMAGE_MARK).any(|(at, _)| {
-                    inline.source_of(at).is_some_and(|source| {
-                        let source = live.drift.moved(range.start + source);
-                        live.leaf.start <= source && source < live.parsed_end
-                    })
-                })
-        };
-        let mut pending = vec![block];
-        while let Some(block) = pending.pop() {
-            let found = match block {
-                Block::Paragraph(inline) | Block::Heading(_, inline) => has_image(inline),
-                Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
-                    pending.extend(blocks);
-                    false
-                }
-                Block::List(_, items) => {
-                    pending.extend(items.iter().flat_map(|item| &item.blocks));
-                    false
-                }
-                Block::Table(_, rows, _) => rows.iter().flatten().any(has_image),
-                Block::Details {
-                    summary, blocks, ..
-                } => {
-                    pending.extend(blocks);
-                    has_image(summary)
-                }
-                Block::Code { .. } | Block::Math(..) | Block::Rule(_) => false,
-            };
-            if found {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// 块中是否有开合状态（`<details>` 折叠块、mermaid 图）：这样的块按内容相同的块中的序号区分
@@ -248,31 +186,15 @@ pub(super) fn lay_block(
         );
         raw.table = r.table;
         raw.pending = r.pending;
-        raw.html_images = r.html_images;
+        raw.render_html = r.render_html;
         raw
     });
     cx.preedit = false;
     cx.cell = None;
-    // 活动目录占位没有生成目录的原文映射，最终只显示短短的 [TOC] 原文。
-    // 不必先同步排完几千项目录，再由下面的 fallback 丢弃这些结果。
-    let toc_source = raw.is_some_and(|raw| {
-        let text = raw.text.trim();
-        matches!(block, Block::List(..))
-            && (text.eq_ignore_ascii_case("[toc]") || text.eq_ignore_ascii_case("[[toc]]"))
-    });
-    let mut flow = if toc_source {
-        if let Some(raw) = cx.raw.as_mut() {
-            raw.leaf = 0..raw.block.len();
-            raw.parsed_end = raw.block.len();
-            raw.kind = raw.guess();
-        }
-        cx.raw_with_preview(block, 0.0, 0.0, width, env, &mut out)
-    } else {
-        cx.block(block, 0.0, 0.0, width, env, &mut out)
-    };
+    let mut flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
     // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
     // 顶层块显示原文。
-    if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done && !toc_source) {
+    if let Some(raw) = cx.raw.as_mut().filter(|r| !r.done) {
         raw.leaf = 0..raw.block.len();
         raw.parsed_end = raw.block.len();
         raw.kind = raw.guess();

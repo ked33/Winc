@@ -237,7 +237,7 @@ impl App {
         laid.follow_caret(layout_head);
         laid.follow_caret(first);
         laid.followed = Some(layout_head);
-        let point = laid.caret_point(first);
+        let point = laid.navigation_row(first);
         if let Some(trace) = self.bars.find.trace() {
             let block = laid
                 .ranges
@@ -261,7 +261,7 @@ impl App {
                 ),
             );
         }
-        let Some((_, y, h)) = point else {
+        let Some((y, h)) = point else {
             if !laid.pending() {
                 if let Some(trace) = self.bars.find.trace() {
                     trace.event("live_dropped", format_args!("reason=no_coordinates"));
@@ -270,7 +270,7 @@ impl App {
             }
             return;
         };
-        let bottom = laid.caret_point(last).map_or(y + h, |(_, y, h)| y + h);
+        let bottom = laid.navigation_row(last).map_or(y + h, |(y, h)| y + h);
         let sticky = laid
             .sticky_header(md.area, from, None)
             .map_or(0.0, |header| header.rect.h);
@@ -326,7 +326,7 @@ impl App {
         if !layout_changed && !at_end {
             return;
         }
-        let Some((_, y, h)) = laid.caret_point(scroll.first) else {
+        let Some((y, h)) = laid.navigation_row(scroll.first) else {
             if at_end && !laid.pending() {
                 if let Some(trace) = self.bars.find.trace() {
                     trace.event("live_dropped", format_args!("reason=lost_coordinates"));
@@ -336,8 +336,8 @@ impl App {
             return;
         };
         let bottom = laid
-            .caret_point(scroll.last)
-            .map_or(y + h, |(_, y, h)| y + h);
+            .navigation_row(scroll.last)
+            .map_or(y + h, |(y, h)| y + h);
         let md = &self.preview.markdown;
         let (to, _) = find_goal(md.area, self.layout.search, scroll.sticky, (y, h), bottom);
         let max = md.max_scroll();

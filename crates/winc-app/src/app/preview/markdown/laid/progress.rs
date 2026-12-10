@@ -542,7 +542,7 @@ impl Laid {
                 if old.height.to_bits() != done.height.to_bits() {
                     height_from = Some(height_from.map_or(i, |first: usize| first.min(i)));
                     if let Ok(toc) = parsed.toc_blocks.binary_search(&i) {
-                        self.toc[toc].1 = done.height;
+                        self.toc[toc].height = done.height;
                     }
                 }
                 if old.chars != done.chars {

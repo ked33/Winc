@@ -21,8 +21,8 @@ mod estimate;
 mod idle;
 mod progress;
 mod virtual_toc;
+pub(super) use block::rebind_memo_images;
 use block::{has_toggles, lay_block, live_raw, with_cx};
-pub(super) use block::{leaf_has_image, rebind_memo_images};
 use caret::hit_in;
 pub(crate) use caret::point_of;
 pub(crate) use progress::Progress;
@@ -56,6 +56,14 @@ pub(crate) struct BlockEntry {
     pub(crate) block: Arc<LaidBlock>,
 }
 
+/// 目录索引与绘制它的布局版本一起保留，供命中测试和高度补偿共用。
+#[derive(PartialEq)]
+struct TocLayout {
+    block: usize,
+    source: std::ops::Range<usize>,
+    height: f32,
+}
+
 /// 排版完成的文档。
 pub(crate) struct Laid {
     pub(crate) key: Key,
@@ -63,8 +71,8 @@ pub(crate) struct Laid {
     pub(crate) source: usize,
     /// 解析结果的文档版本，后台解析时可能早于排入光标附近的文字。
     pub(super) parsed_revision: Option<u64>,
-    /// 各目录占位的解析字节范围和排版高度，按原文顺序。远处目录释放绘制项后仍保留高度。
-    pub(super) toc: Vec<(std::ops::Range<usize>, f32)>,
+    /// 正文目录的索引、解析字节范围和排版高度，按原文顺序。
+    toc: Vec<TocLayout>,
     /// 各顶层块：排版哈希、排版结果和解析内容哈希。
     pub(crate) blocks: Vec<BlockEntry>,
     /// 各顶层块的上边缘（相对内容顶部）。
@@ -526,8 +534,8 @@ impl Laid {
             .toc
             .iter()
             .zip(&self.toc)
-            .take_while(|((a, _), (b, _))| a == b && b.end <= limit)
-            .map(|((_, old), (_, new))| new - old)
+            .take_while(|(old, new)| old.source == new.source && new.source.end <= limit)
+            .map(|(old, new)| new.height - old.height)
             .sum();
         if dy.abs() < 0.5 {
             return 0.0;
@@ -678,7 +686,11 @@ pub(crate) fn lay_out(
     }
     app.preview.markdown.minimap = overview;
     let toc = (parsed.toc_blocks.iter())
-        .map(|&i| (parsed.ranges[i].clone(), blocks[i].block.height))
+        .map(|&i| TocLayout {
+            block: i,
+            source: parsed.ranges[i].clone(),
+            height: blocks[i].block.height,
+        })
         .collect();
     Laid {
         key,
@@ -1170,6 +1182,20 @@ impl Laid {
         point
     }
 
+    /// 返回原文位置在预览中的纵向落点。目录标记定位到生成目录的顶部。
+    pub(super) fn navigation_row(&self, source: usize) -> Option<(f32, f32)> {
+        self.caret_point(source)
+            .map(|(_, y, h)| (y, h))
+            .or_else(|| {
+                let index = self
+                    .toc
+                    .partition_point(|toc| self.ranges[toc.block].start <= source);
+                let i = self.toc.get(index.checked_sub(1)?)?.block;
+                (source <= self.ranges[i].end && !self.progress.hidden[i])
+                    .then_some((self.tops[i] + self.pad, 0.0))
+            })
+    }
+
     /// 指定应画在上一显示行末尾的光标位置（原文字节偏移，没有时为 `None`）。
     ///
     /// 折行处的原文位置同时是上一行的末尾和下一行的开头，[`point_of`] 默认取下一行的开头；
@@ -1243,8 +1269,28 @@ pub(crate) const CONTENT_SLACK: f32 = 12.0;
 pub(crate) fn source_at(app: &App, x: f32, y: f32) -> Option<usize> {
     let hit = hit(app, x, y)?;
     let laid = app.preview.markdown.layout.as_ref()?;
+    if laid
+        .toc
+        .binary_search_by_key(&hit.block, |toc| toc.block)
+        .is_ok()
+    {
+        return None;
+    }
     let start = laid.ranges.get(hit.block)?.start;
     Some(start + hit.source.unwrap_or(0))
+}
+
+/// 目录留白属于导航区域。条目的链接由鼠标命中分发，文本点击保留已有光标和选区。
+pub(super) fn contents_at(app: &App, x: f32, y: f32) -> bool {
+    let md = &app.preview.markdown;
+    let Some(laid) = md.layout.as_ref().filter(|laid| !laid.toc.is_empty()) else {
+        return false;
+    };
+    let y = natural_y(app, x, y) - (md.area.y + laid.pad - md.scroll());
+    laid.place_at(y).is_some_and(|(i, offset)| {
+        offset < laid.blocks[i].block.height
+            && laid.toc.binary_search_by_key(&i, |toc| toc.block).is_ok()
+    })
 }
 
 /// 键盘按自然排版寻找相邻字，不把被吸顶层遮住的正文行映射到表头。

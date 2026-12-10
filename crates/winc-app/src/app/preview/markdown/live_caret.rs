@@ -136,7 +136,14 @@ impl App {
                 position.source
             }
         };
-        self.live_leaf_at(caret)
+        let leaf = self.live_leaf_at(caret)?;
+        let parsed = self.preview.markdown.parsed.as_ref()?;
+        // 目录里的标题由文档生成，没有可编辑的叶子。保留目录的正常排版和虚拟条目窗口。
+        parsed
+            .toc_blocks
+            .binary_search(&leaf.block)
+            .is_err()
+            .then_some(leaf)
     }
 
     /// 以当前原文中的字节位置寻找叶子块，编辑和布局分别传入各自的端点。
@@ -266,6 +273,7 @@ impl App {
             revision: doc.revision,
             prose,
             table,
+            html: kind.html,
             blank,
             at: caret,
             edge,
@@ -645,7 +653,7 @@ impl App {
         }
     }
 
-    /// 在已排版的正文、表格或 HTML 图片中跳过隐藏标记，避免方向键停留在不可见的源码中。
+    /// 在已排版的正文、表格或 HTML 中跳过隐藏标记，把方向键落点移到可见边界。
     /// 只使用当前版本的排版；输入后尚未重排时仍按原文移动，空白和代码块不受影响。
     fn live_inline_visible(&self, pos: usize, forward: bool) -> Option<usize> {
         let doc = self.editor.active()?;
@@ -664,14 +672,7 @@ impl App {
             .leaves
             .iter()
             .find(|leaf| leaf.range.start <= byte && byte <= leaf.range.end)?;
-        // HTML 图片的标签和 data URI 与图片一起隐藏，也应整张跨过。复用排版中的
-        // 真实图片判定，普通 HTML、公式和代码块仍沿用各自的源码编辑语义。
-        if !leaf.prose
-            && !leaf.table
-            && !self
-                .live_leaf_at(byte)
-                .is_some_and(|live| laid::leaf_has_image(parsed, &live))
-        {
+        if !leaf.prose && !leaf.table && !leaf.html {
             return None;
         }
         let block = laid
@@ -1015,6 +1016,9 @@ impl App {
     /// 处理可编辑预览上的鼠标按下：将文档的光标放到点中的字上；双击选中一个词，三击选中
     /// 原文的一行，按住 ⇧ 时将选区扩展到该处。
     pub(super) fn click_live(&mut self, x: f32, y: f32) {
+        if laid::contents_at(self, x, y) {
+            return;
+        }
         // 按下之前的光标位置：未开始编辑时为 `None`，按住鼠标期间整篇按排版显示。
         let editing = self.editor.active().map(|d| d.id) == self.preview.markdown.editing;
         let rendered_table = self.live_table_selection_keeps_layout()

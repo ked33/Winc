@@ -21,9 +21,8 @@ impl Cx<'_, '_> {
         let Some(raw) = &mut self.raw else {
             return RawState::Laid;
         };
-        // HTML 图片沿用解析后的布局和源码映射；即使引用/列表前缀令 guess() 识别为 Plain，
-        // 光标进入标签或长 base64 也不展开源码。标为完成，避免调用方再用原文兜底。
-        if raw.html_images {
+        // HTML 可生成多个排版块；保持解析后的内容。标为完成，调用方即可复用该排版。
+        if raw.render_html {
             raw.done = true;
             return RawState::Laid;
         }
@@ -56,11 +55,7 @@ impl Cx<'_, '_> {
         match start.map(|start| raw.drift.moved(start)) {
             Some(start) if raw.leaf.start <= start && start <= raw.parsed_end => {
                 if std::mem::replace(&mut raw.done, true) {
-                    // HTML 块生成的其余各块排在代码框下方，作为该块的渲染结果。
-                    return match raw.kind {
-                        RawKind::Html => RawState::Laid,
-                        _ => RawState::Skip,
-                    };
+                    return RawState::Skip;
                 }
                 // 代码正文已有逐行原文映射。光标在其中时沿用同一份排版，引用前缀、列表缩进
                 // 和围栏不进入分词、复制或显示；编辑围栏、等待新解析时仍显示当前原文。
@@ -97,7 +92,9 @@ impl Cx<'_, '_> {
                     if raw.pending && has_resources(block) {
                         return RawState::Laid;
                     }
-                    let (revealed, blanks, placed) = reveal(raw, block);
+                    let Some((revealed, blanks, placed)) = reveal(raw, block) else {
+                        return RawState::Laid;
+                    };
                     self.preedit |= placed;
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }
@@ -129,7 +126,7 @@ impl Cx<'_, '_> {
 
     /// 排版光标所在叶子块的原文。
     ///
-    /// 公式、mermaid 图和 HTML 的下方另外绘制渲染结果，编辑时可以直接查看效果。
+    /// 公式和 mermaid 图的下方另外绘制渲染结果，编辑时可以直接查看效果。
     /// 渲染结果来自最近一次的解析结果，可能比原文滞后一个解析周期。
     pub fn raw_with_preview(
         &mut self,
@@ -151,7 +148,7 @@ impl Cx<'_, '_> {
         let boxed = self
             .raw
             .as_ref()
-            .is_some_and(|r| matches!(r.kind, RawKind::Fenced(_) | RawKind::Html));
+            .is_some_and(|r| matches!(r.kind, RawKind::Fenced(_)));
         let gap = (self.base * 0.75).round();
         // 代码框自带底色，与下方的渲染结果之间不再绘制分隔线。
         let below = if boxed {
@@ -159,14 +156,12 @@ impl Cx<'_, '_> {
         } else {
             y + flow.height + gap * 2.0 + 1.0
         };
-        let html = self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Html);
         let first = out.items.len() as u32;
         let preview = match block {
             Block::Math(..) => self.preview(block, x, below, width, env, out),
             Block::Code { lang, text, .. } if lang == "mermaid" => {
                 self.diagram(text, x, below, width, env, &mut out.items)
             }
-            _ if html => self.preview(block, x, below, width, env, out),
             _ => None,
         };
         let Some(preview) = preview.filter(|p| p.height > 0.0) else {
@@ -205,7 +200,7 @@ impl Cx<'_, '_> {
 
     /// 排版光标所在叶子块的原文（见 [`Raw`]）。
     ///
-    /// 代码、公式、HTML 放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
+    /// 代码和公式放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
     pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
         let Some(raw) = &self.raw else {
@@ -219,7 +214,6 @@ impl Cx<'_, '_> {
                 let lang = lang.clone();
                 return self.raw_box(&lang, x, y, width, out);
             }
-            RawKind::Html => return self.raw_box("html", x, y, width, out),
             RawKind::Prose | RawKind::Plain => {}
         }
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
@@ -299,7 +293,7 @@ impl Cx<'_, '_> {
         flow
     }
 
-    /// 将光标所在的代码、公式或 HTML 块的原文放入代码框，内容按 `lang` 着色。
+    /// 将光标所在的代码或公式的原文放入代码框，内容按 `lang` 着色。
     ///
     /// 代码框的底色、边距、字号与排版后的代码块相同；框后光标所在的空行排在框外。围栏行只在
     /// 光标位于其上时显示，并以较淡的颜色绘制。因此点击进入代码块时外观不变、文字不移动；

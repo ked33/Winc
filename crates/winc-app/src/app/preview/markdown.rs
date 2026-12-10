@@ -129,6 +129,8 @@ pub(crate) struct LiveLeaf {
     pub prose: bool,
     /// 是否为表格；表格按单元格编辑。
     pub table: bool,
+    /// 是否属于已解析的 HTML 块。
+    pub html: bool,
     /// 光标是否位于段落、标题之后的空行上。
     pub blank: bool,
     /// 查找该块所用的位置（字节偏移）。

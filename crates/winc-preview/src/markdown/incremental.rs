@@ -314,8 +314,7 @@ impl Markdown {
                 )?;
                 headings.push(heading);
             }
-            // 最后一条标题删掉时，全文解析以恢复目录占位的原始段落和源位置。
-            contents = Some(toc::list(&headings)?);
+            contents = Some(toc::list(&headings));
         }
 
         let old_end_line = if end < body {

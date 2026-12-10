@@ -5,29 +5,35 @@ use super::{Block, Inline, Item, Style, slug, syntax};
 /// 把只有 `[TOC]`（或 `[[TOC]]`，不分大小写）的段落换成目录：按文中标题的层级嵌套的列表，每一项
 /// 链接到对应的标题（锚点见 [`slug`]）。`blocks` 是正文的顶层块，不含脚注。
 ///
-/// 返回占位块的下标，便于在标题变化后找到重排的目录。没有标题时保留原段落。
-pub(super) fn contents(blocks: &mut [Block]) -> Vec<usize> {
-    // `[[TOC]]` 解析为名字是 `toc` 的维基链接。
-    let is_marker = |block: &Block| {
-        let Block::Paragraph(inline) = block else {
-            return false;
-        };
-        let wiki = matches!(&inline.links[..], [url] if url.strip_prefix(syntax::WIKI)
-            .is_some_and(|name| name.eq_ignore_ascii_case("toc")));
-        wiki || inline.text.trim().eq_ignore_ascii_case("[toc]")
-    };
+/// 返回占位块的下标，便于在标题变化后找到重排的目录。没有标题时目录为空。
+pub(super) fn contents(
+    blocks: &mut [Block],
+    ranges: &[std::ops::Range<usize>],
+    source: &str,
+) -> Vec<usize> {
+    // 按完整的源段落识别占位，正文里的同名链接和行内代码仍按各自语法排版。
     let markers: Vec<_> = blocks
         .iter()
+        .zip(ranges)
         .enumerate()
-        .filter_map(|(i, block)| is_marker(block).then_some(i))
+        .filter_map(|(i, (block, range))| {
+            let Block::Paragraph(inline) = block else {
+                return None;
+            };
+            let text = source.get(range.clone())?.trim();
+            let single = text.eq_ignore_ascii_case("[toc]")
+                && inline.text.trim().eq_ignore_ascii_case("[toc]");
+            let wiki = text.eq_ignore_ascii_case("[[toc]]")
+                && matches!(&inline.links[..], [url] if url.strip_prefix(syntax::WIKI)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("toc")));
+            (single || wiki).then_some(i)
+        })
         .collect();
     if markers.is_empty() {
         return markers;
     }
     let headings: Vec<_> = blocks.iter().filter_map(heading).collect();
-    if let Some(list) = list(&headings) {
-        replace(blocks, &markers, list);
-    }
+    replace(blocks, &markers, list(&headings));
     markers
 }
 
@@ -40,8 +46,8 @@ pub(super) fn heading(block: &Block) -> Option<(u8, &str)> {
     }
 }
 
-pub(super) fn list(headings: &[(u8, &str)]) -> Option<Block> {
-    (!headings.is_empty()).then(|| Block::List(None, contents_items(headings)))
+pub(super) fn list(headings: &[(u8, &str)]) -> Block {
+    Block::List(None, contents_items(headings))
 }
 
 pub(super) fn replace(blocks: &mut [Block], markers: &[usize], list: Block) {

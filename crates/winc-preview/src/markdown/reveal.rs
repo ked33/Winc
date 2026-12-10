@@ -17,6 +17,20 @@ use super::{Block, IMAGE_MARK, Inline, Run, SourceMap, Style, emphasis, parse};
 /// 光标的原文位置。
 /// 对照以 `text` 的开头为准（`Inline::source` 为 0）；原文已不是段落时逐字显示，不带样式。
 pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
+    reveal_leaf(text, caret, insert, false).expect("原文回退可用")
+}
+
+/// 解析赶上当前版本之前更新正文或单元格。生成目录和 HTML 容器交给完整解析结果，调用方可保留原排版。
+pub fn reveal_pending(text: &str, caret: Option<usize>, insert: Option<&str>) -> Option<Block> {
+    reveal_leaf(text, caret, insert, true)
+}
+
+fn reveal_leaf(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    keep_rendered: bool,
+) -> Option<Block> {
     let lines = Lines::strip(text);
     let plain = &lines.plain;
     // 去掉引用标记后没有内容（只输入了 `>`）：逐字显示原文，光标仍有位置可落。
@@ -25,12 +39,12 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         for (i, c) in text.trim_end_matches(['\n', '\r']).char_indices() {
             out.push(c, Style::default(), Some(i));
         }
-        return Block::Paragraph(Inline {
+        return Some(Block::Paragraph(Inline {
             text: out.text,
             runs: out.runs,
             map: out.map,
             ..Inline::default()
-        });
+        }));
     }
     // 空段落（块之间多出的空行）上组字：只有组字的文字。
     if text.trim().is_empty()
@@ -41,25 +55,30 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
             ..Out::default()
         };
         out.flush();
-        return Block::Paragraph(Inline {
+        return Some(Block::Paragraph(Inline {
             text: out.text,
             runs: out.runs,
             map: out.map,
             ..Inline::default()
-        });
+        }));
     }
     let parsed = parse(plain);
     let (heading, inline) = match parsed.blocks.as_slice() {
         [Block::Paragraph(inline)] => (None, inline),
         [Block::Heading(level, inline)] => (Some(*level), inline),
-        _ => return Block::Paragraph(lines.verbatim()),
+        _ if keep_rendered
+            && (!parsed.toc_blocks.is_empty() || parsed.leaves.iter().any(|leaf| leaf.html)) =>
+        {
+            return None;
+        }
+        _ => return Some(Block::Paragraph(lines.verbatim())),
     };
     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
     let inline = reveal_parsed(&lines, caret, insert, inline, base);
-    match heading {
+    Some(match heading {
         Some(level) => Block::Heading(level, inline),
         None => Block::Paragraph(inline),
-    }
+    })
 }
 
 /// 以同一版本的已解析行内内容生成活动段落或单元格，保留文档级引用和原来的行内语法环境。

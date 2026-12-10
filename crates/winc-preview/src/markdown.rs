@@ -44,6 +44,8 @@ pub struct LeafRange {
     pub table: bool,
     /// 源文档里的代码块，包括缩进代码；元数据和 HTML 生成的代码框不属于此类。
     pub code: bool,
+    /// Markdown 解析器识别出的 HTML 块，可能生成多个排版块。
+    pub html: bool,
 }
 
 /// 段落和列表项中单个换行（软换行）的显示方式；标题、表格中总是按空格连接。
@@ -936,6 +938,7 @@ impl Builder<'_> {
                 prose,
                 table,
                 code: matches!(block, Block::Code { .. }) && !self.front,
+                html: false,
             });
         }
         self.place(block);
@@ -1252,6 +1255,7 @@ impl Builder<'_> {
                     prose: false,
                     table: false,
                     code: false,
+                    html: true,
                 });
             }
             TagEnd::List(_) => {
@@ -1363,7 +1367,7 @@ impl Builder<'_> {
                 self.ranges.push(range);
             }
         }
-        let toc_blocks = toc::contents(&mut self.root[..main]);
+        let toc_blocks = toc::contents(&mut self.root[..main], &self.ranges[..main], source);
         for (block, range) in self.root.iter_mut().zip(&self.ranges) {
             rebase(block, range.start);
         }

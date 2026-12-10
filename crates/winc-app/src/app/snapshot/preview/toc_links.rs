@@ -61,6 +61,69 @@ fn generated_contents_links_have_no_tooltip_and_open_with_a_plain_click() {
 }
 
 #[test]
+fn clicking_contents_whitespace_preserves_the_rendered_directory_and_selection() {
+    for marker in ["[toc]", "[[TOC]]"] {
+        let original = document(marker);
+        let (mut app, dir) = live_doc("md-contents-whitespace", &original);
+        let (_, first_link) = link(&app, &format!("{CONTENTS}开头"));
+        let layout = app.preview.markdown.layout.as_ref().unwrap();
+        let blank = (
+            layout.left + layout.width() - 12.0,
+            first_link.y + first_link.h / 2.0,
+        );
+        let md = &app.preview.markdown;
+        let y = blank.1 - (md.area.y + layout.pad - md.scroll());
+        let (block, offset) = layout.place_at(y).unwrap();
+        assert_eq!(block, md.parsed.as_ref().unwrap().toc_blocks[0]);
+        assert!(offset < layout.blocks[block].block.height);
+        assert!(
+            app.hits
+                .markdown_links
+                .iter()
+                .all(|(rect, ..)| !rect.contains(blank.0, blank.1))
+        );
+        let selection = app.editor.active().unwrap().selection;
+        let contents = contents_heights(&app);
+        let shown = laid::full_text(&app).unwrap();
+
+        for _ in 0..2 {
+            super::click(&mut app, blank);
+            settle(&mut app);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            assert!(!app.live_caret_shown());
+            assert_eq!(contents_heights(&app), contents);
+            assert_eq!(laid::full_text(&app).as_deref(), Some(shown.as_str()));
+        }
+
+        // 按原文查找目录标记时，跳转到生成的目录，标记仍不参与绘制。
+        app.open_search(false);
+        app.bars.find.input.set_text(marker);
+        app.bars.search.query = marker.into();
+        app.search_changed();
+        settle(&mut app);
+        assert!(app.bars.search.current_match().is_some());
+        let shown = laid::full_text(&app).unwrap();
+        assert!(
+            shown.contains("目标标题") && !shown.contains(marker),
+            "{shown}"
+        );
+        assert_eq!(doc_text(&app), original);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_contents_marker_without_headings_renders_an_empty_directory() {
+    let (app, dir) = live_doc("md-empty-contents", "[toc]\n\nBody text\n");
+    let md = &app.preview.markdown;
+    let index = md.parsed.as_ref().unwrap().toc_blocks[0];
+    let block = &md.layout.as_ref().unwrap().blocks[index].block;
+    assert!(block.items.is_empty() && block.text.is_empty());
+    assert!(laid::full_text(&app).unwrap().contains("Body text"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn handwritten_anchor_links_keep_their_tooltip_and_command_click_behavior() {
     let original = document("[toc]");
     let (mut app, dir) = live_doc("md-body-anchor-click", &original);

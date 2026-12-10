@@ -1,8 +1,8 @@
-//! HTML 图片编辑时复用图片布局；普通 HTML 和代码仍保持源码编辑。
+//! HTML 块在光标进入后复用渲染布局，保留图片和末尾空行锚点。
 
 use super::*;
 
-fn with_caret(text: &str, html_images: bool) -> Vec<(Out, f32)> {
+fn with_caret(text: &str, render_html: bool) -> Vec<(Out, f32)> {
     let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
     let images = images();
     lay_sized_raw_in(
@@ -24,7 +24,7 @@ fn with_caret(text: &str, html_images: bool) -> Vec<(Out, f32)> {
                 false,
                 None,
             );
-            raw.html_images = html_images;
+            raw.render_html = render_html;
             Some(raw)
         },
     )
@@ -85,21 +85,24 @@ fn image_html_keeps_height_and_rendering_when_caret_enters() {
 }
 
 #[test]
-fn ordinary_html_and_fenced_html_keep_source_editing() {
-    for text in [
-        "<div>ordinary text</div>\n",
-        "```html\n<img src='a.png'>\n```\n",
-    ] {
-        let active = with_caret(text, false);
-        let shown: String = active
-            .iter()
-            .flat_map(|(out, _)| texts(out).into_iter().map(|(_, _, _, text)| text))
-            .collect();
-        assert!(
-            shown.contains('<'),
-            "general HTML and fenced examples remain source-editable: {text:?}"
-        );
+fn an_html_block_renders_and_a_fenced_example_keeps_its_literal_code() {
+    let html = "<div><p>first paragraph</p><p>second paragraph</p></div>\n";
+    let plain = lay_with(html, 500.0, &images());
+    let active = with_caret(html, true);
+    assert_eq!(plain.len(), active.len());
+    for ((before, before_height), (after, after_height)) in plain.iter().zip(&active) {
+        assert_eq!(before_height, after_height);
+        assert_eq!(texts(before), texts(after));
+        assert!(after.preview.is_none());
     }
+
+    let code = "```html\n<img src='a.png'>\n```\n";
+    let active = with_caret(code, false);
+    assert!(
+        active
+            .iter()
+            .any(|(out, _)| { texts(out).iter().any(|(_, _, _, text)| text.contains('<')) })
+    );
 }
 
 #[test]
@@ -130,7 +133,7 @@ fn trailing_html_gap_is_anchored_once_after_the_container() {
                     true,
                     None,
                 );
-                raw.html_images = true;
+                raw.render_html = true;
                 Some(raw)
             },
         );

@@ -2,6 +2,19 @@
 
 use super::*;
 
+#[test]
+fn active_layout_waits_for_generated_blocks_instead_of_showing_their_source() {
+    for text in [
+        "[ToC]",
+        "[[toc]]",
+        "<div><p>First paragraph.</p><p>Second paragraph.</p></div>",
+        "<!-- Hidden comment. -->",
+    ] {
+        assert!(reveal_pending(text, Some(2), None).is_none(), "{text}");
+    }
+    assert!(reveal_pending("An <u>inline</u> tag", Some(4), None).is_some());
+}
+
 /// 返回光标位于 `text` 的 `|` 处时显示的文字，标记用 `‹›` 括起。
 fn shown(text: &str) -> String {
     let caret = text.find('|').unwrap();

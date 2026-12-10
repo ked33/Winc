@@ -371,11 +371,13 @@ impl Cx<'_, '_> {
             Some(shown) => (range.start + shown.start, &segment[shown]),
             None => ((range.start + 1).min(range.end), ""),
         };
-        let cell = (!content.is_empty()).then(|| {
+        let cell = if content.is_empty() {
+            None
+        } else {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
             let mut block = if raw.pending {
-                winc_preview::markdown::reveal::reveal(content, Some(caret), preedit)
+                winc_preview::markdown::reveal::reveal_pending(content, Some(caret), preedit)?
             } else {
                 winc_preview::markdown::reveal::reveal_with_inline(
                     content,
@@ -389,8 +391,8 @@ impl Cx<'_, '_> {
                 unreachable!("reveal 只排出段落、标题");
             };
             inline.source = start;
-            std::mem::take(inline)
-        });
+            Some(std::mem::take(inline))
+        };
         self.preedit |= cell.is_some() && raw.preedit.is_some();
         Some((r, c, start, cell))
     }

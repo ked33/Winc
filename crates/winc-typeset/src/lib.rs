@@ -797,13 +797,11 @@ pub struct Raw {
     pub drift: Drift,
     /// 光标所在叶子块是否按表格单元格编辑；生成的表格还需核对是否有原文位置。
     pub table: bool,
-    /// 当前 HTML 叶子包含已解析的图片：始终保留渲染，光标进入不显示整个标签或 base64。
-    ///
-    /// 由调用方依据现有解析结果和叶子范围设置；无需重新扫描或散列图片正文。
-    pub html_images: bool,
+    /// HTML 块使用解析后的排版，活动叶子仍用于原文坐标换算和末尾空行锚点。
+    pub render_html: bool,
     /// 当前文字的版本是否尚未解析；表格结构暂不匹配时保留最近一次有效排版。
     pub pending: bool,
-    /// 已经显示过：同一个叶子块里排出的其余块（HTML 块里的几段、表格的其余单元格）不再显示。
+    /// 已经处理过活动叶子块，避免同一份原文重复排版。
     pub done: bool,
     /// 光标在 `block` 中的位置：表格只把光标所在的单元格显示为原文。
     pub caret: usize,
@@ -821,8 +819,6 @@ pub enum RawKind {
     /// 围栏代码块、公式（`$$`）：放入代码框按语言着色，围栏行只在光标位于其上时显示；
     /// 公式和 mermaid 图的下方另外绘制渲染结果。
     Fenced(Box<str>),
-    /// HTML 块：放入代码框按 HTML 着色，下方另外绘制渲染结果。
-    Html,
     /// 其余块：使用等宽字体，按 Markdown 着色。
     Plain,
 }
@@ -844,7 +840,7 @@ impl Raw {
             parsed_end: parsed_end.max(leaf.start),
             drift,
             table: false,
-            html_images: false,
+            render_html: false,
             pending: false,
             leaf,
             done: false,
@@ -871,9 +867,6 @@ impl Raw {
         }
         if line.starts_with("$$") {
             return RawKind::Fenced("latex".into());
-        }
-        if line.starts_with('<') {
-            return RawKind::Html;
         }
         RawKind::Plain
     }
@@ -935,7 +928,7 @@ fn blanks(raw: &Raw) -> Vec<usize> {
 
 /// 返回光标所在的段落、标题按当前原文生成的块（见 `winc_preview::markdown::reveal`）、
 /// 光标位于其后的空行上时需要排版的空行（原文起点，相对顶层块），以及组字是否已排入该块。
-fn reveal(raw: &Raw, original: &Block) -> (Block, Vec<usize>, bool) {
+fn reveal(raw: &Raw, original: &Block) -> Option<(Block, Vec<usize>, bool)> {
     let text = raw.block.get(raw.leaf.clone()).unwrap_or_default();
     let caret = raw.caret.saturating_sub(raw.leaf.start).min(text.len());
     // 内容含最后一行末尾的空格，不含其后的空行。
@@ -958,12 +951,12 @@ fn reveal(raw: &Raw, original: &Block) -> (Block, Vec<usize>, bool) {
             }
             block
         }
-        _ => winc_preview::markdown::reveal::reveal(&text[..content], at, preedit),
+        _ => winc_preview::markdown::reveal::reveal_pending(&text[..content], at, preedit)?,
     };
     if let Block::Paragraph(inline) | Block::Heading(_, inline) = &mut block {
         inline.source = raw.leaf.start;
     }
-    (block, blanks, preedit.is_some())
+    Some((block, blanks, preedit.is_some()))
 }
 
 /// 行内内容包含需要文档上下文的资源；解析尚未更新时不把它当独立 Markdown 解析。
@@ -1073,7 +1066,7 @@ impl Cx<'_, '_> {
         let html_gap_root = self
             .raw
             .as_ref()
-            .is_some_and(|raw| raw.html_images && !raw.done);
+            .is_some_and(|raw| raw.render_html && !raw.done);
         match self.raw_state(block) {
             RawState::Laid => {}
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),

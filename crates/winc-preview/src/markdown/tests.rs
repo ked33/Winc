@@ -1111,6 +1111,18 @@ fn strict_soft_breaks_join_lines() {
 }
 
 #[test]
+fn contents_requires_a_standalone_source_marker() {
+    let source = "[TOC]\n\n[[tOc]]\n\nBefore [[TOC]] after\n\n`[toc]`\n\n";
+    let parsed = parse(source);
+    assert_eq!(parsed.toc_blocks, [0, 1]);
+    for &index in &parsed.toc_blocks {
+        assert!(matches!(&parsed.blocks[index], Block::List(None, items) if items.is_empty()));
+    }
+    assert!(paragraph(&parsed.blocks[2]).text.contains("Before"));
+    assert_eq!(paragraph(&parsed.blocks[3]).text, "[toc]");
+}
+
+#[test]
 fn contents_indices_follow_split_lists_and_visible_blank_lines() {
     let source = "\n- 第一项\n\n\n- 第二项\n\n[TOC]\n\n\n# 标题\n\n[[TOC]]\n";
     let parsed = parse(source).with_blank_lines(source);

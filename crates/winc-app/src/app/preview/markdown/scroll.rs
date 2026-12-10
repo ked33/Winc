@@ -394,9 +394,9 @@ impl App {
                 if md.checked != Some(doc.revision) {
                     return false;
                 }
-                let Some((_, y, h)) = self
+                let Some((y, h)) = self
                     .live_layout_source()
-                    .and_then(|source| laid.caret_point(source))
+                    .and_then(|source| laid.navigation_row(source))
                 else {
                     // 首次分帧排版尚未排到光标时保留定位请求，不能把缺失位置当作文首。
                     return false;

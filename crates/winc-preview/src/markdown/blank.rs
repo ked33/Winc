@@ -75,6 +75,7 @@ impl Markdown {
                         prose: true,
                         table: false,
                         code: false,
+                        html: false,
                     });
                     changed = true;
                 }
@@ -145,6 +146,7 @@ impl Markdown {
                 prose: true,
                 table: false,
                 code: false,
+                html: false,
             }
         });
         self.leaves.extend(empty);

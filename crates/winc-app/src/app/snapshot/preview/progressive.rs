@@ -832,7 +832,7 @@ fn image_height_changes_shed_and_restore_blocks_at_the_viewport() {
 }
 
 #[test]
-fn choosing_preview_at_a_toc_marker_does_not_lay_out_a_discarded_directory() {
+fn choosing_preview_at_a_toc_marker_keeps_the_directory_virtualized() {
     for (name, marker) in [("single", "[TOC]"), ("double", "[[TOC]]")] {
         let text = long_toc(marker);
         let dir = sample_folder(&format!("md-chosen-toc-{name}"));
@@ -841,21 +841,27 @@ fn choosing_preview_at_a_toc_marker_does_not_lay_out_a_discarded_directory() {
         let mut app = app_with(&path, false);
         paint(&mut app);
         app.select(0, 0);
-        // 与用户点击三段切换相同，按源码光标定位并立即显示当前叶段的源码。
+        // 与用户点击三段切换相同，按源码光标定位到目录，继续按可见条目排版。
         app.choose_preview_mode(PreviewMode::Preview);
         app.wait_for_markdown();
         app.preview.markdown.catch_up.budget = Some(Duration::ZERO);
         draw_once(&mut app);
         let laid = app.preview.markdown.layout.as_ref().unwrap();
         assert!(laid.pending());
-        assert_eq!(laid.live.as_ref().map(|key| key.0), Some(0));
-        let marker_block = &laid.blocks[0].block;
-        assert!(marker_block.text.contains(marker));
-        assert!(!marker_block.text.contains("标题 179"));
+        assert!(laid.live.is_none());
+        assert!(laid.virtual_tocs.contains_key(&0));
+        let directory = &laid.blocks[0].block;
+        assert!(!directory.text.contains(marker));
         assert!(
-            marker_block.memo.len() < 32,
-            "源码占位不能保留先排完又丢弃的整份目录缓存"
+            directory.text.contains("标题 179"),
+            "逻辑文字应包括屏外条目"
         );
+        let painted_entries = directory
+            .items
+            .iter()
+            .filter(|item| matches!(item, winc_typeset::Item::Link { .. }))
+            .count();
+        assert!(painted_entries < 180, "首帧只应绘制视口附近的目录条目");
         assert!(!laid.work.contains_key(&0));
         let _ = std::fs::remove_dir_all(&dir);
     }
