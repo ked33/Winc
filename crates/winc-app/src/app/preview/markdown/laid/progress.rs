@@ -25,7 +25,8 @@ pub(crate) struct Progress {
     images: BTreeSet<usize>,
     repeats: Vec<u32>,
     gaps: Vec<f32>,
-    hidden: Vec<bool>,
+    /// 按槽位记录折叠后隐藏的块。
+    pub(super) hidden: Vec<bool>,
     unresolved: usize,
     /// 安全的离屏候选在建布局时收集，定时唤醒不扫描整篇结构。
     idle_candidates: BTreeSet<usize>,
