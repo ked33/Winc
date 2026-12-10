@@ -125,7 +125,7 @@ impl App {
                     self.copy_shown_picture();
                 }
             }
-            MenuTarget::Markdown(link) => match command {
+            MenuTarget::Markdown(id, link) => match command {
                 MenuCommand::CopyLinkText => {
                     if let Some(link) = link {
                         self.set_clipboard(link.text.to_string(), false);
@@ -147,6 +147,7 @@ impl App {
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
                 MenuCommand::RevealSource => self.reveal_markdown_source(),
+                MenuCommand::Reveal => self.reveal_document(id),
                 MenuCommand::TextWidth(i) => {
                     if let Some(&width) = winc_config::TextWidth::ALL.get(i) {
                         self.set_text_width(width);
@@ -855,6 +856,7 @@ impl App {
             return;
         }
         match command {
+            MenuCommand::Reveal => self.reveal_document(id),
             MenuCommand::ToggleBlame => self.toggle_blame(),
             MenuCommand::MarkdownFormat(action) => self.run_markdown_format(action),
             MenuCommand::MergeBlame(part) => self.toggle_merge_blame(part),
@@ -1032,11 +1034,7 @@ impl App {
                     self.open_with_default_app(&path);
                 }
             }
-            MenuCommand::Reveal => {
-                if let Some(path) = self.document_reveal_path(id).map(Path::to_owned) {
-                    self.reveal_in_file_manager(&path);
-                }
-            }
+            MenuCommand::Reveal => self.reveal_document(id),
             MenuCommand::RevealInTree => {
                 if let Some(path) = path {
                     self.show_files();

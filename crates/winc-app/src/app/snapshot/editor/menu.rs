@@ -7,7 +7,7 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
     use MenuCommand::{
         AddBookmark, CompareSelectionWithClipboard, CompareWithClipboard, CompareWithSaved, Copy,
         CopyReference, Cut, FindReferences, Fix, Format, FormatSelection, GoToDefinition,
-        ListBookmarks, LspRestart, LspStart, LspStop, Paste, RemoveBookmark,
+        ListBookmarks, LspRestart, LspStart, LspStop, Paste, RemoveBookmark, Reveal,
     };
 
     let dir = search_folder("editor-menu");
@@ -51,14 +51,20 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
             (Copy, true),
             (Paste, true),
             (CopyReference, true),
+            (Reveal, true),
         ]
     );
-    // 语言服务器模块开启后，菜单末尾加上启停服务器的命令。
+    // 语言服务器模块开启后，启停服务器的命令列在文件操作之前。
     app.config.lsp_enabled = Some(true);
     right_click_text(&mut app, 1, 10);
     assert_eq!(
         menu_commands(&app)[14..],
-        [(LspStart, true), (LspStop, false), (LspRestart, false)]
+        [
+            (LspStart, true),
+            (LspStop, false),
+            (LspRestart, false),
+            (Reveal, true)
+        ]
     );
     app.config.lsp_enabled = None;
     right_click_text(&mut app, 1, 10);
@@ -121,6 +127,7 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
             (Copy, true),
             (Paste, false),
             (CopyReference, true),
+            (Reveal, true),
         ]
     );
 

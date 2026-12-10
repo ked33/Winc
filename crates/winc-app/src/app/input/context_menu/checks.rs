@@ -38,7 +38,7 @@ impl App {
         }
         if let MenuCommand::MarkdownFormat(action) = command {
             let source_selection =
-                !matches!(target, Some(MenuTarget::Markdown(_))) || self.markdown_live();
+                !matches!(target, Some(MenuTarget::Markdown(..))) || self.markdown_live();
             return Some(source_selection && self.markdown_format_active(action));
         }
         if let MenuCommand::ShowTab(i) = command {

@@ -1327,8 +1327,8 @@ pub enum MenuTarget {
     Editor(DocumentId),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
     Picture,
-    /// Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
-    Markdown(Option<MarkdownMenuLink>),
+    /// 文档的 Markdown 预览（分栏右边，或只看预览时整个编辑区），可带有点中的链接。
+    Markdown(DocumentId, Option<MarkdownMenuLink>),
     /// 差异标签里的文字：`true` 是右侧（工作区，可以编辑），`false` 是左侧。
     Diff(DocumentId, bool),
     /// 差异标签中两侧的行号栏、逐行追溯一栏。

@@ -27,6 +27,13 @@ impl App {
             .filter(|path| self.can_reveal_file(path))
     }
 
+    /// 在系统文件管理器中显示文档对应的文件。
+    pub(in crate::app) fn reveal_document(&mut self, id: DocumentId) {
+        if let Some(path) = self.document_reveal_path(id).map(Path::to_owned) {
+            self.reveal_in_file_manager(&path);
+        }
+    }
+
     /// 差异对应的文件或链接在本机文件管理器中可选中。
     pub(in crate::app) fn can_reveal_file(&self, path: &Path) -> bool {
         self.local_entry_type(path)

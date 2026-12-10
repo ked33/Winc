@@ -206,7 +206,10 @@ impl App {
         } else if self.picture_context_target(x, y) {
             MenuTarget::Picture
         } else if self.markdown_context_target(x, y) {
-            MenuTarget::Markdown(MarkdownMenuLink::at(self, x, y))
+            let Some(doc) = self.editor.active() else {
+                return;
+            };
+            MenuTarget::Markdown(doc.id, MarkdownMenuLink::at(self, x, y))
         } else if self.combined_active() && self.layout.editor.contains(x, y) {
             // 「未提交的更改」中段头、工具栏上没有菜单；差异上的菜单由那一段弹出。
             return;
@@ -719,7 +722,7 @@ impl App {
                 menu
             }
             // 可编辑的预览：选区即文档的选区，剪切、复制、粘贴按编辑区的方式处理。
-            MenuTarget::Markdown(link) if self.markdown_live() => {
+            MenuTarget::Markdown(_, link) if self.markdown_live() => {
                 let selected = self
                     .editor
                     .active()
@@ -778,7 +781,7 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::Markdown(link) => {
+            MenuTarget::Markdown(_, link) => {
                 let mut menu = markdown_link_menu(link.as_ref());
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
@@ -1227,20 +1230,27 @@ impl App {
             }
         };
 
-        // 源代码和预览共用格式动作。分栏右侧、只读预览只展示灰显项，不操作左侧保留的选区。
-        let markdown_doc = match &target {
-            MenuTarget::Editor(id) => self.editor.document(*id),
-            MenuTarget::Markdown(_) => self.editor.active(),
+        let document = match &target {
+            MenuTarget::Editor(id) | MenuTarget::Markdown(id, _) => self.editor.document(*id),
             _ => None,
         };
-        if markdown_doc.is_some_and(|doc| {
+        let document_path = document.and_then(|doc| doc.path.as_deref());
+        if document_path.is_some() {
+            entries.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::Reveal, true),
+            ]);
+        }
+
+        // 源代码和预览共用格式动作。分栏右侧、只读预览只展示灰显项，不操作左侧保留的选区。
+        if document.is_some_and(|doc| {
             doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
                 && doc.hex.is_none()
                 && doc.unsupported.is_none()
                 && doc.reading.is_none()
                 && doc.text().rope().is_some()
         }) {
-            let editable_view = !matches!(target, MenuTarget::Markdown(_)) || self.markdown_live();
+            let editable_view = !matches!(target, MenuTarget::Markdown(..)) || self.markdown_live();
             let format = markdown_format_menu(|action| {
                 editable_view && self.markdown_format_available(action)
             });
@@ -1264,6 +1274,7 @@ impl App {
         let place = match &target {
             MenuTarget::Tree(path) => path.as_deref().or(self.editor.root()),
             MenuTarget::Tab(id) => self.document_file_target(*id),
+            MenuTarget::Editor(_) | MenuTarget::Markdown(..) => document_path,
             MenuTarget::CommitFile(path)
             | MenuTarget::LogFile(_, path)
             | MenuTarget::Repository(path) => Some(path.as_path()),
@@ -1281,16 +1292,16 @@ impl App {
         // 编辑 Markdown 时取 Markdown 的键位（「粘贴为纯文本」只在这里有键）。
         let context = match &target {
             MenuTarget::Tree(_) => Context::Tree,
-            MenuTarget::Editor(_) | MenuTarget::Markdown(_) if self.markdown_table_context() => {
+            MenuTarget::Editor(_) | MenuTarget::Markdown(..) if self.markdown_table_context() => {
                 Context::MarkdownTable
             }
-            MenuTarget::Editor(_) | MenuTarget::Markdown(_) if self.markdown_keys() => {
+            MenuTarget::Editor(_) | MenuTarget::Markdown(..) if self.markdown_keys() => {
                 Context::Markdown
             }
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
             | MenuTarget::DiffGutter(..)
-            | MenuTarget::Markdown(_)
+            | MenuTarget::Markdown(..)
             | MenuTarget::LogCommit(_)
             | MenuTarget::LogCommits(_) => Context::Editor,
             MenuTarget::Terminal(..) | MenuTarget::TerminalTab(_) => Context::Terminal,

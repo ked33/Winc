@@ -35,6 +35,56 @@ fn copy_at(app: &mut App, at: (f32, f32), command: MenuCommand, expected: &str) 
 }
 
 #[test]
+fn preview_offers_to_reveal_only_documents_with_a_path() {
+    let dir = sample_folder("md-preview-reveal");
+    let source = "# Heading\n\nText.\n";
+    let mut app = preview_source(&dir, source);
+    let reveal_entries = |app: &mut App| {
+        let at = centre(app.preview.markdown.area);
+        right_click(app, at);
+        let id = app.editor.active().unwrap().id;
+        assert!(
+            matches!(app.overlays.context_menu.as_ref().unwrap().target, MenuTarget::Markdown(target, _) if target == id)
+        );
+        menu_commands(app)
+            .into_iter()
+            .filter(|&(c, _)| c == MenuCommand::Reveal)
+            .collect::<Vec<_>>()
+    };
+    for mode in [PreviewMode::Split, PreviewMode::Preview] {
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        assert_eq!(reveal_entries(&mut app), [(MenuCommand::Reveal, true)]);
+        app.overlays.context_menu = None;
+    }
+
+    app.new_file();
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert(source.into()));
+    app.set_preview_mode(PreviewMode::Source);
+    paint(&mut app);
+    let text = app.layout.text;
+    right_click(
+        &mut app,
+        (text.x + 20.0, text.y + app.fonts.line_height / 2.0),
+    );
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().unwrap().target,
+        MenuTarget::Editor(_)
+    ));
+    assert!(
+        !menu_commands(&app)
+            .iter()
+            .any(|&(c, _)| c == MenuCommand::Reveal)
+    );
+    app.overlays.context_menu = None;
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(reveal_entries(&mut app).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn preview_link_menu_copies_the_label_and_relative_url_in_both_modes() {
     use crate::app::input::context_menu::MenuEntry;
     use MenuCommand::{CopyLinkText, CopyLinkUrl};
