@@ -366,7 +366,7 @@ fn parsed_context_keeps_container_source_positions_and_typed_edge_spaces() {
             panic!()
         };
         assert!(
-            shown.text.ends_with("链接 "),
+            shown.text.ends_with("链接  "),
             "{ending:?}: {:?}",
             shown.text
         );

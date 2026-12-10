@@ -698,9 +698,9 @@ impl App {
                     .map(|source| base + source);
                 [start, end, next].into_iter().flatten()
             });
-        // 图片不在文字 Span 中；只把原文的两端加入可见边界，方向键整张跨过图片写法。
+        // HTML 图片标签可能同时出现在原始 HTML 文本 Span 中；其内部位置不是可见边界。
         let items = &laid.blocks[block].block;
-        let image_boundaries = items
+        let image_ranges = items
             .image_items
             .iter()
             .filter_map(|&i| match &items.items[i as usize] {
@@ -708,10 +708,17 @@ impl App {
                     at: Some((_, start)),
                     source_end: Some(end),
                     ..
-                } => Some([base + *start as usize, base + *end as usize]),
+                } => Some((base + *start as usize, base + *end as usize)),
                 _ => None,
             })
-            .flatten();
+            .collect::<Vec<_>>();
+        let image_boundaries = image_ranges.iter().flat_map(|&(start, end)| [start, end]);
+        let text_boundaries = text_boundaries.filter(|boundary| {
+            !image_ranges
+                .iter()
+                .any(|&(start, end)| start < *boundary && *boundary < end)
+        });
+        // 图片两端是唯一可见的源码边界；方向键整张跨过图片写法。
         for boundary in text_boundaries.chain(image_boundaries) {
             if !leaf.range.contains(&boundary) && boundary != leaf.range.end {
                 continue;
