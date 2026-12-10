@@ -58,7 +58,7 @@ pub(crate) struct BlockEntry {
 
 /// 目录索引与绘制它的布局版本一起保留，供命中测试和高度补偿共用。
 #[derive(PartialEq)]
-struct TocLayout {
+pub(super) struct TocLayout {
     block: usize,
     source: std::ops::Range<usize>,
     height: f32,
@@ -72,7 +72,7 @@ pub(crate) struct Laid {
     /// 解析结果的文档版本，后台解析时可能早于排入光标附近的文字。
     pub(super) parsed_revision: Option<u64>,
     /// 正文目录的索引、解析字节范围和排版高度，按原文顺序。
-    toc: Vec<TocLayout>,
+    pub(super) toc: Vec<TocLayout>,
     /// 各顶层块：排版哈希、排版结果和解析内容哈希。
     pub(crate) blocks: Vec<BlockEntry>,
     /// 各顶层块的上边缘（相对内容顶部）。
