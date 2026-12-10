@@ -148,6 +148,7 @@ pub(super) fn resolve_layout(
             {
                 let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
                 app.preview.markdown.set_scroll(y);
+                app.trace_find_reflow("resume", top, y);
             }
             laid
         }
@@ -329,6 +330,7 @@ pub(super) fn resolve_layout(
             if let Some((i, share)) = held.filter(|_| anchored) {
                 let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
                 app.preview.markdown.set_scroll(y);
+                app.trace_find_reflow("rebuild", top, y);
                 still = None;
             }
             app.preview.markdown.catch_up.pending = laid.pending();

@@ -36,6 +36,7 @@ impl App {
             Setting::HighlightActiveBracketPair => self.highlight_active_bracket_pair(),
             Setting::CursorBlinking => self.config.cursor_blinking != Some(false),
             Setting::EditorLigatures => self.config.editor_font_ligatures == Some(true),
+            Setting::FindDiagnostics => self.config.find_diagnostics == Some(true),
             Setting::ItalicComments => self.italic_comments(),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.line_numbers_shown(),
@@ -179,6 +180,12 @@ impl App {
             }
             Setting::CursorBlinking => self.config.cursor_blinking = Some(on),
             Setting::EditorLigatures => self.config.editor_font_ligatures = Some(on),
+            Setting::FindDiagnostics => {
+                self.config.find_diagnostics = Some(on);
+                if !on {
+                    self.stop_find_diagnostics();
+                }
+            }
             Setting::ItalicComments => self.config.editor_italic_comments = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),

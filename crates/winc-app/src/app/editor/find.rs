@@ -10,6 +10,8 @@ use super::*;
 
 use crate::app::scroll::set_scroll_line;
 
+mod diagnostics;
+
 /// 返回用于输入分支名、标签名的输入框。
 ///
 /// 依据 `git check-ref-format` 的规则，名称中不能含空白和 `~ ^ : ? * [ \`，输入框拒绝这些字符。
@@ -188,6 +190,7 @@ impl App {
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
     pub(in crate::app) fn close_search(&mut self) {
+        self.finish_find_trace("find_closed");
         self.bars.find.vim = None;
         self.remember_search();
         self.stop_line_filter();
@@ -424,6 +427,7 @@ impl App {
 
     /// 处理查找内容的变化：沿用本轮输入的固定起点，优先选中包含起点的结果。
     pub(in crate::app) fn search_changed(&mut self) {
+        self.finish_find_trace("query_changed");
         self.bars.find.pending_markdown = None;
         if let Some((_, selection)) = self.update_diff_find() {
             self.find_from_anchor(selection.from());
@@ -521,10 +525,15 @@ impl App {
     /// 推进搜索后重试尚未完成的定位；切换文档或窗格后取消旧请求。
     pub(in crate::app) fn advance_find_jump(&mut self, from: usize) {
         let context = self.sync_find_anchor(from).map(|(context, _)| context);
-        if let Some((pending, pos, kind)) = self.bars.find.pending_jump.take()
-            && Some(pending) == context
-        {
-            self.perform_find_jump(pos, kind);
+        if let Some((pending, pos, kind)) = self.bars.find.pending_jump.take() {
+            if Some(pending) == context {
+                self.perform_find_jump(pos, kind);
+            } else if let Some(trace) = self.bars.find.trace() {
+                trace.event(
+                    "scan_cancelled",
+                    format_args!("old={pending:?} new={context:?}"),
+                );
+            }
         }
     }
 
@@ -543,6 +552,17 @@ impl App {
 
     /// 排版前还没有稳定的预览文档标识；用真实文档记录请求，不能借用源码的字符坐标。
     fn defer_markdown_find(&mut self, jump: FindJump) {
+        if let Some(trace) = self.bars.find.trace() {
+            let layout = self.preview.markdown.layout.as_ref();
+            trace.event(
+                "wait_rendered_text",
+                format_args!(
+                    "kind={jump:?} layout_present={} layout_incomplete={}",
+                    layout.is_some(),
+                    layout.is_some_and(|layout| layout.incomplete()),
+                ),
+            );
+        }
         self.clear_find_document();
         self.bars.find.pending_markdown = self.editor.active().map(|doc| DeferredMarkdownFind {
             document: doc.id,
@@ -567,6 +587,12 @@ impl App {
                 .active()
                 .is_some_and(|doc| doc.id == pending.document && doc.revision == pending.revision)
         {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event(
+                    "rendered_text_wait_cancelled",
+                    format_args!("context_changed=true"),
+                );
+            }
             return false;
         }
         if self.markdown_find_doc().is_none() {
@@ -575,7 +601,7 @@ impl App {
         }
         match pending.jump {
             FindJump::Anchor => self.search_changed(),
-            FindJump::Next(backwards) => self.find_next(backwards),
+            FindJump::Next(backwards) => self.find_next_inner(backwards),
         }
         false
     }
@@ -594,12 +620,35 @@ impl App {
         self.scroll.fling = None;
 
         let Some(context) = self.find_context() else {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event("lookup_skipped", format_args!("reason=no_search_context"));
+            }
             return;
         };
         let found = match kind {
             FindJump::Anchor => self.bars.search.select_from_anchor(pos),
             FindJump::Next(backwards) => self.bars.search.next_from(pos, backwards),
         };
+        if let Some(trace) = self.bars.find.trace() {
+            let search = &self.bars.search;
+            trace.target = found;
+            let event = if found.is_none() && !search.is_complete() {
+                "lookup_wait"
+            } else {
+                "lookup"
+            };
+            trace.waiting(
+                event,
+                format_args!(
+                    "context={context:?} kind={kind:?} pos={pos} match={found:?} current={:?} total={} cached={} counted={} complete={}",
+                    search.current.map(|i| i + 1),
+                    search.total_matches(),
+                    search.matches().len(),
+                    search.is_counted(),
+                    search.is_complete(),
+                ),
+            );
+        }
         if let Some((start, end)) = found {
             self.bars.search.take_queried_range();
             if matches!(kind, FindJump::Next(_)) {
@@ -688,18 +737,33 @@ impl App {
             set_scroll_line(doc, (row + 0.5 - (top + visible) / 2.0).clamp(0.0, max));
         }
         self.glide_scroll(before);
+        if let Some(trace) = self.bars.find.trace() {
+            trace.event(
+                "source_scroll",
+                format_args!(
+                    "from={before:.2} match_row={row:.2} to={:?} max={max:.2} occluded_rows={top:.2}",
+                    self.editor.active().map(|doc| doc.scroll_line),
+                ),
+            );
+        }
     }
 
     /// 查找下一个匹配（`backwards` 为 `true` 时查找上一个）；查找内容为空时不处理。
     pub(in crate::app) fn find_next(&mut self, backwards: bool) {
+        self.trace_find_navigation(backwards);
+        self.find_next_inner(backwards);
+    }
+
+    fn find_next_inner(&mut self, backwards: bool) {
         self.bars.find.pending_markdown = None;
         if self.editable_diff_active() {
-            self.in_diff_search(|app| app.find_next(backwards));
+            self.in_diff_search(|app| app.find_next_inner(backwards));
             return;
         }
         self.bars.find.input.remember();
 
         if self.bars.search.query.is_empty() {
+            self.finish_find_trace("empty_query");
             return;
         }
         if let Some((_, selection)) = self.update_diff_find() {
@@ -708,6 +772,7 @@ impl App {
             return;
         }
         let Some(doc) = self.editor.active() else {
+            self.finish_find_trace("no_document");
             return;
         };
 
@@ -1006,6 +1071,8 @@ struct DeferredMarkdownFind {
 /// 查找条的界面状态：是否打开、输入框、只显示匹配行的筛选，以及等待执行的跳转。
 #[derive(Default)]
 pub struct FindBar {
+    /// 用户开启记录后，保存本窗口最近一次尚未完成的定位。
+    diagnostics: Option<Box<diagnostics::Diagnostics>>,
     pub(in crate::app) open: bool,
     pub(in crate::app) replace_open: bool,
     /// 本次查找为文档开头的匹配让出的顶部空间，只作用于记录的文档。

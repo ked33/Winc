@@ -1764,17 +1764,31 @@ impl App {
     /// 不滚动，否则滚动到距顶部三分之一屏处。
     pub(crate) fn select_in_markdown(&mut self, from: usize, to: usize) {
         if !self.markdown_selection_ready() {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event("rendered_dropped", format_args!("reason=layout_incomplete"));
+            }
             return;
         }
         self.preview.markdown.pending_select_all = false;
         self.preview.markdown.deferred_selection = None;
         self.preview.markdown.selection = Some((from, to));
-        if let Some(y) = crate::app::preview::markdown::laid::offset_top(self, from) {
-            let md = &mut self.preview.markdown;
-            let scroll = md.scroll();
-            if y < scroll || y + 40.0 > scroll + md.area.h {
-                let y = y - md.area.h / 3.0;
-                self.glide_pane_to(ScrollTarget::Markdown, y);
+        let top = laid::offset_top(self, from);
+        let md = &self.preview.markdown;
+        let scroll = md.scroll();
+        let target = top
+            .filter(|&y| y < scroll || y + 40.0 > scroll + md.area.h)
+            .map(|y| y - md.area.h / 3.0);
+        if let Some(trace) = self.bars.find.trace() {
+            trace.event(
+                "rendered_coordinates",
+                format_args!("range=({from},{to}) top={top:?} scroll={scroll:.2} requested={target:?} area={:?}", md.area),
+            );
+        }
+        if let Some(y) = target {
+            self.glide_pane_to(ScrollTarget::Markdown, y);
+            if let Some(trace) = self.bars.find.trace() {
+                let last = self.preview.markdown.scroll();
+                trace.event("rendered_scroll", format_args!("applied={last:.2}"));
             }
         }
         self.request_redraw();

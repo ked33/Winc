@@ -82,6 +82,8 @@ pub enum Setting {
     EditorFontWeight,
     /// 编辑区的连字（`editor.fontLigatures`）。
     EditorLigatures,
+    /// 记录文件内查找的跳转过程（`editor.findDiagnostics`），默认关闭。
+    FindDiagnostics,
     /// 代码注释使用斜体（`editor.italicComments`）。
     ItalicComments,
     /// Tab 宽度。
@@ -494,6 +496,7 @@ impl Setting {
             S::EditorLineHeight => "editor.lineHeight",
             S::EditorFontWeight => "editor.fontWeight",
             S::EditorLigatures => "editor.fontLigatures",
+            S::FindDiagnostics => "editor.findDiagnostics",
             S::ItalicComments => "editor.italicComments",
             S::TabWidth => "editor.tabWidth",
             S::AutoSave => "editor.autoSave",
@@ -685,6 +688,7 @@ impl Setting {
             Setting::EditorLineHeight => t!("settings-editor-line-height"),
             Setting::EditorFontWeight => t!("settings-editor-font-weight"),
             Setting::EditorLigatures => t!("settings-editor-ligatures"),
+            Setting::FindDiagnostics => t!("settings-find-diagnostics"),
             Setting::ItalicComments => t!("settings-italic-comments"),
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::AutoSave => t!("settings-auto-save"),
@@ -935,6 +939,7 @@ impl Setting {
             Setting::UnsavedChanges => Some(t!("settings-unsaved-changes-desc")),
             Setting::RenderLineEndings => Some(t!("settings-render-line-endings-desc")),
             Setting::EditorLigatures => Some(t!("settings-editor-ligatures-desc")),
+            Setting::FindDiagnostics => Some(t!("settings-find-diagnostics-desc")),
             Setting::ItalicComments => Some(t!("settings-italic-comments-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),

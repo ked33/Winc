@@ -258,9 +258,26 @@ impl App {
             let Some((to, shown)) = slot else {
                 continue;
             };
-            if self.pane_scroll(target) == Some(shown) {
+            let after = self.pane_scroll(target);
+            if after == Some(shown) {
+                if target == ScrollTarget::Markdown
+                    && let Some(trace) = self.bars.find.trace()
+                {
+                    trace.waiting(
+                        "markdown_glide_goal_restored",
+                        format_args!("goal={to:.2} shown_at_start={shown:.2}"),
+                    );
+                }
                 self.set_pane_raw(target, to);
             } else {
+                if target == ScrollTarget::Markdown
+                    && let Some(trace) = self.bars.find.trace()
+                {
+                    trace.event(
+                        "markdown_glide_discarded",
+                        format_args!("goal={to:.2} shown_at_start={shown:.2} after_draw={after:?}"),
+                    );
+                }
                 self.scroll.pane_glides.retain(|g| g.target != target);
             }
         }

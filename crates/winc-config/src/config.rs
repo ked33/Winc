@@ -120,6 +120,8 @@ pub struct Config {
     pub drop_folder: Option<FolderDrop>,
     /// 「在文件中查找」打开在哪里；没写时按键位方案：`idea` 为对话框，否则为侧栏。
     pub find_in_files: Option<SearchStyle>,
+    /// 记录当前文档的查找跳转诊断，默认关闭。
+    pub find_diagnostics: Option<bool>,
     /// 已经打开了目录的窗口里再打开另一个目录时，`true` 在新窗口打开，`false` 在此窗口打开
     /// （替换当前目录）；没写时每次询问。
     ///

@@ -384,6 +384,81 @@ fn draw_deferred_find(app: &mut App) {
     app.frame.renderer = Some(renderer);
 }
 
+#[test]
+fn find_diagnostics_link_a_preview_jump_to_the_painted_match() {
+    let needle = "PrivateSearchNeedle";
+    let text = format!("{needle} alpha\n\n{needle} beta\n\n{needle} gamma\n");
+    let (mut app, dir) = live_doc("find-navigation-diagnostics", &text);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.config.smooth_scrolling = Some(false);
+    let log = dir.join("logs").join("find-navigation.log");
+
+    app.open_search(false);
+    app.bars.find.input.set_text(needle);
+    app.bars.search.query = needle.into();
+    app.search_changed();
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(0));
+    app.find_next(false);
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(1));
+    assert!(!log.exists());
+
+    app.config.find_diagnostics = Some(true);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    app.begin_find_key_trace(false);
+    app.find_next(true);
+    app.end_find_key_trace();
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(0));
+    let recorded = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(recorded.lines().count(), 1);
+    for expected in [
+        "trigger=enter backwards=true",
+        "current=Some(2) total=3",
+        "kind=Next(true)",
+        "current=Some(1) total=3",
+        "live_coordinates",
+        "live_scroll",
+        "preview_outlines",
+        "visible=1",
+        "end reason=settled",
+    ] {
+        assert!(recorded.contains(expected), "{expected}: {recorded}");
+    }
+    assert!(!recorded.contains(needle));
+    let path = app.editor.active().unwrap().path.as_ref().unwrap();
+    assert!(!recorded.contains(path.file_name().unwrap().to_str().unwrap()));
+
+    app.begin_find_key_trace(false);
+    app.end_find_key_trace();
+    let recorded = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(recorded.lines().count(), 2);
+    assert!(recorded.contains("end reason=key_not_dispatched_to_find"));
+
+    // 模拟重排在动画帧内替换滚动位置，日志应保留原目标、帧起点和替换后的位置。
+    app.find_next(false);
+    app.preview.markdown.set_scroll(200.0);
+    app.scroll.pane_glides.push(crate::app::scroll::PaneGlide {
+        target: crate::app::ScrollTarget::Markdown,
+        from: 0.0,
+        clock: crate::app::Clock::frozen(
+            std::time::Duration::ZERO,
+            crate::app::animation::SCROLL_GLIDE,
+        ),
+    });
+    let frame = app.begin_scroll_frame();
+    app.preview.markdown.set_scroll(30.0);
+    app.end_scroll_frame(frame);
+    draw_deferred_find(&mut app);
+    let recorded = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(recorded.lines().count(), 3);
+    assert!(recorded.contains(
+        "markdown_glide_discarded goal=200.00 shown_at_start=0.00 after_draw=Some(30.0)"
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn deferred_find_preview(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let path = dir.join("WAITING.md");

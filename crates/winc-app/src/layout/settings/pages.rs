@@ -262,6 +262,7 @@ impl SettingsPage {
                     t!("settings-group-new-files"),
                     vec![S::DefaultLanguage, S::DetectLanguageOnPaste],
                 ),
+                group(t!("settings-group-find"), vec![S::FindDiagnostics]),
                 group(
                     t!("settings-group-vim"),
                     vec![
@@ -580,7 +581,7 @@ impl Setting {
             | S::EditorLineHeight
             | S::EditorFontWeight
             | S::TabWidth => SettingsPage::Editor,
-            S::EditorLigatures | S::ItalicComments => SettingsPage::Editor,
+            S::EditorLigatures | S::ItalicComments | S::FindDiagnostics => SettingsPage::Editor,
             S::LineNumbers | S::WordWrap | S::EditorRulers => SettingsPage::Editor,
             S::AlignColumns => SettingsPage::Editor,
             S::Minimap | S::StickyScroll | S::RenderWhitespace | S::RenderLineEndings => {

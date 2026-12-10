@@ -433,7 +433,8 @@ impl CpuDelta {
     }
 }
 
-struct Log {
+/// 有大小上限、支持临时目录回退的本地诊断日志。
+pub(in crate::app) struct Log {
     path: PathBuf,
     fallback: PathBuf,
     failed: bool,
@@ -441,15 +442,17 @@ struct Log {
 
 impl Log {
     fn new() -> Self {
-        let fallback = std::env::temp_dir()
-            .join("winc-diagnostics")
-            .join("markdown-preview.log");
-        // config_path 已包含便携版 data 目录选择；仓库没有单独的公开 paths API。
-        let path = winc_config::config_path()
-            .and_then(|path| {
-                path.parent()
-                    .map(|dir| dir.join("logs").join("markdown-preview.log"))
-            })
+        Self::for_file(
+            winc_config::config_path().as_deref(),
+            "markdown-preview.log",
+        )
+    }
+
+    pub(in crate::app) fn for_file(config: Option<&Path>, name: &str) -> Self {
+        let fallback = std::env::temp_dir().join("winc-diagnostics").join(name);
+        let path = config
+            .and_then(Path::parent)
+            .map(|dir| dir.join("logs").join(name))
             .unwrap_or_else(|| fallback.clone());
         Self {
             path,
@@ -532,7 +535,7 @@ impl Log {
         self.write_line(&line);
     }
 
-    fn write_line(&mut self, line: &str) {
+    pub(in crate::app) fn write_line(&mut self, line: &str) {
         if self.failed {
             return;
         }

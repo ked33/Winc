@@ -9,6 +9,9 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        if self.config.find_diagnostics != Some(true) {
+            self.stop_find_diagnostics();
+        }
         if !self.middle_button_autoscroll()
             || old.middle_button_scroll_sensitivity != self.config.middle_button_scroll_sensitivity
         {

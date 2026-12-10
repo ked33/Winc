@@ -702,6 +702,7 @@ impl Laid {
         app.preview.markdown.minimap = overview;
         if let Some(y) = corrected_scroll {
             app.preview.markdown.set_scroll(y);
+            app.trace_find_reflow("estimate_correction", scroll, y);
         }
         if height_from.is_some()
             && let Some((id, line)) = split_sync

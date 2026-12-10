@@ -69,7 +69,17 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        let trace_find_key = self.config.find_diagnostics == Some(true)
+            && self.bars.find.open
+            && event.state == ElementState::Pressed
+            && matches!(event.logical_key, Key::Named(NamedKey::Enter));
+        if trace_find_key {
+            self.begin_find_key_trace(event.repeat);
+        }
         self.key_pressed(event);
+        if trace_find_key {
+            self.end_find_key_trace();
+        }
         self.settle_tree();
     }
 
@@ -646,6 +656,15 @@ impl App {
     fn on_key_search(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
         let replacing = self.focus == Focus::Replace;
+        let vim_find = self.bars.find.vim.is_some();
+        if matches!(event.logical_key, Key::Named(NamedKey::Enter))
+            && let Some(trace) = self.bars.find.trace()
+        {
+            trace.event(
+                "find_input",
+                format_args!("replacing={replacing} vim_find={vim_find}"),
+            );
+        }
         if self.vim_find_key(&event.logical_key, replacing) {
             return;
         }

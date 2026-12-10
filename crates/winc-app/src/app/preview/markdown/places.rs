@@ -185,12 +185,14 @@ impl App {
         };
         // 首次恢复是导航，必须刷新目标窗口；后续估高校正才让保留范围跟随内容。
         let y = y.clamp(0.0, md.max_scroll());
+        let before = md.scroll();
         if md.places.applied {
-            laid.shift_near(y - md.scroll());
+            laid.shift_near(y - before);
         }
         // 恢复本身不取消锚点，后续图片加载和分帧排版仍需跟随同一内容。
         md.set_scroll(y);
         md.places.applied = true;
+        self.trace_find_reflow("restore_place", before, y);
         true
     }
 

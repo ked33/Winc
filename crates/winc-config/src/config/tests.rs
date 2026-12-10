@@ -1020,6 +1020,7 @@ fn round_trips_through_json() {
         git_confirm_push: Some(false),
         drop_folder: Some(FolderDrop::Add),
         find_in_files: Some(SearchStyle::Dialog),
+        find_diagnostics: Some(true),
         git_remember_credentials: Some(false),
         git_trust_all_repositories: Some(true),
         system_proxy: Some(false),

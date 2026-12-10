@@ -456,6 +456,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let at = app.preedit_cursor(preedit);
         at.map(|at| (preedit[..at].chars().count(), preedit.chars().count()))
     };
+    let trace_outlines = app.find_outline_tracing();
+    let mut outline_counts = [0, 0, 0];
+    let mut first_outline = None;
+    let find_bar = app.layout.search;
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -474,6 +478,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .filter(|d| search.document() == Some(d.id))
         .and_then(|d| d.text().rope())
         .map(|rope| (rope, search.current_match()));
+    let outlined_range = if trace_outlines {
+        live_matches
+            .and_then(|(_, range)| range)
+            .or_else(|| matches.and_then(|(_, range)| range))
+    } else {
+        None
+    };
     let mut wanted = Vec::new();
     // 这一帧绘制范围内的图片。
     let mut images = Vec::new();
@@ -696,6 +707,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         };
                         text.draw(frame, *font, (left + x, top + baseline), color, area);
                         if let Some(rect) = current_match_rect {
+                            if trace_outlines {
+                                outline_counts[0] += 1;
+                                let visible = rect.intersect(area);
+                                if visible.w > 0.0 && visible.h > 0.0 {
+                                    outline_counts[1] += 1;
+                                    first_outline.get_or_insert(visible);
+                                    let covered = visible.intersect(find_bar);
+                                    outline_counts[2] +=
+                                        usize::from(covered.w > 0.0 && covered.h > 0.0);
+                                }
+                            }
                             draw_current_match_outline(frame, rect, current_match_outline, area);
                         }
                     }
@@ -1030,6 +1052,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     });
     md.layout = Some(laid);
     md.motion = motion;
+    if trace_outlines {
+        app.trace_find_outlines(outlined_range, outline_counts, first_outline);
+    }
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
     if let Some(((x, y, h), shape, pinned)) = live_point.filter(|_| app.focus == Focus::Editor) {

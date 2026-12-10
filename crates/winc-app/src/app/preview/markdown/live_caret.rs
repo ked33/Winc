@@ -1197,6 +1197,15 @@ impl App {
         md.pending_find = Some((doc.id, doc.revision, (start, end)));
         md.editing = Some(doc.id);
         md.line_end = None;
+        if let Some(trace) = self.bars.find.trace() {
+            trace.event(
+                "live_queued",
+                format_args!(
+                    "document={} revision={} start={start} end={end}",
+                    doc.id.0, doc.revision
+                ),
+            );
+        }
         self.request_redraw();
         true
     }
@@ -1206,21 +1215,45 @@ impl App {
         self.preview.markdown.pending_find = None;
     }
 
+    /// 当前可编辑预览是否仍在等待定位。
+    pub(in crate::app) fn live_find_waiting(&self) -> bool {
+        self.preview.markdown.pending_find.is_some()
+    }
+
     /// 排版、首次对齐和阅读位置恢复之后，消费一次查找跳转；后续手动滚动不再被光标拉回。
     pub(crate) fn apply_live_find_match(&mut self) {
         let Some((id, revision, (start, end))) = self.preview.markdown.pending_find else {
             return;
         };
         let live = self.markdown_live();
-        let Some(doc) = self.editor.active().filter(|doc| {
+        let active = self.editor.active();
+        let Some(doc) = active.filter(|doc| {
             live && doc.id == id
                 && doc.revision == revision
                 && (doc.selection.from(), doc.selection.to()) == (start, end)
         }) else {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event(
+                    "live_cancelled",
+                    format_args!(
+                        "live={live} expected=({},{revision},{start},{end}) actual={:?}",
+                        id.0,
+                        active.map(|doc| (
+                            doc.id.0,
+                            doc.revision,
+                            doc.selection.from(),
+                            doc.selection.to()
+                        )),
+                    ),
+                );
+            }
             self.preview.markdown.pending_find = None;
             return;
         };
         let Some(rope) = doc.text().rope() else {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event("live_cancelled", format_args!("reason=no_source_rope"));
+            }
             self.preview.markdown.pending_find = None;
             return;
         };
@@ -1234,10 +1267,24 @@ impl App {
         let md = &mut self.preview.markdown;
         // 后台解析尚未追上当前文档时保留请求，避免按旧排版的位置跳转。
         if md.doc != Some(id) || md.checked != Some(revision) {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.waiting(
+                    "live_wait_parse",
+                    format_args!(
+                        "expected=({},{revision}) actual=({:?},{:?})",
+                        id.0,
+                        md.doc.map(|id| id.0),
+                        md.checked
+                    ),
+                );
+            }
             return;
         }
         let scroll = md.scroll();
         let Some(laid) = md.layout.as_mut() else {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.waiting("live_wait_layout", format_args!("layout_present=false"));
+            }
             return;
         };
         // 表格可能被用户横向滚离匹配；缓存记录的是上一次的光标，显式跳转需要重新计算。
@@ -1247,7 +1294,34 @@ impl App {
         laid.follow_caret(first);
         // 太长的匹配优先显示开头，后续常规光标跟随不再把它滚到末尾。
         laid.followed = Some(layout_head);
-        let Some((_, y, h)) = laid.caret_point(first) else {
+        let point = laid.caret_point(first);
+        if let Some(trace) = self.bars.find.trace() {
+            let block = laid
+                .ranges
+                .iter()
+                .rposition(|range| range.start <= first && first <= range.end);
+            let layout_state = block.and_then(|i| {
+                let entry = laid.blocks.get(i)?;
+                Some((
+                    laid.resolved(i),
+                    laid.stale.get(i).copied().unwrap_or(false),
+                    entry.block.is_shed(),
+                    entry.block.items.len(),
+                ))
+            });
+            trace.event(
+                "live_coordinates",
+                format_args!(
+                    "start_byte={first} last_byte={last} head_byte={head} layout_head={layout_head} parse_serial={} block={block:?} block_resolved_stale_shed_items={layout_state:?} incomplete={} point={point:?}",
+                    md.parse_serial,
+                    laid.incomplete(),
+                ),
+            );
+        }
+        let Some((_, y, h)) = point else {
+            if let Some(trace) = self.bars.find.trace() {
+                trace.event("live_dropped", format_args!("reason=no_coordinates"));
+            }
             md.pending_find = None;
             return;
         };
@@ -1274,6 +1348,17 @@ impl App {
         md.followed = Some((id, head, revision));
         md.motion = None;
         self.glide_pane_to(ScrollTarget::Markdown, to);
+        if let Some(trace) = self.bars.find.trace() {
+            let md = &self.preview.markdown;
+            trace.event(
+                "live_scroll",
+                format_args!(
+                    "from={scroll:.2} requested={to:.2} applied={:.2} max={:.2} covered={covered:.2} sticky={sticky:.2} match_top={y:.2} match_bottom={bottom:.2}",
+                    md.scroll(),
+                    md.max_scroll(),
+                ),
+            );
+        }
     }
 
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留

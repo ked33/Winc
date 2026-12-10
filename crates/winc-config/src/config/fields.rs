@@ -331,6 +331,7 @@ const EDITOR: &[Field] = &[
             Some(Json::String(value.into()))
         },
     },
+    bool_field!("findDiagnostics", find_diagnostics),
     bool_field!("stickyScroll", sticky_scroll),
     bool_field!("dragAndDrop", drag_and_drop),
     auto_pair_field!(Brackets),

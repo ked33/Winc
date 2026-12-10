@@ -1044,7 +1044,11 @@ impl App {
         } else {
             (renderer.draw(|frame| view::draw(self, frame)), None)
         };
+        let find_scroll = self.drawn_find_scroll();
         self.end_scroll_frame(scrolled);
+        if let Some(scroll) = find_scroll {
+            self.observe_find_frame(scroll, drawn);
+        }
         self.end_markdown_diagnostic_frame(timings);
         drawn
     }

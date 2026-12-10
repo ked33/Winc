@@ -469,6 +469,42 @@ fn markdown_diagnostics_is_listed_persisted_and_resettable() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn find_diagnostics_setting_persists_and_clears_pending_trace_on_reset() {
+    let dir = sample_folder("settings-find-diagnostics");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::FindDiagnostics;
+    assert_eq!(setting.page(), SettingsPage::Editor);
+    assert_eq!(setting.key(), Some("editor.findDiagnostics"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(!app.switch_on(setting));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Editor);
+    assert!(app.settings_layout().row(setting).is_some());
+    app.settings_toggle(setting);
+    assert!(app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.find_diagnostics, Some(true));
+
+    app.begin_find_key_trace(false);
+    app.settings_reset(setting);
+    assert!(!app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.find_diagnostics, None);
+    let log = dir.join("logs").join("find-navigation.log");
+    assert!(
+        std::fs::read_to_string(log)
+            .unwrap()
+            .contains("end reason=disabled")
+    );
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 浮动大纲默认关闭；设置页可独立切换，重新加载和恢复默认也不改变侧栏大纲。
 #[test]
 fn markdown_toc_is_listed_and_independent_of_the_sidebar_outline() {

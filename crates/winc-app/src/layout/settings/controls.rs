@@ -110,6 +110,7 @@ impl Setting {
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking
             | Setting::EditorLigatures
+            | Setting::FindDiagnostics
             | Setting::ItalicComments
             | Setting::Outline
             | Setting::LineNumbers
