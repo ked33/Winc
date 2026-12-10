@@ -717,9 +717,12 @@ fn toc_marker_becomes_a_nested_list_of_heading_links() {
     };
     assert_eq!(link(&grand[0]), [format!("{}下载", syntax::CONTENTS)]);
 
-    // 没有标题时保留原文，不分大小写的 `[[toc]]` 同样识别。
+    // 没有标题时生成空目录，后面的正文保持可见。
     let none = parse("[TOC]\n\n正文\n");
-    assert_eq!(paragraph(&none.blocks[0]).text, "[TOC]");
+    assert_eq!(none.toc_blocks, [0]);
+    assert!(matches!(&none.blocks[0], Block::List(None, items) if items.is_empty()));
+    assert_eq!(paragraph(&none.blocks[1]).text, "正文");
+    // 双括号与大小写变体同样生成导航目录。
     let wiki = parse("# 标题\n\n[[toc]]\n");
     assert!(matches!(&wiki.blocks[1], Block::List(None, _)));
 }
