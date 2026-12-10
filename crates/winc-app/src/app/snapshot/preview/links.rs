@@ -64,10 +64,8 @@ fn preview_offers_to_reveal_only_documents_with_a_path() {
     app.set_preview_mode(PreviewMode::Source);
     paint(&mut app);
     let text = app.layout.text;
-    right_click(
-        &mut app,
-        (text.x + 20.0, text.y + app.fonts.line_height / 2.0),
-    );
+    let at = (text.x + 20.0, text.y + app.fonts.line_height / 2.0);
+    right_click(&mut app, at);
     assert!(matches!(
         app.overlays.context_menu.as_ref().unwrap().target,
         MenuTarget::Editor(_)
