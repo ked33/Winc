@@ -841,6 +841,9 @@ fn images_open_in_a_tab_from_the_menu() {
     std::fs::write(&path, "[![图](shot.png)](https://winc.si)\n\n后文\n").unwrap();
     let mut app = app_with(&path, false);
     paint(&mut app);
+    let markdown = app.editor.active().unwrap().id;
+    app.new_file();
+    app.activate_tab(app.editor.index_of(markdown).unwrap());
     app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
     let [(image, _)] = app.hits.markdown_pictures.clone()[..] else {
@@ -856,6 +859,11 @@ fn images_open_in_a_tab_from_the_menu() {
         "{}",
         opened.display()
     );
+    assert_eq!(app.editor.tab_count(), 3);
+    app.close_tab(app.editor.active.unwrap());
+    let active = app.editor.active().unwrap();
+    assert_eq!(active.id, markdown);
+    assert_eq!(active.preview_mode(), PreviewMode::Preview);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

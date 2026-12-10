@@ -538,17 +538,25 @@ fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.editor.tab_count(), 1);
 
-    click(&mut app, (x, y));
+    // 图片标签左侧是新建的空白标签，关闭图片后应回到 Markdown。
+    app.new_file();
+    app.activate_tab(app.editor.index_of(doc).unwrap());
+    settle(&mut app);
+    let at = image(&app);
+    click(&mut app, at);
     app.wait_for_images();
     paint(&mut app);
-    assert_eq!(app.editor.tab_count(), 2);
+    assert_eq!(app.editor.tab_count(), 3);
     assert_eq!(
         app.editor.active().unwrap().path,
         Some(dir.join("logo.svg"))
     );
     assert!(app.shown_picture().is_some());
 
-    app.open_path(&path);
+    app.close_tab(app.editor.active.unwrap());
+    let active = app.editor.active().unwrap();
+    assert_eq!(active.id, doc);
+    assert_eq!(active.preview_mode(), PreviewMode::Preview);
     settle(&mut app);
     let (x, y) = image(&app);
     command_click(&mut app, (x, y));

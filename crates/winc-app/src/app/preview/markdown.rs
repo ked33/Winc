@@ -1224,43 +1224,51 @@ impl App {
         }
     }
 
+    /// 打开链接或图片时，为当前窗格中新开的标签记录来源。
+    fn open_from_markdown(&mut self, open: impl FnOnce(&mut Self)) {
+        let source = self.editor.active().map(|d| d.id);
+        let count = self.editor.tab_count();
+        open(self);
+        // 标签立即出现；不等待读取完成，避免快速关闭时丢失来源。
+        if self.editor.tab_count() > count
+            && let Some(id) = source
+        {
+            self.editor.set_tab_opener(id);
+        }
+    }
+
     /// 在编辑器中打开预览里链接指向的本地文件。
     ///
     /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
     fn open_markdown_file(&mut self, path: &Path, url: &str) {
-        let source = self.editor.active().map(|d| (d.id, d.preview_mode()));
-        let count = self.editor.documents.len();
+        let mode = self.editor.active().map(|d| d.preview_mode());
         let anchor = url
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
-        self.open_path_then(path, move |app| {
-            let Some(doc) = app.editor.active() else {
-                return;
-            };
-            let id = doc.id;
-            if let Some((_, mode)) = source
-                && doc.can_preview()
-                && doc.preview_mode() == PreviewMode::Source
-            {
-                app.set_preview_mode(mode);
-            }
-            match anchor {
-                Some(anchor) if shown_area(app).is_none() => drop(app.go_to_heading(&anchor)),
-                Some(anchor) => {
-                    app.preview.markdown.pending_anchor = Some((id, anchor));
-                    app.preview.markdown.pending_anchor_jump = None;
+        self.open_from_markdown(|app| {
+            app.open_path_then(path, move |app| {
+                let Some(doc) = app.editor.active() else {
+                    return;
+                };
+                let id = doc.id;
+                if let Some(mode) = mode
+                    && doc.can_preview()
+                    && doc.preview_mode() == PreviewMode::Source
+                {
+                    app.set_preview_mode(mode);
                 }
-                None => {}
-            }
+                match anchor {
+                    Some(anchor) if shown_area(app).is_none() => drop(app.go_to_heading(&anchor)),
+                    Some(anchor) => {
+                        app.preview.markdown.pending_anchor = Some((id, anchor));
+                        app.preview.markdown.pending_anchor_jump = None;
+                    }
+                    None => {}
+                }
+            });
         });
-        // 标签立即出现；不等待读取完成，避免快速关闭时丢失来源。
-        if self.editor.documents.len() > count
-            && let Some((id, _)) = source
-        {
-            self.editor.set_tab_opener(id);
-        }
     }
 
     /// 键盘焦点在预览上时（只看预览，或分栏时点击了预览）按键滚动预览，返回是否处理了该键。
@@ -1547,24 +1555,26 @@ impl App {
                 Some(ImageSlot::Ready { picture, .. }) => picture.clone(),
                 _ => None,
             };
-            self.open_memory_picture(source, picture);
+            self.open_from_markdown(|app| app.open_memory_picture(source, picture));
             return;
         }
         if targets::is_memory_path(path) {
             return;
         }
-        if image::is_svg(path) {
-            self.open_path_then(path, |app| {
-                if app.editor.active().is_some_and(|doc| {
-                    doc.preview_kind() == Some(PreviewKind::Svg)
-                        && doc.preview_mode() != PreviewMode::Preview
-                }) {
-                    app.set_preview_mode(PreviewMode::Preview);
-                }
-            });
-        } else {
-            self.open_path(path);
-        }
+        self.open_from_markdown(|app| {
+            if image::is_svg(path) {
+                app.open_path_then(path, |app| {
+                    if app.editor.active().is_some_and(|doc| {
+                        doc.preview_kind() == Some(PreviewKind::Svg)
+                            && doc.preview_mode() != PreviewMode::Preview
+                    }) {
+                        app.set_preview_mode(PreviewMode::Preview);
+                    }
+                });
+            } else {
+                app.open_path(path);
+            }
+        });
     }
 
     /// 处理预览上的右键点击；可编辑预览中已选中的链接文字也使用选区菜单。

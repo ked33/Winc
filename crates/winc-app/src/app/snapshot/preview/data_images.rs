@@ -372,8 +372,15 @@ fn data_images_share_a_resource_and_reload_without_a_file_or_network() {
 
 #[test]
 fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
-    let mut app = unsaved_preview(&format!("![红色|48]({}\n)\n\n正文\n", uri(0)));
+    let source = format!("![红色|48]({}\n)\n\n正文\n", uri(0));
+    let mut app = unsaved_preview(&source);
     let markdown = app.editor.active().unwrap().id;
+    app.new_file();
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    app.run(Command::Insert(source));
+    let other = app.editor.active().unwrap().id;
+    app.activate_tab(app.editor.index_of(markdown).unwrap());
+    settle(&mut app);
     let point = image_point(&app);
     right_click(&mut app, point);
     assert!(menu_commands(&app).contains(&(MenuCommand::CopyImage, true)));
@@ -387,7 +394,7 @@ fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
     app.wait_for_images();
     let first = app.editor.active().unwrap().id;
     assert_ne!(first, markdown);
-    assert_eq!(app.editor.tab_count(), 2);
+    assert_eq!(app.editor.tab_count(), 3);
     let memory = app.editor.active().unwrap().picture_memory.clone().unwrap();
     assert!(app.editor.active().unwrap().path.is_none());
     assert_eq!(app.shown_picture().unwrap().0.width, 1);
@@ -421,8 +428,9 @@ fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
     assert!(app.editor.document(first).unwrap().path.is_none());
     assert!(!app.editor.document(first).unwrap().is_dirty());
 
-    // 回到源文档后，重新打开同一图片应激活已有标签，不能再建一份。
-    app.activate_tab(app.editor.index_of(markdown).unwrap());
+    // 从另一个文档打开同一图片时，沿用已有标签及它记录的来源。
+    app.activate_tab(app.editor.index_of(other).unwrap());
+    app.set_preview_mode(PreviewMode::Preview);
     settle(&mut app);
     let count = app.editor.tab_count();
     let point = image_point(&app);
@@ -430,6 +438,10 @@ fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
     app.wait_for_images();
     assert_eq!(app.editor.active().unwrap().id, first);
     assert_eq!(app.editor.tab_count(), count);
+    app.close_tab(app.editor.active.unwrap());
+    let active = app.editor.active().unwrap();
+    assert_eq!(active.id, markdown);
+    assert_eq!(active.preview_mode(), PreviewMode::Preview);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
