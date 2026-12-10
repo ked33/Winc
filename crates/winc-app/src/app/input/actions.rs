@@ -385,6 +385,7 @@ impl App {
                 self.finish_live_line_insertion();
             }
             ScrollToCenter => self.recenter_caret(),
+            ScrollToTop | ScrollToBottom => self.scroll_document_to_edge(action == ScrollToBottom),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
             MoveLinesUp => editing(self, Command::MoveLines { down: false }),
@@ -939,6 +940,11 @@ impl App {
             }
             Action::RunCurrentFile if !self.may_run_active_file() => {
                 return Some(t!("cmd-unavailable-runnable-file"));
+            }
+            Action::ScrollToTop | Action::ScrollToBottom
+                if self.document_edge_scroll_target().is_none() =>
+            {
+                return Some(t!("cmd-unavailable-text-document"));
             }
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self

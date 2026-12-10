@@ -334,6 +334,10 @@ pub enum Action {
     ThemeAuto,
     ThemeLight,
     ThemeDark,
+    /// 将当前文档视口滚到顶部。
+    ScrollToTop,
+    /// 将当前文档视口滚到底部。
+    ScrollToBottom,
     ToggleStickyScroll,
     /// 开启或关闭 Vim 模式。
     ToggleVimMode,
@@ -687,7 +691,11 @@ impl Action {
             When::Terminal
         } else if matches!(
             self,
-            Action::DiffCopyToLeft | Action::DiffCopyToRight | Action::LspCodeActions
+            Action::DiffCopyToLeft
+                | Action::DiffCopyToRight
+                | Action::LspCodeActions
+                | Action::ScrollToTop
+                | Action::ScrollToBottom
         ) {
             When::Editor
         } else {

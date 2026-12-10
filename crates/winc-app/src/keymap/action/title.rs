@@ -279,6 +279,8 @@ impl Action {
             ThemeAuto => t!("cmd-theme-auto"),
             ThemeLight => t!("cmd-theme-light"),
             ThemeDark => t!("cmd-theme-dark"),
+            ScrollToTop => t!("cmd-scroll-to-top"),
+            ScrollToBottom => t!("cmd-scroll-to-bottom"),
             ToggleStickyScroll => t!("cmd-toggle-sticky-scroll"),
             ToggleVimMode => t!("cmd-toggle-vim-mode"),
             ToggleWordWrap => t!("cmd-toggle-word-wrap"),

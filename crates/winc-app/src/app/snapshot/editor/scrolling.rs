@@ -28,6 +28,34 @@ fn scroll(app: &App) -> f64 {
     app.editor.active().unwrap().scroll_line
 }
 
+#[test]
+fn document_edge_shortcuts_scroll_without_moving_the_source_selection() {
+    use crate::keymap::{KeyCode, Mods, Stroke};
+
+    use_vscode_keys();
+    let (mut app, dir) = long_file("document-edge-shortcuts");
+    app.select(35, 45);
+    let doc = app.editor.active().unwrap();
+    let (id, revision, selection, x) = (doc.id, doc.revision, doc.selection, doc.scroll_x);
+    assert!(app.max_scroll_line() > 0.0);
+
+    for (key, bottom) in [(KeyCode::PageDown, true), (KeyCode::PageUp, false)] {
+        assert!(app.on_shortcut(Stroke {
+            key,
+            mods: Mods::CTRL
+        }));
+        paint(&mut app);
+        let expected = if bottom { app.max_scroll_line() } else { 0.0 };
+        assert_eq!(scroll(&app), expected);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            (doc.id, doc.revision, doc.selection, doc.scroll_x),
+            (id, revision, selection, x)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 切换标签的跳转直接到达目标：跳转时开始的平滑滚动被取消；留在同一标签时保留。
 #[test]
 fn opening_another_tab_does_not_glide() {

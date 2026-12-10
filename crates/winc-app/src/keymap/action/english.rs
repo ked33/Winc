@@ -259,6 +259,8 @@ impl Action {
             ThemeAuto => "Theme: Auto",
             ThemeLight => "Theme: Light",
             ThemeDark => "Theme: Dark",
+            ScrollToTop => "Scroll to Top",
+            ScrollToBottom => "Scroll to Bottom",
             ToggleStickyScroll => "Toggle Editor Sticky Scroll",
             ToggleVimMode => "Toggle Vim Mode",
             ToggleWordWrap => "Toggle Word Wrap",

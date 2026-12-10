@@ -388,6 +388,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.mark(Phase::PreviewRestore);
     }
 
+    if full {
+        app.finish_markdown_edge(laid.pending());
+    }
     let finding = app.live_find_waiting();
     app.finish_live_find_frame(
         &laid,

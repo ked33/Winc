@@ -59,6 +59,46 @@ fn keys_scroll_the_full_preview() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn document_edge_shortcuts_use_the_latest_markdown_height_and_keep_selection() {
+    use crate::keymap::{KeyCode, Mods, Stroke};
+
+    use_vscode_keys();
+    let text = "A normal paragraph.\n\n".repeat(80);
+    let (mut app, dir) = live_doc("markdown-edge-shortcuts", &text);
+    app.select(2, 6);
+    settle(&mut app);
+    let selection = app.editor.active().unwrap().selection;
+    for readonly in [false, true] {
+        app.editor.active_mut().unwrap().readonly = readonly;
+        settle(&mut app);
+        let max = app.preview.markdown.max_scroll();
+        let view = app.preview.markdown.area.h;
+        assert!(max > view);
+        // 命令先看到旧的估高，实际绘制应按重排后的滚动边界到达末尾。
+        app.preview.markdown.height -= view;
+        assert!(app.on_shortcut(Stroke {
+            key: KeyCode::PageDown,
+            mods: Mods::CTRL
+        }));
+        assert!(app.preview.markdown.scroll() < max);
+        settle(&mut app);
+        assert_eq!(
+            app.preview.markdown.scroll(),
+            app.preview.markdown.max_scroll()
+        );
+        assert!(app.on_shortcut(Stroke {
+            key: KeyCode::PageUp,
+            mods: Mods::CTRL
+        }));
+        settle(&mut app);
+        assert_eq!(app.preview.markdown.scroll(), 0.0);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert_eq!(doc_text(&app), text);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 预览的滚动条可以拖动：只看预览和分栏时均可，不会选中文字；分栏时左侧随之滚动。
 #[test]
 fn the_preview_scrollbar_can_be_dragged() {

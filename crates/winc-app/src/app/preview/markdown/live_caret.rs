@@ -1171,9 +1171,13 @@ impl App {
 
     /// 在可编辑的预览中开始编辑（点击、移动光标、组字）：光标所在的块显示原文。
     pub(in crate::app) fn start_live_editing(&mut self) {
-        self.preview.markdown.scoped_selection = None;
-        self.preview.markdown.cancel_place();
-        self.preview.markdown.editing = self.editor.active().map(|d| d.id);
+        let md = &mut self.preview.markdown;
+        md.scoped_selection = None;
+        md.cancel_place();
+        if matches!(md.align, Some((_, ModeAlignment::Edge { .. }))) {
+            md.align = None;
+        }
+        md.editing = self.editor.active().map(|d| d.id);
     }
 
     /// 普通插行后清除旧的水平移动目标，并在可编辑预览中显示新行光标。

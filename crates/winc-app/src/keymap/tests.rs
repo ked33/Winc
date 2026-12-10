@@ -46,6 +46,51 @@ fn preview_mode_keys_are_listed_in_both_presets() {
 }
 
 #[test]
+fn document_edge_keys_take_priority_in_editor_contexts() {
+    for os in ALL_OS {
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            for (short, long, action, tab) in [
+                (
+                    "ctrl+pgup",
+                    "ctrl+pageup",
+                    Action::ScrollToTop,
+                    Action::PreviousTab,
+                ),
+                (
+                    "ctrl+pgdn",
+                    "ctrl+pagedown",
+                    Action::ScrollToBottom,
+                    Action::NextTab,
+                ),
+            ] {
+                let (stroke, second) = parse_spec(short).unwrap();
+                assert_eq!(parse_spec(long), Some((stroke, second)));
+                assert!(action.in_palette());
+                assert_eq!(action.unbound_scope(), When::Editor);
+                for context in [Context::Editor, Context::Markdown, Context::MarkdownTable] {
+                    let found = lookup(&table, stroke, None, context);
+                    assert!(
+                        matches!(&found, Lookup::Run(actions) if actions.first() == Some(&action)),
+                        "{os:?} {preset:?} {context:?}: {found:?}"
+                    );
+                }
+                let outside = if os != Os::Mac && preset != Preset::Idea {
+                    Lookup::Run(vec![tab])
+                } else {
+                    Lookup::None
+                };
+                assert_eq!(lookup(&table, stroke, None, Context::Tree), outside);
+                assert_eq!(
+                    lookup(&table, stroke, None, Context::Terminal),
+                    Lookup::None
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
     for os in ALL_OS {
         let cmd = if os == Os::Mac {

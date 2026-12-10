@@ -229,6 +229,8 @@ impl Action {
             | ThemeAuto
             | ThemeLight
             | ThemeDark
+            | ScrollToTop
+            | ScrollToBottom
             | ToggleStickyScroll
             | ToggleVimMode
             | ToggleWordWrap

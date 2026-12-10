@@ -318,6 +318,23 @@ impl App {
         }
     }
 
+    /// 立即定位到当前边界；只看预览时保留请求，供接下来的一帧按实际排版高度校正。
+    pub(in crate::app) fn scroll_markdown_to_edge(&mut self, bottom: bool) {
+        let Some(id) = self.editor.active().map(|doc| doc.id) else {
+            return;
+        };
+        self.settle_glide_of(ScrollTarget::Markdown);
+        let to = if bottom { f32::MAX } else { 0.0 };
+        if self.preview.markdown.doc == Some(id) {
+            self.scroll_markdown_to(to);
+        } else {
+            self.request_redraw();
+        }
+        if shown_area(self) == Some(self.layout.markdown_content()) {
+            self.preview.markdown.align = Some((id, ModeAlignment::Edge { bottom }));
+        }
+    }
+
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         if self.live_find_waiting() {
@@ -386,6 +403,8 @@ impl App {
             }
         }
         let y = match align {
+            ModeAlignment::Edge { bottom: true } => md.max_scroll(),
+            ModeAlignment::Edge { bottom: false } => 0.0,
             ModeAlignment::Top => {
                 let (line, total) = preview_line(doc, md.lines.as_deref(), doc.scroll_line);
                 laid.y_of_line(line, total)
@@ -405,22 +424,41 @@ impl App {
             }
         };
         let md = &mut self.preview.markdown;
-        let waiting = align != ModeAlignment::Top
-            && (laid.pending()
-                || md
-                    .images
-                    .values()
-                    .any(|image| matches!(image, ImageSlot::Loading)));
-        md.align = waiting.then_some((
-            id,
-            ModeAlignment::CaretWhileLoading {
-                revision: doc.revision,
-                selection: doc.selection,
-            },
-        ));
+        if !matches!(align, ModeAlignment::Edge { .. }) {
+            let waiting = align != ModeAlignment::Top
+                && (laid.pending()
+                    || md
+                        .images
+                        .values()
+                        .any(|image| matches!(image, ImageSlot::Loading)));
+            md.align = waiting.then_some((
+                id,
+                ModeAlignment::CaretWhileLoading {
+                    revision: doc.revision,
+                    selection: doc.selection,
+                },
+            ));
+        }
         md.motion = None;
         md.scroll_to(y);
         true
+    }
+
+    /// 视口补排完成后确认跳转边界，变化时在下一帧按新的高度定位。
+    pub(crate) fn finish_markdown_edge(&mut self, layout_pending: bool) {
+        let md = &mut self.preview.markdown;
+        let Some((id, ModeAlignment::Edge { bottom })) = md.align else {
+            return;
+        };
+        if md.doc != Some(id) {
+            return;
+        }
+        let to = if bottom { md.max_scroll() } else { 0.0 };
+        if md.scroll() != to {
+            self.request_redraw();
+        } else if !layout_pending {
+            md.align = None;
+        }
     }
 
     /// 分栏时源代码滚动或预览重排后，将预览滚动到对应位置。

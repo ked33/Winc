@@ -257,6 +257,8 @@ pub const ACTIONS: &[Action] = {
         ThemeAuto,
         ThemeLight,
         ThemeDark,
+        ScrollToTop,
+        ScrollToBottom,
         ToggleStickyScroll,
         ToggleVimMode,
         ToggleWordWrap,

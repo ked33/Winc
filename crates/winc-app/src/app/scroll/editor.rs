@@ -73,6 +73,38 @@ impl TopRow {
 }
 
 impl App {
+    /// 返回键盘与命令面板滚到开头或末尾所用的区域。
+    pub(in crate::app) fn document_edge_scroll_target(&self) -> Option<ScrollTarget> {
+        if self.focus == Focus::GitPanel {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if self.markdown_live() || self.markdown_focused() {
+            Some(ScrollTarget::Markdown)
+        } else {
+            (doc.shows_text() || doc.diff.is_some() || self.combined_active())
+                .then_some(ScrollTarget::Editor(doc.id))
+        }
+    }
+
+    /// 跳到文档的滚动边界，保留光标、选区和横向滚动位置。
+    pub(in crate::app) fn scroll_document_to_edge(&mut self, bottom: bool) {
+        let Some(target) = self.document_edge_scroll_target() else {
+            return;
+        };
+        self.stop_middle_scroll();
+        self.scroll.wheel.glide = None;
+        self.scroll.fling = None;
+        if target == ScrollTarget::Markdown {
+            self.scroll_markdown_to_edge(bottom);
+        } else if let Some(from) = self.editor.active().map(|doc| doc.scroll_line) {
+            let to = if bottom { self.max_scroll_line() } else { 0.0 };
+            self.set_active_scroll(to);
+            self.glide_scroll(from);
+            self.request_redraw();
+        }
+    }
+
     /// 返回 `scroll_line` 的最大值（显示行）：内容能完整显示时不滚动；否则滚动到底时，
     /// 最后一行下方留出四成屏高的空白（[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
     /// 大纲定位到 Markdown 标题时，仅将上限补足到该标题能对齐顶部。

@@ -208,6 +208,9 @@ pub(crate) struct TableBar {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModeAlignment {
     Top,
+    Edge {
+        bottom: bool,
+    },
     Caret,
     CaretWhileLoading {
         revision: u64,
