@@ -168,7 +168,8 @@ impl App {
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
     fn touch_intercepted(&self) -> bool {
-        self.overlays.alert.is_some()
+        self.markdown_image_viewer_open()
+            || self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
             || self.overlays.picker.open
@@ -431,6 +432,9 @@ impl App {
     }
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
+        if self.markdown_image_viewer_open() {
+            return Target::Blocked;
+        }
         if self.picker_chooses_form_base() {
             if let Some(target) = self.list_scrollbar_at(Scrollbar::Picker, x, y) {
                 return target;
@@ -1082,7 +1086,7 @@ impl App {
     /// 文字滚动）而鼠标未动时，原悬停目标可能已不存在或已换成其他部件；不重新判断时，下次打开
     /// 面板会高亮上次的行。判断依据刚绘制完的一帧记录的各矩形；悬停变化时再绘制一帧后即稳定。
     pub(in crate::app) fn refresh_hover(&mut self) {
-        if self.scroll.middle.is_some() {
+        if self.scroll.middle.is_some() || self.markdown_image_viewer_open() {
             return;
         }
         if !self.pointer.cursor_inside || self.settings.open || self.overlays.form_dialog.is_some()
@@ -1123,6 +1127,10 @@ impl App {
 
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
     pub(in crate::app) fn update_cursor_icon(&mut self) {
+        if let Some(icon) = self.markdown_image_viewer_cursor() {
+            self.set_cursor_icon(icon);
+            return;
+        }
         if self.update_middle_scroll_cursor() {
             return;
         }

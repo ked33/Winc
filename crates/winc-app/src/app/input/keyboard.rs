@@ -69,6 +69,9 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
+        if self.markdown_image_viewer_key(&event.logical_key, event.state, event.repeat) {
+            return;
+        }
         let trace_find_key = self.config.find_diagnostics == Some(true)
             && self.bars.find.open
             && event.state == ElementState::Pressed

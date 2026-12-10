@@ -506,7 +506,7 @@ fn switching_views_keeps_the_image_line_and_selection_through_loading() {
 }
 
 #[test]
-fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
+fn plain_image_click_shows_the_viewer_but_dragging_keeps_the_document() {
     use winit::window::CursorIcon;
 
     let dir = sample_folder("md-picture-click");
@@ -538,25 +538,30 @@ fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.editor.tab_count(), 1);
 
-    // 图片标签左侧是新建的空白标签，关闭图片后应回到 Markdown。
+    assert!(!app.markdown_image_viewer_open());
     app.new_file();
+    let other = app.editor.active.unwrap();
     app.activate_tab(app.editor.index_of(doc).unwrap());
     settle(&mut app);
     let at = image(&app);
     click(&mut app, at);
-    app.wait_for_images();
-    paint(&mut app);
-    assert_eq!(app.editor.tab_count(), 3);
-    assert_eq!(
-        app.editor.active().unwrap().path,
-        Some(dir.join("logo.svg"))
-    );
-    assert!(app.shown_picture().is_some());
+    assert!(app.markdown_image_viewer_open());
+    assert_eq!(app.editor.active().unwrap().id, doc);
+    assert_eq!(app.editor.tab_count(), 2);
+    app.wait_for_markdown_image_viewer();
+    let viewer = app.preview.markdown_image_viewer.view.as_ref().unwrap();
+    assert!(viewer.sharp.is_some());
+    assert_eq!(viewer.picture.as_ref().unwrap().format, "SVG");
 
-    app.close_tab(app.editor.active.unwrap());
-    let active = app.editor.active().unwrap();
-    assert_eq!(active.id, doc);
-    assert_eq!(active.preview_mode(), PreviewMode::Preview);
+    // 点击遮罩上的另一个标签，先关闭图片，当前标签不变。
+    let tab = app.hits.tabs.iter().find(|t| t.index == other).unwrap().tab;
+    click(&mut app, (tab.x + 10.0, tab.y + tab.h / 2.0));
+    assert!(!app.markdown_image_viewer_open());
+    assert_eq!(app.editor.active().unwrap().id, doc);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
     settle(&mut app);
     let (x, y) = image(&app);
     command_click(&mut app, (x, y));
@@ -564,6 +569,93 @@ fn plain_image_click_opens_a_tab_but_dragging_keeps_the_document() {
     assert_eq!(
         app.editor.active().unwrap().path,
         Some(dir.join("short.rs"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bitmap_viewer_at_4k_keeps_the_anchor_and_clears_old_pixels() {
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    let dir = sample_folder("md-picture-window");
+    let rgba = [186, 90, 53, 255].repeat(600 * 160);
+    let png = winc_editor::paste::encode_png(600, 160, &rgba).unwrap();
+    std::fs::write(dir.join("photo.png"), png).unwrap();
+    let path = dir.join("LONG.md");
+    let body = "正文的一段文字，便于验证查看前后的阅读位置。\n\n".repeat(300);
+    std::fs::write(&path, format!("# 图片\n\n![图](photo.png)\n\n{body}")).unwrap();
+    let mut app = app_with(&path, false);
+    app.frame.renderer = Some(offscreen(&app, (1920.0, 1080.0), 2.0));
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+    app.preview.markdown.scroll_to(24.0);
+    settle(&mut app);
+
+    let doc = app.editor.active().unwrap().id;
+    let selection = app.editor.active().unwrap().selection;
+    let scroll = app.preview.markdown.scroll();
+    let corner = (4.0, 4.0);
+    let original = pixel(&app, corner);
+    let hit = app.hits.markdown_pictures[0].0;
+    click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+    app.wait_for_markdown_image_viewer();
+    assert_eq!(app.editor.tab_count(), 1);
+    assert_eq!(app.editor.active().unwrap().id, doc);
+    let dark = pixel(&app, corner);
+    for shift in [0, 8, 16] {
+        let expected = (((original >> shift) & 255) as f32 * 0.35).round() as u32;
+        assert!(((dark >> shift) & 255).abs_diff(expected) <= 2);
+    }
+
+    let rect = |app: &App| {
+        app.preview
+            .markdown_image_viewer
+            .view
+            .as_ref()
+            .unwrap()
+            .rect(app.layout.window)
+            .unwrap()
+    };
+    let draw = |app: &mut App| {
+        let mut renderer = app.frame.renderer.take().unwrap();
+        app.declare_base(&mut renderer);
+        assert!(app.draw_scrolled(&mut renderer));
+        app.frame.renderer = Some(renderer);
+    };
+    let initial = rect(&app);
+    let anchor = (initial.x + initial.w * 0.6, initial.y + initial.h * 0.5);
+    app.on_mouse_move(anchor.0, anchor.1);
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, 6.0), TouchPhase::Moved);
+    let zoomed = rect(&app);
+    assert!(zoomed.w > app.layout.window.w);
+    assert!(((anchor.0 - zoomed.x) / zoomed.w - 0.6).abs() < 0.01);
+
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(anchor.0 + 54.0, 4.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.markdown_image_viewer_open());
+    assert!(rect(&app).x > zoomed.x);
+    draw(&mut app);
+
+    // 缩小留下的区域须恢复成同一份遮罩。与强制整帧得到的画面逐像素比较。
+    app.on_wheel_event(MouseScrollDelta::LineDelta(0.0, -8.0), TouchPhase::Moved);
+    draw(&mut app);
+    let mut renderer = app.frame.renderer.take().unwrap();
+    let partial = renderer.snapshot().unwrap().pixels.clone();
+    renderer.invalidate();
+    app.declare_base(&mut renderer);
+    assert!(app.draw_scrolled(&mut renderer));
+    assert!(partial == renderer.snapshot().unwrap().pixels);
+    app.frame.renderer = Some(renderer);
+
+    click(&mut app, corner);
+    assert!(!app.markdown_image_viewer_open());
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    assert_eq!(app.preview.markdown.scroll(), scroll);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Split
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -593,26 +685,20 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     ));
     assert_eq!(app.preview.markdown.layout.as_ref().unwrap().chars(), 0);
 
-    let tab_path = app.editor.document_path(&cached);
+    let source = app.editor.active().unwrap().id;
     let image = app.hits.markdown_pictures[0].0;
     click(&mut app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
-    app.wait_for_images();
-    paint(&mut app);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.path.as_deref(), Some(tab_path.as_path()));
-    assert_eq!(
-        app.shown_picture().map(|(p, _)| p.format),
-        Some("SVG"),
-        "{:?}",
-        doc.picture
-    );
-    app.open_path(&path);
-    settle(&mut app);
+    app.wait_for_markdown_image_viewer();
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert_eq!(app.editor.tab_count(), 1);
+    let viewer = app.preview.markdown_image_viewer.view.as_ref().unwrap();
+    assert_eq!(viewer.picture.as_ref().unwrap().format, "SVG");
 
-    // 关闭联网：显示替代文字。
+    // 关闭联网：退出查看并显示替代文字。
     app.settings_toggle(Setting::RemoteImages);
     assert_eq!(app.config.markdown_remote_images, Some(false));
     settle(&mut app);
+    assert!(!app.markdown_image_viewer_open());
     assert!(app.preview.markdown.images.is_empty());
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     assert_eq!(laid.text(0, laid.chars()), "徽章\n");

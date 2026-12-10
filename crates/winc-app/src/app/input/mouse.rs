@@ -40,6 +40,9 @@ impl App {
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
+        if self.release_markdown_image_viewer(button) {
+            return;
+        }
         if button == MouseButton::Middle && self.stop_middle_scroll() {
             return;
         }
@@ -157,8 +160,7 @@ impl App {
             && let Target::MarkdownPicture(i) = self.target_at(x, y)
             && self.hits.markdown_pictures[i].1 == path
         {
-            self.open_markdown_picture(&path);
-            self.refresh_pointer_hover();
+            self.show_markdown_image_viewer(&path);
         }
         self.update_cursor_icon();
         self.finish_press(button);
@@ -178,6 +180,9 @@ impl App {
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        if self.markdown_image_viewer_wheel(delta) {
+            return;
+        }
         self.stop_middle_scroll();
         self.pointer.markdown_picture_pressed = None;
         let fresh = self.note_wheel_gesture(delta, phase);

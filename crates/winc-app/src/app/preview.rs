@@ -110,6 +110,8 @@ pub(crate) struct PreviewState {
     pub(crate) split: images::SplitPreview,
     /// Markdown 预览（分栏或仅预览模式）。
     pub(crate) markdown: markdown::MarkdownPreview,
+    /// 窗口上的图片查看器，随源标签的预览关闭。
+    pub(crate) markdown_image_viewer: markdown::image_viewer::ImageViewer,
     /// 已打开标签的纯预览数据；不随窗格交换，不保留后台任务或图片像素。
     pub(in crate::app) markdown_cache: markdown::cache::PreviewCache,
     /// 当前标签的 PDF 预览。

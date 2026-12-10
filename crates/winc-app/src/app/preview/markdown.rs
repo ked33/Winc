@@ -40,6 +40,7 @@ pub(crate) mod diagnostics;
 pub(crate) mod drag;
 mod folds;
 pub(crate) mod idle;
+pub(crate) mod image_viewer;
 mod images;
 pub(crate) mod laid;
 pub(crate) mod links;

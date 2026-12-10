@@ -2,6 +2,7 @@
 
 use crate::app::preview::markdown::ImageSlot;
 use winc_preview::data_image::ImageUrl;
+use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 
@@ -371,7 +372,7 @@ fn data_images_share_a_resource_and_reload_without_a_file_or_network() {
 }
 
 #[test]
-fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
+fn data_images_open_in_place_and_can_also_be_exported_from_a_tab() {
     let source = format!("![红色|48]({}\n)\n\n正文\n", uri(0));
     let mut app = unsaved_preview(&source);
     let markdown = app.editor.active().unwrap().id;
@@ -391,6 +392,20 @@ fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
 
     let point = image_point(&app);
     click(&mut app, point);
+    app.wait_for_markdown_image_viewer();
+    assert_eq!(app.editor.active().unwrap().id, markdown);
+    assert_eq!(app.editor.tab_count(), 2);
+    let viewer = app.preview.markdown_image_viewer.view.as_ref().unwrap();
+    assert_eq!(viewer.picture.as_ref().unwrap().width, 1);
+    let escape = Key::Named(NamedKey::Escape);
+    assert!(app.markdown_image_viewer_key(&escape, ElementState::Pressed, false));
+    assert!(app.markdown_image_viewer_key(&escape, ElementState::Released, false));
+    settle(&mut app);
+
+    let point = image_point(&app);
+    right_click(&mut app, point);
+    assert!(menu_commands(&app).contains(&(MenuCommand::OpenImage, true)));
+    app.run_menu_command(MenuCommand::OpenImage);
     app.wait_for_images();
     let first = app.editor.active().unwrap().id;
     assert_ne!(first, markdown);
@@ -434,7 +449,8 @@ fn clicking_a_data_image_opens_a_reloadable_copyable_and_exportable_viewer() {
     settle(&mut app);
     let count = app.editor.tab_count();
     let point = image_point(&app);
-    click(&mut app, point);
+    right_click(&mut app, point);
+    app.run_menu_command(MenuCommand::OpenImage);
     app.wait_for_images();
     assert_eq!(app.editor.active().unwrap().id, first);
     assert_eq!(app.editor.tab_count(), count);

@@ -7,6 +7,9 @@ use crate::app::preview::images::{PictureCache, Raster};
 use winc_preview::image::Pixels;
 use winc_preview::svg;
 
+mod viewer;
+pub(in crate::view) use viewer::draw as draw_image_viewer;
+
 /// 棋盘格的边长（逻辑像素）。
 const CHECKER: f32 = 8.0;
 /// 预览缓存在可见部分四周多出的宽度（逻辑像素）。
@@ -390,21 +393,20 @@ fn draw_vector(
 
 /// 返回 `area` 中位于 `hole` 之外的部分：`hole` 上方、下方各一条，左右各一条；宽或高为 0 的
 /// 不返回。`hole` 为 `None` 或与 `area` 不相交时返回整个 `area`。
-fn outside(area: Rect, hole: Option<Rect>) -> Vec<Rect> {
+fn outside(area: Rect, hole: Option<Rect>) -> impl Iterator<Item = Rect> {
     let hole = hole.map(|hole| hole.intersect(area));
-    let Some(hole) = hole.filter(|hole| hole.w > 0.0 && hole.h > 0.0) else {
-        return vec![area];
+    let strips = match hole.filter(|hole| hole.w > 0.0 && hole.h > 0.0) {
+        Some(hole) => [
+            Rect::new(area.x, area.y, area.w, hole.y - area.y),
+            Rect::new(area.x, hole.bottom(), area.w, area.bottom() - hole.bottom()),
+            Rect::new(area.x, hole.y, hole.x - area.x, hole.h),
+            Rect::new(hole.right(), hole.y, area.right() - hole.right(), hole.h),
+        ],
+        None => [area, Rect::default(), Rect::default(), Rect::default()],
     };
-    let strips = [
-        Rect::new(area.x, area.y, area.w, hole.y - area.y),
-        Rect::new(area.x, hole.bottom(), area.w, area.bottom() - hole.bottom()),
-        Rect::new(area.x, hole.y, hole.x - area.x, hole.h),
-        Rect::new(hole.right(), hole.y, area.right() - hole.right(), hole.h),
-    ];
     strips
         .into_iter()
         .filter(|strip| strip.w > 0.0 && strip.h > 0.0)
-        .collect()
 }
 
 #[cfg(test)]

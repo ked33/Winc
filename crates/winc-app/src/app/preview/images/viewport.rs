@@ -75,17 +75,11 @@ impl Default for PictureView {
 /// 比可用区域大的图片按比例缩小；小的位图按原大小显示（一个图片像素对应一个逻辑像素），小的
 /// SVG 长边至少放大到 `VECTOR_MIN`。
 fn fitted(picture: &Picture, area: Rect) -> Option<(f32, f32)> {
-    let room = area.inset(MARGIN, MARGIN);
-    if room.w <= 0.0 || room.h <= 0.0 {
-        return None;
-    }
-    let (w, h) = (picture.width.max(1) as f32, picture.height.max(1) as f32);
-    let natural = match picture.source {
-        Source::Vector(_) => (VECTOR_MIN / w.max(h)).max(1.0),
-        Source::Raster(_) => 1.0,
-    };
-    let fit = (room.w / w).min(room.h / h).min(natural);
-    Some(((w * fit).max(1.0), (h * fit).max(1.0)))
+    PictureView::fit(
+        (picture.width, picture.height),
+        matches!(picture.source, Source::Vector(_)),
+        area,
+    )
 }
 
 /// 返回倍数为 `zoom` 时横向、竖直的最大滚动位置（逻辑像素）：内容超出 `area` 的宽度和高度。
@@ -125,6 +119,49 @@ fn hold(zoom: f32, at: (f32, f32), anchor: (f32, f32), fit: (f32, f32), area: Re
 }
 
 impl PictureView {
+    /// 从原始尺寸计算适应区域的大小；只拿到缩略图时也能确定布局。
+    pub(in crate::app::preview) fn fit(
+        (width, height): (u32, u32),
+        vector: bool,
+        area: Rect,
+    ) -> Option<(f32, f32)> {
+        let room = area.inset(MARGIN, MARGIN);
+        if room.w <= 0.0 || room.h <= 0.0 {
+            return None;
+        }
+        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+        let natural = if vector {
+            (VECTOR_MIN / w.max(h)).max(1.0)
+        } else {
+            1.0
+        };
+        let fit = (room.w / w).min(room.h / h).min(natural);
+        Some(((w * fit).max(1.0), (h * fit).max(1.0)))
+    }
+
+    /// 图片是否超出区域，可以平移。
+    pub(in crate::app::preview) fn pannable(&self, fit: (f32, f32), area: Rect) -> bool {
+        let (across, down) = range(self.zoom, fit, area);
+        across > 0.0 || down > 0.0
+    }
+
+    /// 即时等比缩放，维持锚点处的图像位置。返回缩放倍数是否改变。
+    pub(in crate::app::preview) fn scale_by(
+        &mut self,
+        factor: f32,
+        anchor: (f32, f32),
+        (fit, area): ((f32, f32), Rect),
+        edge_limit: f32,
+    ) -> bool {
+        let limit = (edge_limit / fit.0.max(fit.1)).clamp(1.0, ZOOMS[ZOOMS.len() - 1]);
+        let zoom = (self.zoom * factor).clamp(ZOOMS[0], limit);
+        if zoom == self.zoom {
+            return false;
+        }
+        self.zoom_to(zoom, anchor, (fit, area), None);
+        true
+    }
+
     /// 返回图片 `picture` 这一帧在预览区域 `area` 中的位置（窗口坐标，逻辑像素）；`area` 容不下
     /// 留白时返回 `None`。缩放过渡期间倍数逐帧变化，过渡的锚点处保持不动。
     pub(crate) fn rect(&self, picture: &Picture, area: Rect) -> Option<Rect> {
@@ -137,7 +174,7 @@ impl PictureView {
     }
 
     /// 同 [`Self::rect`]，`fit` 为图片适应 `area` 时的大小。
-    fn place(&self, fit: (f32, f32), area: Rect) -> Rect {
+    pub(in crate::app::preview) fn place(&self, fit: (f32, f32), area: Rect) -> Rect {
         match self.zoom_motion {
             Some(m) => {
                 let zoom = m.clock.between(m.from, self.zoom);
@@ -150,7 +187,12 @@ impl PictureView {
     /// 横向滚动 `dx`、竖直滚动 `dy`（逻辑像素，向右、向下滚动为负），限制在内容的范围内。
     ///
     /// 缩放过渡立即结束：过渡期间的位置由锚点决定，无法同时跟随滚动。
-    fn scroll_by(&mut self, (dx, dy): (f32, f32), fit: (f32, f32), area: Rect) {
+    pub(in crate::app::preview) fn scroll_by(
+        &mut self,
+        (dx, dy): (f32, f32),
+        fit: (f32, f32),
+        area: Rect,
+    ) {
         self.zoom_motion = None;
         let max = range(self.zoom, fit, area);
         self.scroll = (
@@ -257,10 +299,8 @@ impl App {
 
     /// 图片是否超出预览区域，可以滚动或拖动。
     pub(in crate::app) fn picture_pannable(&self) -> bool {
-        self.picture_fit().is_some_and(|(fit, area)| {
-            let (across, down) = range(self.preview.picture_view.zoom, fit, area);
-            across > 0.0 || down > 0.0
-        })
+        self.picture_fit()
+            .is_some_and(|(fit, area)| self.preview.picture_view.pannable(fit, area))
     }
 
     /// 把图片横向滚动 `dx`、竖直滚动 `dy`（逻辑像素，向右、向下滚动为负）。

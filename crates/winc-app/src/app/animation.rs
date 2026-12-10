@@ -726,6 +726,9 @@ impl App {
 
     /// 是否有动画正在进行，包括滚动条的交互颜色过渡。
     pub(super) fn animating(&self) -> bool {
+        if self.markdown_image_viewer_open() {
+            return false;
+        }
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
             || self.panes.motion.is_some()

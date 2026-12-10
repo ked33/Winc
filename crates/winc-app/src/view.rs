@@ -191,8 +191,11 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
-    if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
+    // 模态浮层持有窗口底图时，直接从快照开始绘制。
+    if editor::draw_image_viewer(app, frame, false)
+        || settings::draw_cached(app, frame)
+        || settings::draw_scrolling(app, frame)
+    {
         return;
     }
     // 上一帧没有绘制或内容已改变的语言提示卡片回到顶部，其中的选区清除。
@@ -325,7 +328,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 若干帧完成淡出，因此每帧都调用绘制。
     let modal = app.popup().is_some() || app.overlays.alert.is_some();
     draw_modal(app, frame);
-    if modal {
+    if modal || editor::draw_image_viewer(app, frame, true) {
         return;
     }
     // 鼠标在其他窗格上时，提示按那个窗格的标签和按钮写。

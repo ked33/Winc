@@ -13,7 +13,7 @@ pub(super) enum ImageFailure {
 }
 
 impl ImageFailure {
-    fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::Download => t!("preview-markdown-image-download-failed"),
             Self::ReadDecode => t!("preview-markdown-image-read-failed"),
@@ -182,7 +182,8 @@ impl App {
         path: &Path,
         url: &str,
         retry: bool,
-    ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, ImageFailure> + Send + 'static {
+    ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, ImageFailure> + Send + 'static + use<>
+    {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();

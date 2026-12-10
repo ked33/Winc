@@ -148,6 +148,7 @@ impl App {
             && self.window.focused
             && !self.unseen()
             && !self.settings.open
+            && !self.markdown_image_viewer_open()
             && self.overlays.context_menu.is_none()
             && !self.panes.drawing_background
             && matches!(self.pointer.drag, Drag::None)

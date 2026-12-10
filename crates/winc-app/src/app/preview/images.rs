@@ -271,6 +271,7 @@ impl App {
     pub(crate) fn advance_images(&mut self) {
         self.release_hidden_pictures();
         self.advance_previews();
+        self.advance_markdown_image_viewer();
     }
 
     /// 推进当前标签的各种预览：收下后台完成的结果，提交落后的解析、读取和绘制任务。
@@ -418,14 +419,7 @@ impl App {
             Arc::clone(picture),
         );
         winc_editor::background::spawn(move || {
-            let raster = Raster {
-                pixels: match &picture.source {
-                    Source::Vector(drawing) => drawing.render_region(size, region),
-                    Source::Raster(pixels) => pixels.bilinear_region(size, region),
-                },
-                size,
-                origin: (region[0], region[1]),
-            };
+            let raster = Raster::render(&picture, size, region);
             if sender.send((id, picture, raster, base)).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -456,6 +450,7 @@ impl App {
             self.accept_saved_memory_picture(saved);
         }
         self.poll_markdown();
+        self.advance_markdown_image_viewer();
         self.poll_pdf();
         self.poll_tables();
         self.poll_wallpaper();
@@ -674,6 +669,26 @@ pub(crate) struct Raster {
 }
 
 impl Raster {
+    /// 在后台绘制给定范围。适应窗口时的整图缩小沿用按面积采样。
+    pub(super) fn render(picture: &Picture, size: (u32, u32), region: [u32; 4]) -> Self {
+        let pixels = match &picture.source {
+            Source::Vector(drawing) => drawing.render_region(size, region),
+            Source::Raster(pixels)
+                if region == [0, 0, size.0, size.1]
+                    && size.0 <= pixels.width
+                    && size.1 <= pixels.height =>
+            {
+                picture.render(size.0, size.1)
+            }
+            Source::Raster(pixels) => pixels.bilinear_region(size, region),
+        };
+        Self {
+            pixels,
+            size,
+            origin: (region[0], region[1]),
+        }
+    }
+
     /// 当前缓存是否按目标大小绘制，并且覆盖所需的部分（物理像素）。
     pub(crate) fn covers(&self, size: (u32, u32), [x0, y0, x1, y1]: [u32; 4]) -> bool {
         self.size == size

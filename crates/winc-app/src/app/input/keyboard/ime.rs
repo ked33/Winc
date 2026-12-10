@@ -21,8 +21,8 @@ impl App {
         if matches!(ime, Ime::Enabled) {
             self.ime.last_area = None;
         }
-        // 窗口内的提示框拦截按键时，输入法的文字同样不交给它下面的编辑区和输入框。
-        if self.overlays.alert.is_some() {
+        // 提示框与图片浮层接管键盘时，同时拦截输入法提交。
+        if self.overlays.alert.is_some() || self.markdown_image_viewer_open() {
             self.ime.preedit.clear();
             self.ime.field_preedit.clear();
             return;
@@ -93,6 +93,9 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
+        if self.markdown_image_viewer_open() {
+            return false;
+        }
         match self.focus {
             Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),

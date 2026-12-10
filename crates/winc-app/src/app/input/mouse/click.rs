@@ -7,6 +7,9 @@ use crate::app::git::panel::PanelHit;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        if self.press_markdown_image_viewer(button) {
+            return;
+        }
         self.stop_middle_scroll();
         self.pointer.markdown_picture_pressed = None;
         self.mouse_pressed(button);
@@ -727,7 +730,7 @@ impl App {
     ///
     /// 当前点击由触摸点按产生时取 [`touch::TAP_SLOP`]，容纳两次落指之间的位置偏差；
     /// 鼠标点击取 4 逻辑像素，容纳按下与松开之间指针的轻微移动。
-    pub(super) fn repeat_slop(&self) -> f32 {
+    pub(in crate::app) fn repeat_slop(&self) -> f32 {
         if self.touch.tapping {
             touch::TAP_SLOP
         } else {

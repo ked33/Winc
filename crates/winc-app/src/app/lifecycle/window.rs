@@ -953,6 +953,10 @@ impl App {
             .get_mut()
             .sync_fonts(renderer.font_system().revision());
         self.sync_wallpaper(renderer);
+        self.validate_markdown_image_viewer();
+        if self.declare_markdown_image_viewer_frame(renderer) {
+            return;
+        }
         let (window, scale) = (self.layout.window, renderer.scale());
         if self.settings_reuses_base(window, scale) {
             // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
@@ -992,7 +996,9 @@ impl App {
         self.git_follow_active();
         self.relayout();
         self.run_when_loaded();
-        self.advance_search();
+        if !self.markdown_image_viewer_open() {
+            self.advance_search();
+        }
         self.advance_images();
         if let Some(diagnostics) = &mut self.frame.window_diagnostics {
             diagnostics.end_prepare();
@@ -1050,6 +1056,7 @@ impl App {
             self.observe_find_frame(scroll, drawn);
         }
         self.end_markdown_diagnostic_frame(timings);
+        self.finish_markdown_image_viewer_frame(renderer, drawn);
         drawn
     }
 
@@ -1131,12 +1138,15 @@ impl App {
         // 高亮状态尚未推算完、大文件尚未搜完时，马上绘制下一帧，不按刷新率等：每帧本身有预算
         // （括号对 `BRACKET_BUDGET` 行、查找一个 8 ms 的时间片），已经不比刷新间隔短，按刷新率
         // 等反而常常错过一次刷新。
-        let searching =
-            self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
-        self.frame.dirty |=
-            self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
-        // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
-        self.frame.dirty |= self.terminal_find_tick();
+        if !self.markdown_image_viewer_open() {
+            let searching = self.bars.find.open
+                || self.bars.find.pending_jump.is_some()
+                || self.vim_highlights();
+            self.frame.dirty |=
+                self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
+            // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
+            self.frame.dirty |= self.terminal_find_tick();
+        }
         // 动画帧按显示器的刷新率安排。winit 在 macOS 上请求重画后立即绘制，不等待屏幕刷新，
         // 因此不能直接置 `dirty`，否则绘制频率会远高于刷新率。
         self.schedule_frame(started);
