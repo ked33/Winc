@@ -119,12 +119,10 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        let finding = self.live_find_waiting();
         let md = &mut self.preview.markdown;
         md.places.full = full && doc.unsupported != Some(winc_editor::Unsupported::Epub);
-        if !md.places.full
-            || md.align.is_some_and(|(id, _)| id == doc.id)
-            || md.pending_find.is_some_and(|(id, ..)| id == doc.id)
-        {
+        if !md.places.full || md.align.is_some_and(|(id, _)| id == doc.id) || finding {
             md.cancel_place();
             return;
         }

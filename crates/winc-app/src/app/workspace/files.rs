@@ -596,6 +596,7 @@ impl App {
         let index = self.editor.bring(index);
 
         if self.editor.active != Some(index) {
+            self.cancel_live_find_match();
             self.auto_save_active();
         }
         self.editor.active = Some(index);

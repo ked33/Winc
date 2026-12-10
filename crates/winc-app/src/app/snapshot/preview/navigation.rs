@@ -459,6 +459,105 @@ fn find_diagnostics_link_a_preview_jump_to_the_painted_match() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn live_find_lands_after_scroll_and_match_coordinates_are_corrected() {
+    use crate::app::animation::{SCROLL_GLIDE, ease_out};
+    use std::time::Duration;
+
+    let gap = "An ordinary paragraph.\n\n".repeat(48);
+    let text = format!("{gap}needle first\n\n{gap}needle second\n\n{gap}needle third\n\n{gap}");
+    let (mut app, dir) = live_doc("md-find-corrected-glide", &text);
+    app.config.ui_animations = Some(false);
+    app.config.smooth_scrolling = Some(true);
+    app.config.markdown_stop_offscreen_layout = Some(false);
+    app.open_search(false);
+    app.bars.find.input.set_text("needle");
+    app.bars.search.query = "needle".into();
+    app.search_changed();
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(0));
+    let first = app.preview.markdown.scroll();
+    app.find_next(false);
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(1));
+    let second = app.preview.markdown.scroll();
+    let view = app.preview.markdown.area.h;
+    assert!(second - first > view);
+
+    let tick = |app: &mut App, elapsed| {
+        app.bars.find.live_find_clock = Some(crate::app::Clock::frozen(elapsed, SCROLL_GLIDE));
+    };
+    tick(&mut app, Duration::ZERO);
+    app.find_next(true);
+    draw_deferred_find(&mut app);
+    assert_eq!(app.bars.search.current, Some(0));
+    assert!(app.live_find_scrolling());
+
+    // 模拟两处命中之间的估高校正：当前视口移位，第 1 处坐标不变。
+    let middle = Duration::from_millis(32);
+    tick(&mut app, middle);
+    let frame = app.begin_scroll_frame();
+    let corrected = app.preview.markdown.scroll() + view;
+    app.preview.markdown.set_scroll(corrected);
+    let laid = app.preview.markdown.layout.take().unwrap();
+    app.finish_live_find_frame(&laid, true);
+    app.preview.markdown.layout = Some(laid);
+    app.end_scroll_frame(frame);
+    assert!(app.live_find_scrolling());
+
+    let later = Duration::from_millis(64);
+    tick(&mut app, later);
+    let frame = app.begin_scroll_frame();
+    let remaining = (later - middle).as_secs_f32() / (SCROLL_GLIDE - middle).as_secs_f32();
+    let expected = corrected + (first - corrected) * ease_out(remaining);
+    let shown = app.preview.markdown.scroll();
+    assert!((shown - expected).abs() < 1.0, "{shown} != {expected}");
+    app.end_scroll_frame(frame);
+
+    // 最后一帧中，匹配之前的块也可能变高，把匹配移出原来的落点。
+    tick(&mut app, SCROLL_GLIDE);
+    let frame = app.begin_scroll_frame();
+    let md = &mut app.preview.markdown;
+    let old_goal = md.scroll();
+    let mut laid = md.layout.take().unwrap();
+    let block = laid
+        .ranges
+        .iter()
+        .rposition(|range| range.contains(&gap.len()))
+        .unwrap();
+    let growth = 2.0 * view;
+    for top in &mut laid.tops[block..] {
+        *top += growth;
+    }
+    laid.height += growth;
+    md.height += growth;
+    laid.caret.set(None);
+    app.finish_live_find_frame(&laid, true);
+    app.preview.markdown.layout = Some(laid);
+    app.end_scroll_frame(frame);
+    assert!(app.live_find_waiting());
+
+    draw_deferred_find(&mut app);
+    assert!(!app.live_find_waiting());
+    let md = &app.preview.markdown;
+    let (_, y, h) = md.layout.as_ref().unwrap().caret_point(gap.len()).unwrap();
+    let screen_y = md.area.y + y - md.scroll();
+    assert!((md.scroll() - old_goal - growth).abs() < 1.0);
+    assert!(screen_y >= app.layout.search.bottom() && screen_y + h <= md.area.bottom());
+
+    tick(&mut app, Duration::ZERO);
+    app.find_next(false);
+    draw_deferred_find(&mut app);
+    assert!(app.live_find_scrolling());
+    app.scroll_markdown_to(0.0);
+    tick(&mut app, SCROLL_GLIDE);
+    draw_deferred_find(&mut app);
+    assert!(!app.live_find_waiting());
+    assert!(app.preview.markdown.scroll() < 1.0);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn deferred_find_preview(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let path = dir.join("WAITING.md");

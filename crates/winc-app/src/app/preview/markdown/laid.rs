@@ -508,7 +508,7 @@ impl Laid {
                 .pending_anchor
                 .as_ref()
                 .is_some_and(|(doc, _)| *doc == id)
-            || md.pending_find.is_some()
+            || app.live_find_waiting()
             || app.live_dragging()
         {
             return 0.0;

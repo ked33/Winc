@@ -197,7 +197,6 @@ impl App {
         self.bars.find.open = false;
         self.clear_find_position();
         self.bars.find.top_inset = None;
-        self.cancel_live_find_match();
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
         self.ime.field_preedit.clear();
@@ -428,6 +427,7 @@ impl App {
     /// 处理查找内容的变化：沿用本轮输入的固定起点，优先选中包含起点的结果。
     pub(in crate::app) fn search_changed(&mut self) {
         self.finish_find_trace("query_changed");
+        self.cancel_live_find_match();
         self.bars.find.pending_markdown = None;
         if let Some((_, selection)) = self.update_diff_find() {
             self.find_from_anchor(selection.from());
@@ -542,6 +542,7 @@ impl App {
         self.bars.find.anchor = None;
         self.bars.find.pending_jump = None;
         self.bars.find.pending_markdown = None;
+        self.cancel_live_find_match();
     }
 
     /// 当前无可搜索文档时停止旧文档的扫描，避免每帧为空任务重绘。
@@ -1087,6 +1088,11 @@ pub struct FindBar {
     pub(in crate::app) pending_jump: Option<(FindContext, usize, FindJump)>,
     /// 尚未产生完整预览文字时等待的定位；关闭查找、切换文档或改动原文后取消。
     pending_markdown: Option<DeferredMarkdownFind>,
+    /// 可编辑预览选中结果后，直到最终落点绘制前保留原文目标。
+    pub(in crate::app) live_match: Option<crate::app::preview::markdown::live_find::LiveFind>,
+    /// 无窗口的绘制测试使用固定时钟，复现中途和末帧的补排。
+    #[cfg(test)]
+    pub(in crate::app) live_find_clock: Option<crate::app::Clock>,
     /// 查找条中的查找输入；内容变化后同步到 `search.query`。
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。

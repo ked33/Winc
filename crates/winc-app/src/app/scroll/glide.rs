@@ -157,6 +157,9 @@ impl App {
             self.settle_editor_glide();
             return;
         }
+        if target == ScrollTarget::Markdown && self.live_find_waiting() {
+            self.cancel_live_find_match();
+        }
         let Some(i) = self
             .scroll
             .pane_glides
@@ -175,6 +178,7 @@ impl App {
     ///
     /// 在按下鼠标、开始触摸、拖动滚动条时调用，使命中测试与屏幕上看到的内容一致。
     pub(in crate::app) fn settle_glides(&mut self) {
+        self.cancel_live_find_match();
         self.scroll.wheel.glide = None;
         self.scroll.fling = None;
         self.settle_editor_glide();
@@ -188,6 +192,7 @@ impl App {
     /// 绘制后由 [`Self::end_scroll_frame`] 换回目标位置。正在折叠或展开时取消编辑区的平滑滚动，
     /// 因为折叠动画假定滚动位置不变。
     pub(in crate::app) fn begin_scroll_frame(&mut self) -> ScrollFrame {
+        self.advance_live_find_scroll();
         if self.motion.fold_motion.is_some() {
             self.scroll.glide = None;
         }

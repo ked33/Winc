@@ -640,6 +640,9 @@ impl App {
             }
             PreviewMode::Source => {}
         }
+        if old != mode {
+            self.cancel_live_find_match();
+        }
         if center_caret {
             self.focus = crate::app::Focus::Editor;
             self.scroll.glide = None;

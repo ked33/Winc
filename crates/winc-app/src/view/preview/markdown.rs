@@ -315,7 +315,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .ensure(&laid, &parsed, frame, fit_mode);
     }
     laid.left = left;
-    if laid.pad != pad {
+    let pad_changed = laid.pad != pad;
+    if pad_changed {
         laid.caret.set(None);
     }
     laid.pad = pad;
@@ -345,9 +346,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let full = area == app.layout.markdown_content();
     let aligned = full && app.align_markdown_mode(&laid, changed);
-    if app.restore_markdown_place(&mut laid, changed) || compensated || aligned {
-        app.refresh_markdown_window(frame, &mut laid, &parsed, live);
-    }
+    let restored = app.restore_markdown_place(&mut laid, changed) || compensated || aligned;
+    let restore_refreshed =
+        restored && app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     app.preview.markdown.layout = Some(laid);
     app.finish_markdown_selection();
     app.follow_live_caret(keep_scroll || aligned);
@@ -371,7 +372,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         laid.stop_offscreen && app.refresh_markdown_window(frame, &mut laid, &parsed, live);
     // 模式/阅读位置恢复、查找和分栏同步都可能在 resolve 之后改变滚动位置。
     // 在最终视口补齐目录，避免等下一次用户输入才出现目标条目。
-    if laid.refresh_tocs(app, frame, &parsed, pad) || refreshed {
+    let tocs_refreshed = laid.refresh_tocs(app, frame, &parsed, pad);
+    if tocs_refreshed || refreshed {
         let extra = if app.markdown_live() && laid.height + pad * 2.0 > area.h {
             area.h * crate::layout::OVERSCROLL
         } else {
@@ -386,10 +388,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.mark(Phase::PreviewRestore);
     }
 
+    let finding = app.live_find_waiting();
+    app.finish_live_find_frame(
+        &laid,
+        changed || pad_changed || restore_refreshed || refreshed || tocs_refreshed,
+    );
     let max = (app.preview.markdown.height - area.h).max(0.0);
     let scroll = app.preview.markdown.scroll().min(max);
     let origin_y = area.y + pad - scroll;
-    if let Some((before, slide, reordered)) = before.filter(|_| !align_outline && !aligned) {
+    if let Some((before, slide, reordered)) =
+        before.filter(|_| !align_outline && !aligned && !finding)
+    {
         let muted = p.text_muted;
         let mut moves = before.motion(&laid, scroll, muted, slide, reordered);
         app.carry_drag_release(&before, &laid, scroll, &mut moves);

@@ -759,6 +759,7 @@ impl App {
             || self.preview.markdown.toc_glow.is_some()
             || self.git.commit.history.card_slide.is_some()
             || self.preview.markdown.catch_up.pending
+            || self.live_find_scrolling()
             || self.preview.markdown.toc_pin.is_some()
             || self.preview.markdown.toc_flash.is_some()
             || self.preview.markdown.anchor_flash.is_some()

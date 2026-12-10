@@ -282,10 +282,12 @@ impl App {
             self.live_find_waiting(),
         );
         let gliding = if markdown {
-            self.scroll
-                .pane_glides
-                .iter()
-                .any(|glide| glide.target == ScrollTarget::Markdown)
+            self.live_find_scrolling()
+                || self
+                    .scroll
+                    .pane_glides
+                    .iter()
+                    .any(|glide| glide.target == ScrollTarget::Markdown)
         } else {
             self.scroll.glide.is_some()
         };
