@@ -278,3 +278,119 @@ fn empty_inline_html_tags_keep_the_existing_empty_item_fallback() {
     assert!(inline.text.is_empty());
     assert!(!items[0].bare);
 }
+
+#[test]
+fn parsed_inline_context_preserves_external_image_and_link_definitions() {
+    let source = "前 ![**图片**][image] 和 [链接][link]\n\n[image]: data:image/png;base64,////\n[link]: https://example.test/path\n";
+    let parsed = parse(source);
+    let Block::Paragraph(original) = &parsed.blocks[0] else {
+        panic!("引用图片和链接应在同一段落");
+    };
+    let text = source.split("\n\n").next().unwrap();
+    for caret in text.char_indices().map(|(at, _)| at).chain([text.len()]) {
+        let Block::Paragraph(shown) = reveal_with_inline(text, Some(caret), None, original, 0)
+        else {
+            panic!("上下文排版必须返回段落");
+        };
+        assert_eq!(shown.text, format!("前 {IMAGE_MARK} 和 链接"));
+        assert_eq!(shown.images, original.images);
+        assert_eq!(shown.links, original.links);
+        for (at, _) in shown.text.char_indices() {
+            assert_eq!(shown.char_source_of(at), original.char_source_of(at));
+        }
+    }
+    let at = text.find("![").unwrap();
+    let Block::Paragraph(shown) = reveal_with_inline(text, Some(at), Some("中"), original, 0)
+    else {
+        panic!();
+    };
+    assert_eq!(shown.text, format!("前 中{IMAGE_MARK} 和 链接"));
+    assert_eq!(shown.char_source_of("前 ".len()), Some(at));
+    assert_eq!(shown.char_source_of("前 中".len()), Some(at));
+}
+
+#[test]
+fn parsed_table_cell_context_does_not_turn_inline_content_into_blocks() {
+    for cell in [
+        "- ![图片](data:image/png;base64,////)",
+        "> <img src='data:image/png;base64,////'>",
+        "<table><tr><td><img src='data:image/png;base64,////'></td></tr></table>",
+        "![图片][image] [链接][link]",
+    ] {
+        let source = format!(
+            "| 列 |\n|---|\n| {cell} |\n\n[image]: data:image/png;base64,////\n[link]: https://example.test\n"
+        );
+        let parsed = parse(&source);
+        let Block::Table(_, rows, _) = &parsed.blocks[0] else {
+            panic!("测试必须保持 GFM 表格");
+        };
+        let original = &rows[1][0];
+        assert_eq!(original.images.len(), 1, "{cell}");
+        let start = source.find(cell).unwrap() - parsed.ranges[0].start;
+        for caret in cell.char_indices().map(|(at, _)| at).chain([cell.len()]) {
+            let Block::Paragraph(shown) =
+                reveal_with_inline(cell, Some(caret), None, original, start)
+            else {
+                panic!();
+            };
+            assert_eq!(shown.text, original.text, "{cell}, caret={caret}");
+            assert_eq!(shown.images, original.images);
+            assert_eq!(shown.links, original.links);
+            for (at, _) in shown.text.char_indices() {
+                assert_eq!(
+                    shown.char_source_of(at).map(|s| s + start),
+                    original.char_source_of(at)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn parsed_context_keeps_container_source_positions_and_typed_edge_spaces() {
+    for ending in ["\n", "\r\n"] {
+        let source = "> 前 ![图片][image]\n> 后 [链接][link]  \n\n[image]: data:image/png;base64,////\n[link]: https://example.test\n".replace('\n', ending);
+        let parsed = parse(&source);
+        let Block::Quote(_, blocks) = &parsed.blocks[0] else {
+            panic!()
+        };
+        let Block::Paragraph(original) = &blocks[0] else {
+            panic!()
+        };
+        let leaf = parsed.leaves.iter().find(|leaf| leaf.prose).unwrap();
+        let text = source[leaf.range.clone()].trim_end_matches(['\n', '\r']);
+        let start = leaf.range.start - parsed.ranges[0].start;
+        let Block::Paragraph(shown) =
+            reveal_with_inline(text, Some(text.len()), None, original, start)
+        else {
+            panic!()
+        };
+        assert!(
+            shown.text.ends_with("链接 "),
+            "{ending:?}: {:?}",
+            shown.text
+        );
+        assert_eq!(shown.images.len(), 1);
+        let at = shown.text.find('后').unwrap();
+        assert_eq!(
+            shown
+                .char_source_of(at)
+                .map(|offset| leaf.range.start + offset),
+            source.find('后')
+        );
+        let at = text.find('后').unwrap();
+        let Block::Paragraph(composed) =
+            reveal_with_inline(text, Some(at), Some("中"), original, start)
+        else {
+            panic!()
+        };
+        assert!(composed.text.contains("中后"));
+        let at = composed.text.find('中').unwrap();
+        assert_eq!(
+            composed
+                .char_source_of(at)
+                .map(|offset| leaf.range.start + offset),
+            source.find('后')
+        );
+    }
+}

@@ -3,6 +3,7 @@
 //!
 //! 按当前原文解析，不等待后台解析；标记隐藏后文字仍逐字对应原文，编辑作用于源文档。
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
@@ -54,6 +55,54 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         _ => return Block::Paragraph(lines.verbatim()),
     };
     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
+    let inline = reveal_parsed(&lines, caret, insert, inline, base);
+    match heading {
+        Some(level) => Block::Heading(level, inline),
+        None => Block::Paragraph(inline),
+    }
+}
+
+/// 以同一版本的已解析行内内容生成活动段落或单元格，保留文档级引用和原来的行内语法环境。
+///
+/// `text` 是当前叶子或单元格的原文；`source_start` 是它在 `inline` 所属顶层块中的起点。
+/// 不重新将单元格当独立 Markdown 块解析，因此 `- `、引用图片和行内 HTML 不会因点击展开
+/// 源码。返回段落的对照相对于 `text`；标题层级由调用方从原块恢复。
+///
+/// 调用方必须保证 `inline` 与 `text` 来自同一版本；原文已改变而解析尚未更新时应保留原布局。
+/// 对照超出当前片段时回到按当前原文解析，避免使用失效的字节位置。
+pub fn reveal_with_inline(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    inline: &Inline,
+    source_start: usize,
+) -> Block {
+    let Some(base) = inline.source.checked_sub(source_start) else {
+        return reveal(text, caret, insert);
+    };
+    if inline.map.0.iter().any(|anchor| {
+        let start = base + anchor.source as usize;
+        let end = start + anchor.len as usize;
+        !text.is_char_boundary(start) || !text.is_char_boundary(end)
+    }) {
+        return reveal(text, caret, insert);
+    }
+    // 现有对照已经包含列表、引用和换行前缀；不要再次剥离并改变其语法环境。
+    let lines = Lines {
+        plain: Cow::Borrowed(text),
+        starts: vec![(0, 0)],
+    };
+    Block::Paragraph(reveal_parsed(&lines, caret, insert, inline, base))
+}
+
+fn reveal_parsed(
+    lines: &Lines<'_>,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    inline: &Inline,
+    base: usize,
+) -> Inline {
+    let plain = &lines.plain;
     let elements = elements(plain);
     let mut out = Out {
         insert: caret.zip(insert).map(|(at, text)| (at, text.to_owned())),
@@ -64,7 +113,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
     // 已写入的文字和已处理的原文（相对 `plain`）的末尾位置。
     let (mut t, mut s) = (0, 0);
     let emit = |out: &mut Out, gap: Range<usize>, made: Range<usize>| {
-        out.gap(plain, gap, &elements, caret, &lines);
+        out.gap(plain, gap, &elements, caret, lines);
         out.copy(inline, made, None, &elements, caret);
     };
     for a in anchors {
@@ -73,7 +122,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         t = t.max(at);
         s = s.max(src);
         if len > 0 {
-            out.copy(inline, at..at + len, Some((src, &lines)), &elements, caret);
+            out.copy(inline, at..at + len, Some((src, lines)), &elements, caret);
             t = at + len;
             s = s.max(src + len);
         } else {
@@ -96,7 +145,7 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
             image.source_len = u32::try_from(len).unwrap_or(0);
         }
     }
-    let inline = Inline {
+    Inline {
         text: out.text,
         runs: out.runs,
         links: inline.links.clone(),
@@ -105,10 +154,6 @@ pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
         map: out.map,
         ids: inline.ids.clone(),
         source: 0,
-    };
-    match heading {
-        Some(level) => Block::Heading(level, inline),
-        None => Block::Paragraph(inline),
     }
 }
 
@@ -168,15 +213,15 @@ fn touches(range: &Range<usize>, caret: Option<usize>) -> bool {
 }
 
 /// 去掉续行开头引用 `>` 和缩进后的原文，以及它与原文的对应关系。
-pub(super) struct Lines {
-    pub(super) plain: String,
+pub(super) struct Lines<'a> {
+    pub(super) plain: Cow<'a, str>,
     /// 各行在 `plain` 和原文中的起点（字节偏移）。
     starts: Vec<(usize, usize)>,
 }
 
-impl Lines {
+impl Lines<'_> {
     /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
-    pub(super) fn strip(text: &str) -> Lines {
+    pub(super) fn strip(text: &str) -> Lines<'_> {
         let mut plain = String::with_capacity(text.len());
         let mut starts = Vec::new();
         let mut start = 0;
@@ -200,7 +245,10 @@ impl Lines {
             plain.push_str(&line[skip..]);
             start += line.len() + 1;
         }
-        Lines { plain, starts }
+        Lines {
+            plain: Cow::Owned(plain),
+            starts,
+        }
     }
 
     /// 返回 `plain` 中的位置在原文中的位置；行间的换行对应原文的换行。
@@ -292,7 +340,7 @@ impl Out {
         &mut self,
         inline: &Inline,
         range: Range<usize>,
-        source: Option<(usize, &Lines)>,
+        source: Option<(usize, &Lines<'_>)>,
         elements: &[Range<usize>],
         caret: Option<usize>,
     ) {
@@ -324,7 +372,7 @@ impl Out {
         gap: Range<usize>,
         elements: &[Range<usize>],
         caret: Option<usize>,
-        lines: &Lines,
+        lines: &Lines<'_>,
     ) {
         let mut chars = plain[gap.clone()].char_indices().peekable();
         while let Some((i, c)) = chars.next() {

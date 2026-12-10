@@ -102,3 +102,49 @@ fn ordinary_html_and_fenced_html_keep_source_editing() {
         );
     }
 }
+
+#[test]
+fn trailing_html_gap_is_anchored_once_after_the_container() {
+    for text in [
+        "<div><img src='a.png'></div>\n",
+        "<ul><li><img src='a.png'></li><li><img src='a.png'></li></ul>\n",
+        "<table><tr><td><img src='a.png'></td><td><img src='a.png'></td></tr></table>\n",
+    ] {
+        let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+        let known = images();
+        let ordinary = lay_with(text, 500.0, &known);
+        let active = lay_sized_raw_in(
+            &mut renderer,
+            text,
+            500.0,
+            &known,
+            (0.0, 0.0),
+            16.0,
+            &mut |range| {
+                let source = &text[range];
+                let mut raw = Raw::new(
+                    source.into(),
+                    0..source.len(),
+                    source.len(),
+                    Drift::NONE,
+                    source.len(),
+                    true,
+                    None,
+                );
+                raw.html_images = true;
+                Some(raw)
+            },
+        );
+        let before: f32 = ordinary.iter().map(|(_, height)| height).sum();
+        let after: f32 = active.iter().map(|(_, height)| height).sum();
+        assert_eq!(
+            after - before,
+            24.0,
+            "one prose line after HTML root: {text}"
+        );
+        assert!(active.iter().all(|(out, _)| out.preview.is_none()));
+        assert!(active.iter().flat_map(|(out, _)| &out.items).any(|item| {
+                matches!(item, Item::Text { span: Some(span), .. } if span.source == Some(text.len() as u32))
+        }), "EOF blank must retain a source anchor: {text}");
+    }
+}

@@ -645,7 +645,7 @@ impl App {
         }
     }
 
-    /// 在已排版的正文或表格中跳过隐藏的行内标记，避免方向键停留在不可见的 `**`、反引号中。
+    /// 在已排版的正文、表格或 HTML 图片中跳过隐藏标记，避免方向键停留在不可见的源码中。
     /// 只使用当前版本的排版；输入后尚未重排时仍按原文移动，空白和代码块不受影响。
     fn live_inline_visible(&self, pos: usize, forward: bool) -> Option<usize> {
         let doc = self.editor.active()?;
@@ -660,9 +660,20 @@ impl App {
         {
             return None;
         }
-        let leaf = parsed.leaves.iter().find(|leaf| {
-            (leaf.prose || leaf.table) && leaf.range.start <= byte && byte <= leaf.range.end
-        })?;
+        let leaf = parsed
+            .leaves
+            .iter()
+            .find(|leaf| leaf.range.start <= byte && byte <= leaf.range.end)?;
+        // HTML 图片的标签和 data URI 与图片一起隐藏，也应整张跨过。复用排版中的
+        // 真实图片判定，普通 HTML、公式和代码块仍沿用各自的源码编辑语义。
+        if !leaf.prose
+            && !leaf.table
+            && !self
+                .live_leaf_at(byte)
+                .is_some_and(|live| laid::leaf_has_image(parsed, &live))
+        {
+            return None;
+        }
         let block = laid
             .ranges
             .iter()

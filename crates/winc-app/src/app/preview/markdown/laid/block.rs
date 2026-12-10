@@ -62,18 +62,31 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
         drift: live.drift.within(parsed_start),
         caret: snap(live.at).saturating_sub(start),
         prose: live.prose,
-        html_images: !live.prose && !live.table && leaf_has_image(parsed, live),
+        html_images: leaf_has_image(parsed, live),
         table: live.table,
         pending: app.preview.markdown.checked != Some(live.revision),
         preedit: ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit)),
     })
 }
 
-/// 用已解析的图片原文位置判断当前叶子，不重新解析或散列长 data URI。
+/// 用原始叶子类型和已解析图片位置判断 HTML 图片，不重新解析或散列长 data URI。
 /// 一个 HTML 叶子可能生成多个顶层块，因此同时检查与叶子范围相交的块。
-fn leaf_has_image(parsed: &Markdown, live: &LiveLeaf) -> bool {
+pub(in crate::app::preview::markdown) fn leaf_has_image(
+    parsed: &Markdown,
+    live: &LiveLeaf,
+) -> bool {
     use winc_preview::markdown::{IMAGE_MARK, Inline};
 
+    // 光标落到 HTML 后的分隔空行时 live.prose 会变为 true；仍按原叶子类型保护图片。
+    // GFM 单元格和真正的正文由行内编辑处理，代码示例不在这里隐藏。
+    if !parsed.leaves.iter().any(|leaf| {
+        !leaf.prose
+            && !leaf.table
+            && !leaf.code
+            && live.drift.moved(leaf.range.end) == live.parsed_end
+    }) {
+        return false;
+    }
     for (block, range) in parsed.blocks.iter().zip(&parsed.ranges) {
         if live.drift.moved(range.end) <= live.leaf.start
             || live.drift.moved_start(range.start) >= live.parsed_end

@@ -53,7 +53,7 @@ impl Cx<'_, '_> {
             };
         }
         let pad_x = (self.base * 0.8125).round();
-        let live = self.caret_cell();
+        let live = self.caret_cell(rows);
         let head_color = self.colors.table_head_text.unwrap_or(env.color);
         let base = self.base;
         let (min, max) = self.column_bounds(rows, cols, &live, pad_x, |r, c| Para {
@@ -357,9 +357,13 @@ impl Cx<'_, '_> {
     ///
     /// 可编辑的预览中该单元格保留样式并隐藏语法标记，规则同正文；空单元格的内容为 `None`，
     /// 排版时保留一段空的原文，使光标有绘制位置。光标不在这张表中时返回 `None`。
-    fn caret_cell(&mut self) -> Option<CaretCell> {
+    fn caret_cell(&mut self, rows: &[Vec<Inline>]) -> Option<CaretCell> {
         let (r, c, range) = self.cell.take()?;
         let raw = self.raw.as_ref()?;
+        let original = rows.get(r)?.get(c)?;
+        if raw.pending && (!original.images.is_empty() || !original.links.is_empty()) {
+            return None;
+        }
         let segment = raw.block.get(range.clone())?;
         let caret = raw.caret.saturating_sub(range.start).min(segment.len());
         // 空单元格的原文位置与解析结果一致（左侧 `|` 之后一个空格处），光标进出时不跳动。
@@ -370,7 +374,17 @@ impl Cx<'_, '_> {
         let cell = (!content.is_empty()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
-            let mut block = winc_preview::markdown::reveal::reveal(content, Some(caret), preedit);
+            let mut block = if raw.pending {
+                winc_preview::markdown::reveal::reveal(content, Some(caret), preedit)
+            } else {
+                winc_preview::markdown::reveal::reveal_with_inline(
+                    content,
+                    Some(caret),
+                    preedit,
+                    original,
+                    start,
+                )
+            };
             let (Block::Paragraph(inline) | Block::Heading(_, inline)) = &mut block else {
                 unreachable!("reveal 只排出段落、标题");
             };

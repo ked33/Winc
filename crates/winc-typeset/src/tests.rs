@@ -5,6 +5,7 @@ use cpui_render::{FontSet, FontSpec, Renderer};
 
 mod code_background;
 mod html_images;
+mod live_inline;
 
 /// 正文颜色。
 const TEXT: Color = Color::hex(0x202020);

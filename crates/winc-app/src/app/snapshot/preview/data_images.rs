@@ -61,6 +61,232 @@ fn image_layout(app: &App) -> (Rect, Vec<f32>, f32, f32) {
     )
 }
 
+fn focus_source(app: &mut App, byte: usize) {
+    let doc = app.editor.active_mut().unwrap();
+    let pos = doc.text().rope().unwrap().byte_to_char(byte);
+    doc.selection = winc_core::Selection::point(pos);
+    app.start_live_editing();
+    settle(app);
+}
+
+#[test]
+fn external_image_and_link_definitions_survive_focusing_their_reference() {
+    const LINK: &str = "https://example.com/guide";
+    let link_hits = |app: &App| {
+        app.hits
+            .markdown_links
+            .iter()
+            .filter(|(_, url, _)| url == LINK)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    for body in [
+        "前缀 ![图标][image] [网站][site] 后缀".to_owned(),
+        "- 前缀 ![图标][image] [网站][site] 后缀".to_owned(),
+        "> 前缀 ![图标][image] [网站][site] 后缀".to_owned(),
+        "| 内容 |\n| --- |\n| 前缀 ![图标][image] [网站][site] 后缀 |".to_owned(),
+    ] {
+        let source =
+            format!("前文\n\n{body}\n\n[image]: {HTML_IMAGE_DATA}\n[site]: {LINK}\n\n尾文\n");
+        let mut app = unsaved_preview(&source);
+        put_caret(&mut app, "尾文", true);
+        let baseline = image_layout(&app);
+        let links = link_hits(&app);
+        assert!(!links.is_empty());
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        assert!(shown.contains("网站") && !shown.contains("[image]"));
+        let revision = app.editor.active().unwrap().revision;
+        for needle in ["前缀", "![图标]", "[image]", "[网站]", "[site]", "后缀"] {
+            let byte = source.find(needle).unwrap() + needle.chars().next().unwrap().len_utf8();
+            focus_source(&mut app, byte);
+            assert_eq!(image_layout(&app), baseline, "focus {needle} in {body}");
+            assert_eq!(link_hits(&app), links, "focus {needle} in {body}");
+            assert_eq!(
+                crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+                shown,
+                "focus {needle} in {body}"
+            );
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().revision, revision);
+        }
+    }
+}
+
+#[test]
+fn image_cells_keep_their_inline_context_when_focused() {
+    for cell in [
+        format!("- ![图标]({HTML_IMAGE_DATA})"),
+        format!("<div><p>说明</p><img src=\"{HTML_IMAGE_DATA}\"><p>后记</p></div>"),
+    ] {
+        let source = format!("前文\n\n| 内容 |\n| --- |\n| {cell} |\n\n后文\n");
+        let mut app = unsaved_preview(&source);
+        put_caret(&mut app, "后文", true);
+        let baseline = image_layout(&app);
+        let grid = crate::view::preview::markdown::tests::table_cells(&app);
+        assert_eq!(grid.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+        let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+        assert!(!shown.contains("base64"));
+        let start = source.find(&cell).unwrap();
+        let payload = source.find("iVBORw0KGgo").unwrap() + 48;
+        for byte in [start, start + 1, payload, start + cell.len()] {
+            focus_source(&mut app, byte);
+            assert_eq!(image_layout(&app), baseline, "caret at {byte}");
+            assert_eq!(
+                crate::view::preview::markdown::tests::table_cells(&app),
+                grid,
+                "caret at {byte}"
+            );
+            assert_eq!(
+                crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+                shown,
+                "caret at {byte}"
+            );
+            assert_eq!(doc_text(&app), source);
+        }
+    }
+}
+
+#[test]
+fn arrows_cross_a_standalone_html_image_without_walking_its_hidden_attributes() {
+    use winit::keyboard::NamedKey::{ArrowLeft, ArrowRight};
+
+    for tag in [
+        format!("<img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\">"),
+        format!("<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n>"),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let tag = tag.replace('\n', newline);
+            let source = format!("前文{newline}{newline}{tag}{newline}{newline}后文{newline}");
+            let start = source.find("<img").unwrap();
+            let end = start + tag.len();
+            let payload = source.find("iVBORw0KGgo").unwrap() + 48;
+            let mut app = unsaved_preview(&source);
+            put_caret(&mut app, "后文", true);
+            let baseline = image_layout(&app);
+            let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+            let revision = app.editor.active().unwrap().revision;
+            for (from, key, expected) in [
+                (start, ArrowRight, end),
+                (end, ArrowLeft, start),
+                (payload, ArrowRight, end),
+                (payload, ArrowLeft, start),
+            ] {
+                focus_source(&mut app, from);
+                app.press_editor_key(key);
+                settle(&mut app);
+                assert_eq!(app.live_caret_source(), Some(expected));
+                assert_eq!(image_layout(&app), baseline);
+                assert_eq!(
+                    crate::app::preview::markdown::laid::full_text(&app).unwrap(),
+                    shown
+                );
+                assert_eq!(doc_text(&app), source);
+                assert_eq!(app.editor.active().unwrap().revision, revision);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_html_image_stays_rendered_at_its_separator_and_across_a_line_selection() {
+    for tag in [
+        format!("<img src=\"{HTML_IMAGE_DATA}\">"),
+        format!("<div><p>说明</p><img src=\"{HTML_IMAGE_DATA}\"><p>后记</p></div>"),
+        format!("<table><tr><td><img src=\"{HTML_IMAGE_DATA}\"></td></tr></table>"),
+    ] {
+        for newline in ["\n", "\r\n"] {
+            // 最后一个换行后的 EOF 同样必须提供可落光标的位置；有两个换行时还存在
+            // with_blank_lines 插入的空段落，不能与临时显示的第一个分隔空行混淆。
+            for tail in ["\n\n后文\n", "\n", "\n\n"] {
+                let tail = tail.replace('\n', newline);
+                let source = format!("前文{newline}{newline}{tag}{tail}");
+                let mut app = unsaved_preview(&source);
+                put_caret(&mut app, "前文", true);
+                let rect = image_layout(&app).0;
+                let revision = app.editor.active().unwrap().revision;
+                let start = source.find(&tag).unwrap();
+                let separator = start + tag.len() + newline.len();
+                focus_source(&mut app, separator);
+                assert_eq!(image_layout(&app).0, rect);
+                let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+                assert!(
+                    !shown.contains("<img") && !shown.contains("base64"),
+                    "{shown}"
+                );
+                assert_eq!(app.live_caret_source(), Some(separator));
+                let laid = app.preview.markdown.layout.as_ref().unwrap();
+                let (x, y, h) = laid.caret_point(separator).expect("图片后的空行可定位");
+                let screen_y = app.preview.markdown.area.y + y - app.preview.markdown.scroll();
+                assert!(x.is_finite() && y.is_finite() && h > 0.0);
+                assert!(screen_y >= rect.bottom() - 0.5, "光标应在图片之后的空行");
+                assert_eq!(
+                    laid.source_near(x, y + h / 2.0),
+                    Some(separator),
+                    "空行光标须映射回自身，不能钳制到图片或前文"
+                );
+
+                let end = source.find("后文").unwrap_or(source.len());
+                for (from, to) in [(start, separator), (start, end), (end, start)] {
+                    let rope = app.editor.active().unwrap().text().rope().unwrap();
+                    let (from, to) = (rope.byte_to_char(from), rope.byte_to_char(to));
+                    app.select(from, to);
+                    app.start_live_editing();
+                    settle(&mut app);
+                    assert_eq!(image_layout(&app).0, rect);
+                    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+                    assert!(
+                        !shown.contains("<img") && !shown.contains("base64"),
+                        "{shown}"
+                    );
+                    assert_eq!(doc_text(&app), source);
+                    assert_eq!(app.editor.active().unwrap().revision, revision);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn editing_math_in_an_image_list_keeps_the_image_and_its_source_hidden() {
+    let source = format!("前文\n\n- 图 ![图标]({HTML_IMAGE_DATA})\n\n  $$\n  x^2\n  $$\n\n后文\n");
+    let mut app = unsaved_preview(&source);
+    put_caret(&mut app, "后文", true);
+    let rect = image_layout(&app).0;
+    assert!(
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .all(|entry| entry.block.preview.is_none()),
+        "未聚焦时公式只显示渲染结果"
+    );
+    put_caret(&mut app, "x^2", true);
+    app.start_live_editing();
+    settle(&mut app);
+    assert_eq!(image_layout(&app).0, rect);
+    assert!(
+        app.preview
+            .markdown
+            .layout
+            .as_ref()
+            .unwrap()
+            .blocks
+            .iter()
+            .any(|entry| entry.block.preview.is_some()),
+        "聚焦后保留公式源码及其渲染预览"
+    );
+    let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
+    assert!(shown.contains("x^2"), "公式仍可按源码编辑：{shown}");
+    assert!(
+        !shown.contains("![图标]") && !shown.contains("base64"),
+        "{shown}"
+    );
+    assert_eq!(doc_text(&app), source);
+}
+
 #[test]
 fn html_data_images_keep_their_layout_when_the_caret_enters_attributes_or_the_closing_tag() {
     for tag in [

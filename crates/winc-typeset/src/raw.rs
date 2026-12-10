@@ -33,6 +33,7 @@ impl Cx<'_, '_> {
                 (!inline.map.is_empty() || inline.text.is_empty()).then_some(inline.source)
             }
             Block::Code { map, .. } => map.source(0),
+            Block::Math(_, source) => Some(*source),
             Block::Rule(at) => *at,
             Block::Table(_, rows, _) => rows
                 .iter()
@@ -91,7 +92,12 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (revealed, blanks, placed) = reveal(raw);
+                    // 尚未重新解析的资源引用保留上一版布局；用孤立片段解析会丢失引用定义，
+                    // 或把原本的行内内容识别为块语法，展开链接/图片源文。
+                    if raw.pending && has_resources(block) {
+                        return RawState::Laid;
+                    }
+                    let (revealed, blanks, placed) = reveal(raw, block);
                     self.preedit |= placed;
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }

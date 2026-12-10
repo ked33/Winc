@@ -935,7 +935,7 @@ fn blanks(raw: &Raw) -> Vec<usize> {
 
 /// 返回光标所在的段落、标题按当前原文生成的块（见 `winc_preview::markdown::reveal`）、
 /// 光标位于其后的空行上时需要排版的空行（原文起点，相对顶层块），以及组字是否已排入该块。
-fn reveal(raw: &Raw) -> (Block, Vec<usize>, bool) {
+fn reveal(raw: &Raw, original: &Block) -> (Block, Vec<usize>, bool) {
     let text = raw.block.get(raw.leaf.clone()).unwrap_or_default();
     let caret = raw.caret.saturating_sub(raw.leaf.start).min(text.len());
     // 内容含最后一行末尾的空格，不含其后的空行。
@@ -944,11 +944,36 @@ fn reveal(raw: &Raw) -> (Block, Vec<usize>, bool) {
     let blanks = blanks(raw);
     let at = (caret <= content).then_some(caret);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut block = winc_preview::markdown::reveal::reveal(&text[..content], at, preedit);
+    let mut block = match original {
+        Block::Paragraph(inline) | Block::Heading(_, inline) if !raw.pending => {
+            let mut block = winc_preview::markdown::reveal::reveal_with_inline(
+                &text[..content],
+                at,
+                preedit,
+                inline,
+                raw.leaf.start,
+            );
+            if let (Block::Heading(level, _), Block::Paragraph(inline)) = (original, &mut block) {
+                block = Block::Heading(*level, std::mem::take(inline));
+            }
+            block
+        }
+        _ => winc_preview::markdown::reveal::reveal(&text[..content], at, preedit),
+    };
     if let Block::Paragraph(inline) | Block::Heading(_, inline) = &mut block {
         inline.source = raw.leaf.start;
     }
     (block, blanks, preedit.is_some())
+}
+
+/// 行内内容包含需要文档上下文的资源；解析尚未更新时不把它当独立 Markdown 解析。
+fn has_resources(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(inline) | Block::Heading(_, inline) => {
+            !inline.images.is_empty() || !inline.links.is_empty()
+        }
+        _ => false,
+    }
 }
 
 /// 块里文字继承的样式：颜色和嵌套深度。
@@ -1043,6 +1068,12 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
+        // HTML 叶子可生成容器和多个子块；只在拥有 Raw 的最外层块末尾补一次尾部空行。
+        // raw_state 会置 done，递归排子块时不再重复追加。
+        let html_gap_root = self
+            .raw
+            .as_ref()
+            .is_some_and(|raw| raw.html_images && !raw.done);
         match self.raw_state(block) {
             RawState::Laid => {}
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),
@@ -1077,7 +1108,7 @@ impl Cx<'_, '_> {
             out.anchors
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
-        let flow = match block {
+        let mut flow = match block {
             Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
             Block::Code { lang, text, map } => {
@@ -1155,6 +1186,10 @@ impl Cx<'_, '_> {
             for item in &mut out.items[first_item..] {
                 item.shift_source(drift);
             }
+        }
+        if html_gap_root {
+            let blank_sources = self.raw.as_ref().map_or_else(Vec::new, blanks);
+            flow.height += self.blank_lines(&blank_sources, x, y + flow.height, width, out);
         }
         flow
     }
