@@ -550,6 +550,7 @@ cmd-unavailable-panel-terminal = 请先选择面板中的终端
 cmd-unavailable-editor-terminal = 请先切换到编辑区的终端标签
 cmd-unavailable-git-log = 请先聚焦 Git 提交日志
 cmd-unavailable-editor-focus = 请先聚焦编辑区的文档
+cmd-unavailable-search-options = 请先打开查找栏或聚焦文件搜索
 cmd-unavailable-lsp-code-actions = 当前语言服务器不支持代码操作
 cmd-unavailable-git-log-list = 请先在 Git 日志中选择提交
 cmd-unavailable-non-repository = 请先打开尚未初始化 Git 的目录

@@ -3,6 +3,8 @@
 //! 各元素的几何由 `crate::layout` 计算；本模块按当前状态绘制，并把可点击的按钮记入
 //! `App` 上对应的 `*_hits` 表，点击处理在 `app` 各模块中。
 
+use std::borrow::Cow;
+
 use winc_core::Lines;
 use winc_editor::goto::TargetPos;
 use winc_i18n::t;
@@ -792,7 +794,8 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(&action) = crate::app::palette().get(app.overlays.picker.hits[i]) else {
+        let index = app.overlays.picker.hits[i];
+        let Some(&action) = crate::app::palette().get(index) else {
             continue;
         };
         let row = parts.row(i, scroll);
@@ -800,7 +803,11 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
-        if let Some(shortcut) = keymap::shortcut(action) {
+        let matched_shortcut = app.palette_shortcut_match(index);
+        let shortcut = matched_shortcut
+            .map(Cow::Borrowed)
+            .or_else(|| keymap::shortcut(action).map(Cow::Owned));
+        if let Some(shortcut) = shortcut {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
             ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
             right -= 16.0;
@@ -836,13 +843,17 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 
         // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
         let title = action.title();
-        let marked = app.palette_matched(title);
+        let marked = if matched_shortcut.is_none() {
+            app.palette_matched(title)
+        } else {
+            Vec::new()
+        };
         let at = (row.x + PICKER_TEXT_X, row);
         let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
         let room = (right - x - 8.0).max(0.0);
         if room > 20.0 {
             let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
-            let marked = if english.len() == action.english().len() {
+            let marked = if matched_shortcut.is_none() && english.len() == action.english().len() {
                 app.palette_matched(&english)
             } else {
                 Vec::new()

@@ -7,6 +7,7 @@
 use winc_editor::goto::{self, TargetPos};
 
 use super::*;
+use crate::app::input::palette::PaletteShortcut;
 use crate::layout::PickerParts;
 
 /// 结果列表中一行的高度（逻辑像素）。
@@ -211,6 +212,7 @@ impl App {
         self.overlays.picker.index.forget_query();
         self.overlays.picker.open = false;
         self.overlays.picker.command_reasons.clear();
+        self.overlays.picker.command_shortcut = None;
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;
@@ -413,6 +415,7 @@ impl App {
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
         self.overlays.picker.command_reasons.clear();
+        self.overlays.picker.command_shortcut = None;
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
@@ -912,6 +915,8 @@ pub struct Picker {
     pub(crate) hits: Vec<usize>,
     /// 命令模式中各结果的不可用原因，与 `hits` 对齐；只在刷新查询时计算。
     pub(crate) command_reasons: Vec<Option<&'static str>>,
+    /// 命令模式中当前查询精确命中的快捷键。
+    pub(in crate::app) command_shortcut: Option<PaletteShortcut>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -992,6 +997,7 @@ impl Default for Picker {
             input: TextField::default(),
             hits: Vec::new(),
             command_reasons: Vec::new(),
+            command_shortcut: None,
             selected: 0,
             default: None,
             recent: 0,

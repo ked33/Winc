@@ -790,7 +790,7 @@ impl Action {
         self == Action::Paste || !switch && !matches!(self.group(), Group::Edit | Group::Find)
     }
 
-    /// 是否在命令面板中列出。
+    /// 是否在命令面板的默认列表和名称搜索中列出。
     ///
     /// 不列出的命令：命令面板自身（`ShowCommands`）、`RecordKeys`、剪贴板命令、`Quit`、等同于
     /// 方向键和删除键的命令，以及

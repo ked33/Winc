@@ -4,6 +4,7 @@ use super::*;
 
 fn titles(query: &str) -> Vec<&'static str> {
     search_palette(query)
+        .0
         .into_iter()
         .map(|i| palette()[i].title())
         .collect()
@@ -20,7 +21,10 @@ fn commands_match_chinese_and_english_names() {
     assert_eq!(titles("fmtsel")[0], "格式化所选内容");
     assert!(titles("修复").contains(&"修复问题"));
     assert!(titles("没有这条命令").is_empty());
-    assert_eq!(titles("").len(), palette().len());
+    assert_eq!(
+        titles("").len(),
+        palette().iter().filter(|a| a.in_palette()).count()
+    );
     // 仅在特定上下文有意义的动作（如查找条的开关）不在面板中列出。
     assert!(titles("区分大小写").is_empty());
     assert!(titles("快捷键").contains(&"快捷键"));
@@ -29,7 +33,43 @@ fn commands_match_chinese_and_english_names() {
 #[test]
 fn quick_open_is_found_by_its_common_names() {
     for query in ["快速打开", "quick open", "QUICKOPEN"] {
-        let hits = search_palette(query);
+        let (hits, _) = search_palette(query);
         assert_eq!(palette()[hits[0]], Action::QuickOpen);
     }
+}
+
+#[test]
+fn shortcut_search_uses_the_active_alternate_and_chord_bindings() {
+    let primary = keymap::parse_spec("alt+f12").unwrap();
+    let single = keymap::parse_spec("ctrl+shift+0").unwrap();
+    let chord = keymap::parse_spec("ctrl+k ctrl+shift+0").unwrap();
+    let mut custom = keymap::Custom::default();
+    custom.set(Action::GoToLine, vec![primary, single, chord]);
+    keymap::install(keymap::Preset::Idea, &custom);
+    assert_eq!(
+        keymap::shortcut(Action::GoToLine),
+        Some(keymap::binding_label(primary, Os::CURRENT))
+    );
+
+    for (query, keys) in [
+        ("shift+ctrl+0", single),
+        ("Ctrl+shift+0", single),
+        ("CTRL+K Shift+Ctrl+0", chord),
+    ] {
+        let (hits, matched) = search_palette(query);
+        assert_eq!(hits.len(), 1, "{query}");
+        assert_eq!(palette()[hits[0]], Action::GoToLine);
+        assert_eq!(
+            matched.unwrap().label,
+            keymap::binding_label(keys, Os::CURRENT)
+        );
+    }
+
+    custom.set(Action::GoToLine, Vec::new());
+    custom.set(Action::Undo, vec![single]);
+    keymap::install(keymap::Preset::VsCode, &custom);
+    let (hits, _) = search_palette("Ctrl+Shift+0");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(palette()[hits[0]], Action::Undo);
+    assert!(search_palette("Ctrl+K Ctrl+Shift+0").1.is_none());
 }

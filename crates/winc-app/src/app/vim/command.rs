@@ -939,8 +939,9 @@ impl App {
 
 /// 返回英文名为 `name` 的命令，不区分大小写。
 fn named_action(name: &str) -> Option<Action> {
-    let actions = crate::app::palette().iter().copied();
-    actions
-        .into_iter()
+    crate::app::palette()
+        .iter()
+        .copied()
+        .filter(|a| a.in_palette())
         .find(|action| action.english().eq_ignore_ascii_case(name.trim()))
 }

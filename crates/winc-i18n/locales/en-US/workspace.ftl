@@ -653,6 +653,7 @@ cmd-unavailable-panel-terminal = Select a terminal in a panel
 cmd-unavailable-editor-terminal = Switch to a terminal tab in the editor
 cmd-unavailable-git-log = Focus the Git commit log
 cmd-unavailable-editor-focus = Focus a document in the editor
+cmd-unavailable-search-options = Open the Find bar or focus file search
 cmd-unavailable-lsp-code-actions = Code actions are unavailable for this document
 cmd-unavailable-git-log-list = Select a commit in the Git log
 cmd-unavailable-non-repository = Open a folder without a Git repository

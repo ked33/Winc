@@ -884,6 +884,11 @@ impl App {
             return Some(t!("cmd-unavailable-folder"));
         }
         match action {
+            Action::ToggleCase | Action::ToggleWord | Action::ToggleRegex
+                if !self.bars.find.open && self.key_context() != Context::Panel =>
+            {
+                return Some(t!("cmd-unavailable-search-options"));
+            }
             Action::CompareSelectedFiles
                 if self.focus != Focus::Tree || self.tree_selected_files().len() != 2 =>
             {

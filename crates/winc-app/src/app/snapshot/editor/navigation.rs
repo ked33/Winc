@@ -421,7 +421,7 @@ fn command_palette_runs_commands_and_remembers_them() {
             )
     };
     let always = (palette().iter())
-        .filter(|a| a.module().is_none())
+        .filter(|a| a.in_palette() && a.module().is_none())
         .filter(installable)
         .count();
     assert_eq!(app.overlays.picker.hits.len(), always);
@@ -462,6 +462,55 @@ fn command_palette_runs_commands_and_remembers_them() {
     app.close_picker();
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn command_palette_finds_and_runs_the_regex_shortcut_in_the_find_bar() {
+    use crate::keymap::{self, Action, Os};
+
+    let dir = sample_folder("palette-regex-shortcut");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    keymap::install(keymap::Preset::Idea, &Default::default());
+    let query = if Os::CURRENT == Os::Mac {
+        ">CmD+Alt+r"
+    } else {
+        ">AlT+r"
+    };
+    let find_regex = |app: &mut App| {
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        let hits = &app.overlays.picker.hits;
+        let mut matching = hits
+            .iter()
+            .enumerate()
+            .filter(|&(_, &i)| palette()[i] == Action::ToggleRegex);
+        let (selected, &index) = matching.next().unwrap();
+        assert!(matching.next().is_none());
+        assert!(app.palette_shortcut_match(index).is_some());
+        app.overlays.picker.selected = selected;
+        selected
+    };
+
+    app.open_picker();
+    let selected = find_regex(&mut app);
+    assert_eq!(
+        app.overlays.picker.command_reasons[selected],
+        Some(winc_i18n::t!("cmd-unavailable-search-options"))
+    );
+    app.palette_accept();
+    assert!(app.overlays.picker.open);
+    app.close_picker();
+
+    app.open_search(false);
+    let was_regex = app.bars.search.regex;
+    app.open_palette();
+    let selected = find_regex(&mut app);
+    assert!(app.overlays.picker.command_reasons[selected].is_none());
+    app.palette_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.focus, Focus::Search);
+    assert_ne!(app.bars.search.regex, was_regex);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 返回当前文档的名称和光标所在的行号（从 0 起）。

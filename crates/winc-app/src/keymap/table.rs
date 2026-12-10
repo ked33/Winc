@@ -62,13 +62,18 @@ impl Binding {
 
     /// 返回绑定在 `os` 上的显示文字；两段组合键的两段之间用空格连接。
     pub fn label(&self, os: Os) -> String {
-        match self.second {
-            // 连按两下同一个修饰键：macOS 上写作 `⇧⇧`，其他系统上写作 `Shift Shift`。
-            Some(second) if os == Os::Mac && self.first.key == KeyCode::Tap => {
-                self.first.label(os) + &second.label(os)
-            }
-            Some(second) => format!("{} {}", self.first.label(os), second.label(os)),
-            None => self.first.label(os),
+        binding_label((self.first, self.second), os)
+    }
+}
+
+/// 返回一条快捷键的显示文字。
+pub(crate) fn binding_label((first, second): Keys, os: Os) -> String {
+    match second {
+        // 连按两下同一个修饰键：macOS 上写作 `⇧⇧`，其他系统上写作 `Shift Shift`。
+        Some(second) if os == Os::Mac && first.key == KeyCode::Tap => {
+            first.label(os) + &second.label(os)
         }
+        Some(second) => format!("{} {}", first.label(os), second.label(os)),
+        None => first.label(os),
     }
 }

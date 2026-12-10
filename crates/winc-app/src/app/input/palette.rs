@@ -4,36 +4,60 @@
 //! 命令列表和快捷键都来自键位表。本模块同时提供命令、符号两种列表共用的模糊匹配函数
 //! [`needle`] 和 [`rate`]。
 
-use super::*;
-use crate::keymap::{self, Action};
+use std::sync::Arc;
 
-/// 命令面板列出的命令列表。
-///
-/// 内容是键位表中 `in_palette` 为真的动作，顺序与键位表一致；快捷键取自键位表。
-pub fn palette() -> &'static [Action] {
-    static LIST: std::sync::OnceLock<Vec<Action>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| {
-        keymap::ACTIONS
-            .iter()
-            .copied()
-            .filter(|a| a.in_palette())
-            .collect()
-    })
+use super::*;
+use crate::keymap::{self, Action, KeyCode, Mods, Os};
+
+/// 命令面板结果下标所指的动作，含通过快捷键查询才能找到的动作。
+pub const fn palette() -> &'static [Action] {
+    keymap::ACTIONS
 }
 
-/// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
+/// 本次查询精确匹配的命令及其绑定文字，供绘制时显示实际命中的键。
+pub(in crate::app) struct PaletteShortcut {
+    hits: Arc<[usize]>,
+    label: String,
+}
+
+/// 按 `query` 搜索命令，返回 [`palette()`] 中的下标和精确命中的快捷键。
 ///
 /// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好。匹配不区分大小写，
-/// 忽略空白字符。`query` 为空时按原顺序返回全部命令。
-pub fn search_palette(query: &str) -> Vec<usize> {
-    let needle = needle(query);
-    if needle.is_empty() {
-        return (0..palette().len()).collect();
+/// 忽略空白字符。`query` 为空时按原顺序返回常规命令。
+fn search_palette(query: &str) -> (Vec<usize>, Option<PaletteShortcut>) {
+    let actions = || {
+        palette()
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, a)| a.in_palette())
+    };
+    if query.trim().is_empty() {
+        return (actions().map(|(i, _)| i).collect(), None);
     }
 
-    let mut scored: Vec<(u32, usize)> = palette()
-        .iter()
-        .enumerate()
+    let keys = keymap::parse_spec(query);
+    let shortcut = keys.and_then(|keys| {
+        Some(PaletteShortcut {
+            hits: keymap::shortcut_matches(keys)?,
+            label: keymap::binding_label(keys, Os::CURRENT),
+        })
+    });
+    let mut hits = shortcut
+        .as_ref()
+        .map_or_else(Vec::new, |found| found.hits.to_vec());
+    // 修饰键组合、双段按键、功能键和小键盘按键有明确的快捷键写法。单键查询如 `tab` 也可能是在查名称。
+    if keys.is_some_and(|(first, second)| {
+        second.is_some()
+            || first.mods != Mods::NONE && first.key != KeyCode::Tap
+            || matches!(first.key, KeyCode::F(_) | KeyCode::Numpad(_))
+    }) {
+        return (hits, shortcut);
+    }
+
+    let needle = needle(query);
+    let mut scored: Vec<(u32, usize)> = actions()
+        .filter(|(i, _)| hits.binary_search(i).is_err())
         .filter_map(|(i, action)| {
             let best = [action.title(), action.english()]
                 .into_iter()
@@ -43,8 +67,9 @@ pub fn search_palette(query: &str) -> Vec<usize> {
             Some((best, i))
         })
         .collect();
-    scored.sort();
-    scored.into_iter().map(|(_, i)| i).collect()
+    scored.sort_unstable();
+    hits.extend(scored.into_iter().map(|(_, i)| i));
+    (hits, shortcut)
 }
 
 /// 将查询串规范化为字符序列：转为小写，并去掉空白字符。
@@ -130,6 +155,13 @@ impl App {
         )
     }
 
+    /// 返回结果 `index` 命中的绑定文字；按名称命中的结果没有此项。
+    pub(crate) fn palette_shortcut_match(&self, index: usize) -> Option<&str> {
+        let shortcut = self.overlays.picker.command_shortcut.as_ref()?;
+        shortcut.hits.binary_search(&index).ok()?;
+        Some(&shortcut.label)
+    }
+
     /// 打开命令面板（`⇧⌘P`）。
     ///
     /// 命令面板即预填 `>` 的快速打开；删除 `>` 后回到文件列表。
@@ -182,12 +214,13 @@ impl App {
             .input
             .text()
             .trim_start_matches('>')
-            .to_owned();
-        let searching = !query.trim().is_empty();
+            .trim();
+        let searching = !query.is_empty();
+        let (hits, shortcut) = search_palette(query);
         // 查询框持有键盘焦点，命令的可用性仍按打开前的控件与其选中目标判断。
         let focus = self.focus;
         self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
-        let mut rows: Vec<_> = search_palette(&query)
+        let mut rows: Vec<_> = hits
             .into_iter()
             .map(|i| (i, self.action_unavailable_reason(palette()[i])))
             .filter(|(_, reason)| searching || reason.is_none())
@@ -211,9 +244,10 @@ impl App {
         let (hits, reasons) = rows.into_iter().unzip();
         self.overlays.picker.hits = hits;
         self.overlays.picker.command_reasons = reasons;
+        self.overlays.picker.command_shortcut = shortcut;
     }
 
-    /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
+    /// 执行选中的命令：关闭面板，并将常规命令记为最近执行（最多保留 5 条）。
     pub(in crate::app) fn palette_accept(&mut self) {
         let Some(&action) = self
             .overlays
@@ -243,7 +277,7 @@ impl App {
             return;
         }
         self.close_picker();
-        if self.run_action(action) {
+        if self.run_action(action) && action.in_palette() {
             self.history.commands.retain(|&a| a != action);
             self.history.commands.insert(0, action);
             self.history.commands.truncate(5);
