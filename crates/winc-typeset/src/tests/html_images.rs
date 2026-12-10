@@ -48,7 +48,6 @@ fn images() -> HashMap<PathBuf, ImageSlot> {
 fn image_html_keeps_height_and_rendering_when_caret_enters() {
     for text in [
         "<img src='a.png'>\n",
-        "<img\n src='a.png'\n alt='image'\n>\n",
         "<picture><source media='light' srcset='a.png'><img src='fallback.png'></picture>\n",
         "<div><p>before</p><img src='a.png'><p>between</p><img src='a.png'></div>\n",
         "> <img src='a.png'>\n",

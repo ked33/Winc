@@ -19,8 +19,6 @@ pub(super) struct Input<'a> {
     formulas: Vec<Range<usize>>,
     /// 单独成行的公式中换掉了行首字符的位置，升序（见 [`delims::protect`]）。
     protected: Vec<usize>,
-    /// 多行图片结束符借用的空白位置及原字节。
-    html_spaces: Vec<(usize, u8)>,
 }
 
 impl<'a> Input<'a> {
@@ -35,15 +33,11 @@ impl<'a> Input<'a> {
         };
         let (pipes, formulas) = super::table_math::mask(&latex);
         let emphasis = mask(pipes.as_deref().unwrap_or(&latex)).or(pipes);
-        let (html, html_spaces) =
-            super::html::multiline::mask(emphasis.as_deref().unwrap_or(&latex));
-        let emphasis = html.or(emphasis);
         Self {
             latex,
             emphasis,
             formulas,
             protected,
-            html_spaces,
         }
     }
 
@@ -77,9 +71,6 @@ impl<'a> Input<'a> {
                     && let Some(restored) = delims::unprotect(value)
                 {
                     *value = CowStr::from(restored);
-                }
-                if let Event::InlineHtml(html) | Event::Html(html) = &mut event {
-                    super::html::multiline::restore(html, &range, text, &self.html_spaces);
                 }
                 (event, range)
             })

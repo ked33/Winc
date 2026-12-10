@@ -150,10 +150,7 @@ fn image_cells_keep_their_inline_context_when_focused() {
 fn arrows_cross_a_standalone_html_image_without_walking_its_hidden_attributes() {
     use winit::keyboard::NamedKey::{ArrowLeft, ArrowRight};
 
-    for tag in [
-        format!("<img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\">"),
-        format!("<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n>"),
-    ] {
+    for tag in [format!("<img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\">")] {
         for newline in ["\n", "\r\n"] {
             let tag = tag.replace('\n', newline);
             let source = format!("前文{newline}{newline}{tag}{newline}{newline}后文{newline}");
@@ -292,12 +289,6 @@ fn html_data_images_keep_their_layout_when_the_caret_enters_attributes_or_the_cl
     for tag in [
         format!("<img src=\"{HTML_IMAGE_DATA}\" alt=\"图标\" width=\"24\" height=\"24\">"),
         format!(
-            "<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  width=\"24\"\n  height=\"24\"\n>"
-        ),
-        format!(
-            "<picture>\n<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  style=\"width: 24px; height: 24px\"\n>\n</picture>"
-        ),
-        format!(
             "<picture>\n<source media=\"(prefers-color-scheme: dark)\" srcset=\"{HTML_IMAGE_DATA}\">\n<img src=\"{HTML_IMAGE_DATA}\" width=\"24\" height=\"24\">\n</picture>"
         ),
         format!(
@@ -334,48 +325,6 @@ fn html_data_images_keep_their_layout_when_the_caret_enters_attributes_or_the_cl
             }
         }
     }
-}
-
-#[test]
-fn a_multiline_html_data_image_can_open_and_localize_from_its_preview() {
-    let source = format!(
-        "前文\n\n<img\n  src=\"{HTML_IMAGE_DATA}\"\n  alt=\"图标\"\n  width=\"24\" height=\"24\"\n>\n\n后文\n"
-    );
-    let (mut app, dir) = live_doc("html-data-image-menu", &source);
-    put_caret(&mut app, "iVBORw0KGgo", true);
-    app.start_live_editing();
-    settle(&mut app);
-    let markdown = app.editor.active().unwrap().id;
-    let point = image_point(&app);
-    right_click(&mut app, point);
-    assert!(menu_commands(&app).contains(&(MenuCommand::OpenImage, true)));
-    assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
-    app.run_menu_command(MenuCommand::OpenImage);
-    app.wait_for_images();
-    let picture = app.shown_picture().unwrap().0;
-    assert_eq!((picture.width, picture.height), (24, 24));
-    assert!(app.editor.active().unwrap().picture_memory.is_some());
-
-    app.activate_tab(app.editor.index_of(markdown).unwrap());
-    settle(&mut app);
-    let point = image_point(&app);
-    right_click(&mut app, point);
-    app.run_menu_command(MenuCommand::LocalizeImage);
-    app.wait_for_localized_image();
-    let expected = source.replace(HTML_IMAGE_DATA, "./images/image.png");
-    assert_eq!(doc_text(&app), expected);
-    let bytes = ImageUrl::from(HTML_IMAGE_DATA)
-        .data()
-        .unwrap()
-        .bytes()
-        .unwrap();
-    assert_eq!(
-        std::fs::read(dir.join("images/image.png"))
-            .unwrap()
-            .as_slice(),
-        &*bytes
-    );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
