@@ -34,6 +34,8 @@ pub(crate) struct ImageViewer {
     session: u64,
     /// 退出后仍接收这一轮按下对应的松开。
     press: Option<Press>,
+    /// 返回侧键关闭后，它的松开仍由查看器处理。
+    back_pressed: bool,
     escape: bool,
 }
 
@@ -325,6 +327,14 @@ impl App {
 
     pub(in crate::app) fn press_markdown_image_viewer(&mut self, button: MouseButton) -> bool {
         let viewer = &mut self.preview.markdown_image_viewer;
+        let open = viewer.view.is_some();
+        if button == MouseButton::Back {
+            viewer.back_pressed = open;
+            if open {
+                self.close_markdown_image_viewer();
+            }
+            return open;
+        }
         if button == MouseButton::Left {
             let (area, at) = (self.layout.window, self.pointer.mouse);
             viewer.press = viewer.view.as_ref().map(|view| {
@@ -335,7 +345,6 @@ impl App {
                 }
             });
         }
-        let open = viewer.view.is_some();
         if open {
             self.update_cursor_icon();
         }
@@ -345,6 +354,9 @@ impl App {
     pub(in crate::app) fn release_markdown_image_viewer(&mut self, button: MouseButton) -> bool {
         let viewer = &mut self.preview.markdown_image_viewer;
         let open = viewer.view.is_some();
+        if button == MouseButton::Back {
+            return std::mem::take(&mut viewer.back_pressed) || open;
+        }
         if button != MouseButton::Left {
             return open;
         }
@@ -398,6 +410,7 @@ impl App {
     pub(in crate::app) fn cancel_markdown_image_viewer_press(&mut self) {
         let viewer = &mut self.preview.markdown_image_viewer;
         viewer.press = None;
+        viewer.back_pressed = false;
         viewer.escape = false;
     }
 

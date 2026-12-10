@@ -574,6 +574,43 @@ fn plain_image_click_shows_the_viewer_but_dragging_keeps_the_document() {
 }
 
 #[test]
+fn back_side_button_exits_image_viewing_before_navigating() {
+    use_vscode_keys();
+    let (mut app, dir) = readme("md-picture-back-button", false, PreviewMode::Preview);
+    let markdown = app.editor.active().unwrap().id;
+    app.new_file();
+    let previous = app.editor.active().unwrap().id;
+    app.track_navigation();
+    app.activate_tab(app.editor.index_of(markdown).unwrap());
+    app.track_navigation();
+    settle(&mut app);
+
+    let scroll = app.preview.markdown.scroll();
+    let selection = app.editor.active().unwrap().selection;
+    let image = app.hits.markdown_pictures[0].0;
+    click(&mut app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
+    assert!(app.markdown_image_viewer_open());
+    app.on_mouse_down(MouseButton::Forward);
+    app.on_mouse_up(MouseButton::Forward);
+    assert!(app.markdown_image_viewer_open());
+
+    app.on_mouse_down(MouseButton::Back);
+    assert!(!app.markdown_image_viewer_open());
+    app.on_mouse_up(MouseButton::Back);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.id, markdown);
+    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    assert_eq!(doc.selection, selection);
+    assert_eq!(app.preview.markdown.scroll(), scroll);
+
+    // 关闭查看后，下一次按下返回侧键按位置历史后退。
+    app.on_mouse_down(MouseButton::Back);
+    app.on_mouse_up(MouseButton::Back);
+    assert_eq!(app.editor.active().unwrap().id, previous);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn bitmap_viewer_at_4k_keeps_the_anchor_and_clears_old_pixels() {
     use winit::event::{MouseScrollDelta, TouchPhase};
 
