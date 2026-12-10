@@ -95,7 +95,7 @@ impl App {
             .filter(|find| find.pane == self.editor.panes.focused)
     }
 
-    pub(in crate::app) fn live_find_waiting(&self) -> bool {
+    pub(crate) fn live_find_waiting(&self) -> bool {
         self.live_find_in_pane().is_some()
     }
 
