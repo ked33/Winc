@@ -263,6 +263,7 @@ mod tests {
                 numbers: false,
                 tall: 600.0,
                 bleed: (0.0, 0.0),
+                headings: false,
             },
             source: 0,
             parsed_revision: None,

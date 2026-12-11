@@ -10,9 +10,11 @@ use crate::text::glyphs::GlyphFormat;
 use crate::vector::{VectorScratch, draw_strokes_direct};
 
 mod layer;
+mod shade;
 mod wall;
 mod wide;
 
+pub(crate) use shade::{Ink, Shade};
 pub(crate) use wall::{Tinted, Wall};
 
 /// A rectangle in physical pixels, half-open.
@@ -342,7 +344,8 @@ fn corner_radius(radii: [f32; 4], left: bool, top: bool) -> f32 {
 #[derive(Clone, Copy)]
 pub(super) struct Falloff {
     area: IRect,
-    radius: f32,
+    /// The radii of the left and right corners on the row's side.
+    radii: (f32, f32),
     blur: f32,
     /// The shadow color's alpha.
     strength: f32,
@@ -354,7 +357,10 @@ impl Falloff {
     /// The opacity (0–255) at column `x`.
     #[inline(always)]
     pub(super) fn at(self, x: i32) -> u32 {
-        let d = rounded_distance(self.area, self.radius, x as f32 + 0.5, self.y);
+        let px = x as f32 + 0.5;
+        let left = 2.0 * px < (self.area.x0 + self.area.x1) as f32;
+        let r = if left { self.radii.0 } else { self.radii.1 };
+        let d = rounded_distance(self.area, r, px, self.y);
         // Smoothstep: half strength at the edge.
         let u = ((d / self.blur + 1.0) / 2.0).clamp(0.0, 1.0);
         (self.strength * (1.0 - u * u * (3.0 - 2.0 * u))) as u32
@@ -376,6 +382,8 @@ fn rounded_distance(area: IRect, r: f32, px: f32, py: f32) -> f32 {
 pub(crate) const BLEND_COST: usize = 8;
 
 /// A basic stroke shape, in logical pixels.
+///
+/// A line of no length, or a circle too small to see, is a dot as wide as the stroke.
 ///
 /// # Examples
 ///
@@ -418,7 +426,8 @@ impl Stroke {
 
     /// Returns the outline of a rounded rectangle as four sides and four corner arcs.
     ///
-    /// `radius` should be at most half the short side of `rect` (logical pixels).
+    /// `radius` (logical pixels), one or per corner, should be at most half the short side of
+    /// `rect`.
     ///
     /// # Examples
     ///
@@ -430,18 +439,19 @@ impl Stroke {
     /// frame.stroke(&outline, 1.5, Color::hex(0x71717a), clip);
     /// # });
     /// ```
-    pub fn rounded_rect(rect: crate::Rect, radius: f32) -> [Stroke; 8] {
-        let (x, y, r) = (rect.x, rect.y, radius);
+    pub fn rounded_rect(rect: crate::Rect, radius: impl Into<crate::Corners>) -> [Stroke; 8] {
+        let [tl, tr, br, bl] = radius.into().to_array();
+        let (x, y) = (rect.x, rect.y);
         let (right, bottom) = (rect.right(), rect.bottom());
         [
-            Stroke::Line(x + r, y, right - r, y),
-            Stroke::Arc(right - r, y + r, r, -FRAC_PI_2, 0.0),
-            Stroke::Line(right, y + r, right, bottom - r),
-            Stroke::Arc(right - r, bottom - r, r, 0.0, FRAC_PI_2),
-            Stroke::Line(right - r, bottom, x + r, bottom),
-            Stroke::Arc(x + r, bottom - r, r, FRAC_PI_2, PI),
-            Stroke::Line(x, bottom - r, x, y + r),
-            Stroke::Arc(x + r, y + r, r, -PI, -FRAC_PI_2),
+            Stroke::Line(x + tl, y, right - tr, y),
+            Stroke::Arc(right - tr, y + tr, tr, -FRAC_PI_2, 0.0),
+            Stroke::Line(right, y + tr, right, bottom - br),
+            Stroke::Arc(right - br, bottom - br, br, 0.0, FRAC_PI_2),
+            Stroke::Line(right - br, bottom, x + bl, bottom),
+            Stroke::Arc(x + bl, bottom - bl, bl, FRAC_PI_2, PI),
+            Stroke::Line(x, bottom - bl, x, y + tl),
+            Stroke::Arc(x + tl, y + tl, tl, -PI, -FRAC_PI_2),
         ]
     }
 
@@ -503,34 +513,37 @@ pub(crate) struct Scratch {
     pub(crate) layer: layer::LayerBuffers,
     /// Backdrop corner pixels saved around active rounded clips, stacked for nesting.
     pub(crate) corners: Vec<u32>,
+    /// The colors of the gradient being drawn.
+    pub(crate) ramp: Vec<crate::gradient::Fine>,
 }
 
-/// The radius `area` is rounded with, at most half its shorter side, and the four squares of its
-/// corners, which do not overlap; `None` if it is square.
-pub(crate) fn corner_tiles(area: IRect, radius: f32) -> Option<(f32, [IRect; 4])> {
+/// The radii `area` is rounded with, from the top left, clockwise, each at most half its shorter
+/// side, and the squares of its corners, which do not overlap and are empty where square; `None`
+/// if it is square.
+pub(crate) fn corner_tiles(area: IRect, radii: [f32; 4]) -> Option<([f32; 4], [IRect; 4])> {
     if area.is_empty() {
         return None;
     }
-    let r = radius.clamp(0.0, area.max_radius());
-    if r.is_nan() || r <= 0.5 {
+    let limit = area.max_radius();
+    let radii = radii.map(|r| match r.clamp(0.0, limit) {
+        r if r > 0.5 => r,
+        _ => 0.0,
+    });
+    if radii.iter().all(|&r| r <= 0.0) {
         return None;
     }
     let IRect { x0, y0, x1, y1 } = area;
-    let n = r.ceil() as i32;
     // Split at the middle, so that the corners of a circle of odd size do not overlap.
-    let (left, top) = (
-        (x0 + n).min(x0 + (x1 - x0 + 1) / 2),
-        (y0 + n).min(y0 + (y1 - y0 + 1) / 2),
-    );
-    let (right, bottom) = ((x1 - n).max(left), (y1 - n).max(top));
+    let (mid_x, mid_y) = (x0 + (x1 - x0 + 1) / 2, y0 + (y1 - y0 + 1) / 2);
+    let n = radii.map(|r| r.ceil() as i32);
     let tile = |x0, y0, x1, y1| IRect { x0, y0, x1, y1 };
     Some((
-        r,
+        radii,
         [
-            tile(x0, y0, left, top),
-            tile(right, y0, x1, top),
-            tile(right, bottom, x1, y1),
-            tile(x0, bottom, left, y1),
+            tile(x0, y0, (x0 + n[0]).min(mid_x), (y0 + n[0]).min(mid_y)),
+            tile((x1 - n[1]).max(mid_x), y0, x1, (y0 + n[1]).min(mid_y)),
+            tile((x1 - n[2]).max(mid_x), (y1 - n[2]).max(mid_y), x1, y1),
+            tile(x0, (y1 - n[3]).max(mid_y), (x0 + n[3]).min(mid_x), y1),
         ],
     ))
 }
@@ -793,18 +806,18 @@ impl Canvas<'_> {
     /// Fills outside the corner arcs with `color`, rounding content drawn square; `tint` as in
     /// [`Self::rect`].
     ///
-    /// `radius` is capped at half the short side.
+    /// `radii` start top left, clockwise, each capped at half the short side.
     pub(crate) fn round_corners(
         &mut self,
         area: IRect,
-        radius: f32,
+        radii: [f32; 4],
         color: u32,
         clip: IRect,
         tint: Option<Tinted<'_>>,
     ) {
         match self.alpha {
-            true => self.round_corners_as::<true>(area, radius, color, clip, tint),
-            false => self.round_corners_as::<false>(area, radius, color, clip, tint),
+            true => self.round_corners_as::<true>(area, radii, color, clip, tint),
+            false => self.round_corners_as::<false>(area, radii, color, clip, tint),
         }
     }
 
@@ -812,16 +825,16 @@ impl Canvas<'_> {
     fn round_corners_as<const ALPHA: bool>(
         &mut self,
         area: IRect,
-        radius: f32,
+        radii: [f32; 4],
         color: u32,
         clip: IRect,
         tint: Option<Tinted<'_>>,
     ) {
-        let Some((r, corners)) = corner_tiles(area, radius) else {
+        let Some((radii, corners)) = corner_tiles(area, radii) else {
             return;
         };
 
-        for corner in corners {
+        for (corner, r) in corners.into_iter().zip(radii) {
             let Some(v) = self.visible(corner, clip) else {
                 continue;
             };
@@ -847,18 +860,18 @@ impl Canvas<'_> {
         }
     }
 
-    /// Puts the pixels `saved` from `tiles` back outside the corners of `area` rounded by `r`,
+    /// Puts the pixels `saved` from `tiles` back outside the corners of `area` rounded by `radii`,
     /// blended with what is drawn there along the arcs.
     pub(crate) fn restore_rounded_corners(
         &mut self,
         area: IRect,
-        r: f32,
+        radii: [f32; 4],
         tiles: [IRect; 4],
         saved: &[u32],
     ) {
         let alpha = self.alpha;
         let mut saved = saved.iter();
-        for tile in tiles {
+        for (tile, r) in tiles.into_iter().zip(radii) {
             for y in tile.y0..tile.y1 {
                 let py = y as f32 + 0.5;
                 let row = self
@@ -883,15 +896,15 @@ impl Canvas<'_> {
     pub(crate) fn shadow(
         &mut self,
         area: IRect,
-        radius: f32,
+        radii: [f32; 4],
         blur: f32,
         color: u32,
         clip: IRect,
         covered: Option<Covered>,
     ) {
         match self.alpha {
-            true => self.shadow_as::<true>(area, radius, blur, color, clip, covered),
-            false => self.shadow_as::<false>(area, radius, blur, color, clip, covered),
+            true => self.shadow_as::<true>(area, radii, blur, color, clip, covered),
+            false => self.shadow_as::<false>(area, radii, blur, color, clip, covered),
         }
     }
 
@@ -899,7 +912,7 @@ impl Canvas<'_> {
     fn shadow_as<const ALPHA: bool>(
         &mut self,
         area: IRect,
-        radius: f32,
+        radii: [f32; 4],
         blur: f32,
         color: u32,
         clip: IRect,
@@ -915,18 +928,24 @@ impl Canvas<'_> {
         let Some(v) = self.visible(outer, clip) else {
             return;
         };
-        let r = radius.min(area.max_radius()).max(0.0);
+        let radii = radii.map(|r| r.min(area.max_radius()).max(0.0));
         let strength = ((color >> 24) & 0xff) as f32;
         let alpha = ALPHA;
 
         let middle = (area.x0 as f32 + (area.x1 - area.x0) as f32 / 2.0).floor() as i32;
+        let center = (area.y0 + area.y1) as f32 / 2.0;
         for y in v.y0..v.y1 {
+            let py = y as f32 + 0.5;
+            let top = py < center;
             let falloff = Falloff {
                 area,
-                radius: r,
+                radii: (
+                    corner_radius(radii, true, top),
+                    corner_radius(radii, false, top),
+                ),
                 blur,
                 strength,
-                y: y as f32 + 0.5,
+                y: py,
             };
             let opacity = |x| falloff.at(x);
             for (start, end) in uncovered(v, covered, y) {
@@ -1295,28 +1314,32 @@ impl Canvas<'_> {
 #[derive(Debug, Clone, Copy)]
 pub struct Covered {
     area: IRect,
-    /// Corner radius rounded up, at most half the short side.
-    r: i32,
+    /// Corner radii from the top left, clockwise, rounded up, at most half the short side.
+    r: [i32; 4],
 }
 
 impl Covered {
-    pub(crate) fn new(area: IRect, radius: f32) -> Self {
+    pub(crate) fn new(area: IRect, radii: [f32; 4]) -> Self {
         let limit = area.max_radius();
         Covered {
             area,
-            r: radius.clamp(0.0, limit).ceil() as i32,
+            r: radii.map(|r| r.clamp(0.0, limit).ceil() as i32),
         }
     }
 
     /// Covered half-open columns of row `y`, possibly empty.
-    fn span(self, y: i32) -> (i32, i32) {
+    pub(super) fn span(self, y: i32) -> (i32, i32) {
         let a = self.area;
+        let [tl, tr, br, bl] = self.r;
+        // Within a corner's rows, skip its square; a row can be within both on its side.
+        let inset = |top: i32, bottom: i32| {
+            let top = if y < a.y0 + top { top } else { 0 };
+            top.max(if y >= a.y1 - bottom { bottom } else { 0 })
+        };
         if y < a.y0 || y >= a.y1 {
             (0, 0)
-        } else if y >= a.y0 + self.r && y < a.y1 - self.r {
-            (a.x0, a.x1)
         } else {
-            (a.x0 + self.r, a.x1 - self.r)
+            (a.x0 + inset(tl, bl), a.x1 - inset(tr, br))
         }
     }
 }

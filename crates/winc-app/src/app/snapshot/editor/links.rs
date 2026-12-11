@@ -179,7 +179,9 @@ fn clicking_with_the_modifier_opens_the_link_under_the_mouse() {
     };
     app.select(0, 0);
     app.pointer.modifiers = multi;
-    assert!(!app.update_text_link());
+    let before = app.pointer.link.clone();
+    app.update_text_link();
+    assert_eq!(app.pointer.link, before);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(active_name(&app), "index.md");

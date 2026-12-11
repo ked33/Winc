@@ -16,6 +16,7 @@ use winc_i18n::t;
 use winc_search::{JoinedCursor, MatchCursor};
 
 use crate::document::{Document, DocumentId};
+use crate::editing::command::normalize_newlines;
 
 /// 匹配窗口最多保存的范围数（处），也用于限制多选和全部替换。
 pub const MAX_MATCHES: usize = 10_000;
@@ -83,7 +84,8 @@ pub struct Search {
     ///
     /// 正则模式下，`$1`、`${name}` 和 `\1` 至 `\9` 引用分组，`\0` 引用整个匹配。
     /// 反斜杠引用只读取一位数字，分组不存在时保留原文。`\\` 表示单个反斜杠。
-    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。
+    /// `\n` 换成文档的换行符，`\t` 换成制表符。纯文本模式按字面替换。两种模式下文字中的换行符
+    /// 都按文档的换行符写入。
     pub replacement: String,
     /// 是否区分大小写。
     pub case_sensitive: bool,
@@ -139,15 +141,16 @@ pub struct Search {
     gave_up: Option<usize>,
 }
 
-/// 搜索结果所属的文档、版本，以及差异快照的一侧。
+/// 搜索结果所属的文档、版本，以及差异快照的一侧与该侧文字的版本。
 ///
 /// 查询和选项另记在 `Search::compiled` 中，比较时不必复制查询。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Key {
     doc: DocumentId,
     revision: u64,
-    /// 在差异标签的哪一侧快照中搜索（`LEFT` 或 `RIGHT`）；搜索文档自身的文本时为 `None`。
-    snapshot_side: Option<usize>,
+    /// 在差异标签的哪一侧快照中搜索（`LEFT` 或 `RIGHT`）及该侧文字的版本，搜索文档自身的文本时
+    /// 为 `None`。差异的右侧随工作区文件改变，标签的版本却不变，因此另记该侧的版本。
+    snapshot: Option<(usize, u64)>,
 }
 
 /// 搜索断点：从第 `line` 行的 `byte` 处继续查找。
@@ -201,9 +204,10 @@ impl Search {
     /// 返回当前结果所属的差异快照一侧；结果不属于 `doc` 的当前版本，或不是快照的结果时
     /// 返回 `None`。
     pub fn snapshot_side(&self, doc: &Document) -> Option<usize> {
-        self.key
-            .filter(|k| k.doc == doc.id && k.revision == doc.revision)?
-            .snapshot_side
+        let key = self
+            .key
+            .filter(|k| k.doc == doc.id && k.revision == doc.revision)?;
+        key.snapshot.map(|(side, _)| side)
     }
 
     /// 返回已保存的匹配范围（`char` 偏移），按起点排序、互不重叠。
@@ -290,9 +294,9 @@ impl Search {
     ///
     /// 文档内容修改后、下一次 `update` 之前为 `false`。
     pub fn is_for(&self, doc: &Document) -> bool {
-        self.key.as_ref().is_some_and(|k| {
-            k.doc == doc.id && k.revision == doc.revision && k.snapshot_side.is_none()
-        })
+        self.key
+            .as_ref()
+            .is_some_and(|k| k.doc == doc.id && k.revision == doc.revision && k.snapshot.is_none())
     }
 
     /// 返回查询的错误说明（正则语法错误，或大文件上的跨行查找）；没有错误时返回 `None`。
@@ -436,22 +440,20 @@ impl Search {
 
     /// 按当前条件更新匹配结果；变化后的第一次最多耗时 [`FIRST_SLICE`]，续查最多 [`SLICE`]。
     ///
-    /// 查询或选项变化时从头搜索；文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
-    /// [`Document::unchanged_lines_since`]）；上次未搜完时从断点继续一个时间片。跨行查找（正则
-    /// 含 `\n` 等）不分片，一次搜完，文档改动后从头搜索。
+    /// 查询或选项变化时从头搜索。文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
+    /// [`Document::unchanged_lines_since`]）。上次未搜完时从断点继续一个时间片。跨行查找（查询
+    /// 含换行符，或正则含 `\n` 等）在文档改动后从头搜索。
     pub fn update(&mut self, doc: &Document) {
         // 仅文档内容变化时，已编译的匹配器仍然有效，不必重新编译。
         self.ensure_matcher();
         let key = Key {
             doc: doc.id,
             revision: doc.revision,
-            snapshot_side: None,
+            snapshot: None,
         };
         if self.key != Some(key) {
             let kept = match self.key {
-                Some(old)
-                    if old.doc == doc.id && old.snapshot_side.is_none() && self.resume_kept() =>
-                {
+                Some(old) if old.doc == doc.id && old.snapshot.is_none() && self.resume_kept() => {
                     doc.unchanged_lines_since(old.revision)
                 }
                 _ => 0,
@@ -463,15 +465,22 @@ impl Search {
         self.scan(doc.text(), !doc.text().is_large());
     }
 
-    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，耗时上限同 [`Self::update`]。
+    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，`version` 是该侧文字的版本，
+    /// 耗时上限同 [`Self::update`]。
     ///
-    /// 快照不可修改，结果按（标签，版本，侧）区分，任一项变化时从头搜索。
-    pub fn update_snapshot(&mut self, doc: &Document, side: usize, text: &ropey::Rope) {
+    /// 结果按（标签，版本，侧，文字的版本）区分，任一项变化时从头搜索。
+    pub fn update_snapshot(
+        &mut self,
+        doc: &Document,
+        side: usize,
+        version: u64,
+        text: &ropey::Rope,
+    ) {
         self.ensure_matcher();
         let key = Key {
             doc: doc.id,
             revision: doc.revision,
-            snapshot_side: Some(side),
+            snapshot: Some((side, version)),
         };
         if self.key != Some(key) {
             self.key = Some(key);
@@ -481,7 +490,7 @@ impl Search {
         self.scan(text, true);
     }
 
-    /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
+    /// 从上次的断点起继续搜索。含换行符的纯文本查询逐行比较，其余跨行查找需要取得整篇文本。
     fn scan(&mut self, text: &impl Lines, multiline: bool) {
         if self.holding && !self.fresh {
             return;
@@ -495,7 +504,9 @@ impl Search {
             return;
         };
         self.scanned = true;
-        if matcher.is_multiline() {
+        if matcher.pieces().is_some() {
+            self.scan_pieces(text, from, slice);
+        } else if matcher.is_multiline() {
             if multiline {
                 self.scan_joined(text, from, slice);
             } else {
@@ -865,13 +876,19 @@ impl Search {
         let Some(matcher) = &self.matcher else {
             return Vec::new();
         };
+        let line_ending = doc.line_ending.as_str();
         let regex = matcher.template_regex();
-        let template = regex.map(|_| Replacement::new(&self.replacement, doc.line_ending.as_str()));
+        let template = regex.map(|_| Replacement::new(&self.replacement, line_ending));
+        // 替换文字中的换行符按文档的换行符写入。
+        let plain = normalize_newlines(&self.replacement, line_ending);
         let text = doc.text();
+        if let Some(pieces) = matcher.pieces() {
+            return Self::piece_edits(pieces, text, ranges, &plain);
+        }
         let mut edits = Vec::new();
 
         // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持跨行查找，返回空结果。
+        // 大文件不支持正则的跨行查找，返回空结果。
         if matcher.is_multiline() {
             if text.rope().is_none() {
                 return edits;
@@ -892,9 +909,10 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&joined, (s, e), template) else {
                             continue;
                         };
-                        replaced
+                        // 连接文本中的换行都是 `\n`，分组引用的跨行文字同样换成文档的换行符。
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -935,9 +953,9 @@ impl Search {
                         let Some(replaced) = regex.expand_at(&content, found[i].1, template) else {
                             continue;
                         };
-                        replaced
+                        with_line_ending(replaced, line_ending)
                     }
-                    _ => self.replacement.clone(),
+                    _ => plain.to_string(),
                 };
                 edits.push((range, inserted));
             }
@@ -1064,6 +1082,14 @@ impl SliceBudget {
     }
 }
 
+/// 把 `text` 中的换行符换成文档的换行符 `line_ending`，无需改动时原样返回，不另行分配。
+fn with_line_ending(text: String, line_ending: &str) -> String {
+    match normalize_newlines(&text, line_ending) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(normalized) => normalized,
+    }
+}
+
 /// 构造替换 `edits`（按位置排序、互不重叠）的事务；变更从后往前排列，使前面的位置不受影响。
 fn replace_transaction(
     doc: &Document,
@@ -1091,5 +1117,6 @@ fn replace_transaction(
     ))
 }
 
+mod pieces;
 #[cfg(test)]
 mod tests;

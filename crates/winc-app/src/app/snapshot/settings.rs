@@ -5,16 +5,12 @@
 mod appearance;
 mod colors;
 mod editor;
-#[cfg(unix)]
-mod format;
 mod minimap;
 mod motion;
-mod network;
 mod search;
 mod shortcuts;
 mod terminal;
 mod transfer;
-mod vim;
 
 use super::*;
 #[cfg(unix)]

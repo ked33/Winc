@@ -210,11 +210,10 @@ pub struct FontSet {
     pub weights: FontWeights,
     /// The stacks of [`FontKind::Custom`], by index; at most [`FontSet::MAX_STACKS`] are used.
     pub stacks: Vec<FontStack>,
-    /// The language that picks the glyph forms of Han characters, such as `zh-cn` or `ja`;
-    /// `None` follows the system language.
+    /// The language that picks the glyph forms of Han characters, such as `zh-CN`, `zh-TW`,
+    /// `zh-HK`, `ja` or `ko`; `None` follows the user's languages.
     ///
-    /// Set the interface language so that its text and glyph forms agree. Only Linux picks fonts
-    /// by language; other platforms use fixed fonts.
+    /// Set the interface language so that its text and glyph forms agree.
     pub cjk_language: Option<String>,
 }
 

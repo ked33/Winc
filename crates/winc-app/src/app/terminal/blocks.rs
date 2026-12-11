@@ -133,6 +133,7 @@ impl App {
         }
         for block in finished {
             self.terminal_command_finished(index, &block);
+            self.run_block_finished(id, &block);
         }
         self.fetch_terminal_history();
     }
@@ -616,7 +617,7 @@ impl App {
         self.open_path(&spot.path);
         self.jump_to(spot.line, spot.col, 0);
         if self.editor.active().is_none() {
-            self.focus = Focus::Terminal;
+            self.set_focus(Focus::Terminal);
         }
         true
     }

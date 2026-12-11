@@ -1,19 +1,24 @@
 //! Drawing in monospaced cells: single characters, shaped clusters, emoji sequences and
 //! ligature runs, each kept on its cells so that columns stay aligned.
 
-use super::Frame;
+use super::{Frame, full_width};
 use crate::geometry::{pixel, pixel_round};
 use crate::text::antialias::Raster;
-use crate::text::glyphs::GlyphKey;
+use crate::text::glyphs::{GlyphKey, MAX_SQUEEZE, squeeze_for};
 use crate::{Color, Direction, Font, Rect, TextCluster};
 
 impl Frame<'_> {
     /// Draws `c` in `cells` cells of `cell` logical pixels from `x`.
     ///
     /// A narrower glyph is centered in its cells. One whose advance exceeds them is kept inside
-    /// them, shifting its ink to the center when it fits and scaling it down otherwise. Scaled
-    /// letters and digits keep the baseline, while scaled symbols keep the vertical center of
-    /// their ink. Box drawing and block elements keep their full size so lines join.
+    /// them, shifting its ink to the center when it fits and shrinking it otherwise. A letter or
+    /// digit is first narrowed, by up to a third, so that it keeps its height; one that still does
+    /// not fit, and any symbol, is scaled down. Shrunk letters and digits keep the baseline, while
+    /// shrunk symbols keep the vertical center of their ink. Box drawing and block elements keep
+    /// their full size so lines join.
+    ///
+    /// Cells suit monospaced fonts: a proportional font's widest letters are narrowed to fit, and
+    /// its narrow ones float in their cells.
     ///
     /// # Examples
     ///
@@ -76,8 +81,8 @@ impl Frame<'_> {
     }
 
     /// Fits a glyph whose advance exceeds its cells inside `x..x + width`, centering its ink when
-    /// it fits and scaling down otherwise. Scaled letters and digits keep the baseline, while
-    /// scaled symbols keep the vertical center of their ink.
+    /// it fits, then narrowing a letter or digit, then scaling down. Shrunk letters and digits keep
+    /// the baseline, while shrunk symbols keep the vertical center of their ink.
     #[cold]
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
@@ -110,6 +115,7 @@ impl Frame<'_> {
             subpixel: 0,
             oblique,
             widen,
+            squeeze: 0,
             dark: self.dark,
             // Ink is measured the same however text is antialiased.
             raster: Raster::Grayscale,
@@ -127,6 +133,20 @@ impl Frame<'_> {
             (x, baseline)
         } else {
             let mut draw_baseline = baseline;
+            if width_px > room && narrowable(c) {
+                // The width says how much to take off, but not what slant and soft edges add.
+                key.squeeze = squeeze_for(room, width_px);
+                loop {
+                    let Some(narrowed) = self.glyphs.get(key, size_px, size, self.gamma) else {
+                        return;
+                    };
+                    (left, width_px) = (i32::from(narrowed.left), i32::from(narrowed.width));
+                    if width_px <= room || key.squeeze == MAX_SQUEEZE {
+                        break;
+                    }
+                    key.squeeze += 1;
+                }
+            }
             if width_px > room {
                 let mut scaled_center = orig_center;
                 let (q, _) = crate::text::quantize(logical * room as f32 / width_px as f32);
@@ -158,7 +178,7 @@ impl Frame<'_> {
             ((target - left) as f32 / s, draw_baseline)
         };
         self.draw_glyph_at_size(
-            (oblique, widen),
+            (oblique, widen, key.squeeze),
             (draw_size, size),
             at,
             c,
@@ -351,6 +371,17 @@ impl Frame<'_> {
 }
 
 /// Whether `c` is drawn to reach the cell edges and join the next cell.
+/// Whether `c` is a letter or digit that stays itself when narrowed. East Asian wide characters
+/// and enclosed ones, whose circles would turn into ovals, are scaled down instead.
+fn narrowable(c: char) -> bool {
+    c.is_alphanumeric()
+        && !full_width(c)
+        && !matches!(
+            c,
+            '\u{2460}'..='\u{24ff}' | '\u{2776}'..='\u{2793}' | '\u{1f100}'..='\u{1f1ff}'
+        )
+}
+
 fn joins_neighbors(c: char) -> bool {
     matches!(
         c,

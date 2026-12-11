@@ -29,12 +29,6 @@ fn point(app: &App, row: usize, col: usize) -> (f32, f32) {
     )
 }
 
-/// 单击第 `line` 行第 `col` 列；修饰键取 `app.pointer.modifiers`。
-fn click_at(app: &mut App, line: usize, col: usize) {
-    let at = point(app, line, col);
-    click(app, at);
-}
-
 fn text(app: &App) -> String {
     let doc = app.editor.active().unwrap();
     doc.text_range(0, usize::MAX).unwrap()
@@ -49,15 +43,6 @@ fn carets(app: &App) -> Vec<((usize, usize), (usize, usize))> {
         .iter()
         .map(|s| (at(s.anchor), at(s.head)))
         .collect()
-}
-
-/// 当前系统上「在上下行添加光标」所用的修饰键，取自键位表。
-fn add_cursor_mods() -> &'static [&'static str] {
-    match Os::CURRENT {
-        Os::Mac => &["cmd", "alt"],
-        Os::Windows => &["ctrl", "alt"],
-        Os::Linux => &["shift", "alt"],
-    }
 }
 
 /// 位置 `pos`（行，列）处的光标，起点与终点相同。

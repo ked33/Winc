@@ -231,6 +231,8 @@ pub(crate) struct Key {
     ///
     /// 变化时重新分配表格列宽；单元格缓存按实际列宽复用。
     pub(crate) bleed: (f32, f32),
+    /// 是否为标题显示编号（`markdown.numberHeadings`）。
+    pub(crate) headings: bool,
 }
 
 /// 重排之前各顶层块的排版和绘制位置，重排后据此计算过渡动画（见 `BlockMotion`）。
@@ -611,6 +613,7 @@ pub(crate) fn lay_out(
     let sections = parsed.sections();
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
+    let numbers = key.headings.then(|| app.heading_numbers(parsed, source));
     let restore = app.preview.markdown.place_blocks();
     let stop_offscreen = app.config.markdown_stop_offscreen_layout == Some(true);
     let near = near.filter(|_| stop_offscreen || parsed.blocks.len() > SHED_BLOCKS);
@@ -629,6 +632,7 @@ pub(crate) fn lay_out(
             &mut work,
             virtual_tocs,
             stop_offscreen,
+            numbers.as_deref(),
         );
         for (i, entry) in batch.blocks.iter_mut().enumerate() {
             let laid = &mut entry.block;
@@ -794,10 +798,18 @@ impl Laid {
         if !entering.is_empty() {
             let key = self.key;
             let deadline = app.preview.markdown.catch_up.deadline();
+            let numbers = key
+                .headings
+                .then(|| app.heading_numbers(parsed, self.source));
             let wanted = with_cx(app, frame, key, |cx, env| {
                 let mut worked = false;
                 for i in entering {
-                    let (block, hash) = (&parsed.blocks[i], parsed.hashes[i]);
+                    let hash = parsed.hashes[i];
+                    let number = numbers.as_ref().and_then(|n| n.heading(i));
+                    let block = numbers
+                        .as_ref()
+                        .and_then(|n| n.contents(i))
+                        .unwrap_or(&parsed.blocks[i]);
                     // 再次滚回长目录/表格也按同一预算恢复，保留已知高度和文字。
                     if let Some(staged) = winc_typeset::StagedBlock::new(block) {
                         self.work.insert(i, (self.blocks[i].hash, staged));
@@ -817,7 +829,8 @@ impl Laid {
                         true => parsed.hashes[..i].iter().filter(|&&h| h == hash).count() as u32,
                         false => 0,
                     };
-                    self.blocks[i].block = Arc::new(lay_block(cx, block, key.width, env, None));
+                    let laid = lay_block(cx, block, key.width, env, None, number);
+                    self.blocks[i].block = Arc::new(laid);
                     self.progress.track_images(i, &self.blocks[i].block);
                     worked = true;
                 }
@@ -1109,6 +1122,18 @@ impl Laid {
             .iter()
             .position(|s| s.rect.contains(x, y))
             .map(|s| (i, s, block.scrolls[s].max()))
+    }
+
+    /// 返回第 `at` 个字符所在行在整份文字中的范围（不含换行符）。块内按换行分行，自动换行显示的
+    /// 段落算一行。
+    pub(crate) fn line_range(&self, at: usize) -> Option<(usize, usize)> {
+        let i = self.starts.partition_point(|&s| s <= at).checked_sub(1)?;
+        let start = self.starts[i];
+        let text: Vec<char> = self.blocks.get(i)?.block.text.chars().collect();
+        let here = (at - start).min(text.len());
+        let from = (text[..here].iter().rposition(|&c| c == '\n')).map_or(0, |p| p + 1);
+        let to = (text[here..].iter().position(|&c| c == '\n')).map_or(text.len(), |p| here + p);
+        Some((start + from, start + to))
     }
 
     /// 返回整份文字里第 `from` 到 `to` 个字符。
@@ -1504,6 +1529,8 @@ pub(crate) const RUN: &str = "\u{1}run";
 
 /// 勾选框链接的地址前缀，其后为 `[ ]` 在原文中的位置（字节偏移）；点击时切换勾选状态。
 pub(crate) const TASK: &str = "\u{1}task:";
+/// 代码块语言按钮链接的地址前缀，其后为代码块在原文中的位置（字节偏移）；点击时弹出语言菜单。
+pub(crate) const CODE_LANGUAGE: &str = "\u{1}code-language:";
 /// 标题折叠箭头的地址前缀，其后为标题的键（`Section::key`）；点击时收起或展开这一节。
 pub(crate) const FOLD: &str = "\u{1}fold:";
 /// 表格工具栏按钮链接的地址前缀，其后为操作名（见 [`table_tools`]）。
@@ -1550,4 +1577,53 @@ fn marks(block: &LaidBlock, muted: Color) -> Vec<(usize, &str)> {
         }
     }
     marks
+}
+
+/// 可编辑的预览左侧写行号的各显示行：原文行号（从 0 起）和显示行的基线（相对内容顶部）。
+///
+/// 只看上下范围与 `view`（相对内容顶部）相交的顶层块。显示行从原文一行的开头排起（之前只有
+/// `#`、`>`、列表记号、`|` 这类标记）时才写行号：段落里几行原文连成一段文字，折行和连上的
+/// 各行不对应显示行，只写段落第一行的行号。`rope` 是排版所依据的原文。
+pub(crate) fn source_lines(
+    laid: &Laid,
+    rope: &ropey::Rope,
+    view: std::ops::Range<f32>,
+) -> Vec<(usize, f32)> {
+    let first = laid
+        .tops
+        .partition_point(|&t| t <= view.start)
+        .saturating_sub(1);
+    let last = laid.tops.partition_point(|&t| t < view.end);
+    // 每个显示行最左边的一段：（基线，横坐标，在原文中的位置）。
+    let mut rows: Vec<(f32, f32, usize)> = Vec::new();
+    for (top, _, x, baseline, _, span, block, _) in laid.spans(first..last) {
+        let (Some(start), Some(range)) = (span.source, laid.ranges.get(block)) else {
+            continue;
+        };
+        let y = top + baseline;
+        if (view.start..=view.end).contains(&y) {
+            rows.push((y, x, (range.start + start as usize).min(rope.len_bytes())));
+        }
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    rows.dedup_by(|b, a| (a.0 - b.0).abs() < 0.5);
+    rows.into_iter()
+        .filter_map(|(y, _, from)| {
+            // 解析之后又输入了文字时，记下的位置可能落在多字节字符中间：先对齐到字符边界。
+            let from = rope.char_to_byte(rope.byte_to_char(from));
+            let line = rope.byte_to_line(from);
+            let prefix = rope.byte_slice(rope.line_to_byte(line)..from);
+            prefix.chars().all(is_markup).then_some((line, y))
+        })
+        .collect()
+}
+
+/// `c` 是否可以出现在一行原文开头、正文之前的标记中：缩进、标题的 `#`、引用的 `>`、列表的
+/// 记号和序号、任务框、表格的 `|`。
+fn is_markup(c: char) -> bool {
+    c.is_ascii_digit()
+        || matches!(
+            c,
+            ' ' | '\t' | '#' | '>' | '-' | '*' | '+' | '.' | ')' | '|' | '[' | ']' | 'x' | 'X'
+        )
 }

@@ -78,6 +78,9 @@ pub(crate) fn is_complex(text: &str) -> bool {
 fn complex_char(c: char) -> bool {
     match c as u32 {
         0..0x80 => false,
+        // Combining marks and variation selectors, which shaping joins to the character before:
+        // accents, the tone and voicing marks among CJK, and those picking a form of a Han one.
+        0x0300..0x0370 | 0x302A..0x3030 | 0x3099..0x309B | 0xE0100..0xE01F0 => true,
         // Accented Latin, Greek, Cyrillic and other alphabets.
         0x80..0x590 => c.is_alphabetic(),
         // CJK, kana, Hangul syllables, full-width forms and emoji.
@@ -488,21 +491,31 @@ fn shape_clusters(
     shape
 }
 
-/// Whether a character needs to be shaped with its neighbours.
-fn needs_whole_piece(c: char) -> bool {
-    complex_char(c) || attaches(c)
+/// Digits from one tab stop to the next.
+const TAB_SIZE: f32 = 4.0;
+
+/// Where a tab at `x` from the start of its line ends, `digit` being the advance of `0`: at the
+/// next stop, past any closer than half a digit. Stops go by digits, as a space is too narrow to
+/// make columns of in a proportional font.
+pub fn tab_stop(x: f32, digit: f32) -> f32 {
+    let tab = TAB_SIZE * digit;
+    match tab > 0.0 {
+        true => (((x + digit / 2.0) / tab).floor() + 1.0) * tab,
+        false => x,
+    }
 }
 
-/// Yields spaces separately. Han, Hiragana and Katakana pieces yield individual characters.
+/// Yields spaces and tabs separately. Han, Hiragana and Katakana pieces yield individual
+/// characters.
 fn words(text: &str, individual: bool) -> impl Iterator<Item = (usize, &str)> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let rest = &text[at..];
         let first = rest.chars().next()?;
-        let len = if individual || first == ' ' {
+        let len = if individual || matches!(first, ' ' | '\t') {
             first.len_utf8()
         } else {
-            rest.find(' ').unwrap_or(rest.len())
+            rest.find([' ', '\t']).unwrap_or(rest.len())
         };
         let start = at;
         at += len;
@@ -520,6 +533,8 @@ struct Placement<'a> {
     size: f32,
     /// Current horizontal position.
     pen: f32,
+    /// The advance of `0`, which sets the tab stops; 0 in text without tabs.
+    digit: f32,
     /// Last punctuation glyph in left-to-right order.
     prev: Option<Mark>,
     /// Fonts chosen from the surrounding text, for [`ShapedLine::context`].
@@ -630,7 +645,12 @@ impl GlyphCache {
         (context, start): (&str, usize),
         dir: Option<Direction>,
     ) -> ShapedLine {
+        let digit = match text.contains('\t') {
+            true => self.lookup_styled(kind, style, size, '0').advance,
+            false => 0.0,
+        };
         let mut placement = Placement {
+            digit,
             text,
             context: PunctuationContext::new(context),
             start,
@@ -804,8 +824,9 @@ impl GlyphCache {
     ///
     /// Marks and format characters follow the preceding one. Ambiguous-width punctuation uses
     /// the same bounded quote and neighbour rules as unshaped text. Other script-neutral
-    /// characters stay in the current piece if its font has them, except after CJK text, where
-    /// they take the first font that has them.
+    /// characters take the first font that has them, as unshaped text does. They stay in the
+    /// current piece instead, if its font has them, in a script whose shaping spans them, and
+    /// ASCII ones in the word of another script's letters, except CJK's.
     fn pieces(
         &mut self,
         (kind, style): (FontKind, FontStyle),
@@ -836,12 +857,13 @@ impl GlyphCache {
                     && !contextual
                     && !cjk_piece
                     && widen.is_none()
+                    && (unicode::is_complex(*piece_script)
+                        || c.is_ascii() && !is_shared(*piece_script))
+                    // After a space, ASCII starts a word of its own.
+                    && !(c.is_ascii() && placement.text[..at].ends_with(' '))
                     && !self.fonts.is_emoji_slot(*slot)
                     && self.fonts.face(*slot).is_some_and(|f| f.glyph(c) != 0);
                 if attached || kept {
-                    if kept && !c.is_ascii() && is_shared(*piece_script) {
-                        cjk_piece = is_cjk(c);
-                    }
                     range.end = end;
                     continue;
                 }
@@ -949,11 +971,15 @@ impl GlyphCache {
             rtl,
             ligatures,
             remove_ignorables: false,
+            tabular: style.tabular,
+            kerning: true,
         };
         let wider = size * widening(widen);
+        // Complex scripts and combining marks shape with their neighbours; other letters, accented
+        // ones too, word by word.
         if rtl
             || unicode::is_complex(*script)
-            || (!source.is_ascii() && source.chars().any(needs_whole_piece))
+            || (!source.is_ascii() && source.chars().any(attaches))
         {
             let fragment = shape_clusters(&mut self.shaper, face, settings, size, source);
             self.place_clusters(placement, &fragment, (range.start, slot, rtl), (1.0, wider));
@@ -965,6 +991,13 @@ impl GlyphCache {
             };
             let individual = [Script::HAN, Script::HIRAGANA, Script::KATAKANA].contains(script);
             for (at, word) in words(source, individual) {
+                // A word that would not be shaped alone, such as a number, is laid out as it is alone.
+                let shaped = needs_shaping(word, style);
+                let settings = Settings {
+                    ligatures: ligatures && shaped,
+                    kerning: shaped,
+                    ..settings
+                };
                 let face = self.fonts.face(slot).expect("the selected slot is loaded");
                 let fragment = self.lines.words.get(&mut self.shaper, face, settings, word);
                 let at = (range.start + at, slot, false);
@@ -987,6 +1020,7 @@ impl GlyphCache {
             pen,
             prev,
             line,
+            digit,
             ..
         } = placement;
         let offset = offset as u32;
@@ -1029,6 +1063,9 @@ impl GlyphCache {
             if !base.is_whitespace() {
                 *pen += wider;
             }
+            if base == '\t' {
+                *pen = tab_stop(start, *digit);
+            }
             line.clusters.push(LineCluster {
                 range: source,
                 x,
@@ -1050,7 +1087,7 @@ impl GlyphCache {
         dir: Direction,
         x: f32,
     ) -> usize {
-        if needs_line(text, dir) {
+        if needs_line(text, style, dir) {
             return self
                 .line(kind, style, size, text, Some(dir))
                 .index_at(text, x);
@@ -1086,7 +1123,7 @@ impl GlyphCache {
         dir: Direction,
         index: usize,
     ) -> f32 {
-        if needs_line(text, dir) {
+        if needs_line(text, style, dir) {
             return self
                 .line(kind, style, size, text, Some(dir))
                 .caret_x(text, index);
@@ -1138,7 +1175,7 @@ impl GlyphCache {
         if range.is_empty() {
             return;
         }
-        if needs_line(text, dir) {
+        if needs_line(text, style, dir) {
             let line = self.line(kind, style, size, text, Some(dir));
             line.spans(text, range, span);
             return;
@@ -1149,9 +1186,18 @@ impl GlyphCache {
     }
 }
 
-/// Returns whether positioning requires shaping: complex text or a right-to-left paragraph.
-pub(crate) fn needs_line(text: &str, dir: Direction) -> bool {
-    !text.is_empty() && (dir.is_rtl() || is_complex(text))
+/// Returns whether positioning requires shaping: complex text, tabular figures or a right-to-left
+/// paragraph.
+pub(crate) fn needs_line(text: &str, style: FontStyle, dir: Direction) -> bool {
+    !text.is_empty() && (dir.is_rtl() || needs_shaping(text, style))
+}
+
+/// Returns whether `text` in `style` needs shaping: it is complex, has digits to make tabular, or
+/// tabs, whose width depends on where they are.
+pub(crate) fn needs_shaping(text: &str, style: FontStyle) -> bool {
+    is_complex(text)
+        || (style.tabular && text.bytes().any(|b| b.is_ascii_digit()))
+        || text.contains('\t')
 }
 
 #[cfg(test)]

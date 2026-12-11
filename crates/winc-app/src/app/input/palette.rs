@@ -185,7 +185,7 @@ impl App {
         self.overlays.picker.input.set_caret(1, false);
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -219,6 +219,7 @@ impl App {
         let (hits, shortcut) = search_palette(query);
         // 查询框持有键盘焦点，命令的可用性仍按打开前的控件与其选中目标判断。
         let focus = self.focus;
+        // 这里只借用原焦点查询可用性，不提交焦点转换或收尾输入框。
         self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
         let mut rows: Vec<_> = hits
             .into_iter()
@@ -260,6 +261,7 @@ impl App {
         };
         // 后台状态可能已变化，执行前按原上下文重新校验；禁用项留在面板内供用户查看原因。
         let focus = self.focus;
+        // 临时查询原上下文，真正执行时由 close_picker 提交焦点转换。
         self.focus = self.overlays.picker.origin_focus.unwrap_or(Focus::Editor);
         let unavailable = self.action_unavailable_reason(action).is_some();
         self.focus = focus;

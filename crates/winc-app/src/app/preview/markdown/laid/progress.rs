@@ -447,6 +447,9 @@ impl Laid {
                     .then_some((doc.id, old.1))
             })
             .flatten();
+        let numbers = key
+            .headings
+            .then(|| app.heading_numbers(parsed, self.source));
         let deadline = app.preview.markdown.catch_up.deadline();
         let mut completed = Vec::new();
         let mut drafted = false;
@@ -512,7 +515,11 @@ impl Laid {
                 if let Some(trace) = &mut trace {
                     trace.add_count(Counter::BlockAttempts, 1);
                 }
-                let block = &parsed.blocks[i];
+                let number = numbers.as_ref().and_then(|n| n.heading(i));
+                let block = numbers
+                    .as_ref()
+                    .and_then(|n| n.contents(i))
+                    .unwrap_or(&parsed.blocks[i]);
                 let raw = raw.as_ref().filter(|raw| raw.block == i);
                 cx.repeat = self.progress.repeats[i];
                 if raw.is_none()
@@ -530,7 +537,7 @@ impl Laid {
                     cx.cell = None;
                     work.advance(cx, block, key.width, env, deadline)
                 } else {
-                    Some(lay_block(cx, block, key.width, env, raw))
+                    Some(lay_block(cx, block, key.width, env, raw, number))
                 };
                 let Some(done) = done else {
                     // 保留有界分片的进度。偶发慢片由整帧耗时退避处理，不能因一次

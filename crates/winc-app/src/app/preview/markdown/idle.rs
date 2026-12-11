@@ -231,6 +231,7 @@ mod tests {
                 numbers: true,
                 tall: 500.0,
                 bleed: (0.0, 0.0),
+                headings: false,
             },
         }
     }

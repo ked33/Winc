@@ -720,10 +720,10 @@ impl Renderer {
     /// how text is drawn, and a [wallpaper](Self::set_wallpaper) does not show. Canvases keep
     /// alpha, so a frame is drawn once, whatever it changes.
     ///
-    /// A window shows the alpha only if it was created for it: transparent on macOS, with a
-    /// visual that has alpha, under a compositing manager, on X11, and without decorations on
-    /// Windows, where the frames cover the whole window. Where the window system cannot show
-    /// it, as on Wayland and the web, the renderer stays opaque; see [`Self::is_transparent`].
+    /// A window shows the alpha only if it was created for it: transparent on macOS and Wayland,
+    /// with a visual that has alpha, under a compositing manager, on X11, and without decorations
+    /// on Windows, where the frames cover the whole window. Where the window system cannot show
+    /// it, as on the web, the renderer stays opaque; see [`Self::is_transparent`].
     ///
     /// # Examples
     ///
@@ -772,10 +772,13 @@ impl Renderer {
 
     /// Sets the background color and the matching coverage table.
     pub fn set_background(&mut self, background: Color) {
-        self.stale |= self.background != background.argb();
-        self.background = background.argb();
-        self.gamma = gamma_for(background);
-        self.dark = is_dark(background);
+        // Cheap when unchanged, so it may be set every frame.
+        if self.background != background.argb() {
+            self.stale = true;
+            self.background = background.argb();
+            self.gamma = gamma_for(background);
+            self.dark = is_dark(background);
+        }
     }
 
     /// Sets how text is antialiased. A window follows the system by default, and an offscreen
@@ -1150,7 +1153,7 @@ impl Renderer {
             let mut area = rect.to_pixels(scale);
             (area.x0, area.y0, area.x1, area.y1) =
                 (area.x0 + 1, area.y0 + 1, area.x1 - 1, area.y1 - 1);
-            Covered::new(area, 0.0)
+            Covered::new(area, [0.0; 4])
         });
         let declared = self.damage.take();
         let moved = self.moved.take().filter(|_| !self.stale);

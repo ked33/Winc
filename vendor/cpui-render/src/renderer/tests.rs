@@ -4,10 +4,12 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::text::{self, FontStyle};
-use crate::{Capture, FontSpec, FontWeight, FontWeights, Path, Stroke, StrokeStyle, SubpixelOrder};
+use crate::{Capture, ColorStop, FillRule, FontSpec, FontWeight, FontWeights, GradientShape};
 use crate::{DesktopAntialias, DesktopTextSettings};
 #[cfg(target_os = "macos")]
 use crate::{FontKind, FontStack};
+use crate::{LineCap, Path, Stroke};
+use crate::{StrokeStyle, SubpixelOrder};
 
 /// Returns the default fonts with `ui` and `mono` set.
 fn fonts(ui: &[FontSpec], mono: &[FontSpec]) -> FontSet {
@@ -27,7 +29,11 @@ fn lean(font: &str, italic: bool, c: char) -> (f32, f32) {
     let mut renderer = Renderer::offscreen_with(40.0, 40.0, 1.0, black, &fonts(&[], mono)).unwrap();
     renderer.draw(|frame| {
         let all = frame.bounds();
-        let style = FontStyle { step: 0, italic };
+        let style = FontStyle {
+            step: 0,
+            italic,
+            tabular: false,
+        };
         let text = c.to_string();
         frame.text(
             Font {
@@ -73,6 +79,58 @@ fn opacity_fades_everything_drawn_inside_it() {
     let red = |x: usize| image.pixels[5 * 20 + x] & 0xff;
     assert!((126..=129).contains(&red(5)), "{}", red(5));
     assert!((62..=66).contains(&red(15)), "{}", red(15));
+}
+
+#[test]
+fn gradients_follow_their_shape_blend_premultiplied_and_dither() {
+    let stop = |hex: u32, alpha: f32, at: f32| ColorStop::new(Color::hex(hex).alpha(alpha), at);
+    let draw = |path: bool| {
+        let mut renderer = Renderer::offscreen(100.0, 60.0, 1.0, Color::hex(0x000000)).unwrap();
+        renderer.draw(|frame| {
+            let all = frame.bounds();
+            let across = GradientShape::Linear(90.0);
+            // Toward a transparent blue: the middle is half red, with no blue.
+            let fade = [stop(0xff0000, 1.0, 0.0), stop(0x0000ff, 0.0, 1.0)];
+            let top = Rect::new(0.0, 0.0, 100.0, 20.0);
+            if path {
+                let mut square = Path::new();
+                square
+                    .move_to(0.0, 0.0)
+                    .line_to(100.0, 0.0)
+                    .line_to(100.0, 20.0);
+                square.line_to(0.0, 20.0).close();
+                frame.fill_path_gradient(&square, FillRule::NonZero, across, &fade, top, all);
+            } else {
+                frame.fill_gradient(top, 0.0, across, &fade, all);
+            }
+            let glow = [stop(0xffffff, 1.0, 0.0), stop(0x000000, 1.0, 1.0)];
+            let middle = Rect::new(0.0, 20.0, 100.0, 20.0);
+            frame.fill_gradient(middle, 0.0, GradientShape::Radial, &glow, all);
+            // Up two levels and back down: in between, neighbors differ by a level.
+            let faint = [
+                stop(0, 1.0, 0.0),
+                stop(0x020202, 1.0, 0.5),
+                stop(0, 1.0, 1.0),
+            ];
+            let bottom = Rect::new(0.0, 40.0, 100.0, 20.0);
+            frame.fill_gradient(bottom, 0.0, across, &faint, all);
+        });
+        renderer.snapshot().unwrap().pixels.clone()
+    };
+    let px = draw(false);
+    let (red, blue) = (|p: u32| (p >> 16) & 0xff, |p: u32| p & 0xff);
+    assert!(red(px[10 * 100]) > 250 && red(px[10 * 100 + 99]) < 5);
+    assert!((120..=135).contains(&red(px[10 * 100 + 50])) && blue(px[10 * 100 + 50]) == 0);
+    // Brightest at the center, darkest toward the corners.
+    assert!(blue(px[30 * 100 + 50]) > 240 && blue(px[20 * 100]) < 20);
+    assert_eq!(blue(px[50 * 100 + 50]), 2);
+    let block: Vec<u32> = (44..48)
+        .flat_map(|y| (10..14).map(move |x| y * 100 + x))
+        .map(|i| blue(px[i]))
+        .collect();
+    assert!(block.contains(&0) && block.contains(&1));
+    // A path filled with a gradient matches the rectangle.
+    assert_eq!(draw(true), px);
 }
 
 #[test]
@@ -123,6 +181,7 @@ fn bold_is_heavier_and_not_narrower() {
                 let style = FontStyle {
                     step: if bold { 3 } else { 0 },
                     italic: false,
+                    tabular: false,
                 };
                 advance = frame.advance(
                     Font {
@@ -176,6 +235,7 @@ fn faux_bold_thickens_every_letter() {
                     let style = FontStyle {
                         step: if bold { 3 } else { 0 },
                         italic: false,
+                        tabular: false,
                     };
                     let text = c.to_string();
                     let white = Color::hex(0xffffff);
@@ -283,6 +343,32 @@ fn paths_too_long_to_dash_stroke_solid() {
 }
 
 #[test]
+fn paths_of_no_length_draw_their_caps() {
+    let mut renderer = Renderer::offscreen(30.0, 20.0, 1.0, Color::hex(0x000000)).unwrap();
+    renderer.draw(|frame| {
+        let clip = frame.bounds();
+        let dashes = [4.0, 4.0];
+        let round = StrokeStyle::new(4.0).cap(LineCap::Round);
+        let styles = [round, StrokeStyle::new(4.0), round.dash(&dashes, 0.0)];
+        for (x, style) in [5.0, 15.0, 25.0].into_iter().zip(styles) {
+            let mut path = Path::new();
+            path.move_to(x, 5.0).line_to(x, 5.0);
+            // A subpath beside the point, which stays as it is.
+            path.move_to(x - 2.0, 15.0).line_to(x + 2.0, 15.0);
+            frame.stroke_path(&path, style, Color::hex(0xffffff), clip);
+        }
+    });
+    let image = renderer.snapshot().unwrap();
+    let at = |x: usize, y: usize| image.pixels[y * 30 + x];
+    // Round caps make a dot, solid or dashed; butt caps nothing.
+    assert_eq!(
+        [at(5, 5), at(15, 5), at(25, 5)],
+        [0xffff_ffff, 0xff00_0000, 0xffff_ffff]
+    );
+    assert_eq!(at(5, 15), 0xffff_ffff);
+}
+
+#[test]
 fn nothing_is_drawn_outside_within() {
     let mut renderer = Renderer::offscreen(40.0, 40.0, 1.0, Color::hex(0x000000))
         .expect("the test machine has system fonts");
@@ -326,12 +412,20 @@ fn system_outline_glyphs_sit_on_the_baseline() {
     let Some(system) = &face.system else {
         return; // Older macOS PingFang is read here.
     };
-    let zhong = system.fill(face.glyph('中'), 100.0, 0.0, 0.0, 0.0).unwrap();
+    let zhong = system
+        .fill(face.glyph('中'), 100.0, 0.0, (0.0, 1.0), 0.0)
+        .unwrap();
     assert!((80..=84).contains(&zhong.top), "{}", zhong.top);
     assert!((92..=96).contains(&zhong.height), "{}", zhong.height);
-    let yi = system.fill(face.glyph('一'), 100.0, 0.0, 0.0, 0.0).unwrap();
+    let yi = system
+        .fill(face.glyph('一'), 100.0, 0.0, (0.0, 1.0), 0.0)
+        .unwrap();
     assert!((40..=41).contains(&yi.top), "{}", yi.top);
-    assert!(system.fill(face.glyph(' '), 100.0, 0.0, 0.0, 0.0).is_none());
+    assert!(
+        system
+            .fill(face.glyph(' '), 100.0, 0.0, (0.0, 1.0), 0.0)
+            .is_none()
+    );
     // Stroke interiors are solid.
     assert!(zhong.data.iter().any(|&a| a > 250));
 }
@@ -664,6 +758,7 @@ fn faux_bold_is_heavier_and_wider() {
     let bold = FontStyle {
         step: 3,
         italic: false,
+        tabular: false,
     };
     let (regular, regular_advance) = ink_of(&monaco, FontKind::Ui, FontStyle::default(), 'H');
     let (heavy, heavy_advance) = ink_of(&monaco, FontKind::Ui, bold, 'H');
@@ -689,6 +784,7 @@ fn ink_grows_with_each_weight() {
             let style = FontStyle {
                 step,
                 italic: false,
+                tabular: false,
             };
             ink_of(&set, FontKind::Ui, style, 'H').0
         };
@@ -740,7 +836,11 @@ fn monospaced_italics_slant_without_an_italic_face() {
         let mut renderer = Renderer::offscreen_with(40.0, 40.0, 1.0, black, &monaco).unwrap();
         renderer.draw(|frame| {
             let (all, white) = (frame.bounds(), Color::hex(0xffffff));
-            let style = FontStyle { step: 0, italic };
+            let style = FontStyle {
+                step: 0,
+                italic,
+                tabular: false,
+            };
             let at = (5.0, 32.0);
             frame.cell_char(
                 Font {
@@ -1509,4 +1609,18 @@ mod base_prefill_cover {
         assert_eq!(paint(&mut expected, &base, rect, bounds, MARKDOWN), 0);
         same_pixels(&actual, &expected);
     }
+}
+
+#[test]
+fn tabular_figures_give_digits_one_width() {
+    let inter = FontSpec::Bytes(include_bytes!("../../tests/fonts/Inter-Regular.ttf"));
+    let set = fonts(&[inter], &[]);
+    let renderer = Renderer::offscreen_with(40.0, 40.0, 1.0, Color::hex(0), &set).unwrap();
+    let fs = renderer.font_system();
+    let font = Font::ui(20.0);
+    assert!(fs.measure(font, "1111") < fs.measure(font, "8888"));
+    let tabular = font.tabular_nums();
+    assert_eq!(fs.measure(tabular, "1111"), fs.measure(tabular, "8888"));
+    let caret = fs.caret_x(tabular, "18", crate::Direction::Ltr, 1);
+    assert_eq!(caret * 2.0, fs.measure(tabular, "18"), "carets follow");
 }

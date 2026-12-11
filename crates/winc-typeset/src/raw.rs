@@ -424,6 +424,7 @@ impl Cx<'_, '_> {
                 text: fenced_code(text).into(),
                 diagram: false,
                 command: runs_in_terminal(lang),
+                source: u32::try_from(leaf.start).ok(),
             });
         }
         let mut blank_out = Out::default();

@@ -33,8 +33,11 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Drag, Focus, Hover, UserEvent};
 use crate::system;
 
+mod block_menu;
+pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
 pub(crate) mod cache;
+mod code;
 mod deferred;
 pub(crate) mod diagnostics;
 pub(crate) mod drag;
@@ -49,6 +52,7 @@ mod live_caret;
 pub(in crate::app) mod live_find;
 mod localize;
 pub(crate) mod minimap;
+mod numbers;
 mod paste;
 mod places;
 pub(crate) mod resize;
@@ -229,6 +233,8 @@ pub(crate) struct MarkdownPreview {
     /// `parsed` 的序号：每次换上新的解析结果或就地重新解析其中的块都加 1，排版据此判断结果
     /// 是否变了（见 [`laid::Laid::source`]）。
     pub(crate) parse_serial: usize,
+    /// 标题编号和它所依据的解析结果的序号，见 [`App::heading_numbers`]。
+    numbers: Option<(usize, Arc<markdown::numbers::HeadingNumbers>)>,
     /// LaTeX 原文各行在转换出的 Markdown 中的位置；Markdown 为 `None`。
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
@@ -351,7 +357,9 @@ pub(crate) struct MarkdownPreview {
     deferred_selection: Option<deferred::DeferredSelection>,
     /// 最近一次局部全选的范围与发起位置，用于继续扩展或取消全选。
     pub(in crate::app) scoped_selection: Option<select_all::ScopedSelection>,
-    /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览；点击左侧文字后
+    /// 双击、三击后按住拖动时按词、按行扩展：（连击次数，按下时选中的范围）。单击时为 `None`。
+    pub(crate) drag_unit: Option<(u8, (usize, usize))>,
+    /// 最近一次点击是否在预览上：为真时分栏中的 ⌘C、⌘A、⌘F 作用于预览。点击源代码后
     /// 恢复为作用于文字。
     pub focused: bool,
     /// 右键点中的字在原文中的位置（字节偏移），供「在源代码中显示」使用；点在没有对应原文的
@@ -389,6 +397,8 @@ pub(crate) struct MarkdownPreview {
     editing: Option<DocumentId>,
     /// 刚切换为只看预览的文档和定位方式，见 [`App::align_markdown_mode`]。
     align: Option<(DocumentId, ModeAlignment)>,
+    /// 只看预览时的待跳转位置，在目标排版可用后消费。
+    target: Option<(DocumentId, usize)>,
     /// 重排后的过渡动画：各块从原位置滑动到新位置，新显示的标记淡入，见 [`BlockMotion`]。
     pub motion: Option<BlockMotion>,
     /// 测试中固定的 [`BlockMotion`] 和拖动动画的已用时间，用于截取动画中间帧；拖动中的让位
@@ -495,6 +505,7 @@ impl Default for MarkdownPreview {
             doc: None,
             parsed: None,
             parse_serial: 0,
+            numbers: None,
             lines: None,
             checked: None,
             drift_progress: Default::default(),
@@ -550,6 +561,7 @@ impl Default for MarkdownPreview {
             pending_select_all: false,
             deferred_selection: None,
             scoped_selection: None,
+            drag_unit: None,
             focused: false,
             menu_source: None,
             find_doc: None,
@@ -562,6 +574,7 @@ impl Default for MarkdownPreview {
             followed: None,
             editing: None,
             align: None,
+            target: None,
             motion: None,
             #[cfg(test)]
             frozen: None,
@@ -712,6 +725,7 @@ impl MarkdownPreview {
         self.menu_localize = None;
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
+        self.numbers = None;
         self.lines = None;
         self.checked = None;
         self.drift_progress.set(None);
@@ -1408,7 +1422,7 @@ impl App {
     ///
     /// 可编辑的预览中改为放置文档的光标，见 [`App::click_live`]。
     pub(in crate::app) fn click_markdown(&mut self, x: f32, y: f32) {
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         // 内容一栏两侧的空白：分栏时将键盘焦点交给预览，但不放置光标、不开始选择，保留已有选区。
         if !crate::app::preview::markdown::laid::in_content(self, x, y) {
             if !self.markdown_live() {
@@ -1436,8 +1450,10 @@ impl App {
         };
         let count = self.click_count(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        let unit = self.markdown_unit(at, count);
+        self.preview.markdown.drag_unit = unit.map(|range| (count, range));
         self.preview.markdown.selection = match self.preview.markdown.selection {
-            _ if count >= 2 => self.markdown_word(at),
+            _ if count >= 2 => unit,
             Some((anchor, _)) if shift => Some((anchor, at)),
             _ => Some((at, at)),
         };
@@ -1509,7 +1525,7 @@ impl App {
             self.set_preview_mode(PreviewMode::Split);
         }
         self.preview.markdown.focused = false;
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         self.place_caret_at_source(source);
     }
 
@@ -1593,7 +1609,7 @@ impl App {
         if !self.preview.markdown.area.contains(x, y) || (on_control && picture.is_none()) {
             return false;
         }
-        self.focus = crate::app::Focus::Editor;
+        self.set_focus(crate::app::Focus::Editor);
         if self.markdown_live() {
             self.preview.markdown.menu_image = self.image_at(x, y);
             self.preview.markdown.menu_source =
@@ -1634,6 +1650,15 @@ impl App {
         }
         self.request_redraw();
         true
+    }
+
+    /// 返回连击 `count` 次时第 `at` 个字符处选中的范围：双击为词，三击为行；单击时为 `None`。
+    fn markdown_unit(&self, at: usize, count: u8) -> Option<(usize, usize)> {
+        match count {
+            2 => self.markdown_word(at),
+            3 => self.preview.markdown.layout.as_ref()?.line_range(at),
+            _ => None,
+        }
     }
 
     /// 返回双击处的词：连续的字母数字、连续的中日韩文字，或单个其他字符。
@@ -1692,7 +1717,17 @@ impl App {
         if let Some(at) = crate::app::preview::markdown::laid::offset_at(self, x, y)
             && let Some((anchor, _)) = self.preview.markdown.selection
         {
-            self.preview.markdown.selection = Some((anchor, at));
+            self.preview.markdown.selection = Some(match self.preview.markdown.drag_unit {
+                Some((count, (start, end))) => {
+                    let here = self.markdown_unit(at, count).unwrap_or((at, at));
+                    if here.0 < start {
+                        (end, here.0)
+                    } else {
+                        (start, here.1.max(end))
+                    }
+                }
+                None => (anchor, at),
+            });
         }
         self.request_redraw();
     }

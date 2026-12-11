@@ -316,7 +316,7 @@ impl App {
             } else {
                 self.preview_path(path);
             }
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
     }
 
@@ -456,7 +456,7 @@ impl App {
         }
         if !copies.is_empty() {
             let copies = copies.clone();
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
             self.rescan_tree(move |app| {
                 let Some(ws) = &mut app.editor.workspace else {
                     return;
@@ -601,9 +601,10 @@ impl App {
             && let Some(ws) = &mut self.editor.workspace
         {
             ws.select_paths(&moved);
+            let selected = ws.selected;
             self.panels.tree.motion = None;
-            self.focus = Focus::Tree;
-            if let Some(index) = ws.selected {
+            self.set_focus(Focus::Tree);
+            if let Some(index) = selected {
                 self.scroll_tree_to(index, false);
             }
         }

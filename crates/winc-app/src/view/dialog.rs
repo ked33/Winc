@@ -123,6 +123,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         FormKind::Question(..)
         | FormKind::Remote { .. }
         | FormKind::Connect
+        | FormKind::ForwardPort(_)
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
         | FormKind::RenameGroup(_)
@@ -370,7 +371,7 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         draw_field(app, frame, rect, part, &plan, input.placeholder);
     }
     for &(_, row) in &layout.options {
-        draw_check_option(app, frame, row, t!("git-question-remember"), remember);
+        draw_check_option(app, frame, row, view.remember, remember);
     }
     // 密钥文件右端选文件的按钮，样子同「位置」右端的目录按钮。
     if let Some(choose) = layout.choose {

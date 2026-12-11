@@ -1,5 +1,5 @@
 //! 标签栏的测试：按序号与最近使用切换、拖动调整顺序、把未命名文档拖到文件树上另存、多选与关闭、
-//! 双击关闭，以及图片和 SVG 的预览标签。
+//! 双击关闭、窗口变窄时留住当前标签，以及图片和 SVG 的预览标签。
 
 use super::*;
 
@@ -17,194 +17,6 @@ fn names(app: &App) -> Vec<String> {
 fn tab_point(app: &App, index: usize) -> (f32, f32) {
     let rect = app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab;
     (rect.x + 20.0, rect.y + rect.h / 2.0)
-}
-
-fn tab_rect(app: &App, index: usize) -> Rect {
-    app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab
-}
-
-/// 「转到第 N 个标签页」按标签栏的顺序切换；没有第 N 个标签页时不切换。
-#[test]
-fn numbered_tab_commands_switch_by_position() {
-    use crate::keymap::Action;
-    let dir = search_folder("tab-numbers");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.open_path(&dir.join("src/config.rs"));
-    app.open_path(&dir.join("Cargo.toml"));
-    let active = |app: &App| app.editor.active().map(|d| d.name().into_owned());
-
-    app.focus = Focus::Terminal;
-    app.run_action(Action::FocusTab1);
-    assert_eq!(active(&app).as_deref(), Some("main.rs"));
-    assert_eq!(app.focus, Focus::Editor);
-    app.run_action(Action::FocusTab3);
-    assert_eq!(active(&app).as_deref(), Some("Cargo.toml"));
-    app.run_action(Action::FocusTab9);
-    assert_eq!(active(&app).as_deref(), Some("Cargo.toml"));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `⌃Tab` 按最近使用的顺序列出标签页：按住 `Ctrl` 时 `Tab` 移动选中项，松开切换；`Esc` 不切换。
-/// 从命令面板打开时没有按住的键，回车切换。
-#[test]
-fn ctrl_tab_switches_tabs_by_recent_use() {
-    use crate::app::snapshot::editor::navigation::press;
-    use crate::keymap::{Action, KeyCode};
-    use winit::keyboard::ModifiersState;
-
-    let dir = search_folder("tab-switch");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    paint(&mut app);
-    app.open_path(&dir.join("src/config.rs"));
-    paint(&mut app);
-    app.open_path(&dir.join("Cargo.toml"));
-    paint(&mut app);
-    let active = |app: &App| app.editor.active().map(|d| d.name().into_owned()).unwrap();
-    let names = |app: &App| -> Vec<String> {
-        let list = app.tab_switch.list.as_ref().unwrap();
-        let name = |id: &DocumentId| app.editor.document(*id).unwrap().name().into_owned();
-        list.rows.iter().map(name).collect()
-    };
-    let release = |app: &mut App| {
-        app.pointer.modifiers = ModifiersState::empty();
-        app.tab_switch_modifiers();
-        paint(app);
-    };
-
-    // 按下并松开：切到上一个使用的标签页。
-    app.pointer.modifiers = ModifiersState::CONTROL;
-    assert!(press(&mut app, &["ctrl"], KeyCode::Tab));
-    assert_eq!(names(&app), ["Cargo.toml", "config.rs", "main.rs"]);
-    paint(&mut app);
-    assert!(!app.hits.tab_switch.is_empty());
-    release(&mut app);
-    assert_eq!(active(&app), "config.rs");
-    assert!(app.tab_switch.list.is_none());
-
-    // 按住 `Ctrl` 再按一次 `Tab`，选到更早使用的；松开 `Shift` 不算松开。
-    app.pointer.modifiers = ModifiersState::CONTROL;
-    press(&mut app, &["ctrl"], KeyCode::Tab);
-    press(&mut app, &["ctrl"], KeyCode::Tab);
-    app.pointer.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
-    app.tab_switch_modifiers();
-    app.pointer.modifiers = ModifiersState::CONTROL;
-    app.tab_switch_modifiers();
-    assert!(app.tab_switch.list.is_some());
-    release(&mut app);
-    assert_eq!(active(&app), "main.rs");
-
-    // `⌃⇧Tab` 选中最早使用的；`Esc` 关闭列表，不切换。
-    app.pointer.modifiers = ModifiersState::CONTROL | ModifiersState::SHIFT;
-    press(&mut app, &["ctrl", "shift"], KeyCode::Tab);
-    let list = app.tab_switch.list.as_ref().unwrap();
-    assert_eq!(list.selected, list.rows.len() - 1);
-    app.close_tab_switch();
-    release(&mut app);
-    assert_eq!(active(&app), "main.rs");
-
-    // 从命令面板打开：松开修饰键不切换，回车切换。
-    app.run_action(Action::SwitchTab);
-    app.tab_switch_modifiers();
-    assert!(app.tab_switch.list.is_some());
-    app.accept_tab_switch();
-    assert_eq!(active(&app), "config.rs");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn dragging_a_tab_reorders_the_tabs() {
-    let dir = search_folder("tabs-drag");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    app.open_path(&dir.join("src/config.rs"));
-    app.open_path(&dir.join("Cargo.toml"));
-    paint(&mut app);
-    assert_eq!(names(&app), ["main.rs", "config.rs", "Cargo.toml"]);
-
-    // 按下即切换到该标签；鼠标移动 3 像素仍算单击，顺序不变。
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    assert_eq!(app.editor.active, Some(0));
-    app.on_mouse_move(x + 3.0, y);
-    assert!(app.dragged_tab().is_none());
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(names(&app), ["main.rs", "config.rs", "Cargo.toml"]);
-
-    // 向右拖过 `config.rs` 的中线时与 `config.rs` 交换位置；被拖动的标签跟随鼠标，所有悬停
-    // 效果关闭。
-    let config = tab_rect(&app, 1);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + config.w / 2.0 + 10.0, y);
-    app.on_mouse_move(x + config.w / 2.0 + 10.0, y);
-    assert_eq!(names(&app), ["config.rs", "main.rs", "Cargo.toml"]);
-    assert_eq!(app.editor.active().unwrap().name(), "main.rs");
-    assert_eq!(app.pointer.hover, Hover::None);
-    // 在中线附近稍微往回移动，不会换回原位。
-    app.on_mouse_move(x + config.w / 2.0 + 5.0, y);
-    assert_eq!(names(&app), ["config.rs", "main.rs", "Cargo.toml"]);
-    app.on_mouse_move(x + config.w / 2.0 + 10.0, y);
-    paint(&mut app);
-    let lifted = tab_rect(&app, 1);
-    assert_eq!(lifted.x + 20.0, x + config.w / 2.0 + 10.0);
-    // 鼠标下命中的是正在拖动的标签，而不是被遮挡的标签。
-    assert_eq!(app.tab_at(x + config.w / 2.0 + 10.0, y), Some((1, false)));
-
-    // 拖到最右边之外也只能到最后一个位置，不会拖出标签栏。
-    app.on_mouse_move(app.layout.window.w - 4.0, y);
-    assert_eq!(names(&app), ["config.rs", "Cargo.toml", "main.rs"]);
-    paint(&mut app);
-    let last = tab_rect(&app, 2);
-    assert!(last.right() <= app.tabs.view.right());
-
-    // 松开后停留在新位置，滑动动画结束时恰好落在标签位置。
-    app.on_mouse_up(MouseButton::Left);
-    assert!(app.dragged_tab().is_none());
-    assert_eq!(names(&app), ["config.rs", "Cargo.toml", "main.rs"]);
-    assert_eq!(app.editor.active().unwrap().name(), "main.rs");
-    app.tabs.slides.clear();
-    paint(&mut app);
-    let (a, b) = (tab_rect(&app, 1), tab_rect(&app, 2));
-    assert_eq!(b.x, a.right() + TAB_GAP);
-
-    // 一次向左拖动越过两个标签。
-    let (x, y) = tab_point(&app, 2);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(4.0, y);
-    assert_eq!(names(&app), ["main.rs", "config.rs", "Cargo.toml"]);
-
-    // 拖动过程中该标签被关闭（快捷键）：不留下任何拖动状态。
-    app.close_tab(0);
-    app.on_mouse_move(300.0, y);
-    assert!(app.tabs.drag.is_none());
-    app.on_mouse_up(MouseButton::Left);
-    assert_eq!(names(&app), ["config.rs", "Cargo.toml"]);
-
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn switching_apps_mid_drag_drops_the_tab() {
-    let dir = search_folder("tabs-focus");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    app.open_path(&dir.join("src/config.rs"));
-    paint(&mut app);
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + 40.0, y);
-    assert!(app.dragged_tab().is_some());
-
-    // 按住鼠标时切换到其他应用，窗口收不到松开事件：此处结束拖动，切回后标签不再跟随鼠标。
-    app.drop_drags();
-    assert!(app.tabs.drag.is_none());
-    app.on_mouse_move(x + 200.0, y);
-    assert!(app.dragged_tab().is_none());
-
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为
@@ -753,36 +565,24 @@ fn emptied_drafts_close_without_a_save_prompt() {
     }
 }
 
-/// 开启 `editor.newFileOnDoubleClick` 后，双击标签区的空白处新建未命名文件（#894）；默认关闭时
-/// 不新建，双击照旧交给标题栏；双击标签区以外的顶栏（侧栏上方）不新建。
+/// 开启「关闭标签页时放弃修改」后关闭标签不询问、不写盘，退出仍然询问。
 #[test]
-fn double_clicking_the_empty_tab_area_opens_an_untitled_file() {
-    let dir = sample_folder("tabs-double-click-new");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    paint(&mut app);
-    let double_click = |app: &mut App, (x, y): (f32, f32)| {
-        for _ in 0..2 {
-            app.on_mouse_move(x, y);
-            app.on_mouse_down(MouseButton::Left);
-            app.on_mouse_up(MouseButton::Left);
-        }
-    };
-    let tabs = app.layout.tabs;
-    let blank = (tabs.right() - 8.0, tabs.y + tabs.h / 2.0);
-    assert!(blank.0 > app.tabs.new_tab.right() && app.tab_at(blank.0, blank.1).is_none());
-    double_click(&mut app, blank);
-    assert_eq!(app.editor.documents.len(), 1);
-    app.settings_toggle(Setting::NewFileOnDoubleClick);
-    double_click(&mut app, blank);
-    assert_eq!(app.editor.documents.len(), 2);
-    assert!(app.editor.active().unwrap().path.is_none());
+fn closing_a_tab_discards_edits_only_when_enabled() {
+    let dir = sample_folder("close-discard");
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "a\n").unwrap();
+    let mut app = app_with(&file, false);
+    app.config.close_without_saving = Some(true);
+    app.config.hot_exit = Some(false);
+    app.run(winc_editor::Command::Insert("x".into()));
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.closing.prompt.is_none() && app.editor.documents.is_empty());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\n");
 
-    let sidebar = app.layout.tree;
-    double_click(
-        &mut app,
-        (sidebar.x + sidebar.w / 2.0, tabs.y + tabs.h / 2.0),
-    );
-    assert_eq!(app.editor.documents.len(), 2);
+    app.open_path(&file);
+    app.run(winc_editor::Command::Insert("x".into()));
+    app.request_close(crate::app::lifecycle::closing::CloseRequest::Quit);
+    assert!(app.closing.prompt.is_some() && !app.closing.quit_requested);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

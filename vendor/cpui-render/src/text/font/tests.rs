@@ -34,6 +34,8 @@ fn fonts_with(
     let mut set = FontSet {
         mono: mono.to_vec(),
         ui: ui.to_vec(),
+        // Not the languages of whoever runs the tests, which pick other CJK fonts.
+        cjk_language: Some("zh-CN".into()),
         ..FontSet::default()
     };
     set.weights = FontWeights {
@@ -49,6 +51,53 @@ fn fonts_with(
 
 /// The stack of [`fonts_with`].
 const STACK: FontKind = FontKind::Custom(0);
+
+#[cfg(target_os = "macos")]
+#[test]
+fn kana_does_not_fall_to_the_korean_font_in_chinese() {
+    let mut fonts = defaults();
+    let (slot, _) = fonts.resolve(FontKind::Ui, false, 'あ');
+    let Slot::Ready(loaded) = &fonts.slots[usize::from(slot)] else {
+        panic!("no face for kana");
+    };
+    let file = loaded.origin.as_ref().unwrap().0.path.to_string_lossy();
+    assert!(!file.ends_with("AppleSDGothicNeo.ttc"), "{file}");
+}
+
+/// With the app in Japanese, Han characters come from a Japanese font, and bold ones from its
+/// own heavier face.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn japanese_han_and_its_bold_come_from_a_japanese_font() {
+    let set = FontSet {
+        cjk_language: Some("ja-JP".into()),
+        ..FontSet::default()
+    };
+    let found = Candidates::for_platform(&[], &[], Some("ja"));
+    let installed = found.fallbacks[0]
+        .all()
+        .into_iter()
+        .find(|file| file.path.is_file());
+    let Some(japanese) = installed else {
+        return;
+    };
+    let mut fonts = Fonts::load(&set).unwrap();
+    for kind in [FontKind::Ui, FontKind::Mono] {
+        for c in ['直', '画', '骨'] {
+            let (slot, glyph) = fonts.resolve(kind, false, c);
+            let Slot::Ready(loaded) = &fonts.slots[usize::from(slot)] else {
+                panic!("the face for {c} is missing");
+            };
+            assert_eq!(loaded.origin.as_ref().unwrap().0.path, japanese.path, "{c}");
+            assert_ne!(glyph, 0, "{c}");
+            // MS Gothic, the last resort on Windows, has no bold of its own.
+            if !japanese.path.ends_with("msgothic.ttc") {
+                let (bold, _, widened) = fonts.resolve_weighted(kind, 3, false, c);
+                assert!(bold != slot && widened == 0, "{c}: a heavier face");
+            }
+        }
+    }
+}
 
 /// Loads the platform defaults.
 fn defaults() -> Fonts {

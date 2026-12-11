@@ -166,9 +166,11 @@ impl App {
         self.bars.goto_input.is_some() && self.bars.prompt_kind.is_vim()
     }
 
-    /// 打开命令行或查找模式的输入条；查找时打开查找条，当前文档不能打开查找条时用输入条。
+    /// 打开命令行或查找模式的输入条；开启 `vim.findBar` 时查找改用查找条，当前文档不能打开
+    /// 查找条时仍用输入条。
     pub(super) fn vim_open_prompt(&mut self, prompt: Prompt) {
         if let Prompt::Search { forward } = prompt
+            && self.config.vim_find_bar == Some(true)
             && self.vim_open_find(forward)
         {
             return;
@@ -787,7 +789,7 @@ impl App {
         self.overlays.picker.input.set_text("");
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -850,17 +852,19 @@ impl App {
             self.config.vim_enabled = Some(true);
             self.vim_apply_config();
         }
+        // 测量默认的查找输入条，不受用户设置影响。
+        self.config.vim_find_bar = None;
         let keys = KEYS[step % KEYS.len()];
-        // `/` 打开的是查找条：之后的查找内容（样本中常见的词，匹配就在近处）和回车交给它。
-        if self.bars.find.vim.is_some() {
+        // `/` 打开输入条：之后的查找内容（样本中常见的词，匹配就在近处）和回车交给它。
+        if self.vim_prompt_open() {
             if keys == "<CR>" {
-                self.vim_find_key(&Key::Named(NamedKey::Enter), false);
+                self.submit_prompt();
             } else {
                 self.edit_field(|field| field.insert(keys));
             }
             return;
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.vim_feed(keys);
         if keys == ":" {
             self.edit_field(|field| field.insert("s/e/E/g"));

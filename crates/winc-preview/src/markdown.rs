@@ -1555,6 +1555,7 @@ use syntax::{link_url, options};
 pub mod localize;
 pub mod math;
 pub mod mermaid;
+pub mod numbers;
 pub mod paragraph;
 pub mod resize;
 mod sections;

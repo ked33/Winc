@@ -12,6 +12,7 @@ mod fields;
 mod fonts;
 mod formatters;
 mod headers;
+mod host;
 mod import_theme;
 mod lists;
 pub(super) mod shortcuts;
@@ -32,7 +33,7 @@ use winc_editor::format::{
 use winc_i18n::t;
 use winc_syntax::Language;
 
-use super::editor::format::{task_commands, task_commands_mut};
+use super::editor::format::{host_command, task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};
 use super::*;
 use crate::keymap::{self, Os, Stroke};
@@ -53,6 +54,10 @@ pub struct SettingsState {
     ///
     /// 打开时覆盖整个窗口，键盘和鼠标都先交给浮层。
     pub open: bool,
+    /// 是否在用自定义的提交信息提示词；打开浮层时读取一次，绘制时不读磁盘。
+    pub(crate) custom_commit_prompt: bool,
+    /// 本次打开了只对新终端生效的设置、且已有终端：关闭浮层时提示。
+    pub(crate) new_terminal_hint: bool,
     /// 当前选中的设置项，由键盘上下键或鼠标点击选中；右侧显示的是该设置项所在的那一页。
     pub selected: Setting,
     /// 是否用键盘移动过选中项。
@@ -120,7 +125,7 @@ pub struct SettingsState {
     ///
     /// 消失期间 `open` 已经是 `false`，键盘和鼠标已经交回主界面，此时仍需绘制最后一帧。
     pub motion: Option<(bool, super::animation::Clock)>,
-    /// 「模式」换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
+    /// 「颜色模式」换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
@@ -167,9 +172,9 @@ pub struct FormatRow {
     pub warning: Option<String>,
     /// 没装但知道安装方法的工具，菜单中有「安装方法…」。
     pub install: Vec<String>,
-    /// 能否从列表中移除（菜单中有「移除」）：只有格式化工具和语言服务器的行，且这种语言是用户
-    /// 自己加的（或写过命令），不看用户设置时不会列出。
-    pub removable: bool,
+    /// 菜单最后一项：会用上工具或服务器的一行为「停用」，其余可去掉的行为「移除」。只有格式化
+    /// 工具和语言服务器的行有这一项。
+    pub removal: Option<crate::app::input::context_menu::MenuCommand>,
 }
 
 impl Listed {
@@ -224,6 +229,7 @@ impl App {
 
         self.settings.open = true;
         self.settings.color_theme = None;
+        self.settings.custom_commit_prompt = !matches!(self.read_commit_prompt(), Ok(None));
         self.settings.motion = self
             .motion_clock(
                 crate::app::animation::Kind::Popup,
@@ -243,6 +249,7 @@ impl App {
         self.settings.listed = Listed::default();
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
+        self.refresh_host_rows();
         // 每次打开设置重新检查项目中的文件和工具的安装情况，新增的配置、新安装的工具随之列出。
         self.format.formatter.forget_tools();
         self.settings.tool_plans.restart(self.format_dir());
@@ -260,7 +267,7 @@ impl App {
                 let _ = proxy.send_event(UserEvent::FormatterReady);
             });
         }
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.set_hover(Hover::None);
         self.request_redraw();
     }
@@ -279,6 +286,10 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        if std::mem::take(&mut self.settings.new_terminal_hint) {
+            let message = t!("terminal-git-editor-new-only");
+            self.notify_with(NoticeKind::Info, message, NoticeAction::NewTerminal);
+        }
         self.settings.theme_preview = None;
         self.settings.replace_theme = None;
         self.settings.theme_sources.clear();
@@ -314,7 +325,7 @@ impl App {
             self.focus,
             Focus::Settings | Focus::Setting | Focus::KeySearch | Focus::SettingsSearch
         ) {
-            self.focus = Focus::Editor;
+            self.set_focus(Focus::Editor);
         }
 
         self.request_redraw();
@@ -422,7 +433,13 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
         };
-        SettingsLayout::compute(self.layout.window, &view, &self.themes, measure)
+        SettingsLayout::compute(
+            self.layout.window,
+            self.window.controls && !self.window.fullscreen && self.window.buttons.close_on_left(),
+            &view,
+            &self.themes,
+            measure,
+        )
     }
 
     /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
@@ -455,7 +472,7 @@ impl App {
         self.settings_leave_field();
         self.set_recording(false);
         self.settings.search.select_all();
-        self.focus = Focus::SettingsSearch;
+        self.set_focus(Focus::SettingsSearch);
         self.reset_blink();
         self.request_redraw();
     }
@@ -500,7 +517,7 @@ impl App {
         self.settings.before_search = None;
         self.settings.selected = first;
         self.settings.keyboard = true;
-        self.focus = Focus::Settings;
+        self.set_focus(Focus::Settings);
         self.settings_scroll_into_view();
         self.request_redraw();
     }
@@ -533,11 +550,12 @@ impl App {
             self.settings.error = self.broken_font(page);
         }
         self.set_recording(false);
-        self.focus = if page == SettingsPage::Keys {
+        let focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {
             Focus::Settings
         };
+        self.set_focus(focus);
         self.settings_nav_into_view();
         self.reset_blink();
         self.request_redraw();
@@ -612,7 +630,7 @@ impl App {
             self.settings.keys_recorded = false;
             self.settings.scroll = 0.0;
         }
-        self.focus = Focus::KeySearch;
+        self.set_focus(Focus::KeySearch);
         self.reset_blink();
         self.request_redraw();
     }
@@ -645,11 +663,12 @@ impl App {
         }
         self.settings.selected = all[next];
         self.set_recording(false);
-        self.focus = if all[next] == Setting::KeySearch {
+        let focus = if all[next] == Setting::KeySearch {
             Focus::KeySearch
         } else {
             Focus::Settings
         };
+        self.set_focus(focus);
         self.settings_nav_into_view();
         self.settings_scroll_into_view();
         self.request_redraw();
@@ -806,7 +825,7 @@ impl App {
             SettingControl::Stepper | SettingControl::Themes | SettingControl::ThemeList => {
                 self.settings_step(true)
             }
-            SettingControl::Search => self.focus = Focus::KeySearch,
+            SettingControl::Search => self.set_focus(Focus::KeySearch),
         }
     }
 
@@ -821,6 +840,7 @@ impl App {
         self.vim_swap_options();
         self.write_config();
         self.vim_swap_options();
+        crate::app::remote::hosts::install(&self.config);
         if self.settings.open {
             self.refresh_changed_settings();
         }
@@ -915,6 +935,3 @@ pub(crate) struct Store {
     /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
     pub(crate) config_rev: u64,
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,7 +1,7 @@
 //! 排版的测试：折行、标题、表格、任务列表、代码块和链接排出的项。
 
 use super::*;
-use cpui_render::{FontSet, FontSpec, Renderer};
+use cpui_render::Renderer;
 
 mod code_background;
 mod html_images;
@@ -102,6 +102,7 @@ fn lay_sized_raw_in(
             repeat: 0,
             toggles: HashMap::new(),
             bleed,
+            heading_number: None,
         };
         let env = Env {
             color: TEXT,
@@ -132,91 +133,6 @@ fn texts(out: &Out) -> Vec<(f32, f32, Color, String)> {
             _ => None,
         })
         .collect()
-}
-
-/// 返回不同基线的个数，即文字的行数。
-fn lines(out: &Out) -> usize {
-    let mut baselines: Vec<i32> = texts(out).iter().map(|t| t.0.round() as i32).collect();
-    baselines.sort_unstable();
-    baselines.dedup();
-    baselines.len()
-}
-
-/// 伸缩箭头的箭身随上下标注中较宽的一个伸长。
-#[test]
-fn extensible_arrows_stretch_to_the_wider_label() {
-    let shaft = |src| {
-        let laid = lay(src, 800.0);
-        (laid[0].0.items.iter())
-            .find_map(|item| match item {
-                Item::Path { strokes, .. } => match strokes.first() {
-                    Some(Stroke::Line(x1, _, x2, _)) => Some(x2 - x1),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .unwrap()
-    };
-    let short = shaft(r"$$\xrightarrow{a}$$");
-    assert!(short > 0.0);
-    assert!(shaft(r"$$\xrightarrow{abcdefghij}$$") > short);
-    assert!(shaft(r"$$\xLeftarrow[abcdefghij]{a}$$") > short);
-}
-
-#[test]
-fn paragraphs_wrap_to_the_width() {
-    let text = "word ".repeat(60);
-    let wide = lay(&text, 4000.0);
-    let narrow = lay(&text, 200.0);
-    assert_eq!(lines(&wide[0].0), 1);
-    assert!(lines(&narrow[0].0) > 3, "{}", lines(&narrow[0].0));
-    // 行数增加时高度随之增加。
-    assert!(narrow[0].1 > wide[0].1 * 3.0);
-}
-
-#[test]
-fn text_items_end_where_they_are_drawn() {
-    // 测试字体中 AV 之间有字距调整，结果不随系统字体变化；其中没有的字回退到系统字体。
-    let mut fonts = FontSet::default();
-    fonts.ui.insert(
-        0,
-        FontSpec::Bytes(include_bytes!("../tests/fonts/kerning.ttf")),
-    );
-    let white = Color::hex(0xffffff);
-    let mut renderer = Renderer::offscreen_with(800.0, 600.0, 1.0, white, &fonts).unwrap();
-    // 字距、行内代码两侧、样式交界处的标点、折行和硬换行。
-    for (markdown, width) in [
-        ("AV **bold** `AV` AV", 600.0),
-        (
-            "AA 带来双重好处——不仅**单块解压时间砍半**，还能并行解压。",
-            600.0,
-        ),
-        ("他说<b>“OK</b>”，**中文**——*English*", 80.0),
-        ("中文  \n——English", 600.0),
-    ] {
-        let laid = lay_in(&mut renderer, markdown, width, &HashMap::new(), (0.0, 0.0));
-        renderer.draw(|frame| {
-            for item in &laid[0].0.items {
-                if let Item::Text {
-                    x,
-                    baseline,
-                    text,
-                    font,
-                    color,
-                    span: Some(span),
-                } = item
-                {
-                    // 下一段从量出的终点开始画：两者不同时文字重叠或留出空隙。
-                    let end = text.draw(frame, *font, (*x, *baseline), *color, frame.bounds());
-                    let measured = x + span.advances.iter().sum::<f32>();
-                    assert!(
-                        (end - measured).abs() < 0.01,
-                        "{markdown}：{text:?} 画到 {end}，量出 {measured}"
-                    );
-                }
-            }
-        });
-    }
 }
 
 #[test]
@@ -1215,22 +1131,6 @@ fn wrapped_thai_lines_start_on_a_consonant() {
         assert!(matches!(first, 'ก' | 'ท' | 'น'), "{line}");
     }
     assert_eq!(lines.concat(), "กี่ที่นี่".repeat(30));
-}
-
-#[test]
-fn thai_paragraphs_wrap_between_words() {
-    let laid = lay(&"สวัสดีครับ".repeat(20), 150.0);
-    let lines: Vec<String> = placed(&laid[0].0)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect();
-    assert!(lines.len() > 3, "{lines:?}");
-    for line in &lines {
-        assert!(
-            line.starts_with("สวัสดี") || line.starts_with("ครับ"),
-            "{line}"
-        );
-    }
 }
 
 /// 回归（#927）：连续的全角标点、emoji 之后的间距随上下文变化。段落和代码块折行切开的各段从

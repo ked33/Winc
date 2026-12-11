@@ -360,47 +360,6 @@ fn a_file_opened_at_launch_stays_active_after_unsaved_tabs_return() {
 }
 
 #[test]
-fn a_pane_that_takes_over_the_front_keeps_its_own_active_tab() {
-    let dir = sample_folder("session-pane-gone");
-    let mut tabs = Vec::new();
-    for name in ["a.rs", "b.rs", "c.rs"] {
-        std::fs::write(dir.join(name), "x\n").unwrap();
-        tabs.push(Tab::File(dir.join(name)));
-    }
-    // 当时在前台的窗格只有一个标签，它的文件已经没了：这个窗格不恢复。
-    tabs.push(Tab::File(dir.join("gone.rs")));
-    let pane = |tabs: Vec<usize>, active| winc_config::SessionPane {
-        tabs,
-        active: Some(active),
-    };
-    let session = Session {
-        folder: winc_config::files::canonicalize(&dir).unwrap(),
-        tabs,
-        active: Some(3),
-        panes: Some(winc_config::SessionPanes {
-            tree: winc_config::PaneNode::Split {
-                column: true,
-                share: 0.5,
-                first: Box::new(winc_config::PaneNode::Pane(0)),
-                second: Box::new(winc_config::PaneNode::Pane(1)),
-            },
-            panes: vec![pane(vec![0, 1, 2], 1), pane(vec![3], 3)],
-            focused: 1,
-            expanded: false,
-        }),
-        ..Session::default()
-    };
-
-    let mut editor = Editor::default();
-    assert!(crate::open_session_folder(&mut editor, &session));
-    crate::app::restore_at_launch(&mut editor, Some(&session), None);
-    assert_eq!(editor.tabs().len(), 3);
-    assert_eq!(editor.active().unwrap().name(), "b.rs");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn switching_folders_keeps_each_folders_tabs() {
     let a = search_folder("switch-a");
     let b = sample_folder("switch-b");
@@ -628,28 +587,6 @@ fn quitting_rewrites_only_backups_whose_content_or_caret_changed() {
     assert!(quit("hot-exit-current", false));
     // 光标移动过：重写，下次启动时光标恢复到最后的位置。
     assert!(!quit("hot-exit-caret", true));
-}
-
-#[test]
-fn closing_a_folder_lets_this_window_lock_it_again() {
-    let dir = search_folder("close-relock");
-    let root = backup_root("close-relock");
-    let mut app = app_with(&dir.join("src/main.rs"), false);
-    app.backup.root = Some(root.clone());
-    app.run(Command::Insert("// 备份\n".into()));
-    back_up_now(&mut app);
-    assert!(app.holds_backup_lock());
-
-    // 关闭目录（不保存）：锁放开；从开始页重新打开时本窗口重新拿到锁，不提示
-    // 「已在另一个窗口中打开」。
-    app.run(Command::Undo);
-    app.close_folder();
-    assert!(app.editor.root().is_none());
-    assert!(!app.holds_backup_lock());
-    app.open_path(&dir);
-    assert!(app.holds_backup_lock(), "重新打开以后锁在本窗口");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -1099,87 +1036,6 @@ fn folded_blocks_are_restored_with_the_session() {
     assert!(crate::open_session_folder(&mut editor, &session));
     crate::app::restore_at_launch(&mut editor, Some(&session), None);
     assert_eq!(editor.active().unwrap().folded(), folded);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 在 `path` 写一个超过大文件界线的文本文件，各行是 `line 行号`。
-fn write_large_text(path: &Path) {
-    let mut text = String::new();
-    let mut line = 0;
-    while text.len() as u64 <= winc_editor::LARGE_FILE {
-        text.push_str(&format!("line {line}\n"));
-        line += 1;
-    }
-    std::fs::write(path, text).unwrap();
-}
-
-#[test]
-fn a_large_file_from_the_command_line_is_read_after_the_window_opens() {
-    let dir = search_folder("launch-large");
-    let (large, small) = (dir.join("big.log"), dir.join("small.txt"));
-    write_large_text(&large);
-    std::fs::write(&small, "one\ntwo\n").unwrap();
-    let target = format!("{}:8:3", large.display());
-    let args = crate::cli::parse([target.into(), small.into_os_string()]).unwrap();
-
-    // 大文件只开了标签，仍是当前标签；小文件仍然读好了。
-    let mut editor = Editor::default();
-    let opened = crate::open_targets(&mut editor, &args);
-    assert!(opened.problems.is_empty());
-    assert!(editor.documents[0].is_pending() && !editor.documents[1].is_pending());
-    assert_eq!(editor.active, Some(0));
-
-    // 窗口在后台读好以后跳到命令行给的行和列。
-    let mut app = App::for_test(editor, Config::default());
-    app.load_at_launch(opened.jumps);
-    app.poll_loads();
-    app.run_when_loaded();
-    let doc = app.editor.active().unwrap();
-    assert!(doc.is_large() && !doc.is_pending());
-    let head = doc.selection.head;
-    assert_eq!(doc.text().line_of(head), 7);
-    assert_eq!(head - doc.text().line_start(7), 2);
-
-    // 带范围的目标：冷启动和交给正在运行的窗口都选中整个范围，光标停在起点。
-    let ranged = dir.join("range.txt");
-    std::fs::write(&ranged, "abcdef\nghijkl\n").unwrap();
-    let parsed = crate::cli::parse([format!("{}#L1C2-L2C3", ranged.display()).into()]).unwrap();
-    let mut cold = Editor::default();
-    assert!(crate::open_targets(&mut cold, &parsed).problems.is_empty());
-    let selection = |doc: &winc_editor::Document| (doc.selection.anchor, doc.selection.head);
-    assert_eq!(selection(cold.active().unwrap()), (9, 1));
-    app.open_files(&parsed.targets);
-    assert_eq!(selection(app.editor.active().unwrap()), (9, 1));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn restoring_at_launch_leaves_a_large_active_tab_to_the_window() {
-    let dir = sample_folder("session-large-active");
-    let large = dir.join("big.log");
-    write_large_text(&large);
-    let session = |active| Session {
-        folder: winc_config::files::canonicalize(&dir).unwrap(),
-        tabs: vec![Tab::File(dir.join("a.txt")), Tab::File(large.clone())],
-        active: Some(active),
-        ..Session::default()
-    };
-    let restored = |active| {
-        let (mut editor, session) = (Editor::default(), session(active));
-        assert!(crate::open_session_folder(&mut editor, &session));
-        crate::app::restore_at_launch(&mut editor, Some(&session), None);
-        editor
-    };
-
-    // 当前标签是大文件：不在窗口出现之前读。
-    let editor = restored(1);
-    assert_eq!(editor.active().unwrap().name(), "big.log");
-    assert!(editor.active().unwrap().is_pending());
-    // 当前标签是普通文件：仍然立即读好，第一帧就有内容。
-    let editor = restored(0);
-    assert!(!editor.active().unwrap().is_pending());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -392,7 +392,7 @@ impl App {
         let open = self.panels.outline.open;
         self.update_state(move |state| state.outline_open = open);
         if !self.panels.outline.open && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+            self.set_focus(Focus::Tree);
         }
         self.relayout();
         self.sync_outline(Instant::now());
@@ -415,7 +415,7 @@ impl App {
         if !self.panels.outline.open {
             self.toggle_outline_section();
         }
-        self.focus = Focus::Outline;
+        self.set_focus(Focus::Outline);
         self.panels.outline.selected = None;
         self.sync_outline(Instant::now());
         self.request_redraw();
@@ -515,7 +515,7 @@ impl App {
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
         let pdf = doc.unsupported == Some(winc_editor::Unsupported::Pdf);
-        if pdf && winc_preview::pdf::supported() {
+        if pdf {
             let path = doc.path.clone();
             let outline = self.preview.pdf.outline_of(path.as_deref());
             let empty = match outline.as_deref() {
@@ -889,13 +889,13 @@ impl App {
             OutlineKind::Pages(tops) => {
                 if line != usize::MAX {
                     let top = tops.get(i).copied().unwrap_or(0.0);
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.scroll_pdf_to_place(line, top);
                 }
             }
             OutlineKind::Anchors(anchors) => {
                 if let Some(anchor) = anchors.get(i).cloned().flatten() {
-                    self.focus = Focus::Editor;
+                    self.set_focus(Focus::Editor);
                     self.jump_to_anchor(&anchor);
                 }
             }
@@ -921,7 +921,7 @@ impl App {
                     && items.get(i).is_some_and(|symbol| symbol.heading > 0)
                     && has_children(items, i);
                 if double && heading {
-                    self.focus = Focus::Outline;
+                    self.set_focus(Focus::Outline);
                     self.panels.outline.selected = Some(i);
                     self.toggle_outline(i);
                 } else {
@@ -929,7 +929,7 @@ impl App {
                 }
             }
             OutlineTarget::Arrow(i) => {
-                self.focus = Focus::Outline;
+                self.set_focus(Focus::Outline);
                 self.panels.outline.selected = Some(i);
                 self.toggle_outline(i);
             }
@@ -944,7 +944,7 @@ impl App {
         let rows = self.outline_rows();
         let Some(at) = self.outline_highlight(&rows) else {
             if matches!(key, Key::Named(NamedKey::Escape)) {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
             }
             return;
         };
@@ -976,7 +976,7 @@ impl App {
                 return;
             }
             Key::Named(NamedKey::Escape) => {
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.request_redraw();
                 return;
             }

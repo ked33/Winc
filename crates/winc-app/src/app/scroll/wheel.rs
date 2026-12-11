@@ -197,7 +197,7 @@ impl App {
         if self.markdown_image_viewer_wheel(delta) || self.lsp_tip_wheel(delta) {
             return;
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.scroll_by_wheel(delta, false);
     }
 
@@ -363,7 +363,7 @@ impl App {
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
-        if self.terminal_dock_at(x, y).is_some() {
+        if self.terminal_contains(x, y) {
             return (
                 self.metrics.terminal_cell * 3.0,
                 self.fonts.terminal_line_height * 3.0,

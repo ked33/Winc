@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "cpui-render"
-version = "0.1.4"
+version = "0.2.1"
 authors = [
     "Chenyme",
     "DEEIX AI",
@@ -78,6 +78,9 @@ features = ["android-native-activity"]
 [dependencies.zeno]
 version = "0.3.3"
 
+[target.'cfg(any(windows, target_vendor = "apple", target_os = "android"))'.dependencies.sys-locale]
+version = "0.3"
+
 [target.'cfg(not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))'.dependencies.softbuffer]
 version = "0.4"
 
@@ -104,6 +107,13 @@ default-features = false
 [target.'cfg(target_os = "linux")'.dependencies.fontconfig]
 version = "0.11"
 features = ["dlopen"]
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-backend]
+version = "0.3"
+features = ["client_system"]
+
+[target.'cfg(target_os = "linux")'.dependencies.wayland-client]
+version = "0.31"
 
 [target.'cfg(target_os = "linux")'.dependencies.yeslogic-fontconfig-sys]
 version = "6.0"

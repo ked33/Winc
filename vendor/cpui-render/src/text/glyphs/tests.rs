@@ -645,6 +645,7 @@ fn optical_size_changes_advances_and_cached_word_shapes() {
     let style = crate::text::FontStyle {
         step: 0,
         italic: false,
+        tabular: false,
     };
     for (size, width) in [
         (20.0, 10.0),
@@ -685,6 +686,7 @@ fn glyph_masks_at_the_same_pixel_size_keep_their_optical_sizes() {
         subpixel: 0,
         oblique: false,
         widen: 0,
+        squeeze: 0,
         dark: false,
         raster: Raster::Grayscale,
         hinted: false,

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::NoticeKind;
+use crate::app::input::context_menu::MenuTarget;
 use std::collections::HashSet;
 use winc_preview::markdown::syntax::{CONTENTS, WIKI};
 
@@ -114,24 +115,43 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制和运行按钮、图的全屏按钮、折叠块的标题、
     /// 勾选框、自动生成的文档目录），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK};
+        use crate::app::preview::markdown::laid::{
+            CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
+        };
         self.hits
             .markdown_links
             .get(index)
             .is_some_and(|(_, url, _)| {
-                [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK, CONTENTS]
-                    .iter()
-                    .any(|prefix| url.starts_with(prefix))
+                [
+                    COPY,
+                    DETAILS,
+                    EXPAND,
+                    FOLD,
+                    RUN,
+                    TABLE,
+                    TASK,
+                    CONTENTS,
+                    CODE_LANGUAGE,
+                ]
+                .iter()
+                .any(|prefix| url.starts_with(prefix))
             })
     }
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((_, url, _)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((rect, url, _)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
         if let Some(anchor) = url.strip_prefix(CONTENTS) {
             self.jump_to_anchor(anchor);
+        } else if let Some(at) =
+            url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANGUAGE)
+        {
+            // 代码块的语言按钮：弹出与状态栏相同的语言菜单，作用于按钮所在的代码块。
+            if let Ok(at) = at.parse() {
+                self.open_context_menu(MenuTarget::CodeLanguage(at), (rect.x, rect.bottom()));
+            }
             return;
         }
         if url == crate::app::preview::markdown::laid::EXPAND {

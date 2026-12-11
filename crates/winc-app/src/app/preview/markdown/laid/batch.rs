@@ -37,6 +37,7 @@ pub(super) fn build(
     work: &mut Work,
     mut retained_tocs: HashMap<usize, winc_typeset::VirtualToc>,
     stop_offscreen: bool,
+    numbers: Option<&winc_preview::markdown::numbers::HeadingNumbers>,
 ) -> Batch {
     let len = parsed.blocks.len();
     let mut blocks = Vec::with_capacity(len);
@@ -65,6 +66,8 @@ pub(super) fn build(
         } else {
             winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, repeat), h))
         };
+        let hash = numbers.map_or(hash, |n| n.layout_hash(i, hash));
+        let block = numbers.and_then(|n| n.contents(i)).unwrap_or(block);
         let raw = raw.filter(|r| r.block == i);
         let hash = match raw {
             Some(raw) => winc_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, raw), h)),
@@ -88,6 +91,7 @@ pub(super) fn build(
             .then(|| {
                 retained_tocs
                     .remove(&i)
+                    .filter(|_| old.is_some() || reused.is_some())
                     .or_else(|| winc_typeset::VirtualToc::new(block, key.width, key.base))
             })
             .flatten();
@@ -145,7 +149,10 @@ pub(super) fn build(
         {
             continue;
         }
-        let block = &parsed.blocks[i];
+        let number = numbers.and_then(|n| n.heading(i));
+        let block = numbers
+            .and_then(|n| n.contents(i))
+            .unwrap_or(&parsed.blocks[i]);
         let raw = raw.filter(|r| r.block == i);
         let hash = hashes[i];
         cx.repeat = repeats[i];
@@ -168,7 +175,7 @@ pub(super) fn build(
             );
             staged.advance(cx, block, key.width, env, deadline)
         } else {
-            Some(lay_block(cx, block, key.width, env, raw))
+            Some(lay_block(cx, block, key.width, env, raw, number))
         };
         worked = true;
         if let Some(laid) = complete {

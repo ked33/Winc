@@ -334,7 +334,7 @@ impl App {
         self.terminal.strip.drag = None;
         self.activate_terminal_tab(index);
         self.ime.field_preedit.clear();
-        self.focus = Focus::TerminalRename;
+        self.set_focus(Focus::TerminalRename);
         self.request_redraw();
     }
 
@@ -354,7 +354,7 @@ impl App {
             }
         }
         if self.focus == Focus::TerminalRename {
-            self.focus = Focus::Terminal;
+            self.set_focus(Focus::Terminal);
         }
         self.sync_terminal_editor_titles();
         self.ime.field_preedit.clear();

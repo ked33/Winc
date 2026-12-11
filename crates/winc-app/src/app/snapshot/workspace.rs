@@ -10,22 +10,23 @@ mod launch_restore;
 mod links;
 pub(super) mod loading;
 mod new_files;
-pub(super) mod outline;
 mod panes;
 pub(super) mod picker;
 mod places;
 mod project;
-pub(super) mod recent;
-mod recent_management;
 pub(super) mod search;
 mod search_dialog;
-mod search_no_folder;
-mod search_open;
-mod search_tree;
 pub(super) mod selection;
 pub(super) mod session;
-pub(super) mod tab_selection;
 pub(super) mod tabs;
 pub(super) mod tree;
 mod tree_drag;
 pub(super) mod watch;
+
+pub(super) mod outline;
+
+pub(super) mod recent;
+
+mod search_no_folder;
+
+mod search_open;

@@ -224,14 +224,34 @@ fn per_corner_radii_and_shadow() {
     assert_eq!(px[0], 0xff00_0000);
     assert_eq!(px[19], 0xffff_ffff);
     assert_eq!(px[19 * 20], 0xffff_ffff);
+    // Trimming rounds only the top right corner.
+    let mut c = canvas(&mut px, 20, 20);
+    c.round_corners(
+        IRect::new(0, 0, 20, 20),
+        [0.0, 8.0, 0.0, 0.0],
+        0xff00_0000,
+        ALL,
+        None,
+    );
+    assert_eq!(px[19], 0xff00_0000);
+    assert_eq!(px[19 * 20 + 19], 0xffff_ffff);
 
     let mut px = vec![0xffff_ffffu32; 20 * 20];
     let mut c = canvas(&mut px, 20, 20);
-    c.shadow(IRect::new(5, 5, 10, 10), 2.0, 4.0, 0x8000_0000, ALL, None);
+    c.shadow(
+        IRect::new(5, 5, 10, 10),
+        [2.0, 2.0, 5.0, 0.0],
+        4.0,
+        0x8000_0000,
+        ALL,
+        None,
+    );
     // Darkest at the center, fading outward, nothing beyond `blur`.
     let at = |x: usize| px[10 * 20 + x] & 0xff;
     assert!(at(10) < at(15) && at(15) < at(16) && at(16) < 0xff);
     assert_eq!(at(19), 0xff);
+    // A square corner casts more shadow than a round one.
+    assert!(px[15 * 20 + 4] & 0xff < px[15 * 20 + 15] & 0xff);
 }
 
 #[test]
@@ -241,9 +261,16 @@ fn skipping_what_an_opaque_card_covers_changes_nothing_you_can_see() {
         let mut px = vec![0xff20_4060u32; 40 * 40];
         let mut c = canvas(&mut px, 40, 40);
         let card = IRect::new(8, 6, 24, 26);
-        let skip = covered.then(|| Covered::new(card, 5.0));
+        let skip = covered.then(|| Covered::new(card, [5.0, 0.0, 8.0, 2.0]));
         c.rect(IRect::new(0, 0, 40, 40), 0x5900_0000, ALL, skip, None);
-        c.shadow(IRect::new(8, 9, 24, 26), 5.0, 6.0, 0x8000_0000, ALL, skip);
+        c.shadow(
+            IRect::new(8, 9, 24, 26),
+            [5.0; 4],
+            6.0,
+            0x8000_0000,
+            ALL,
+            skip,
+        );
         c.rounded_rect(
             IRect::new(7, 5, 26, 28),
             [6.0; 4],
@@ -252,7 +279,7 @@ fn skipping_what_an_opaque_card_covers_changes_nothing_you_can_see() {
             skip,
             None,
         );
-        c.rounded_rect(card, [5.0; 4], 0xffee_eeee, ALL, None, None);
+        c.rounded_rect(card, [5.0, 0.0, 8.0, 2.0], 0xffee_eeee, ALL, None, None);
         px
     };
     assert_eq!(draw(true), draw(false));
@@ -342,28 +369,56 @@ fn arcs_draw_the_same_any_number_of_turns_around() {
 }
 
 #[test]
-fn stroke_handles_zero_length_lines_and_multiple_scales() {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let (x, y) = (3.3, 2.6);
-    let icon = [
-        Stroke::Line(x + 1.5, y, x + 10.5, y),
-        Stroke::Arc(x + 10.5, y + 1.5, 1.5, -FRAC_PI_2, 0.0),
-        Stroke::Line(x + 12.0, y + 1.5, x + 12.0, y + 9.5),
-        Stroke::Arc(x + 6.0, y + 6.0, 4.0, -0.75 * PI, PI),
-        Stroke::Circle(x + 3.0, y + 9.0, 1.2),
-        Stroke::Line(x + 8.0, y + 9.0, x + 8.0, y + 9.0),
+fn strokes_of_no_length_draw_their_round_ends() {
+    use std::f32::consts::PI;
+    // A dot of the "more" icon at 16 px, a circle of no radius and a line of no length, each
+    // alone, so that nothing else covers where it should be.
+    let dots = [
+        Stroke::Circle(8.3, 8.6, 0.0067),
+        Stroke::Circle(8.3, 8.6, 0.0),
+        Stroke::Line(8.3, 8.6, 8.3, 8.6),
     ];
     let mut scratch = VectorScratch::default();
-    for scale in [1.0, 1.5, 2.0] {
-        let area = stroke_area(&icon, 1.25, scale).unwrap();
-        let mask = crate::vector::rasterize_stroke_mask(&icon, 1.25, scale, area, &mut scratch);
-        let w = area.width();
-        // The zero-length line at (x + 8, y + 9) renders a round cap dot.
-        let dot_x = ((x + 8.0) * scale) as i32 - area.x0;
-        let dot_y = ((y + 9.0) * scale) as i32 - area.y0;
+    let mut mask = |shapes: &[Stroke], scale: f32| {
+        let area = stroke_area(shapes, 2.0, scale).unwrap();
+        crate::vector::rasterize_stroke_mask(shapes, 2.0, scale, area, &mut scratch)
+    };
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        for dot in dots {
+            let ink: f32 = mask(&[dot], scale)
+                .iter()
+                .map(|&a| f32::from(a) / 255.0)
+                .sum();
+            let disc = PI * scale * scale;
+            assert!((ink / disc - 1.0).abs() < 0.2, "{dot:?} ×{scale}: {ink}");
+        }
+    }
+}
+
+#[test]
+fn strokes_that_meet_are_no_heavier_than_one() {
+    // A line, and the same one in two pieces with a dot where they meet: their round ends
+    // overlap, which must not darken the edges there.
+    let one = [Stroke::Line(2.0, 6.3, 20.0, 6.3)];
+    let pieces = [
+        Stroke::Line(2.0, 6.3, 11.4, 6.3),
+        Stroke::Line(11.4, 6.3, 11.4, 6.3),
+        Stroke::Line(11.4, 6.3, 20.0, 6.3),
+    ];
+    let mut scratch = VectorScratch::default();
+    for scale in [1.0, 1.25, 2.0] {
+        let area = stroke_area(&one, 1.33, scale).unwrap();
+        let mut mask = |shapes: &[Stroke]| {
+            crate::vector::rasterize_stroke_mask(shapes, 1.33, scale, area, &mut scratch)
+        };
+        let (whole, joined) = (mask(&one), mask(&pieces));
+        // Round ends may leave the joint a shade lighter, never darker.
+        let pairs = || whole.iter().zip(&joined);
+        let darker = pairs().map(|(&a, &b)| b.saturating_sub(a)).max();
+        let lighter = pairs().map(|(&a, &b)| a.saturating_sub(b)).max();
         assert!(
-            mask[dot_y as usize * w + dot_x as usize] > 128,
-            "dot at ×{scale}"
+            darker <= Some(2) && lighter <= Some(16),
+            "×{scale}: {darker:?} {lighter:?}"
         );
     }
 }
@@ -414,7 +469,7 @@ fn rounded_rect_spans_match_pixel_by_pixel() {
     ];
     for (area, radii) in cases {
         for color in [0xffee_eeee, 0x80ff_ffff] {
-            for covered in [None, Some(Covered::new(IRect::new(6, 6, 12, 14), 3.0))] {
+            for covered in [None, Some(Covered::new(IRect::new(6, 6, 12, 14), [3.0; 4]))] {
                 let mut px = vec![0xff20_4060u32; 30 * 30];
                 canvas(&mut px, 30, 30).rounded_rect(area, radii, color, ALL, covered, None);
                 let want = reference(area, radii, color, covered);
@@ -443,7 +498,7 @@ fn fill_except_leaves_the_covered_block_alone() {
         x1: 6,
         y1: 4,
     };
-    canvas(&mut px, w, h).fill_except(0x123456, Some(Covered::new(area, 0.0)));
+    canvas(&mut px, w, h).fill_except(0x123456, Some(Covered::new(area, [0.0; 4])));
     for y in 0..h {
         for x in 0..w {
             let inside = (2..6).contains(&x) && (1..4).contains(&y);
@@ -497,7 +552,7 @@ fn shadows_blend_their_flat_parts_as_each_pixel_would() {
         IRect::new(-5, -4, 290, 25),
         IRect::new(0, 0, 320, 48),
     ];
-    let holes = [None, Some(Covered::new(IRect::new(6, 8, 22, 26), 4.0))];
+    let holes = [None, Some(Covered::new(IRect::new(6, 8, 22, 26), [4.0; 4]))];
     for (alpha, area, radius, blur, covered) in (areas.into_iter())
         .flat_map(|a| [0.0, 8.0].map(|r| (a, r)))
         .flat_map(|(a, r)| [1.0, 6.0].map(|b| (a, r, b)))
@@ -507,7 +562,7 @@ fn shadows_blend_their_flat_parts_as_each_pixel_would() {
         let shadow = |px: &mut [u32], clip: IRect| {
             let mut c = canvas(px, w, h);
             c.alpha = alpha;
-            c.shadow(area, radius, blur, 0x8012_3456, clip, covered);
+            c.shadow(area, [radius; 4], blur, 0x8012_3456, clip, covered);
         };
         // In columns narrower than a span worth batching, each pixel blends on its own.
         let mut want = vec![0xff20_4060u32; w * h];

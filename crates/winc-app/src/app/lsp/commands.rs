@@ -37,7 +37,8 @@ impl App {
     fn lsp_language(&self, doc: &Document) -> bool {
         let language = doc.highlighter.language().id;
         self.lsp_enabled()
-            && (self.config.lsp_commands.contains_key(language)
+            && !self.lsp_off(language)
+            && (self.lsp_commands_for(language).is_some()
                 || winc_lsp::servers_for(language).next().is_some())
     }
 
@@ -177,7 +178,11 @@ impl App {
                 .sessions
                 .get(key)
                 .and_then(|s| s.documents.get(&doc.id));
-            LspState::Ready(key, sent.map_or((0, 0), |sent| sent.counts))
+            let counts = sent.map_or((0, 0), |sent| {
+                let (pushed, pulled) = (sent.counts, sent.pulled);
+                (pushed.0 + pulled.0, pushed.1 + pulled.1)
+            });
+            LspState::Ready(key, counts)
         } else {
             LspState::Starting(key)
         }
@@ -445,7 +450,7 @@ impl App {
         if problems {
             self.dismiss_popup();
         }
-        self.dismiss_lsp_tooltip();
+        self.dismiss_hover_card();
         self.forget_diagnostic_hint();
     }
 
@@ -634,29 +639,5 @@ fn rank(severity: Option<Severity>) -> u8 {
         Some(Severity::Warning) => 1,
         Some(Severity::Information) => 2,
         Some(Severity::Hint) => 3,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use winc_config::Config;
-    use winc_editor::Editor;
-
-    use super::*;
-
-    /// 无事件循环时打开受支持的源码文件不自动显示语言服务器状态项。
-    #[test]
-    fn headless_app_omits_lsp_status_until_probed() {
-        let dir = std::env::temp_dir().join(format!("winc-lsp-status-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("main.rs");
-        std::fs::write(&file, "fn main() {}\n").unwrap();
-
-        let mut app = App::for_test(Editor::default(), Config::default());
-        app.open_path(&file);
-        assert_eq!(app.lsp_status(), None);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

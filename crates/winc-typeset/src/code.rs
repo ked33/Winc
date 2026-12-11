@@ -171,6 +171,7 @@ impl CodeWork {
             text: text.into(),
             diagram: false,
             command: runs_in_terminal(lang),
+            source: map.source(0).and_then(|at| u32::try_from(at).ok()),
         });
         self.finished = true;
         Some(Flow {

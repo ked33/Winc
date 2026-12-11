@@ -84,10 +84,10 @@ pub struct TabBar {
     pub width_lock: Option<(usize, f32)>,
     /// 横向滚动位置（逻辑像素）。
     pub scroll: f32,
-    /// 上次滚入可见范围的标签。
+    /// 上次滚入可见范围的标签，以及当时标签栏可见部分的宽度（逻辑像素）。
     ///
-    /// 当前标签变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
-    pub revealed: Option<DocumentId>,
+    /// 当前标签或可见宽度变化时才自动滚动，避免打断手动滚动；刚打开的标签展开完成后才记入。
+    pub revealed: Option<(DocumentId, f32)>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
     /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
@@ -169,8 +169,11 @@ impl App {
     }
 
     /// 从窗口外（命令行、文件管理器、程序坞、拖入、「打开」面板）或最近列表打开了文件
-    /// `path`：立即记入最近打开的文件；目录不记。
+    /// `path`：立即记入最近打开的文件。目录不记，设置中停用了记录最近打开的文件时也不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
+        if !self.records_recent_files() {
+            return;
+        }
         let path = self.editor.document_path(path);
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
@@ -331,7 +334,7 @@ impl App {
         self.open_active_file_parent();
 
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.note_recent_file();
         if let Some(active) = self.editor.active {
             self.queue_recent_file(active);
@@ -603,7 +606,7 @@ impl App {
         self.load_active_in_background();
         self.open_active_file_parent();
         self.make_room_for_editor();
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.activate_editor_terminal();
         self.note_recent_file();
         self.relayout();
@@ -708,7 +711,7 @@ impl App {
         if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
             doc.choose_language(language);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.relayout();
         self.request_redraw();
     }
@@ -720,29 +723,6 @@ impl App {
             .iter()
             .copied()
             .find(|l| l.id == id)
-    }
-
-    /// 启动或新建窗口时没有目录和标签的，按设置（`editor.newFileOnStartup`）新建一个未命名
-    /// 文件，代替开始页。之后打开的第一个文件或目录替换它（见 [`App::startup_file_index`]）。
-    pub(crate) fn start_with_new_file(&mut self) {
-        let empty = self.editor.root().is_none() && self.editor.tab_count() == 0;
-        if self.config.new_file_on_startup == Some(true) && empty {
-            self.new_file();
-            self.startup_file = self.editor.active().map(|doc| doc.id);
-        }
-    }
-
-    /// 返回启动时新建的文件的序号；它不是唯一的标签、已关闭或已修改时为 `None`。
-    pub(crate) fn startup_file_index(&self) -> Option<usize> {
-        let index = self.editor.index_of(self.startup_file?)?;
-        let doc = &self.editor.documents[index];
-        (self.editor.tab_count() == 1 && !doc.history.has_changes()).then_some(index)
-    }
-
-    /// 窗口是否什么都没开：没有目录，标签至多是启动时新建、尚未修改的那个文件。
-    pub(crate) fn is_blank(&self) -> bool {
-        let unused = self.editor.documents.is_empty() || self.startup_file_index().is_some();
-        self.editor.root().is_none() && unused
     }
 
     /// 循环切换标签：`forward` 为 `true` 时切到下一个，否则切到上一个；到两端后绕回。
@@ -828,9 +808,9 @@ impl App {
     /// 开启「自动保存」时，保存 `ids` 中有修改的文档。
     ///
     /// 只保存有路径且可写的文档，跳过几种情况：不格式化，因为用户不在操作，不应产生额外改动；正在
-    /// 格式化的文档，格式化结果返回时会修改内容；磁盘上已被其他程序修改的文档，避免未经提示覆盖；
-    /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
-    /// 时不提示，失败时仍然提示。
+    /// 格式化的文档，格式化结果返回时会修改内容；磁盘上已被其他程序修改的文档，避免未经提示覆盖。
+    /// 窗口上有提示框或已同意退出时也不保存：提示框和退出都会使窗口失去焦点，用户选择「不保存」
+    /// 的内容不能因此写入。保存成功时不提示，失败时仍然提示。
     pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
         if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
             return;
@@ -845,7 +825,7 @@ impl App {
             return;
         }
         // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
-        if self.overlays.alert.is_some() || self.closing_pending() {
+        if self.overlays.alert.is_some() || self.closing_pending() || self.closing.quit_requested {
             return;
         }
         for &id in ids {
@@ -1432,7 +1412,7 @@ impl App {
         let Some(path) = path else { return };
 
         match kind {
-            Pick::Open => self.open_from_outside(&path),
+            Pick::Open => self.open_picked_file(&path),
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),

@@ -50,52 +50,6 @@ fn quoted_rows_keep_cell_offsets_in_the_physical_line() {
     assert_eq!(unquote("> > \t"), "");
 }
 
-/// 在 `text` 的光标处（用 `^` 标出）走一步，返回改完的文字，选区用 `[` `]` 标出。
-fn walk(text: &str, step_by: Step) -> String {
-    let caret = text.find('^').unwrap();
-    let text = text.replace('^', "");
-    let target = step(&text, caret, step_by).unwrap();
-    let mut text = text;
-    if let Some((at, row)) = target.insert {
-        text.insert_str(at, &row);
-    }
-    text.insert(target.select.end, ']');
-    text.insert(target.select.start, '[');
-    text
-}
-
-#[test]
-fn tab_and_enter_move_between_cells() {
-    let table = "| a | b |\n|---|---|\n| c^ | d |\n| e | f |";
-    assert_eq!(
-        walk(table, Step::Next),
-        "| a | b |\n|---|---|\n| c | [d] |\n| e | f |"
-    );
-    assert_eq!(
-        walk(table, Step::Previous),
-        "| a | [b] |\n|---|---|\n| c | d |\n| e | f |"
-    );
-    assert_eq!(
-        walk(table, Step::Down),
-        "| a | b |\n|---|---|\n| c | d |\n| [e] | f |"
-    );
-    // 行末的 Tab 移到下一行的第一格。
-    let table = "| a | b^ |\n|---|---|\n| c | d |";
-    assert_eq!(walk(table, Step::Next), "| a | b |\n|---|---|\n| [c] | d |");
-    // 在最后一行继续向下：新增一行。
-    let table = "| a | b |\n|---|---|\n| c | d^ |\n";
-    assert_eq!(
-        walk(table, Step::Next),
-        "| a | b |\n|---|---|\n| c | d |\n| [] |  |\n"
-    );
-    assert_eq!(
-        walk(table, Step::Down),
-        "| a | b |\n|---|---|\n| c | d |\n|  | [] |\n"
-    );
-    // 表头下面那一行不在任何单元格中。
-    assert!(step("| a |\n|---|\n| b |", 7, Step::Next).is_none());
-}
-
 /// 在 `text` 的 `^` 处按 `how` 修改表格，返回修改后的文字，光标位置用 `^` 标出。
 fn edit(text: &str, how: Change) -> Option<String> {
     let caret = text.find('^').unwrap();

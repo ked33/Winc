@@ -200,6 +200,7 @@ mod tests {
             numbers: false,
             tall: 1000.0,
             bleed: (0.0, 0.0),
+            headings: false,
         }
     }
 
@@ -244,6 +245,7 @@ mod tests {
                 text: "code".into(),
                 diagram: false,
                 command: false,
+                source: None,
             },
             Item::Table {
                 rect,

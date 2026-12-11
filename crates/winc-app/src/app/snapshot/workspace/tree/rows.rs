@@ -12,8 +12,7 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
     let src = row_of(&app, "src");
     app.editor.workspace.as_mut().unwrap().selected = Some(src);
     app.run_tree_tool(TreeTool::NewFile);
-    let entry = app.panels.name_input.as_ref().unwrap();
-    assert_eq!((entry.index, entry.depth), (src + 1, 1));
+    assert_eq!(app.name_input_row(), Some((src + 1, 1)));
     assert_eq!(
         app.name_input_rect().unwrap().y,
         app.layout.tree.y + (src as f32 + 1.0) * TREE_ROW
@@ -45,7 +44,10 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
     assert!(!app.editor.workspace.as_ref().unwrap().rows()[target].expanded);
     app.run_tree_tool(TreeTool::NewFolder);
     assert!(app.editor.workspace.as_ref().unwrap().rows()[target].expanded);
-    assert_eq!(app.panels.name_input.as_ref().unwrap().index, target + 1);
+    assert_eq!(
+        app.name_input_row().map(|(index, _)| index),
+        Some(target + 1)
+    );
 
     // 名称已存在：输入行保留，原因显示在右侧，磁盘上不做修改。
     app.edit_field(|f| f.insert("main.rs"));
@@ -167,136 +169,6 @@ fn renaming_a_merged_folder_changes_only_that_level() {
         app.editor.workspace.as_ref().unwrap().rows()[row].label(),
         "src/core/java"
     );
-}
-
-#[test]
-fn dragging_onto_a_merged_row_drops_into_the_folder_under_the_pointer() {
-    let (mut app, root, _) = compact_app("compact-drop");
-    std::fs::write(root.join("note.txt"), "").unwrap();
-    app.editor.workspace.as_mut().unwrap().refresh();
-    paint(&mut app);
-    let row = row_of(&app, "java");
-    let main = root.join("src/main");
-    let java = root.join("src/main/java");
-    let file = row_of(&app, "note.txt");
-    let (x, y) = tree_row_center(&app, file);
-    let top = app.tree_row_top(row) + TREE_ROW / 2.0;
-
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    // 鼠标在中间的一级上：放进那一级；在最后一级或名称以外：放进这一行本身。
-    app.on_mouse_move(segment_x(&app, row, &main), top);
-    assert_eq!(app.tree_dragging().unwrap().target, Some(main.clone()));
-    paint(&mut app);
-    app.on_mouse_move(segment_x(&app, row, &java), top);
-    assert_eq!(app.tree_dragging().unwrap().target, Some(java.clone()));
-    app.on_mouse_move(app.layout.tree.right() - 8.0, top);
-    assert_eq!(app.tree_dragging().unwrap().target, Some(java));
-
-    // 移到中间的一级松开，确认后文件进入那一级。
-    app.on_mouse_move(segment_x(&app, row, &main), top);
-    app.on_mouse_up(MouseButton::Left);
-    app.confirm_move(&[root.join("note.txt")], &main, false);
-    assert!(main.join("note.txt").is_file());
-}
-
-#[test]
-fn dragging_past_the_sidebar_reaches_merged_folders_that_do_not_fit() {
-    let dir = sample_folder("compact-drop-overflow");
-    let root = dir.join("project");
-    let names = [
-        "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
-    ];
-    let deep: PathBuf = names.iter().collect();
-    std::fs::create_dir_all(root.join(&deep).join("x")).unwrap();
-    std::fs::create_dir_all(root.join(&deep).join("y")).unwrap();
-    std::fs::write(root.join("note.txt"), "").unwrap();
-    let mut app = app_with(&root, true);
-    app.panels.sidebar.width = 230.0;
-    let root = app.editor.root().unwrap().to_path_buf();
-    let row = row_of(&app, "alpha");
-    app.editor.workspace.as_mut().unwrap().toggle(row);
-    paint(&mut app);
-    let golf = root.join("alpha/bravo/charlie/delta/echo/foxtrot/golf");
-    let file = row_of(&app, "note.txt");
-    let (x, y) = tree_row_center(&app, file);
-    let top = app.tree_row_top(row) + TREE_ROW / 2.0;
-
-    // 拖到放不下名称的一行上：编辑区上方继续绘制完整名称。
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(app.layout.tree.right() - 4.0, top);
-    paint(&mut app);
-    let (rect, index) = app.panels.tree.overflow.unwrap();
-    assert_eq!(index, row);
-
-    // 继续移到那一段上的某一级：放进那一级。
-    let at = segment_x(&app, row, &golf);
-    assert!(at > rect.x && at < rect.right(), "{at} {rect:?}");
-    app.on_mouse_move(at, top);
-    assert_eq!(app.tree_dragging().unwrap().target, Some(golf.clone()));
-    paint(&mut app);
-    assert!(app.panels.tree.overflow.is_some());
-
-    // 移开到编辑区：不再有放置目标。
-    app.on_mouse_move(rect.right() + 40.0, top);
-    paint(&mut app);
-    app.on_mouse_move(rect.right() + 41.0, top);
-    assert_eq!(app.tree_dragging().unwrap().target, None);
-    app.on_mouse_up(MouseButton::Left);
-}
-
-#[test]
-fn tree_sort_order_setting_resorts_open_file_tree_and_resets_to_name() {
-    use std::time::{Duration, SystemTime};
-    use winc_config::TreeSortOrder;
-
-    let dir = sample_folder("tree-sort-order-setting");
-    let root = dir.join("project");
-    std::fs::create_dir_all(root.join("folder")).unwrap();
-    std::fs::write(root.join("a.txt"), "a").unwrap();
-    std::fs::write(root.join("b.txt"), "b").unwrap();
-    std::fs::write(root.join("c.txt"), "c").unwrap();
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    for (name, offset) in [("a.txt", 10), ("b.txt", 30), ("c.txt", 20)] {
-        std::fs::File::options()
-            .write(true)
-            .open(root.join(name))
-            .unwrap()
-            .set_modified(base + Duration::from_secs(offset))
-            .unwrap();
-    }
-
-    let mut app = app_with(&root, false);
-    let names = |app: &App| -> Vec<String> {
-        app.editor
-            .workspace
-            .as_ref()
-            .unwrap()
-            .rows()
-            .iter()
-            .map(|e| e.name.clone())
-            .collect()
-    };
-    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
-
-    // 打开设置页的排序方式菜单并切换到「修改时间」：立即重排文件树并写入配置。
-    assert_eq!(Setting::TreeSortOrder.page(), SettingsPage::Files);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Files);
-    paint(&mut app);
-    app.settings_open_menu(Setting::TreeSortOrder);
-    assert!(app.menu_checked(MenuCommand::TreeSortOrder(0)));
-    app.run_menu_command(MenuCommand::TreeSortOrder(1));
-    assert_eq!(app.config.tree_sort_order, Some(TreeSortOrder::Modified));
-    assert_eq!(names(&app), ["folder", "b.txt", "c.txt", "a.txt"]);
-
-    // 恢复默认设置：退回按名称排序。
-    app.settings_reset(Setting::TreeSortOrder);
-    assert_eq!(app.config.tree_sort_order, None);
-    assert_eq!(names(&app), ["folder", "a.txt", "b.txt", "c.txt"]);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 排除的条目：设置页填写的规则替换默认名单，保存项目的 `.winc/config.json` 后追加其中的

@@ -70,16 +70,11 @@ fn search_finds_settings_on_every_page() {
     );
     assert_eq!(titles, ["编辑器"]);
 
-    search(&mut app, "光标与编辑");
+    // 新分组中拖放属于文字编辑；平滑开关和动画样式仍可一起搜到。
+    search(&mut app, "平滑光标");
     assert_eq!(
         listed(&app).0,
-        [
-            Setting::CursorStyle,
-            Setting::SmoothCaretEnabled,
-            Setting::CursorBlinking,
-            Setting::SmoothCaret,
-            Setting::DragAndDrop,
-        ]
+        [Setting::SmoothCaretEnabled, Setting::SmoothCaret]
     );
 
     // 页名和颜色分类也参与匹配，同时搜到提及 Markdown 的源码词法色和编辑设置。

@@ -37,6 +37,7 @@ fn with_cx(mut check: impl FnMut(&mut Cx<'_, '_>)) {
             repeat: 0,
             toggles: HashMap::new(),
             bleed: (0.0, 0.0),
+            heading_number: None,
         };
         check(&mut cx);
     });

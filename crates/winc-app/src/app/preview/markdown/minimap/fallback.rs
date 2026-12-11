@@ -106,6 +106,7 @@ mod tests {
             numbers: false,
             tall: 800.0,
             bleed: (0.0, 0.0),
+            headings: false,
         }
     }
 

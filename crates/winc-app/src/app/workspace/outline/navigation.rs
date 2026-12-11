@@ -43,7 +43,7 @@ impl App {
 
     /// 保留符号跳转的名字选择、源码折叠展开，只把 Markdown 标题改为顶部定位。
     pub(super) fn jump_to_outline_heading(&mut self, line: usize, col: usize, len: usize) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.when_loaded(move |app| {
             app.go_to(line, col, len);
             let Some(doc) = app.editor.active() else {

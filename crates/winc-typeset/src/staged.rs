@@ -916,6 +916,7 @@ mod tests {
                 cell: None,
                 preedit: false,
                 line_numbers: false,
+                heading_number: None,
                 tall: f32::INFINITY,
                 repeat: 0,
                 toggles: HashMap::new(),
@@ -1143,14 +1144,16 @@ mod tests {
                     text: at,
                     diagram: ad,
                     command: ac,
+                    source: ast,
                 },
                 Item::Code {
                     rect: br,
                     text: bt,
                     diagram: bd,
                     command: bc,
+                    source: bst,
                 },
-            ) => assert_eq!((ar, at, ad, ac), (br, bt, bd, bc)),
+            ) => assert_eq!((ar, at, ad, ac, ast), (br, bt, bd, bc, bst)),
             (Item::Spot { rect: ar, at: aa }, Item::Spot { rect: br, at: ba }) => {
                 assert_eq!((ar, aa), (br, ba));
             }

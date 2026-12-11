@@ -188,7 +188,7 @@ impl App {
                 self.settings.selected = setting;
                 if editing == Some(setting) {
                     // 已经在编辑这一项时：点击定位光标，拖动选择文字。
-                    self.focus = Focus::Setting;
+                    self.set_focus(Focus::Setting);
                     self.click_field(x, y);
                 } else if setting.control() == SettingControl::Command {
                     self.settings_open_menu(setting);
@@ -235,13 +235,13 @@ impl App {
             ) => self.click_keys_part(part),
             Some(SettingsPart::KeySearch) => {
                 self.set_recording(false);
-                self.focus = Focus::KeySearch;
+                self.set_focus(Focus::KeySearch);
                 self.click_field(x, y);
             }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
                 self.set_recording(false);
-                self.focus = Focus::SettingsSearch;
+                self.set_focus(Focus::SettingsSearch);
                 self.click_field(x, y);
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
@@ -255,7 +255,7 @@ impl App {
                     self.settings.selected = row.setting;
                 }
                 if self.focus == Focus::Setting {
-                    self.focus = Focus::Settings;
+                    self.set_focus(Focus::Settings);
                 }
             }
         }
@@ -285,7 +285,7 @@ impl App {
             .iter()
             .find(|(r, _)| r.contains(x, y))
         {
-            self.focus = Focus::Picker;
+            self.set_focus(Focus::Picker);
             self.press_picker_part(part);
             return true;
         }
@@ -293,7 +293,7 @@ impl App {
         let parts = crate::app::workspace::picker::picker_parts(self, rect);
 
         if parts.bar.contains(x, y) {
-            self.focus = Focus::Picker;
+            self.set_focus(Focus::Picker);
             // 位置浮窗的标题行没有输入框：筛选文字直接打字输入。
             if self.overlays.picker.places.is_none() {
                 self.click_field(x, y);
@@ -301,7 +301,7 @@ impl App {
             return true;
         }
 
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
 
         if let Some(index) = parts.row_at(y, self.overlays.picker.scroll)
             && index < self.overlays.picker.hits.len()
@@ -344,7 +344,7 @@ impl App {
             }
             self.press_outline(target);
         } else if self.outline_list().contains(x, y) {
-            self.focus = Focus::Outline;
+            self.set_focus(Focus::Outline);
         }
         self.request_redraw();
     }
@@ -390,7 +390,7 @@ impl App {
                 return false;
             }
             if let Some(focus) = self.field_at(x, y) {
-                self.focus = focus;
+                self.set_focus(focus);
                 self.click_field(x, y);
             } else if let Some(target) = hit(&self.hits.commit, x, y) {
                 self.press_commit(target);
@@ -417,7 +417,7 @@ impl App {
             }
             _ => {
                 if let Some(focus) = self.field_at(x, y) {
-                    self.focus = focus;
+                    self.set_focus(focus);
                     self.click_field(x, y);
                 }
             }
@@ -524,7 +524,7 @@ impl App {
         if !self.sidebar_has_folder() {
             return;
         }
-        self.focus = Focus::Tree;
+        self.set_focus(Focus::Tree);
         let (command, shift) = (self.command_held(), self.pointer.modifiers.shift_key());
 
         // 点在最后一行下面的空白处：不选中任何一项，此时新建的内容放在根目录；
@@ -582,7 +582,7 @@ impl App {
         if self.hex_active() {
             return self.hex_press(x, y);
         }
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
 
         // 差异、图片、表格这类不显示文本的标签：点击只拿焦点，表格底部的工作表标签例外，点它会换工
@@ -680,7 +680,7 @@ impl App {
 
     /// 在窗口坐标 (`x`, `y`)（逻辑像素）处开始列选择：先在这里放一个光标，拖动时框出一列。
     pub(super) fn start_column_drag(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let x = x.max(self.layout.text.x);
         if let Some(anchor) = self.visual_cell_at(x, y)
@@ -696,7 +696,7 @@ impl App {
     /// 在窗口坐标 (`x`, `y`)（逻辑像素）处进行 `⇧⌥` 列选择：单击时从主光标（或上次列选择）框出列，
     /// 拖动时从按下处框出一列。
     pub(super) fn start_column_select(&mut self, x: f32, y: f32) {
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
         let text_x = x.max(self.layout.text.x);
         let Some(press) = self.visual_cell_at(text_x, y) else {

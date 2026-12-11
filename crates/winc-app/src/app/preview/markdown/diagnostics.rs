@@ -767,6 +767,7 @@ mod tests {
             numbers: false,
             tall: f32::INFINITY,
             bleed: (0.0, 0.0),
+            headings: false,
         }
     }
 

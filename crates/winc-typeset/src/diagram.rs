@@ -384,6 +384,7 @@ impl Cx<'_, '_> {
             text: source.into(),
             diagram: true,
             command: false,
+            source: None,
         });
         self.end_paragraph();
         Some(Laid {

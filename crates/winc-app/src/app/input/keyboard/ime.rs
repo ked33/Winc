@@ -13,7 +13,7 @@ impl App {
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
         self.stop_middle_scroll();
         if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
-            self.dismiss_lsp_tooltip();
+            self.dismiss_hover_card();
             self.dismiss_lsp_hover();
         }
         // 输入法每次启用时清除此前告知的候选窗位置（Wayland 上窗口获得键盘焦点即重新启用），

@@ -576,7 +576,7 @@ impl Document {
     /// 行号与显示列均从 0 起。
     ///
     /// 比框的左边还短的行不放选区（框的宽度为 0 时同样跳过），但 `head` 所在的行总会有一个
-    /// 选区；折叠隐藏的行跳过。
+    /// 选区；整个框都在各行行尾右侧时，每行在自己的行尾放一个光标。折叠隐藏的行跳过。
     pub fn select_columns(
         &mut self,
         anchor: (usize, usize),
@@ -588,9 +588,15 @@ impl Document {
         let left = anchor.1.min(head.1);
         let columns = self.columns(tab_width);
         let columns = columns.as_deref();
+        let lines = anchor_line.min(head_line)..=anchor_line.max(head_line);
+        let short = |line: usize| {
+            let len = self.text.line_len(line);
+            self.col_to_cell_with(columns, line, len, tab_width) < left
+        };
+        let past_ends = (lines.clone()).all(|line| self.folds.is_hidden(line) || short(line));
         let mut all = Vec::new();
         let mut primary = 0;
-        for line in anchor_line.min(head_line)..=anchor_line.max(head_line) {
+        for line in lines {
             let is_head = line == head_line;
             // 超过上限的部分最终要舍弃（见 [`Self::set_selections`]），只留下 `head` 所在的行。
             if all.len() > MAX_CURSORS && !is_head {
@@ -599,10 +605,10 @@ impl Document {
             if !is_head && self.folds.is_hidden(line) {
                 continue;
             }
-            let len = self.text.line_len(line);
-            if !is_head && self.col_to_cell_with(columns, line, len, tab_width) < left {
+            if !is_head && !past_ends && short(line) {
                 continue;
             }
+            let len = self.text.line_len(line);
             let start = self.text.line_start(line);
             let at = |cell: usize| {
                 start
@@ -733,10 +739,21 @@ impl Document {
             // 普通长行复用整行窗口；完整显示的超长行复用局部窗口，跨块后才重新读取。
             let mut window = None;
             let mut head_added = false;
+            // 框完全在文字右侧时，仍为每个显示行保留行尾光标。
+            let mut outside_rows = Some(Vec::new());
             for row in anchor.0.min(head.0)..=anchor.0.max(head.0) {
                 let (selection, start, end) =
                     self.column_range_in_row(row, (anchor.1, head.1), tab_width, &mut window);
-                if row != head.0 && (end < left || start > right) {
+                let outside = end < left || start > right;
+                if !outside {
+                    outside_rows = None;
+                }
+                if let Some(rows) = &mut outside_rows
+                    && rows.len() <= MAX_CURSORS
+                {
+                    rows.push(selection);
+                }
+                if row != head.0 && outside {
                     continue;
                 }
                 if row == head.0 {
@@ -747,6 +764,11 @@ impl Document {
                 if all.len() > MAX_CURSORS {
                     break;
                 }
+            }
+            if let Some(rows) = outside_rows {
+                primary = head.0 - anchor.0.min(head.0);
+                head_added = primary < rows.len();
+                all = rows;
             }
             if !head_added {
                 primary = all.len();
@@ -924,6 +946,8 @@ impl Document {
                 marks: &mut self.marks,
                 parked: &mut self.parked,
                 lsp: &mut self.lsp,
+                inlays: &mut self.inlays,
+                run: &mut self.run,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());

@@ -42,10 +42,18 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
         app.editor
             .documents
             .iter()
-            .position(|d| d.path.as_deref() == Some(file.as_path()))
+            .position(|d| d.diff.is_none() && d.path.as_deref() == Some(file.as_path()))
             .unwrap()
     };
     let selected = |app: &App| {
+        if let Some(selected) = app
+            .editor
+            .active()
+            .and_then(|doc| doc.diff.as_deref())
+            .and_then(|view| view.read_selected())
+        {
+            return selected;
+        }
         let doc = &app.editor.documents[source(app)];
         doc.text_range(doc.selection.from(), doc.selection.to())
             .unwrap_or_default()
@@ -63,6 +71,12 @@ fn diff_text_clicks_and_cursors_work_like_the_editor() {
     press(&mut app, word);
     press(&mut app, word);
     assert_eq!(selected(&app), "value_5");
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .any(|doc| { doc.diff.is_none() && doc.path.as_deref() == Some(file.as_path()) })
+    );
     press(&mut app, word);
     assert_eq!(selected(&app), "let value_5 = 500;\n");
 
@@ -371,7 +385,6 @@ fn the_inline_layout_can_be_toggled_and_edits_only_new_lines() {
 
 #[test]
 fn typing_at_the_read_caret_opens_the_file_and_edits_there() {
-    use crate::app::diff::edits_text;
     use winit::keyboard::{Key, NamedKey};
 
     let dir = search_folder("git-diff-type");
@@ -394,11 +407,17 @@ fn typing_at_the_read_caret_opens_the_file_and_edits_there() {
     assert!(!view.editing);
     assert!(view.read_caret().is_some());
 
-    // 修改文字的键才打开文件，方向键只移动。
-    assert!(edits_text(&Key::Named(NamedKey::Backspace)));
-    assert!(edits_text(&Key::Named(NamedKey::Enter)));
-    assert!(!edits_text(&Key::Named(NamedKey::ArrowDown)));
-    assert!(!edits_text(&Key::Named(NamedKey::PageDown)));
+    // 方向键只移动只读光标，不打开文件。
+    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
+        let key = Key::Named(key);
+        let event = crate::app::input::keyboard::EditorKey {
+            key: &key,
+            text: None,
+            repeat: false,
+        };
+        app.on_key_editor(&event, false);
+    }
+    assert_eq!(app.editor.documents.len(), tabs);
 
     // 输入文字：打开文件但不切换标签，文字写入右侧文档中光标所在的行。
     assert!(app.diff_edit_text("X"));

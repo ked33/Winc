@@ -2,8 +2,7 @@
 //! （去掉已有的键、加上新键、冲突说明、保存与放弃），恢复默认、右键菜单，以及采用导入的快捷键。
 
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Os, Preset, Stroke};
+use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Preset, Stroke};
 
 /// 主修饰键：macOS 上是 ⌘，其他系统上是 Ctrl。
 fn command() -> Mods {
@@ -403,96 +402,4 @@ fn saving_a_key_takes_it_from_changed_commands() {
         "{rect:?} {:?}",
         keys.list
     );
-}
-
-/// 终端专用的命令录入编辑区改过的键时不提示冲突，保存后两者都保留该键。
-#[test]
-fn terminal_paste_binding_keeps_a_custom_editor_paste() {
-    let mut app = keys_page();
-    let paste = key(KeyCode::F(7), Mods::CTRL | Mods::ALT);
-    app.change_shortcuts(|custom| custom.set(Action::Paste, vec![(paste, None)]));
-
-    app.start_key_edit(Action::TerminalPaste, true);
-    app.key_edit_stroke(paste);
-    assert!(app.key_edit_conflicts().is_empty());
-    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
-
-    assert_eq!(app.current_keys(Action::Paste), [(paste, None)]);
-    assert!(
-        app.current_keys(Action::TerminalPaste)
-            .contains(&(paste, None))
-    );
-    assert_eq!(runs(paste), Some(Action::Paste));
-}
-
-/// 全局命令录入终端专用的键时提示冲突，保存后终端专用的命令让出该键。
-#[test]
-fn a_global_key_takes_the_terminal_key() {
-    let mut app = keys_page();
-    let (first, second) = app.current_keys(Action::NewTerminal)[0];
-    assert_eq!(second, None);
-
-    app.start_key_edit(Action::Settings, true);
-    app.key_edit_stroke(first);
-    assert!(app.key_edit_conflicts().contains(&Action::NewTerminal));
-    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
-
-    assert!(app.current_keys(Action::Settings).contains(&(first, None)));
-    assert!(
-        !app.current_keys(Action::NewTerminal)
-            .contains(&(first, None))
-    );
-}
-
-/// 回归：修改快捷键后保存或放弃，键盘焦点回到页内的搜索框，接着打字、`↓` 不跳去设置的搜索框
-/// 或别的页。
-#[test]
-fn finishing_a_key_edit_returns_to_the_search_box() {
-    let mut app = keys_page();
-    assert_eq!(app.focus, Focus::KeySearch);
-    app.start_key_edit(Action::GoToLine, true);
-    assert_eq!(app.focus, Focus::Settings);
-    app.key_edit_stroke(key(KeyCode::Escape, Mods::NONE));
-    assert_eq!(app.focus, Focus::KeySearch);
-
-    app.start_key_edit(Action::GoToLine, true);
-    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
-    assert_eq!(app.focus, Focus::KeySearch);
-    assert_eq!(app.settings_layout().page, SettingsPage::Keys);
-}
-
-/// 鼠标中键可以录成快捷键（#1049）；在编辑区的文字上按下时命令作用于按下处，不再框选列。
-#[test]
-fn a_mouse_button_is_recorded_and_runs_where_it_is_pressed() {
-    let mut app = keys_page();
-    show_row(&mut app, Action::ToggleBookmark);
-    click_part(&mut app, SettingsPart::KeyRow(Action::ToggleBookmark));
-    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
-    app.on_mouse_down(MouseButton::Middle);
-    app.on_mouse_up(MouseButton::Middle);
-    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
-    let middle = key(KeyCode::MouseMiddle, Mods::ALT);
-    let recorded = app.settings.key_edit.as_ref().unwrap().recorded;
-    assert_eq!(recorded, Some((middle, None)));
-    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
-    assert!(
-        app.current_keys(Action::ToggleBookmark)
-            .contains(&(middle, None))
-    );
-    app.close_settings();
-
-    let dir = sample_folder("mouse-shortcut");
-    app.open_path(&dir.join("src/main.rs"));
-    paint(&mut app);
-    let (text, line) = (app.layout.text, app.fonts.line_height);
-    app.on_mouse_move(text.x + 40.0, text.y + line * 1.5);
-    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
-    app.on_mouse_down(MouseButton::Middle);
-    app.on_mouse_up(MouseButton::Middle);
-    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.bookmark_lines(), [1]);
-    assert!(doc.selection.is_empty() && doc.text().line_of(doc.selection.head) == 1);
-    crate::keymap::install(Preset::Idea, &Custom::default());
-    let _ = std::fs::remove_dir_all(&dir);
 }

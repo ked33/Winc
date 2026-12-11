@@ -135,9 +135,9 @@ impl App {
         self.open_file_picker(false);
     }
 
-    /// 返回快速打开预填的查询：焦点在编辑区且有选区时取选区的文字，Markdown 预览和只读差异视图
-    /// 中的选区也算，长度与单行的限制同 [`App::search_seed`]。只有光标时不取光标所在的词：面板
-    /// 照旧列出最近打开的文件。
+    /// 返回快速打开预填的查询：焦点在编辑区且有选区时取选区的文字，Markdown 预览和差异视图中的
+    /// 选区也算，长度与单行的限制同 [`App::search_seed`]。只有光标时不取光标所在的词：面板仍然
+    /// 列出最近打开的文件。
     fn picker_seed(&self) -> Option<String> {
         if self.focus != Focus::Editor {
             return None;
@@ -145,9 +145,11 @@ impl App {
         // Markdown 预览只取选区，没有选区时 `search_seed` 返回 `None`。
         let selected = if self.markdown_focused() {
             true
-        } else if let Some(view) = self.readonly_diff() {
-            view.read_selection
-                .is_some_and(|read| read.range.0 != read.range.1)
+        } else if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
+            match self.diff_editing_doc(view) {
+                Some(source) => !source.selection.is_empty(),
+                None => (view.read_selection).is_some_and(|read| read.range.0 != read.range.1),
+            }
         } else {
             !self.editor.active()?.selection.is_empty()
         };
@@ -186,7 +188,7 @@ impl App {
             .set_text(seed.as_deref().unwrap_or_default());
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
-        self.focus = Focus::Picker;
+        self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -249,11 +251,11 @@ impl App {
         }
 
         if self.focus == Focus::Picker {
-            self.focus = if form {
+            self.set_focus(if form {
                 Focus::Dialog
             } else {
                 origin.unwrap_or(Focus::Editor)
-            };
+            });
         }
         if form {
             self.pointer.drag = crate::app::Drag::None;
@@ -636,6 +638,7 @@ impl App {
         if !changed {
             return;
         }
+        self.reveal_filtered();
 
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
@@ -790,7 +793,7 @@ impl App {
             (None, Some(goto)) if self.editor.active.is_some() => {
                 self.end_goto_preview(true);
                 self.close_picker();
-                self.focus = Focus::Editor;
+                self.set_focus(Focus::Editor);
                 self.go_to_target(goto);
             }
             (None, _) => return,
@@ -966,7 +969,8 @@ pub struct Picker {
     pub(crate) vim_list: Option<crate::app::vim::VimList>,
     /// 分支选择器、位置选择器的展开位置。
     pub(crate) anchor: GitAnchor,
-    /// 「与分支比较…」选中的仓库根目录与文件路径，选择分支后用于打开差异。
+    /// 「与分支比较…」选中的仓库根目录与文件路径，选择分支后用于打开差异；两者相同时比较整个
+    /// 分支。
     pub(crate) compare_file: Option<(PathBuf, PathBuf)>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,

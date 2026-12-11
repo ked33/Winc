@@ -164,3 +164,77 @@ pub(crate) fn round_half_up(v: f32) -> f32 {
 pub(crate) fn pixel_round(v: f32) -> i32 {
     pixel(round_half_up(v))
 }
+
+/// The radii of a rounded rectangle's four corners, in logical pixels.
+///
+/// A single `f32` converts to the same radius on every corner, and `[f32; 4]` to the corners
+/// from the top left, clockwise.
+///
+/// # Examples
+///
+/// ```
+/// # use cpui_render::Corners;
+/// let tab = Corners { bottom_left: 0.0, bottom_right: 0.0, ..Corners::all(6.0) };
+/// assert_eq!(tab, Corners::from([6.0, 6.0, 0.0, 0.0]));
+/// assert_eq!(tab.max(), 6.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Corners {
+    /// Top left.
+    pub top_left: f32,
+    /// Top right.
+    pub top_right: f32,
+    /// Bottom right.
+    pub bottom_right: f32,
+    /// Bottom left.
+    pub bottom_left: f32,
+}
+
+impl Corners {
+    /// The same `radius` on every corner.
+    pub const fn all(radius: f32) -> Corners {
+        Corners {
+            top_left: radius,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: radius,
+        }
+    }
+
+    /// The largest radius.
+    pub fn max(self) -> f32 {
+        self.to_array().into_iter().fold(0.0, f32::max)
+    }
+
+    /// Applies `f` to every radius.
+    pub fn map(self, f: impl Fn(f32) -> f32) -> Corners {
+        self.to_array().map(f).into()
+    }
+
+    /// The radii from the top left, clockwise.
+    pub const fn to_array(self) -> [f32; 4] {
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ]
+    }
+}
+
+impl From<f32> for Corners {
+    fn from(radius: f32) -> Corners {
+        Corners::all(radius)
+    }
+}
+
+impl From<[f32; 4]> for Corners {
+    fn from([top_left, top_right, bottom_right, bottom_left]: [f32; 4]) -> Corners {
+        Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        }
+    }
+}

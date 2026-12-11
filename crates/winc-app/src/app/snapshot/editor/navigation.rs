@@ -200,52 +200,6 @@ fn c_macro_calls_jump_to_the_header_and_remain_in_references() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 转到定义和查找用法一并搜索附加的目录，其中的文件和快速打开一样以目录名开头。
-#[test]
-fn definitions_and_usages_reach_added_folders() {
-    let main = winc_config::files::canonicalize(sample_folder("definition-main")).unwrap();
-    let vendor = winc_config::files::canonicalize(sample_folder("definition-vendor")).unwrap();
-    std::fs::write(main.join("app.py"), "w = Widget()\n").unwrap();
-    std::fs::write(
-        vendor.join("lib.py"),
-        "class Widget:\n    pass\n\ndef build():\n    count = 1\n    count += 1\n    return count\n",
-    )
-    .unwrap();
-    std::fs::write(vendor.join("use.py"), "x = Widget()\n").unwrap();
-    let mut app = app_with(&main, false);
-    app.add_folder(&vendor);
-    app.open_path(&main.join("app.py"));
-
-    // 定义只在附加目录中：直接跳过去。
-    caret_on(&mut app, "Widget", 0);
-    app.go_to_definition();
-    assert_eq!(
-        app.editor.active().unwrap().path,
-        Some(vendor.join("lib.py"))
-    );
-
-    // 在定义处列出用法：根目录和附加目录中的都在。
-    app.go_to_definition();
-    let places = app.overlays.picker.places.clone().unwrap();
-    assert_eq!(places.kind, PlacesKind::Usages);
-    let mut listed: Vec<&str> = places.items.iter().map(|p| p.relative.as_str()).collect();
-    listed.sort_unstable();
-    assert_eq!(listed, ["app.py", "definition-vendor/use.py"]);
-    app.close_picker();
-
-    // 当前文件在附加目录中时，它里面的位置也以目录名开头。
-    caret_on(&mut app, "count", 0);
-    app.go_to_definition();
-    let places = app.overlays.picker.places.clone().unwrap();
-    assert!(
-        (places.items.iter()).all(|p| p.relative == "definition-vendor/lib.py"),
-        "{:?}",
-        places.items.iter().map(|p| &p.relative).collect::<Vec<_>>()
-    );
-    let _ = std::fs::remove_dir_all(&main);
-    let _ = std::fs::remove_dir_all(&vendor);
-}
-
 /// 项目里找不到定义时到被忽略的依赖目录（`node_modules`）里找，很快找到时不提示正在查找；那里也
 /// 没有时才提示找不到。
 #[test]

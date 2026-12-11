@@ -47,7 +47,7 @@ pub(super) fn heading(block: &Block) -> Option<(u8, &str)> {
 }
 
 pub(super) fn list(headings: &[(u8, &str)]) -> Block {
-    Block::List(None, contents_items(headings))
+    Block::List(None, contents_items(headings, &[]))
 }
 
 pub(super) fn replace(blocks: &mut [Block], markers: &[usize], list: Block) {
@@ -59,8 +59,30 @@ pub(super) fn replace(blocks: &mut [Block], markers: &[usize], list: Block) {
     }
 }
 
+/// 返回目录收录的标题的级别和文字：顶层块中文字不全是空白的标题。
+pub(super) fn listed(block: &Block) -> Option<(u8, &Inline)> {
+    match block {
+        Block::Heading(level, inline) if !inline.text.trim().is_empty() => Some((*level, inline)),
+        _ => None,
+    }
+}
+
+/// 按顶层块 `blocks` 中的标题生成目录列表，没有标题时返回 `None`。
+///
+/// `numbers` 为空时各项只有标题文字，否则与收录的标题一一对应，有编号的项文字前加上编号。
+pub(super) fn contents_list(blocks: &[Block], numbers: &[Option<Box<str>>]) -> Option<Block> {
+    let headings: Vec<(u8, &str)> = blocks
+        .iter()
+        .filter_map(listed)
+        .map(|(level, inline)| (level, inline.text.as_str()))
+        .collect();
+    (!headings.is_empty()).then(|| Block::List(None, contents_items(&headings, numbers)))
+}
+
 /// 把按先后排列的（级别，标题）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
-fn contents_items(headings: &[(u8, &str)]) -> Vec<Item> {
+///
+/// `numbers` 不为空时与 `headings` 一一对应，是各项文字前显示的编号，没有编号的项为 `None`。
+fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<Item> {
     let mut items = Vec::new();
     let mut i = 0;
     while i < headings.len() {
@@ -75,16 +97,21 @@ fn contents_items(headings: &[(u8, &str)]) -> Vec<Item> {
             .links
             .push(format!("{}{}", syntax::CONTENTS, slug(text)));
         let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
-        inline.push(
-            text,
-            Style {
-                link,
-                ..Style::default()
-            },
-        );
+        let style = Style {
+            link,
+            ..Style::default()
+        };
+        match numbers.get(i).and_then(Option::as_deref) {
+            Some(number) => inline.push(&format!("{number} {text}"), style),
+            None => inline.push(text, style),
+        }
         let mut blocks = vec![Block::Paragraph(inline)];
         if end > i + 1 {
-            blocks.push(Block::List(None, contents_items(&headings[i + 1..end])));
+            let numbers = numbers.get(i + 1..end).unwrap_or_default();
+            blocks.push(Block::List(
+                None,
+                contents_items(&headings[i + 1..end], numbers),
+            ));
         }
         items.push(Item {
             task: None,

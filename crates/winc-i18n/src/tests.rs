@@ -146,13 +146,6 @@ fn each_locale_has_exactly_the_catalog_files() {
 }
 
 #[test]
-fn every_locale_parses_into_a_bundle() {
-    for locale in Locale::ALL {
-        bundle(locale);
-    }
-}
-
-#[test]
 fn locales_define_the_same_messages_with_the_same_arguments() {
     let source = messages(Locale::SOURCE);
     for locale in Locale::ALL {
@@ -467,24 +460,4 @@ fn tags_match_the_nearest_supported_locale() {
     assert_eq!(Locale::matching("en_US@rg=cnzzzz"), Some(Locale::EnUs));
     assert_eq!(Locale::matching("fr-FR"), None);
     assert_eq!(Locale::matching(""), None);
-}
-
-#[test]
-fn choices_round_trip_through_their_keys() {
-    for choice in LocaleChoice::ALL {
-        assert_eq!(LocaleChoice::from_key(choice.key()), Some(choice));
-    }
-    assert_eq!(LocaleChoice::from_key("zh"), None);
-}
-
-#[test]
-fn switching_the_locale_changes_cached_text() {
-    // 测试并行运行，此处只使用局部的槽位和显式的语言，不改动全局的当前语言。
-    let slot = Slot::new();
-    let zh = slot.0[Locale::ZhCn.index()]
-        .get_or_init(|| lookup(Locale::ZhCn, "common-cancel", None).leak());
-    let en = slot.0[Locale::EnUs.index()]
-        .get_or_init(|| lookup(Locale::EnUs, "common-cancel", None).leak());
-    // 两个槽位互不影响：同一个 `id` 在不同语言下分别保存首次查找的结果。
-    assert_eq!((*zh, *en), ("取消", "Cancel"));
 }

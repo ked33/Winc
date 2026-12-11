@@ -1,6 +1,6 @@
 //! 语言的元数据：文件类型识别、注释符与编辑行为，以及全部语言的列表。
 //!
-//! 各语言的元数据由 `languages/` 中的定义生成到 `generated.rs`。
+//! 各语言的元数据由 `languages/` 中的定义生成到 `generated.rs` 与 `generated/`。
 //! 本模块提供查找与识别。
 
 use std::collections::BTreeMap;
@@ -94,12 +94,13 @@ const RELATED: &[&[&str]] = &[
         "astro",
         "liquid",
         "nunjucks",
+        "jinja",
         "wxml",
         "wxs",
     ],
     &[
         "css", "scss", "sass", "less", "html", "vue", "svelte", "astro", "liquid", "nunjucks",
-        "wxml", "wxss",
+        "jinja", "wxml", "wxss",
     ],
     &["java", "kotlin", "scala", "groovy"],
     &["shell", "dockerfile", "makefile"],
@@ -278,30 +279,14 @@ const FENCE_ALIASES: &[(&str, &str)] = &[
 
 /// Markdown 围栏信息字符串中的语言标识，保留作者使用的拼写；属性和行号不属于语言名。
 pub fn fence_name(info: &str) -> &str {
-    let info = info.trim_start();
-    if let Some(attrs) = info.strip_prefix('{') {
-        return attrs
-            .split('}')
-            .next()
-            .unwrap_or_default()
-            .split_whitespace()
-            .find_map(|attr| attr.strip_prefix('.').filter(|name| !name.is_empty()))
-            .unwrap_or_default();
-    }
-    info.split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches('.')
+    winc_core::text::fence::language_in_info(info).map_or("", |range| &info[range])
 }
 
 /// 返回 Markdown 代码块信息字符串（```` ```rust ````、```` ```js {1,3} ````）指明的语言。
 ///
 /// 由 [`fence_name`] 提取标识，依次按语言 id 或名字、常用别名、扩展名查找。
 pub fn fence(info: &str) -> Option<&'static Language> {
-    let word = fence_name(info);
-    if word.is_empty() {
-        return None;
-    }
+    let word = &info[winc_core::text::fence::language_in_info(info)?];
     find(word)
         .or_else(|| {
             FENCE_ALIASES

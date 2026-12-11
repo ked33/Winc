@@ -93,7 +93,7 @@ impl SystemOutlines {
         _glyph: u16,
         _size: f32,
         _dx: f32,
-        _slant: f32,
+        _shape: (f32, f32),
         _bold: f32,
     ) -> Option<Coverage> {
         match *self {}
@@ -215,19 +215,19 @@ mod apple {
         /// Fills `glyph` into a coverage bitmap; `None` without an outline.
         ///
         /// `size` is in physical pixels, `dx` the subpixel shift, `slant` the tangent of the shear
-        /// angle and `bold` the stroke width in pixels.
+        /// angle, `squeeze` the factor on the width and `bold` the stroke width in pixels.
         pub(crate) fn fill(
             &self,
             glyph: u16,
             size: f32,
             dx: f32,
-            slant: f32,
+            (slant, squeeze): (f32, f32),
             bold: f32,
         ) -> Option<Coverage> {
             let scale = f64::from(size) / SIZE;
             // CoreGraphics y points up, so positive slant leans right.
             let transform = CGAffineTransform {
-                a: scale,
+                a: scale * f64::from(squeeze),
                 b: 0.0,
                 c: scale * f64::from(slant),
                 d: scale,

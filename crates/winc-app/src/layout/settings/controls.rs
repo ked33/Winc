@@ -10,11 +10,19 @@ impl Setting {
             self,
             Setting::GitPath
                 | Setting::LatexPath
+                | Setting::TerminalStartFolder
                 | Setting::EditorRulers
                 | Setting::FilesExclude
                 | Setting::AiHeader(_)
+                | Setting::HostServerDir
+                | Setting::HostEnv(_)
         ) || self.is_ai_text()
             || self.is_markdown_image()
+    }
+
+    /// 是否为照原样保存在配置中、提交时不做检查的文本设置。
+    pub fn is_plain_text(self) -> bool {
+        self.is_ai_text() || self.is_markdown_image() || self == Setting::TerminalStartFolder
     }
 
     /// 是否为粘贴的图片在 Markdown 文件旁保存的位置：目录或文件名。
@@ -30,11 +38,20 @@ impl Setting {
         matches!(self, Setting::AiHeader(_) | Setting::AddAiHeader)
     }
 
-    /// 是否为调用模型的一项文本设置：接口地址、模型名或密钥。
+    /// 是否为打开的目录所在主机的一项设置：默认 shell、服务程序的目录、某个环境变量，或「添加
+    /// 变量…」。
+    pub fn is_host_setting(self) -> bool {
+        matches!(
+            self,
+            Setting::HostShell | Setting::HostServerDir | Setting::HostEnv(_) | Setting::AddHostEnv
+        )
+    }
+
+    /// 是否为调用模型的一项文本设置：接口地址、模型名、推理强度或密钥。
     pub fn is_ai_text(self) -> bool {
         matches!(
             self,
-            Setting::AiBaseUrl | Setting::AiModel | Setting::AiApiKey
+            Setting::AiBaseUrl | Setting::AiModel | Setting::AiReasoningEffort | Setting::AiApiKey
         )
     }
 }
@@ -85,20 +102,26 @@ impl Setting {
             | Setting::MiddleButtonAutoScroll
             | Setting::SystemTitleBar
             | Setting::HotExit
+            | Setting::CloseWithoutSaving
             | Setting::ConfirmClose
             | Setting::QuitOnLastWindowClose
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
-            | Setting::NewFileOnStartup
+            | Setting::RecordRecentFolders
+            | Setting::RecordRecentFiles
             | Setting::DetectLanguageOnPaste
             | Setting::DragAndDrop
             | Setting::AutoPair(_)
             | Setting::CompactFolders
             | Setting::TreeDetails
+            | Setting::TreeStickyScroll
+            | Setting::TreeIndentGuides
+            | Setting::ExpandLongNames
             | Setting::AutoReveal
             | Setting::PreviewOnClick
             | Setting::StickyScroll
             | Setting::VimMode
+            | Setting::VimFindBar
             | Setting::VimRelativeNumber
             | Setting::VimYankHighlight
             | Setting::WordWrap
@@ -107,6 +130,9 @@ impl Setting {
             | Setting::Minimap
             | Setting::UnsavedChanges
             | Setting::RenderLineEndings
+            | Setting::ColorDecorators
+            | Setting::InlineDiagnostics
+            | Setting::HoverAbove
             | Setting::HighlightActiveBracketPair
             | Setting::CursorBlinking
             | Setting::EditorLigatures
@@ -121,11 +147,15 @@ impl Setting {
             | Setting::CloseTabOnDoubleClick
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
+            | Setting::OpenFilesInNewWindow
             | Setting::Animations
             | Setting::SmoothScrolling
             | Setting::RemoteImages
+            | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
+            | Setting::MarkdownSourceLineNumbers
             | Setting::MarkdownStrictBreaks
+            | Setting::MarkdownNumberHeadings
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
             | Setting::MarkdownFocus
@@ -149,6 +179,7 @@ impl Setting {
             | Setting::GitAutoFetch
             | Setting::GitTree
             | Setting::GitStagingArea
+            | Setting::GitConfirmCommitAll
             | Setting::GitCombinedDiff
             | Setting::GitGenerateCommitMessage
             | Setting::ExplorerMenu
@@ -157,12 +188,15 @@ impl Setting {
             | Setting::RemoteModule
             | Setting::LspModule
             | Setting::RemoteRememberPasswords
+            | Setting::RemoteGitIdentity
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
             | Setting::TerminalRestoreOutput
             | Setting::TerminalPrompt
+            | Setting::TerminalGitEditor
             | Setting::TerminalShellIntegration
+            | Setting::TerminalMarkErrors
             | Setting::TerminalApplicationPriority => SettingControl::Switch,
             Setting::FormatCommand(_)
             | Setting::FixCommand(_)
@@ -173,12 +207,17 @@ impl Setting {
             | Setting::LatexPath
             | Setting::MarkdownImageFolder
             | Setting::MarkdownImageName
+            | Setting::TerminalStartFolder
             | Setting::EditorRulers
             | Setting::FilesExclude
             | Setting::AiBaseUrl
             | Setting::AiModel
+            | Setting::AiReasoningEffort
             | Setting::AiApiKey
-            | Setting::AiHeader(_) => SettingControl::Command,
+            | Setting::AiHeader(_)
+            | Setting::HostShell
+            | Setting::HostServerDir
+            | Setting::HostEnv(_) => SettingControl::Command,
             Setting::SkipOnSave
             | Setting::Language
             | Setting::BackgroundImage
@@ -207,12 +246,15 @@ impl Setting {
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
+            | Setting::StartupView
             | Setting::AiProtocol
+            | Setting::AiCommitPrompt
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage
             | Setting::AddFixLanguage
             | Setting::AddLspLanguage
             | Setting::AddAiHeader
+            | Setting::AddHostEnv
             | Setting::NewTheme(_)
             | Setting::ImportTheme
             | Setting::SaveTheme
@@ -335,8 +377,10 @@ pub(super) fn segmented_width() -> f32 {
 /// 返回一行中控件的位置：靠右、垂直居中；主题缩略图占满控件区的高度。
 pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
     let (w, h) = match setting.control() {
-        // 「添加请求头…」输入时排在组内，换成与命令同宽的输入框。
-        SettingControl::Action if editing && setting == Setting::AddAiHeader => {
+        // 「添加请求头…」「添加变量…」输入时排在组内，换成与命令同宽的输入框。
+        SettingControl::Action
+            if editing && matches!(setting, Setting::AddAiHeader | Setting::AddHostEnv) =>
+        {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
         }
         // 整行都可点击。

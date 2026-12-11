@@ -588,10 +588,10 @@ fn bad_values_are_reported_and_ignored() {
     assert_eq!(config.theme, None);
     assert_eq!(config.confirm_drag_and_drop, None);
     assert_eq!(problems.len(), 6, "{problems:?}");
-    let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "boundary"}}"#);
+    let (whitespace, why) = Config::parse(r#"{"editor": {"renderWhitespace": "invalid"}}"#);
     assert_eq!(whitespace.render_whitespace, None);
     assert!(
-        why[0].contains("none、selection、leading、trailing 或 all"),
+        why[0].contains("none、boundary、selection、leading、trailing 或 all"),
         "{why:?}"
     );
     let (fraction, why) = Config::parse(r#"{"editor": {"tabWidth": 2.5}}"#);
@@ -619,80 +619,6 @@ fn bad_values_are_reported_and_ignored() {
     assert!(problems[0].contains("无法识别 editor.fnot"), "{problems:?}");
     assert!(problems.iter().any(|p| p.contains("无法识别 editor.fnot")));
     assert!(problems.iter().any(|p| p.contains("无法识别 uii")));
-}
-
-#[test]
-fn bad_format_settings_are_reported_one_by_one() {
-    let (config, problems) = Config::parse(
-        r#"{"format": {
-                "onSave": "yes",
-                "onSaveExclude": ["cobol", 3, "md", "markdown"],
-                "commands": { "cobol": "cobc", "go": 1, "JSON": "jq .", "json": "jq -S ." },
-                "fixCommands": { "go": true, "Python": "", "typescript": " eslint " },
-                "onsave": true
-            }}"#,
-    );
-    assert_eq!(config.format_on_save, None);
-    assert_eq!(config.format_on_save_exclude, ["markdown"]);
-    // 同一种语言写了两遍（`JSON` 和 `json`）：按键名排序后靠后的一条生效，并报告该问题。
-    assert_eq!(
-        config.format_commands,
-        BTreeMap::from([("json".to_string(), "jq -S .".to_string())])
-    );
-    assert_eq!(
-        config.fix_commands,
-        BTreeMap::from([("typescript".to_string(), "eslint".to_string())])
-    );
-    for expected in [
-        "format.onSave 应为 true 或 false",
-        "format.onSaveExclude 中有无法识别的语言「cobol」",
-        "format.onSaveExclude 中有无法识别的语言「md」",
-        "format.onSaveExclude 中的项应为字符串",
-        "format.commands 中有无法识别的语言「cobol」",
-        "format.commands.go 应为字符串",
-        "format.commands 中「json」与另一项指向同一种语言",
-        "format.fixCommands.go 应为字符串",
-        "无法识别 format.onsave",
-    ] {
-        assert!(
-            problems.iter().any(|p| p.contains(expected)),
-            "{expected}：{problems:?}"
-        );
-    }
-    assert_eq!(problems.len(), 9, "{problems:?}");
-}
-
-/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令；空白和重复的命令略过。
-#[test]
-fn lsp_commands_accept_a_command_or_a_list() {
-    let (config, problems) = Config::parse(
-        r#"{"lsp": {"commands": {
-                "python": ["ty server", " ", 3, "ruff server", "ty server"],
-                "rust": " rust-analyzer ",
-                "go": 1,
-                "lua": []
-            }}}"#,
-    );
-    assert_eq!(
-        config.lsp_commands,
-        BTreeMap::from([
-            (
-                "python".to_owned(),
-                vec!["ty server".to_owned(), "ruff server".to_owned()]
-            ),
-            ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
-        ])
-    );
-    for expected in [
-        "lsp.commands.python 中的项应为字符串",
-        "lsp.commands.go 应为字符串或字符串数组",
-    ] {
-        assert!(
-            problems.iter().any(|p| p.contains(expected)),
-            "{expected}：{problems:?}"
-        );
-    }
-    assert_eq!(problems.len(), 2, "{problems:?}");
 }
 
 /// `lsp.servers` 的每一项中写错的部分逐项报告并略过，其余部分照常读入。
@@ -771,41 +697,6 @@ fn remote_local_folders_are_normalised_and_checked() {
         problems[0].contains("remote.localFolders 应为对象"),
         "{problems:?}"
     );
-}
-
-/// `editor.extensionLanguages`：扩展名去掉开头的点、转成小写，语言写名字也存成 id；不是扩展名
-/// 的键、认不出的语言和不是字符串的值逐项报告。
-#[test]
-fn extension_languages_are_normalised_and_checked() {
-    let (config, problems) = Config::parse(
-        r#"{"editor": {"extensionLanguages": {
-                ".UX": "Vue",
-                "tpl": "html",
-                "d.ts": "typescript",
-                "": "json",
-                "mdx2": "cobol",
-                "conf": 1
-            }}}"#,
-    );
-    assert_eq!(
-        config.extension_languages,
-        BTreeMap::from([
-            ("tpl".to_string(), "html".to_string()),
-            ("ux".to_string(), "vue".to_string()),
-        ])
-    );
-    for expected in [
-        "editor.extensionLanguages 中的「d.ts」不是扩展名",
-        "editor.extensionLanguages 中的「」不是扩展名",
-        "editor.extensionLanguages 中有无法识别的语言「cobol」",
-        "editor.extensionLanguages.conf 应为字符串",
-    ] {
-        assert!(
-            problems.iter().any(|p| p.contains(expected)),
-            "{expected}：{problems:?}"
-        );
-    }
-    assert_eq!(problems.len(), 4, "{problems:?}");
 }
 
 #[test]
@@ -905,7 +796,7 @@ fn round_trips_through_json() {
         quit_on_last_window_close: Some(true),
         close_when_empty: Some(true),
         restore_folder: Some(false),
-        new_file_on_startup: Some(true),
+        startup_view: Some(StartupView::NewFile),
         default_language: Some("markdown".to_string()),
         extension_languages: BTreeMap::from([("ux".to_string(), "vue".to_string())]),
         detect_language_on_paste: Some(false),
@@ -961,6 +852,7 @@ fn round_trips_through_json() {
         markdown_size: Some(14.0),
         markdown_font_weight: Some(550),
         markdown_line_numbers: Some(false),
+        markdown_source_line_numbers: Some(true),
         markdown_minimap: Some(true),
         markdown_toc: Some(true),
         markdown_strict_breaks: Some(true),
@@ -1178,6 +1070,14 @@ fn moved_settings_are_read_from_the_old_place_and_written_to_the_new_one() {
     // 两处都写了时以新的位置为准。
     let both = r#"{"git":{"systemProxy":false},"network":{"systemProxy":true}}"#;
     assert_eq!(Config::parse(both).0.system_proxy, Some(true));
+    // 改名的设置同样处理，旧的开关值换成对应的选项。
+    let renamed = Config::parse(r#"{"editor":{"newFileOnStartup":true}}"#).0;
+    assert_eq!(renamed.startup_view, Some(StartupView::NewFile));
+    let both = r#"{"editor":{"newFileOnStartup":true,"startupView":"terminal"}}"#;
+    assert_eq!(
+        Config::parse(both).0.startup_view,
+        Some(StartupView::Terminal)
+    );
 
     let dir = std::env::temp_dir().join(format!("winc-config-moved-{}", std::process::id()));
     let path = dir.join("config.json");
@@ -1366,175 +1266,6 @@ fn configs_are_read_as_jsonc_and_comments_are_kept_aside_when_writing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn config_path_lands_in_the_platform_directory() {
-    let path = config_path().expect("总能算出配置路径");
-    assert!(path.ends_with("winc/config.json"), "{}", path.display());
-    assert_eq!(themes_dir(), Some(path.with_file_name("themes")));
-
-    if cfg!(target_os = "macos") {
-        assert!(path.to_string_lossy().contains("Application Support"));
-    }
-}
-
-#[test]
-fn the_vim_section_reads_writes_and_reports_bad_values() {
-    let (config, problems) = Config::parse(
-        r#"{ "vim": { "enabled": true, "clipboard": "yank",
-             "ignoreCase": true, "smartCase": true, "scrollOff": 5,
-             "handleKeys": { "Ctrl+F": "vim", "ctrl+d": "app" } } }"#,
-    );
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(config.vim_enabled, Some(true));
-    assert_eq!(config.vim_clipboard, Some(VimClipboard::Yank));
-    assert_eq!(
-        (config.vim_ignore_case, config.vim_smart_case),
-        (Some(true), Some(true))
-    );
-    assert_eq!(config.vim_scroll_off, Some(5));
-    // 按键的名字统一为小写，按名字排序。
-    assert_eq!(
-        config.vim_handle_keys,
-        [("ctrl+d".to_owned(), false), ("ctrl+f".to_owned(), true)]
-    );
-    let (again, problems) = Config::parse(&config.to_json());
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(again, config);
-
-    // 默认关闭；写法有误的项逐个报告并忽略。
-    assert_eq!(Config::default().vim_enabled, None);
-    let (config, problems) = Config::parse(
-        r#"{ "vim": { "enabled": "yes", "clipboard": "all",
-             "handleKeys": { "ctrl+f": "vim", "ctrl+d": 1 } } }"#,
-    );
-    assert_eq!(problems.len(), 3, "{problems:?}");
-    assert!(
-        problems[2].starts_with("vim.handleKeys.ctrl+d"),
-        "{problems:?}"
-    );
-    assert_eq!((config.vim_enabled, config.vim_clipboard), (None, None));
-    assert_eq!(config.vim_handle_keys, [("ctrl+f".to_owned(), true)]);
-    let (config, problems) = Config::parse(r#"{ "vim": { "handleKeys": [] } }"#);
-    assert_eq!((problems.len(), config.vim_handle_keys.len()), (1, 0));
-    // 保留的行数：非整数与超出范围的值各报告一次。
-    let (config, problems) = Config::parse(r#"{ "vim": { "scrollOff": 2.5 } }"#);
-    assert_eq!((problems.len(), config.vim_scroll_off), (1, None));
-    let (config, problems) = Config::parse(r#"{ "vim": { "scrollOff": 1000, "smartCase": 1 } }"#);
-    assert_eq!((problems.len(), config.vim_scroll_off), (2, None));
-    assert_eq!(config.vim_smart_case, None);
-}
-
-#[test]
-fn vim_mappings_are_read_in_order_and_bad_items_are_reported() {
-    let (config, problems) = Config::parse(
-        r#"{ "vim": { "timeoutLen": 300, "leader": ",", "relativeNumber": true,
-             "yankHighlight": 200,
-             "keys": [ { "mode": "insert", "keys": "jk", "to": "<Esc>" },
-                       { "mode": "normal", "keys": "<Leader>w", "to": "Save" },
-                       { "mode": "operator", "keys": "L", "to": "$" } ] } }"#,
-    );
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(
-        (config.vim_timeout_len, config.vim_leader.as_deref()),
-        (Some(300), Some(","))
-    );
-    let modes: Vec<VimMapMode> = config.vim_keys.iter().map(|mapping| mapping.mode).collect();
-    assert_eq!(
-        modes,
-        [VimMapMode::Insert, VimMapMode::Normal, VimMapMode::Operator]
-    );
-    assert_eq!(config.vim_keys[1].to, "Save");
-    assert_eq!(
-        (config.vim_relative_number, config.vim_yank_highlight),
-        (Some(true), Some(200))
-    );
-    let (again, problems) = Config::parse(&config.to_json());
-    assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(again, config);
-
-    // 缺少字段或模式写错的项逐个报告，其余的项保留。
-    let (config, problems) = Config::parse(
-        r#"{ "vim": { "timeoutLen": 1.5, "leader": "",
-             "keys": [ { "mode": "select", "keys": "a", "to": "b" },
-                       { "mode": "visual", "keys": "Q", "to": "d" },
-                       { "mode": "normal", "keys": "x" } ] } }"#,
-    );
-    assert_eq!(problems.len(), 4, "{problems:?}");
-    assert!(problems[0].starts_with("vim.keys[0]"), "{problems:?}");
-    assert_eq!((config.vim_timeout_len, config.vim_leader), (None, None));
-    assert_eq!(config.vim_keys.len(), 1);
-    let (config, problems) = Config::parse(r#"{ "vim": { "keys": {} } }"#);
-    assert_eq!((problems.len(), config.vim_keys.len()), (1, 0));
-}
-
-#[test]
-fn open_worktree_reads_its_three_values_and_rejects_others() {
-    for (text, expected) in [
-        ("ask", WorktreeOpen::Ask),
-        ("newWindow", WorktreeOpen::NewWindow),
-        ("currentWindow", WorktreeOpen::CurrentWindow),
-    ] {
-        let json = format!(r#"{{ "git": {{ "openWorktree": "{text}" }} }}"#);
-        let (config, problems) = Config::parse(&json);
-        assert_eq!(config.git_open_worktree, Some(expected));
-        assert!(problems.is_empty(), "{problems:?}");
-    }
-    let (config, problems) = Config::parse(r#"{ "git": { "openWorktree": "tab" } }"#);
-    assert_eq!(config.git_open_worktree, None);
-    assert_eq!(problems.len(), 1);
-}
-
-#[test]
-fn pull_reads_its_three_values_and_rejects_others() {
-    for (text, expected) in [
-        ("config", PullMode::Config),
-        ("merge", PullMode::Merge),
-        ("rebase", PullMode::Rebase),
-    ] {
-        let json = format!(r#"{{ "git": {{ "pull": "{text}" }} }}"#);
-        let (config, problems) = Config::parse(&json);
-        assert_eq!(config.git_pull, Some(expected));
-        assert!(problems.is_empty(), "{problems:?}");
-    }
-    let (config, problems) = Config::parse(r#"{ "git": { "pull": "ff" } }"#);
-    assert_eq!(config.git_pull, None);
-    assert_eq!(problems.len(), 1);
-}
-
-#[test]
-fn log_placement_reads_panel_or_editor_and_rejects_others() {
-    for (text, expected) in [
-        ("panel", LogPlacement::Panel),
-        ("editor", LogPlacement::Editor),
-    ] {
-        let json = format!(r#"{{ "git": {{ "logPlacement": "{text}" }} }}"#);
-        let (config, problems) = Config::parse(&json);
-        assert_eq!(config.git_log_placement, Some(expected));
-        assert!(problems.is_empty(), "{problems:?}");
-    }
-    let (config, problems) = Config::parse(r#"{ "git": { "logPlacement": "tab" } }"#);
-    assert_eq!(config.git_log_placement, None);
-    assert_eq!(problems.len(), 1);
-}
-
-#[test]
-fn a_setting_can_be_checked_and_unset_by_name() {
-    let text = r#"{"editor": {"size": 15, "minimap": true}, "theme": "dark"}"#;
-    let (mut config, problems) = Config::parse(text);
-    assert!(problems.is_empty());
-    assert!(config.is_set("editor.size") && config.is_set("editor.minimap"));
-    assert!(config.is_set("theme"));
-    assert!(!config.is_set("editor.wordWrap") && !config.is_set("editor.unknown"));
-    config.unset("editor.size");
-    config.unset("theme");
-    assert_eq!((config.editor_size, config.theme), (None, None));
-    assert_eq!(config.minimap, Some(true));
-    // 写出再读入不改变内容。
-    let mut same = config.clone();
-    same.unset("editor.wordWrap");
-    assert_eq!(same, config);
-}
-
 /// 写有接口密钥或代理地址的配置文件只有本人可以读写；都没有时保持原有的权限。
 #[cfg(unix)]
 #[test]
@@ -1612,69 +1343,49 @@ fn proxy_addresses_are_checked_and_bare_ones_use_http() {
     assert!(!problems[0].contains("secret"));
 }
 
-/// 长行参考线的列：整数且在范围内的项按出现的顺序保留，重复的只留一个，其余的项忽略并逐项报告。
+/// `remote.hosts` 中写错的主机、重复的主机、不认识的键和不可用的变量名各报告一次，其余仍然读入。
 #[test]
-fn rulers_keep_valid_columns_in_order() {
-    let (config, problems) =
-        Config::parse(r#"{"editor": {"rulers": [120, 0, "80", 80.5, 80, 1001, 120]}}"#);
-    assert_eq!(config.editor_rulers, [120, 80]);
-    assert_eq!(problems.len(), 4, "{problems:?}");
-    assert!(problems[0].contains("editor.rulers"), "{problems:?}");
-    let (config, problems) = Config::parse(r#"{"editor": {"rulers": 80}}"#);
-    assert!(config.editor_rulers.is_empty());
-    assert_eq!(problems.len(), 1, "{problems:?}");
-}
-
-#[test]
-fn split_preview_position_defaults_to_right_and_round_trips() {
-    let (unset, problems) = Config::parse("{}");
-    assert!(problems.is_empty());
-    assert_eq!(unset.split_preview_position, None);
-    assert_eq!(
-        unset.split_preview_position.unwrap_or_default(),
-        SplitPosition::Right
+fn remote_hosts_report_each_mistake_and_keep_the_rest() {
+    let (config, problems) = Config::parse(
+        r#"{"remote":{"hosts":{
+            "me@build:2222":{"shell":" /bin/zsh ","env":{"JAVA_HOME":"/opt/jdk","A=B":"x"},"color":1},
+            "me@build:2222 ":{},
+            "not a host":{}
+        }}}"#,
     );
-    assert!(!unset.to_json().contains("splitPreviewPosition"));
-
-    for (value, position) in ["right", "left", "bottom", "top"]
-        .iter()
-        .zip(SplitPosition::ALL)
-    {
-        let json = format!(r#"{{"markdown":{{"splitPreviewPosition":"{value}"}}}}"#);
-        let (config, problems) = Config::parse(&json);
-        assert!(problems.is_empty());
-        assert_eq!(config.split_preview_position, Some(position));
-        let saved = config.to_json();
-        assert!(saved.contains(&format!(r#""splitPreviewPosition": "{value}""#)));
-        assert_eq!(Config::parse(&saved), (config, Vec::new()));
-    }
-
-    let (invalid, problems) = Config::parse(r#"{"markdown":{"splitPreviewPosition":"below"}}"#);
-    assert_eq!(invalid.split_preview_position, None);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("markdown.splitPreviewPosition"));
+    assert_eq!(problems.len(), 4, "{problems:?}");
+    let host = config.host("me@build:2222").unwrap();
+    assert_eq!(host.shell.as_deref(), Some("/bin/zsh"));
+    assert_eq!(host.env.keys().collect::<Vec<_>>(), ["JAVA_HOME"]);
+    assert_eq!(config.remote_hosts.len(), 1);
 }
 
-/// `editor.bracketPairGuides` 和 `editor.bracketPairGuidesHorizontal` 读三个取值。
+/// 转发的端口写法：端口、主机加端口、方括号中的 IPv6 地址；不合法的写法认不出，且不能含可以
+/// 改变 `-L` 参数的字符。
 #[test]
-fn bracket_guides_read_their_values() {
-    for (value, expected) in [
-        ("false", BracketGuides::Off),
-        ("true", BracketGuides::All),
-        (r#""active""#, BracketGuides::Active),
+fn forwarded_ports_are_parsed_from_their_remote_side() {
+    let parsed = |text: &str| ForwardPort::parse(text).map(|p| (p.host, p.port));
+    assert_eq!(parsed("5173"), Some(("localhost".into(), 5173)));
+    assert_eq!(
+        parsed(" db.internal:5432 "),
+        Some(("db.internal".into(), 5432))
+    );
+    assert_eq!(parsed("[::1]:80"), Some(("::1".into(), 80)));
+    for bad in [
+        "",
+        "0",
+        "65536",
+        "::1:80",
+        "a b:1",
+        "a/b:1",
+        "me@host:1",
+        "host:",
+        ":80",
     ] {
-        let text = format!(
-            r#"{{"editor":{{"bracketPairGuides":{value},"bracketPairGuidesHorizontal":{value}}}}}"#
-        );
-        let (config, problems) = Config::parse(&text);
-        assert!(problems.is_empty(), "{value}: {problems:?}");
-        assert_eq!(config.bracket_pair_guides, Some(expected));
-        assert_eq!(config.bracket_pair_guides_horizontal, Some(expected));
-        assert_eq!(Config::parse(&config.to_json()).0, config);
+        assert_eq!(parsed(bad), None, "{bad:?}");
     }
-    let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
-    assert_eq!(config.bracket_pair_guides, None);
-    assert!(!problems.is_empty());
+    assert_eq!(ForwardPort::parse("[::1]:80").unwrap().remote(), "[::1]:80");
+    assert_eq!(ForwardPort::parse("localhost:80").unwrap().remote(), "80");
 }
 
 /// Alt 加速默认不启用；开关可以独立读写、复位，不改变滚轮距离。

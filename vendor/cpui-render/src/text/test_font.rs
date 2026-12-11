@@ -93,6 +93,46 @@ pub(crate) fn color_font() -> Vec<u8> {
     pack(tables)
 }
 
+/// Returns a 500-unit font with a `trak` table adding 40 units to every character at any size,
+/// and the `STAT` table that has shaping apply it.
+pub(crate) fn tracked_font(family: &str, chars: &str) -> Vec<u8> {
+    let names = Names {
+        family,
+        subfamily: "Regular",
+        typographic_family: None,
+        typographic_subfamily: None,
+    };
+    let glyphs: Vec<_> = chars
+        .chars()
+        .map(|c| (c, 500, (c != ' ').then_some([0, 0, 450, 700])))
+        .collect();
+    let mut tables = font_tables(&names, 400, false, &glyphs, &[]);
+    let mut trak = Vec::new();
+    // Version 1.0, format 0, the horizontal data at 12 and none vertical.
+    for value in [1, 0, 0, 12, 0, 0] {
+        be16(&mut trak, value);
+    }
+    // One track of one size: the sizes follow its entry, and its value follows them.
+    be16(&mut trak, 1);
+    be16(&mut trak, 1);
+    be32(&mut trak, 28);
+    be32(&mut trak, 0);
+    be16(&mut trak, 256);
+    be16(&mut trak, 32);
+    be32(&mut trak, 12 << 16);
+    be16(&mut trak, 40);
+    let mut stat = Vec::new();
+    for value in [1, 2, 8, 0] {
+        be16(&mut stat, value);
+    }
+    be32(&mut stat, 0);
+    be16(&mut stat, 0);
+    be32(&mut stat, 0);
+    be16(&mut stat, 2);
+    tables.extend([(b"STAT", stat), (b"trak", trak)]);
+    pack(tables)
+}
+
 /// Returns a font whose advances and the outline of A change with optical size.
 pub(crate) fn optical_font() -> Vec<u8> {
     let names = Names {

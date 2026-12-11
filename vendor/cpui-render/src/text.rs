@@ -153,6 +153,8 @@ pub struct Font {
     pub weight: FontWeight,
     /// Italic.
     pub italic: bool,
+    /// Digits of one width, as the font's tabular figures (OpenType `tnum`).
+    pub tabular_nums: bool,
 }
 
 impl Font {
@@ -172,6 +174,7 @@ impl Font {
             size,
             weight: FontWeight::NORMAL,
             italic: false,
+            tabular_nums: false,
         }
     }
 
@@ -246,22 +249,44 @@ impl Font {
         self
     }
 
+    /// Returns the font with digits of one width, the font's tabular figures, so that numbers
+    /// line up in columns and keep their place as they change. Fonts without them keep their
+    /// digits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui_render::{Color, Font};
+    /// # cpui_render::doctest::frame(|frame| {
+    /// let clip = frame.bounds();
+    /// frame.text(Font::ui(14.0).tabular_nums(), (10.0, 30.0), "01:59", Color::hex(0x18181b), clip);
+    /// # });
+    /// ```
+    #[must_use]
+    pub const fn tabular_nums(mut self) -> Font {
+        self.tabular_nums = true;
+        self
+    }
+
     /// Returns the kind, style and size.
     pub(crate) fn parts(self) -> (FontKind, FontStyle, f32) {
         let style = FontStyle {
             step: self.weight.step(),
             italic: self.italic,
+            tabular: self.tabular_nums,
         };
         (self.kind, style, self.size)
     }
 }
 
-/// Weight and italic.
+/// Weight, italic and figures.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct FontStyle {
     /// Hundreds of weight units from regular, from -3 to 5.
     pub(crate) step: i8,
     pub(crate) italic: bool,
+    /// Tabular figures.
+    pub(crate) tabular: bool,
 }
 
 /// How heavy the strokes of text are, from 100 to 900.
