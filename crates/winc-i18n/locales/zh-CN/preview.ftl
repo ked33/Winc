@@ -13,6 +13,7 @@ preview-image-format-unsupported = 不支持的图片格式
 preview-image-not-regular-file = 不是普通文件
 preview-image-too-large = 图片过大
 preview-image-decode-failed = 无法解码图片（{ $error }）
+preview-image-windows-decode-failed = Windows 无法解码此图片。请检查文件是否完整，以及系统是否支持相应的 HEIF、HEVC 或 AV1 编码。
 preview-image-format-unknown = 无法识别的图片格式
 preview-image-empty = 图片为空
 preview-image-dimensions-too-large = { $width } × { $height }，尺寸过大

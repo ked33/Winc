@@ -182,6 +182,12 @@ impl DataImage {
             "gif"
         } else if media.eq_ignore_ascii_case("image/webp") {
             "webp"
+        } else if media.eq_ignore_ascii_case("image/avif") {
+            "avif"
+        } else if media.eq_ignore_ascii_case("image/heic") {
+            "heic"
+        } else if media.eq_ignore_ascii_case("image/heif") {
+            "heif"
         } else if media.eq_ignore_ascii_case("image/bmp") {
             "bmp"
         } else if media.eq_ignore_ascii_case("image/x-icon")
@@ -202,6 +208,9 @@ impl DataImage {
             "jpg" => "image.jpg",
             "gif" => "image.gif",
             "webp" => "image.webp",
+            "avif" => "image.avif",
+            "heic" => "image.heic",
+            "heif" => "image.heif",
             "bmp" => "image.bmp",
             "ico" => "image.ico",
             "png" => "image.png",
@@ -404,6 +413,20 @@ fn decode_base64(payload: &str, limit: usize) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modern_image_mime_types_provide_names_for_original_bytes() {
+        for (media, extension, name) in [
+            ("image/AVIF", "avif", "image.avif"),
+            ("image/Heic", "heic", "image.heic"),
+            ("image/Heif", "heif", "image.heif"),
+        ] {
+            let url = ImageUrl::from(format!("data:{media};base64,AA=="));
+            let source = url.data().unwrap();
+            assert_eq!(source.extension(), extension);
+            assert_eq!(source.name(), name);
+        }
+    }
 
     #[test]
     fn strict_base64_accepts_padding_and_rejects_trailing_data() {

@@ -10,6 +10,8 @@ pub(super) enum ImageFailure {
     Download,
     /// 无法读取或解码图片内容。
     ReadDecode,
+    /// Windows 系统解码器无法打开图片或读取像素。
+    WindowsDecode,
 }
 
 impl ImageFailure {
@@ -17,6 +19,7 @@ impl ImageFailure {
         match self {
             Self::Download => t!("preview-markdown-image-download-failed"),
             Self::ReadDecode => t!("preview-markdown-image-read-failed"),
+            Self::WindowsDecode => t!("preview-image-windows-decode-failed"),
         }
     }
 }
@@ -220,19 +223,24 @@ impl App {
                 match (&remote, embedded) {
                     (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
                         .map_err(|e| e.to_string())
-                        .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
+                        .and_then(|text| svg::load(text, None, Some(system_glyphs())))
+                        .map_err(Into::into),
                     (_, Some(bytes)) => image::load_bytes(&bytes),
                     (Some(_), None) => load_downloaded(&path),
                     (None, None) if image::is_svg(&path) => winc_backend::fs::read_to_string(&path)
                         .map_err(|e| e.to_string())
-                        .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
+                        .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs())))
+                        .map_err(Into::into),
                     (None, None) => image::load(&path),
                 }
             };
             if let Some(sample) = sample {
                 sample.finish_stage(Stage::ReadDecode, started);
             }
-            result.map_err(|_| ImageFailure::ReadDecode)
+            result.map_err(|error| match error {
+                image::ImageLoadError::WindowsDecode => ImageFailure::WindowsDecode,
+                image::ImageLoadError::Other(_) => ImageFailure::ReadDecode,
+            })
         }
     }
 

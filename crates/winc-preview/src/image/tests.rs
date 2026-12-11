@@ -14,7 +14,7 @@ fn decoded(name: &str, bytes: &[u8]) -> Result<Picture, String> {
     fs::write(&path, bytes).unwrap();
     let result = load(&path);
     let _ = fs::remove_dir_all(&dir);
-    result
+    result.map_err(Into::into)
 }
 
 fn png(width: u32, height: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
@@ -570,4 +570,69 @@ fn full_memory_decode_keeps_original_size_after_preview_shrinks() {
     assert_eq!((full.width, full.height), (width, 1));
     assert_eq!(full.rgba, data);
     assert!(load_full_bytes(b"not an image").is_err());
+}
+
+#[cfg(windows)]
+fn ftyp(major: [u8; 4], compatible: &[[u8; 4]]) -> Vec<u8> {
+    let size = 16 + 4 * compatible.len() as u32;
+    let mut bytes = size.to_be_bytes().to_vec();
+    bytes.extend_from_slice(b"ftyp");
+    bytes.extend_from_slice(&major);
+    bytes.extend_from_slice(&[0; 4]);
+    for brand in compatible {
+        bytes.extend_from_slice(brand);
+    }
+    bytes
+}
+
+#[cfg(windows)]
+#[test]
+fn identifies_heif_family_by_extension_and_file_type_brands() {
+    for (name, format) in [
+        ("test.AvIf", "AVIF"),
+        ("test.HeIc", "HEIC"),
+        ("test.HeIf", "HEIF"),
+    ] {
+        assert_eq!(format_of(Path::new(name)), Some(format));
+    }
+    for (major, compatible, format) in [
+        (*b"mif1", [*b"heic", *b"avif"], "AVIF"),
+        (*b"mif1", [*b"heix", *b"mif1"], "HEIC"),
+        (*b"msf1", [*b"isom", *b"msf1"], "HEIF"),
+        (*b"avis", [*b"msf1", *b"isom"], "AVIF"),
+    ] {
+        assert_eq!(sniff(&ftyp(major, &compatible)), Some(format));
+    }
+
+    let extended_size = b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18mif1\0\0\0\0";
+    assert_eq!(sniff(extended_size), Some("HEIF"));
+    // 256 和 512 字节的 box 会与 ICO/CUR 的短魔数重叠。
+    for brands in [60, 124] {
+        let bytes = ftyp(*b"mif1", &vec![*b"avif"; brands]);
+        assert_eq!(sniff(&bytes), Some("AVIF"));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn rejects_broken_boxes_and_ignores_bytes_outside_the_brand_table() {
+    assert_eq!(sniff(&ftyp(*b"isom", &[*b"mp42"])), None);
+    assert_eq!(sniff(b"\0\0\0\x10ftypisomavifheic"), None);
+    assert_eq!(sniff(b"\0\0\0\x01ftyp"), None);
+    assert_eq!(sniff(b"\0\0\0\x11ftypavif\0\0\0\0\0"), None);
+    assert_eq!(sniff(b"\0\0\0\x18ftypavif\0\0\0\0"), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn recognized_avif_with_missing_image_data_reports_the_windows_decoder() {
+    let broken = ftyp(*b"avif", &[]);
+    assert!(matches!(
+        load_bytes(&broken),
+        Err(ImageLoadError::WindowsDecode)
+    ));
+    assert_eq!(
+        decoded("broken-avif.png", &broken).unwrap_err(),
+        winc_i18n::t!("preview-image-windows-decode-failed")
+    );
 }

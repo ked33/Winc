@@ -1,11 +1,12 @@
-//! 图片预览：PNG、JPEG、GIF、WebP、BMP、ICO/CUR 解码为 RGBA，按窗口大小缩放显示；SVG 由
-//! [`crate::svg`] 按显示大小现场绘制。
+//! 图片预览：位图解码为 RGBA，按窗口大小缩放显示；SVG 由 [`crate::svg`] 按显示大小现场绘制。
+//! Windows 通过 WIC 解码 AVIF、HEIC、HEIF。
 //!
 //! 解码在后台线程进行，标签先打开。很大的图先缩到长边不超过 `KEEP_MAX`（2560 像素）再保留：
 //! 一张 4000×3000 的照片按 RGBA8 原样保留要 48 MB，缩小后约 20 MB。PNG 边解码边缩小；macOS
 //! 上要缩小的 JPEG 由 `ImageIO` 按目标大小解码，Windows 使用 WIC（见 `image/wic.rs`）。
 //! 复制到剪贴板时按原图解码全部像素（[`load_full`]）。
 
+use std::fmt;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
@@ -202,6 +203,54 @@ impl Picture {
     }
 }
 
+/// 读取或解码位图时发生的错误。
+#[derive(Debug)]
+pub enum ImageLoadError {
+    /// 普通的读取或格式错误，含可供界面显示的原因。
+    Other(String),
+    /// Windows 系统解码器无法打开图片或读取像素。
+    WindowsDecode,
+}
+
+impl From<String> for ImageLoadError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<ImageLoadError> for String {
+    fn from(error: ImageLoadError) -> Self {
+        match error {
+            ImageLoadError::Other(message) => message,
+            ImageLoadError::WindowsDecode => error.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for ImageLoadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Other(message) => formatter.write_str(message),
+            Self::WindowsDecode => {
+                formatter.write_str(winc_i18n::t!("preview-image-windows-decode-failed"))
+            }
+        }
+    }
+}
+
+impl std::error::Error for ImageLoadError {}
+
+impl ImageLoadError {
+    fn with_decode_context(self) -> Self {
+        match self {
+            Self::Other(error) => {
+                Self::Other(winc_i18n::t!("preview-image-decode-failed", error = error))
+            }
+            Self::WindowsDecode => self,
+        }
+    }
+}
+
 /// 是否按扩展名识别为可直接预览的图片。
 ///
 /// SVG 是文本，仍按文本打开，见 [`is_svg`]。
@@ -226,6 +275,12 @@ fn format_of(path: &Path) -> Option<&'static str> {
         "bmp" | "dib" => "BMP",
         "ico" => "ICO",
         "cur" => "CUR",
+        #[cfg(windows)]
+        "avif" => "AVIF",
+        #[cfg(windows)]
+        "heic" => "HEIC",
+        #[cfg(windows)]
+        "heif" => "HEIF",
         _ => return None,
     })
 }
@@ -237,10 +292,19 @@ fn format_of(path: &Path) -> Option<&'static str> {
 /// # Errors
 ///
 /// 格式不支持、文件无法读取、不是普通文件、超过 `FILE_MAX`（256 MiB）或解码失败时返回原因。
-pub fn load(path: &Path) -> Result<Picture, String> {
+pub fn load(path: &Path) -> Result<Picture, ImageLoadError> {
     let (format, bytes, file_size) = read(path)?;
-    let (pixels, (width, height)) = decode(format, &bytes, KEEP_MAX)
-        .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+    load_raster(format, &bytes, file_size, Some(path))
+}
+
+fn load_raster(
+    format: &'static str,
+    bytes: &[u8],
+    file_size: u64,
+    path: Option<&Path>,
+) -> Result<Picture, ImageLoadError> {
+    let (pixels, (width, height)) =
+        decode(format, bytes, KEEP_MAX).map_err(ImageLoadError::with_decode_context)?;
     // 在缩小后的像素上检查透明度，需要检查的像素少得多。
     let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
     Ok(Picture {
@@ -250,7 +314,7 @@ pub fn load(path: &Path) -> Result<Picture, String> {
         file_size,
         source: Source::Raster(pixels),
         transparent,
-        density: density(Some(path), &bytes),
+        density: density(path, bytes),
     })
 }
 
@@ -265,7 +329,7 @@ pub fn load_full(path: &Path) -> Result<Pixels, String> {
     let (format, bytes, _) = read(path)?;
     decode(format, &bytes, FULL)
         .map(|(pixels, _)| pixels)
-        .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))
+        .map_err(|error| error.with_decode_context().into())
 }
 
 /// 按内容识别并解码内存图片的全部像素，用于复制内嵌图片。应在后台线程调用。
@@ -280,7 +344,7 @@ pub fn load_full_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     let format = sniff(bytes).ok_or(winc_i18n::t!("preview-image-format-unknown"))?;
     decode(format, bytes, FULL)
         .map(|(pixels, _)| pixels)
-        .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))
+        .map_err(|error| error.with_decode_context().into())
 }
 
 /// 读取图片文件 `path`，返回按内容识别的格式、文件内容和文件大小（字节）。
@@ -296,7 +360,15 @@ fn read(path: &Path) -> Result<(&'static str, Vec<u8>, u64), String> {
     }
     let bytes = winc_backend::fs::read(path).map_err(|e| e.to_string())?;
     // 扩展名与内容不符（`.png` 实为 JPEG）时，以内容识别的格式为准。
-    Ok((sniff(&bytes).unwrap_or(named), bytes, metadata.len))
+    let format = match sniff(&bytes) {
+        Some(format) => format,
+        #[cfg(windows)]
+        None if matches!(named, "AVIF" | "HEIC" | "HEIF") => {
+            return Err(winc_i18n::t!("preview-image-format-unknown").to_owned());
+        }
+        None => named,
+    };
+    Ok((format, bytes, metadata.len))
 }
 
 /// 返回图片的像素密度：每个逻辑像素对应的像素数。
@@ -344,21 +416,14 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 ///
 /// # Errors
 ///
-/// 无法识别格式或解码失败时返回原因。
-pub fn load_bytes(bytes: &[u8]) -> Result<Picture, String> {
-    let format = sniff(bytes).ok_or(winc_i18n::t!("preview-image-format-unknown"))?;
-    let (pixels, (width, height)) = decode(format, bytes, KEEP_MAX)
-        .map_err(|e| winc_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
-    let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
-    Ok(Picture {
-        width,
-        height,
-        format,
-        file_size: bytes.len() as u64,
-        source: Source::Raster(pixels),
-        transparent,
-        density: density(None, bytes),
-    })
+/// 压缩字节过大、无法识别格式或解码失败时返回原因。
+pub fn load_bytes(bytes: &[u8]) -> Result<Picture, ImageLoadError> {
+    if bytes.len() as u64 > FILE_MAX {
+        return Err(winc_i18n::t!("preview-image-too-large").to_owned().into());
+    }
+    let format =
+        sniff(bytes).ok_or_else(|| winc_i18n::t!("preview-image-format-unknown").to_owned())?;
+    load_raster(format, bytes, bytes.len() as u64, None)
 }
 
 /// 按内容识别格式并解码一张图片，供 SVG 中内嵌的位图使用。
@@ -368,16 +433,20 @@ pub fn load_bytes(bytes: &[u8]) -> Result<Picture, String> {
 /// 无法识别格式或解码失败时返回原因。
 pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     let format = sniff(bytes).ok_or(winc_i18n::t!("preview-image-format-unknown"))?;
-    decode(format, bytes, KEEP_MAX).map(|(pixels, _)| pixels)
+    decode(format, bytes, KEEP_MAX)
+        .map(|(pixels, _)| pixels)
+        .map_err(Into::into)
 }
 
 /// 解码一张图，长边缩到不超过 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）；返回缩小后的图和原图的
 /// 大小。
-fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), String> {
+fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), ImageLoadError> {
     let pixels = match format {
-        "PNG" => return decode_png(bytes, max),
-        "JPEG" => return decode_jpeg_fitted(bytes, max),
-        "GIF" => return decode_gif(bytes, max),
+        "PNG" => return decode_png(bytes, max).map_err(Into::into),
+        "JPEG" => return decode_jpeg_fitted(bytes, max).map_err(Into::into),
+        "GIF" => return decode_gif(bytes, max).map_err(Into::into),
+        #[cfg(windows)]
+        "AVIF" | "HEIC" | "HEIF" => return wic::decode_heif(bytes, max),
         "WebP" => decode_webp(bytes),
         "BMP" => decode_bmp(bytes),
         _ => decode_ico(bytes),
@@ -398,13 +467,51 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
         Some("WebP")
     } else if bytes.starts_with(b"BM") {
         Some("BMP")
-    } else if bytes.starts_with(&[0, 0, 1, 0]) {
-        Some("ICO")
-    } else if bytes.starts_with(&[0, 0, 2, 0]) {
-        Some("CUR")
     } else {
-        None
+        match bytes {
+            // box 长度的前四字节可能与 ICO/CUR 魔数相同。
+            #[cfg(windows)]
+            [_, _, _, _, b'f', b't', b'y', b'p', ..] => sniff_bmff(bytes),
+            [0, 0, 1, 0, ..] => Some("ICO"),
+            [0, 0, 2, 0, ..] => Some("CUR"),
+            _ => None,
+        }
     }
+}
+
+/// 只检查文件头 `ftyp` box 内的主品牌和兼容品牌。
+#[cfg(windows)]
+fn sniff_bmff(bytes: &[u8]) -> Option<&'static str> {
+    let size = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+    let (start, end) = match size {
+        0 => return None,
+        1 => (
+            16,
+            usize::try_from(u64::from_be_bytes(bytes.get(8..16)?.try_into().ok()?)).ok()?,
+        ),
+        size => (8, size as usize),
+    };
+    let (brands, remainder) = bytes.get(start..end)?.as_chunks::<4>();
+    let [major, _, compatible @ ..] = brands else {
+        return None;
+    };
+    if !remainder.is_empty() {
+        return None;
+    }
+    let mut format = None;
+    for brand in std::iter::once(major).chain(compatible) {
+        match brand {
+            b"avif" | b"avis" => return Some("AVIF"),
+            b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"hevm" | b"hevs" => {
+                format = Some("HEIC");
+            }
+            b"mif1" | b"msf1" => {
+                format.get_or_insert("HEIF");
+            }
+            _ => {}
+        }
+    }
+    format
 }
 
 /// 检查图片尺寸：宽高都不能为 0，且像素数不超过 [`PIXELS_MAX`]。

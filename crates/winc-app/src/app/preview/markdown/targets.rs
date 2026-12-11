@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use winc_i18n::t;
-use winc_preview::image::{self, Picture};
+use winc_preview::image::{self, ImageLoadError, Picture};
 use winc_preview::svg;
 
 use super::diagnostics;
@@ -222,18 +222,22 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: std::time::SystemTime) {
 ///
 /// SVG 中的文字（徽章上的字）用系统字体绘制，与直接预览 SVG 文件时相同。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
+pub(super) fn load_downloaded(path: &Path) -> Result<Picture, ImageLoadError> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let head = &bytes[..bytes.len().min(1024)];
-    if head.windows(4).any(|w| w == b"<svg") {
+    let xml = head
+        .strip_prefix(b"\xef\xbb\xbf")
+        .unwrap_or(head)
+        .trim_ascii_start();
+    if xml.starts_with(b"<") && xml.windows(4).any(|w| w == b"<svg") {
         let text = String::from_utf8_lossy(&bytes);
-        return svg::load(&text, None, Some(system_glyphs()));
+        return svg::load(&text, None, Some(system_glyphs())).map_err(Into::into);
     }
-    image::load(path)
+    image::load_bytes(&bytes)
 }
 
 /// 读取独立标签页里的图片；下载缓存中的 SVG 与位图共用 .png 文件名。
-pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture, String> {
+pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture, ImageLoadError> {
     // 标签路径已经过规范化。只有缓存使用的哈希文件名才需要比较目录。
     let cached_name = path
         .file_stem()

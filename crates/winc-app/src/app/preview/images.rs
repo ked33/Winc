@@ -12,7 +12,7 @@ use cpui_render::{FontSpec, FontWeight, GenericFamily, OutlineFont};
 use winc_editor::DocumentId;
 use winc_editor::{PictureState, PreviewKind, PreviewMode};
 use winc_preview::data_image::DataImage;
-use winc_preview::image::{self, Picture, Pixels, Source};
+use winc_preview::image::{self, ImageLoadError, Picture, Pixels, Source};
 use winc_preview::svg;
 
 use crate::app::{App, NoticeKind, UserEvent};
@@ -153,7 +153,7 @@ pub(crate) fn system_glyphs() -> Arc<dyn svg::Glyphs> {
 }
 
 /// 按实际内容解码内存图片；在后台调用，预览和独立查看器共用。
-pub(in crate::app) fn load_memory_picture(source: &DataImage) -> Result<Picture, String> {
+pub(in crate::app) fn load_memory_picture(source: &DataImage) -> Result<Picture, ImageLoadError> {
     let bytes = source.bytes()?;
     match image::load_bytes(&bytes) {
         Ok(picture) => Ok(picture),
@@ -164,7 +164,7 @@ pub(in crate::app) fn load_memory_picture(source: &DataImage) -> Result<Picture,
                     .trim_start()
                     .starts_with('<') =>
             {
-                svg::load(text, None, Some(system_glyphs()))
+                svg::load(text, None, Some(system_glyphs())).map_err(Into::into)
             }
             _ => Err(error),
         },
@@ -303,7 +303,7 @@ impl App {
         let job: Box<dyn FnOnce() -> Result<Picture, String> + Send> = if let Some(source) =
             doc.picture_memory.clone()
         {
-            Box::new(move || load_memory_picture(&source))
+            Box::new(move || load_memory_picture(&source).map_err(Into::into))
         } else if doc.unsupported.is_none() {
             let Some(rope) = doc.text().rope() else {
                 return;
@@ -320,7 +320,7 @@ impl App {
             let Some(path) = doc.path.clone() else {
                 return;
             };
-            Box::new(move || super::markdown::load_picture_file(&path))
+            Box::new(move || super::markdown::load_picture_file(&path).map_err(Into::into))
         };
         self.preview.images.pending.insert(key);
         let (sender, proxy) = (self.preview.images.sender.clone(), self.link.proxy.clone());

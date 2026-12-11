@@ -15,8 +15,9 @@ pub use crate::workspace::copying::Skipped;
 ///
 /// 比较前统一转成小写。依据：覆盖常见的位图与矢量图片格式，包括编辑器自己不作预览、写进
 /// Markdown 后仍能显示成图片的格式。
-const IMAGE_EXTENSIONS: [&str; 13] = [
-    "apng", "avif", "bmp", "gif", "heic", "ico", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
+const IMAGE_EXTENSIONS: [&str; 14] = [
+    "apng", "avif", "bmp", "gif", "heic", "heif", "ico", "jpeg", "jpg", "png", "svg", "tif",
+    "tiff", "webp",
 ];
 
 /// 保存剪贴板中的图片时用的文件名；重名时依次改为 `image-1.png`、`image-2.png` 等。
@@ -29,8 +30,7 @@ const DATE: &str = "${date}";
 
 /// 文件 `path` 粘贴到 Markdown 时是否写成图片（按扩展名判断，不区分大小写）。
 ///
-/// 与 [`winc_preview::image::is_image`]（编辑器能否作为图片预览）不同：这里还包括 SVG、AVIF、
-/// HEIC、TIFF 等编辑器自己不作预览、但写进 Markdown 后能显示成图片的格式。
+/// 此处也识别 SVG 和 TIFF，生成可供 Markdown 阅读器使用的图片引用。
 fn is_markdown_image(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())

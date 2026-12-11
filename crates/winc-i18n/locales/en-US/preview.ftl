@@ -13,6 +13,7 @@ preview-image-format-unsupported = Unsupported image format
 preview-image-not-regular-file = Not a regular file
 preview-image-too-large = Image is too large
 preview-image-decode-failed = Can’t decode image ({ $error })
+preview-image-windows-decode-failed = Windows couldn’t decode this image. Check that the file is intact and that Windows supports its HEIF, HEVC, or AV1 encoding.
 preview-image-format-unknown = Unrecognized image format
 preview-image-empty = Image is empty
 preview-image-dimensions-too-large = { $width } × { $height }, dimensions too large

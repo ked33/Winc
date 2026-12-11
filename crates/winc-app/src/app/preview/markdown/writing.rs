@@ -621,7 +621,7 @@ pub(super) fn is_image_url(url: &str) -> bool {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let images = [
-        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".bmp",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".heic", ".heif", ".bmp",
     ];
     url.starts_with("http") && images.iter().any(|ext| path.ends_with(ext))
 }

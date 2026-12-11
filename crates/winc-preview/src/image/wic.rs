@@ -1,7 +1,4 @@
-//! Windows 的 JPEG 缩放解码：复用 PDF 渲染已使用的 WIC/`WinRT` 接口。
-//!
-//! 在后台线程上请求目标大小的 RGBA，不在 Rust 堆中生成整张原图的像素缓冲。
-//! 保持原有解码器的原始像素方向与颜色语义；系统接口失败时调用方回退到 zune-jpeg。
+//! Windows 的位图解码：通过 WIC/`WinRT` 读取 AVIF、HEIC、HEIF，并缩放大尺寸 JPEG。
 
 use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
@@ -9,43 +6,99 @@ use windows::Graphics::Imaging::{
 };
 use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 
-use super::{Pixels, kept_size};
+use super::{FILE_MAX, ImageLoadError, Pixels, check_size, kept_size};
 
-/// 按已校验的原图大小 `size` 缩放；只由后台解码路径调用。
+impl From<windows::core::Error> for ImageLoadError {
+    fn from(_: windows::core::Error) -> Self {
+        Self::WindowsDecode
+    }
+}
+
+/// 后台缩放 JPEG，使用原始方向和颜色；失败时由调用方回退到 zune-jpeg。
 pub(super) fn decode_scaled(bytes: &[u8], size: (u32, u32), max: u32) -> Option<Pixels> {
-    let (width, height) = kept_size(size.0, size.1, max);
-    let writer = DataWriter::new().ok()?;
-    writer.WriteBytes(bytes).ok()?;
-    let buffer = writer.DetachBuffer().ok()?;
-    let stream = InMemoryRandomAccessStream::new().ok()?;
-    stream.WriteAsync(&buffer).ok()?.join().ok()?;
-    stream.Seek(0).ok()?;
-    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+    let decoder = bitmap_decoder(bytes).ok()?;
     if (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?) != size {
         return None;
     }
-    let transform = BitmapTransform::new().ok()?;
-    transform.SetScaledWidth(width).ok()?;
-    transform.SetScaledHeight(height).ok()?;
-    transform
-        .SetInterpolationMode(BitmapInterpolationMode::Fant)
-        .ok()?;
-    let provider = decoder
+    let scaled = kept_size(size.0, size.1, max);
+    read_pixels(
+        &decoder,
+        Some(scaled),
+        scaled,
+        ExifOrientationMode::IgnoreExifOrientation,
+        ColorManagementMode::DoNotColorManage,
+    )
+    .ok()
+}
+
+/// 在后台读取 HEIF 系列图片的首帧与校正方向后的原图大小。
+pub(super) fn decode_heif(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), ImageLoadError> {
+    let decoder = bitmap_decoder(bytes)?;
+    let raw = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+    check_size(raw.0, raw.1)?;
+    let size = (
+        decoder.OrientedPixelWidth()?,
+        decoder.OrientedPixelHeight()?,
+    );
+    check_size(size.0, size.1)?;
+    // WinRT 先按原始坐标缩放，再应用 EXIF 方向。
+    let scaled = kept_size(raw.0, raw.1, max);
+    let pixels = read_pixels(
+        &decoder,
+        (scaled != raw).then_some(scaled),
+        kept_size(size.0, size.1, max),
+        ExifOrientationMode::RespectExifOrientation,
+        ColorManagementMode::ColorManageToSRgb,
+    )?;
+    Ok((pixels, size))
+}
+
+fn bitmap_decoder(bytes: &[u8]) -> Result<BitmapDecoder, ImageLoadError> {
+    if bytes.len() as u64 > FILE_MAX {
+        return Err(winc_i18n::t!("preview-image-too-large").to_owned().into());
+    }
+    let writer = DataWriter::new()?;
+    writer.WriteBytes(bytes)?;
+    let buffer = writer.DetachBuffer()?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    if stream.WriteAsync(&buffer)?.join()? as usize != bytes.len() {
+        return Err(ImageLoadError::WindowsDecode);
+    }
+    stream.Seek(0)?;
+    BitmapDecoder::CreateAsync(&stream)?
+        .join()
+        .map_err(Into::into)
+}
+
+fn read_pixels(
+    decoder: &BitmapDecoder,
+    scaled: Option<(u32, u32)>,
+    (width, height): (u32, u32),
+    orientation: ExifOrientationMode,
+    color: ColorManagementMode,
+) -> Result<Pixels, ImageLoadError> {
+    let transform = BitmapTransform::new()?;
+    if let Some((width, height)) = scaled {
+        transform.SetScaledWidth(width)?;
+        transform.SetScaledHeight(height)?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    }
+    let data = decoder
         .GetPixelDataTransformedAsync(
             BitmapPixelFormat::Rgba8,
             BitmapAlphaMode::Straight,
             &transform,
-            ExifOrientationMode::IgnoreExifOrientation,
-            ColorManagementMode::DoNotColorManage,
-        )
-        .ok()?
-        .join()
-        .ok()?;
-    let data = provider.DetachPixelData().ok()?;
+            orientation,
+            color,
+        )?
+        .join()?
+        .DetachPixelData()?;
     if data.len() != width as usize * height as usize * 4 {
-        return None;
+        return Err(winc_i18n::t!("preview-image-size-mismatch")
+            .to_owned()
+            .into());
     }
-    Some(Pixels {
+    Ok(Pixels {
         width,
         height,
         rgba: data.to_vec(),

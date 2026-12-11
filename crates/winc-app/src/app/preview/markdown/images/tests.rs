@@ -1,5 +1,21 @@
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn markdown_reader_reports_the_windows_codec_for_broken_heif() {
+    let mut app = App::for_test(
+        winc_editor::Editor::default(),
+        winc_config::Config::default(),
+    );
+    let path = PathBuf::from("broken.heif");
+    // 只有合法的文件类型头，没有图像数据。
+    let bytes = Arc::<[u8]>::from(&b"\0\0\0\x10ftypmif1\0\0\0\0"[..]);
+    app.preview.markdown.embedded.insert(path.clone(), bytes);
+
+    let read = app.markdown_image_reader(&path, "broken.heif", false);
+    assert!(matches!(read(None), Err(ImageFailure::WindowsDecode)));
+}
+
 fn sample_pixels() -> Pixels {
     Pixels {
         width: 2,
