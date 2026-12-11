@@ -337,6 +337,7 @@ fn code_block_line_numbers_leave_the_heading_handle_clickable() {
     text.push_str("# 使用说明\n");
     let (mut app, dir) = drag_doc("md-handle-two-digit-lines", &text);
     app.config.markdown_line_numbers = Some(true);
+    app.config.markdown_source_line_numbers = Some(false);
     settle(&mut app);
     let (_, _) = hover_block(&mut app, 5);
     let handle = app
@@ -353,6 +354,26 @@ fn code_block_line_numbers_leave_the_heading_handle_clickable() {
         Some(Element::Block(5))
     );
     shoot(&mut app, "md-handle-two-digit-lines");
+
+    // 独立打开原文行号后把手仍可点击；代码块行号不会改变原文行号的留白。
+    app.config.markdown_source_line_numbers = Some(true);
+    settle(&mut app);
+    hover_block(&mut app, 5);
+    let source_room = app.hits.markdown_numbers;
+    assert!(source_room > 0.0);
+    let handle = app
+        .preview
+        .markdown
+        .handle_rect(&app, Element::Block(5))
+        .unwrap();
+    let center = (handle.x + handle.w / 2.0, handle.y + handle.h / 2.0);
+    assert_eq!(
+        app.markdown_handle_at(center.0, center.1),
+        Some(Element::Block(5))
+    );
+    app.config.markdown_line_numbers = Some(false);
+    settle(&mut app);
+    assert_eq!(app.hits.markdown_numbers, source_room);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -360,6 +381,7 @@ fn code_block_line_numbers_leave_the_heading_handle_clickable() {
 fn handles_still_work_without_line_numbers() {
     let (mut app, dir) = drag_doc("md-block-no-numbers", "甲\n\n乙\n\n丙\n");
     app.config.markdown_line_numbers = Some(false);
+    app.config.markdown_source_line_numbers = Some(false);
     settle(&mut app);
     let (hx, _) = hover_block(&mut app, 0);
     let handle = app

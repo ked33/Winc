@@ -51,6 +51,7 @@ pub fn language_in_info(info: &str) -> Option<std::ops::Range<usize>> {
             && !word.is_empty()
             && !word.starts_with('#')
             && !word.contains('=')
+            && !(attributes && word.chars().all(|c| c.is_ascii_digit() || c == '-'))
         {
             return Some(start + dots..start + len);
         }
@@ -111,11 +112,14 @@ mod tests {
         assert_eq!(word("{.python}"), Some("python"));
         assert_eq!(word("{ .js #id }"), Some("js"));
         assert_eq!(word("{python, echo=FALSE}"), Some("python"));
+        assert_eq!(word("{1,3 .rust}"), Some("rust"));
         assert_eq!(word("c++"), Some("c++"));
         assert_eq!(word(""), None);
         assert_eq!(word("{}"), None);
         assert_eq!(word("{#id}"), None);
         assert_eq!(word("{linenos=true}"), None);
+        assert_eq!(word("{1,3}"), None);
+        assert_eq!(word("{1-3}"), None);
         assert_eq!(word("..."), None);
         assert_eq!(word("{.}"), None);
     }

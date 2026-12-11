@@ -126,11 +126,12 @@ fn the_heading_list_can_be_pinned_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 移除整文行号后正文不再为其让宽；代码块行号设置不影响正文、标题列表和表格的横向位置。
+/// 关闭原文行号后正文不为其让宽；代码块行号不影响布局，原文行号独立控制留白。
 #[test]
 fn preview_body_width_does_not_reserve_a_source_number_gutter() {
     let (mut app, dir) = notes("md-no-source-gutter", PreviewMode::Preview);
     app.config.markdown_toc = Some(true);
+    app.config.markdown_source_line_numbers = Some(false);
     app.toggle_sidebar();
     app.set_text_width(winc_config::TextWidth::Full);
     settle(&mut app);
@@ -146,9 +147,24 @@ fn preview_body_width_does_not_reserve_a_source_number_gutter() {
     app.config.markdown_line_numbers = Some(false);
     settle(&mut app);
     assert_eq!(geometry(&app), with_code_numbers);
+
+    app.config.markdown_source_line_numbers = Some(true);
+    settle(&mut app);
+    let source_room = app.hits.markdown_numbers;
+    assert!(source_room > 0.0);
+    let with_source_numbers = geometry(&app);
+    assert_eq!(with_source_numbers.0, area.x + 44.0 + source_room);
+    assert_eq!(
+        with_source_numbers.1,
+        (area.w - 44.0 - source_room - 32.0).floor()
+    );
+    app.config.markdown_line_numbers = Some(true);
+    settle(&mut app);
+    assert_eq!(geometry(&app), with_source_numbers);
     let _ = std::fs::remove_dir_all(&dir);
 
     let (mut app, dir) = live_doc("md-no-source-number-ink", "第一段\n\n第二段\n\n第三段\n");
+    app.config.markdown_source_line_numbers = Some(false);
     put_caret(&mut app, "第二段", true);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     let area = app.preview.markdown.area;

@@ -401,6 +401,7 @@ impl App {
     pub(in crate::app) fn focus_pane(&mut self, pane: PaneId) {
         self.stop_middle_scroll();
         if self.switch_pane(pane) {
+            self.open_active_file_parent();
             self.set_focus(Focus::Editor);
             self.activate_editor_terminal();
             self.relayout();

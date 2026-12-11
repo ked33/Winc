@@ -1,4 +1,4 @@
-//! 空白符的测试：四个选项在编辑区的绘制结果、设置菜单与切换命令。
+//! 空白符的测试：各选项在编辑区的绘制结果、设置菜单与切换命令。
 
 use winc_config::RenderWhitespace;
 
@@ -60,18 +60,25 @@ fn the_setting_menu_and_the_command_change_the_option() {
     let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
     assert_eq!(
         commands,
-        (0..5).map(MenuCommand::Whitespace).collect::<Vec<_>>()
+        (0..6).map(MenuCommand::Whitespace).collect::<Vec<_>>()
     );
-    app.run_menu_command(MenuCommand::Whitespace(2));
+    app.run_menu_command(MenuCommand::Whitespace(3));
     assert_eq!(
         app.config.render_whitespace,
         Some(RenderWhitespace::Leading)
     );
     app.settings_open_menu(Setting::RenderWhitespace);
-    app.run_menu_command(MenuCommand::Whitespace(3));
+    app.run_menu_command(MenuCommand::Whitespace(4));
     assert_eq!(
         app.config.render_whitespace,
         Some(RenderWhitespace::Trailing)
+    );
+
+    app.settings_open_menu(Setting::RenderWhitespace);
+    app.run_menu_command(MenuCommand::Whitespace(1));
+    assert_eq!(
+        app.config.render_whitespace,
+        Some(RenderWhitespace::Boundary)
     );
 
     // 命令在「全部」和「不显示」之间切换，其他选项先切到「全部」。

@@ -574,13 +574,17 @@ fn closing_a_tab_discards_edits_only_when_enabled() {
     let mut app = app_with(&file, false);
     app.config.close_without_saving = Some(true);
     app.config.hot_exit = Some(false);
+    // 本例验证标签关闭与退出的保存策略，单独关闭最后标签自动退出策略。
+    app.config.quit_on_last_tab_close = Some(false);
     app.run(winc_editor::Command::Insert("x".into()));
     app.close_tab(app.editor.active.unwrap());
     assert!(app.closing.prompt.is_none() && app.editor.documents.is_empty());
+    assert!(!app.closing.quit_requested);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\n");
 
     app.open_path(&file);
     app.run(winc_editor::Command::Insert("x".into()));
+    assert!(app.editor.active().unwrap().is_dirty());
     app.request_close(crate::app::lifecycle::closing::CloseRequest::Quit);
     assert!(app.closing.prompt.is_some() && !app.closing.quit_requested);
     let _ = std::fs::remove_dir_all(&dir);

@@ -651,14 +651,16 @@ fn visual_columns_respect_tabs_wide_characters_and_continuation_indents() {
 }
 
 #[test]
-fn visual_columns_keep_virtual_columns_and_the_existing_short_line_policy() {
+fn visual_columns_keep_virtual_columns_and_short_line_carets() {
     for width in [None, Some(10)] {
         let mut d = doc("abcdef\na\nabcdef", &[0]);
         d.ensure_wrap(width, 4);
         d.select_visual_columns((0, 3), (2, 3), 4);
         assert_eq!(heads(&d), [3, 12]);
+        // 整个框都越过文字时，各显示行保留行尾光标，主光标仍在终点行。
         d.select_visual_columns((0, 8), (2, 9), 4);
-        assert_eq!(heads(&d), [15]);
+        assert_eq!(heads(&d), [6, 8, 15]);
+        assert_eq!(d.selection, Selection::point(15));
         assert_eq!(d.visual_column_anchor(4), (0, 8));
     }
 }

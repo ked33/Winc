@@ -24,6 +24,8 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
         .collect();
     let (mut app, dir) = live_doc("md-heading-labels", &text);
     app.config.ui_animations = Some(false);
+    // 检查级别标记隐藏后的底色；独立的原文行号不能在同一区域补画数字。
+    app.config.markdown_source_line_numbers = Some(false);
     app.set_sidebar(false);
     for (window, width, toc, pinned, minimap) in [
         (1280.0, TextWidth::Standard, false, false, false),

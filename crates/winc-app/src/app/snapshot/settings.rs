@@ -81,41 +81,21 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     );
     assert_eq!(app.settings.selected, Setting::License);
     assert_eq!(app.settings_layout().page, SettingsPage::About);
-    // 往回走过关于页的八行（版本、更新、更新日志和五个链接），回到快捷键页的搜索框。
-    for _ in 0..8 {
+    // 页面重组和平台选项会改变各页行数；按最终元数据逐项反向走，核对跨页和焦点。
+    let all = Setting::all(&app.settings.listed, app.settings_modules());
+    for &expected in all.iter().rev().skip(1) {
         app.settings_move(false);
+        assert_eq!(app.settings.selected, expected);
+        assert_eq!(app.settings_layout().page, expected.page());
+        let focus = if expected == Setting::KeySearch {
+            Focus::KeySearch
+        } else {
+            Focus::Settings
+        };
+        assert_eq!(app.focus, focus, "{expected:?}");
     }
-    assert_eq!(app.settings.selected, Setting::KeySearch);
-    assert_eq!(app.settings_layout().page, SettingsPage::Keys);
-    assert_eq!(app.focus, Focus::KeySearch);
-    // 向回走一步，回到模块页最后的语言服务器开关，焦点回到浮层。再往回是远程、终端和 Git 开关，
-    // 再走一步是 AI 页最后的「添加请求头…」，走过该页的八项后是终端页的最后一项（macOS 上是
-    // 「Meta 键」，其他平台是「终端应用优先」）。
+    // 已到第一项，再向上仍停在那里。
     app.settings_move(false);
-    assert_eq!(app.settings.selected, Setting::LspModule);
-    assert_eq!(app.focus, Focus::Settings);
-    app.settings_move(false);
-    assert_eq!(app.settings.selected, Setting::RemoteModule);
-    app.settings_move(false);
-    assert_eq!(app.settings.selected, Setting::TerminalModule);
-    app.settings_move(false);
-    assert_eq!(app.settings.selected, Setting::GitModule);
-    app.settings_move(false);
-    assert_eq!(app.settings.selected, Setting::AddAiHeader);
-    for _ in 0..8 {
-        app.settings_move(false);
-    }
-    let last = if cfg!(target_os = "macos") {
-        Setting::TerminalOptionAsMeta
-    } else {
-        Setting::TerminalApplicationPriority
-    };
-    assert_eq!(app.settings.selected, last);
-
-    // 回到第一项；步数按全部设置项计算，原因同上。
-    for _ in 0..Setting::all(&app.settings.listed, app.settings_modules()).len() {
-        app.settings_move(false);
-    }
     assert_eq!(app.settings.selected, Setting::Language);
     // 主题：← → 在三个选项之间切换，到头后不再变化。
     app.settings_show_page(SettingsPage::Appearance);
