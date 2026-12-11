@@ -8,7 +8,7 @@ use winc_editor::{DocumentId, panes::PaneId};
 use winc_preview::image::{self, Picture, Pixels, Source};
 use winc_preview::svg;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, NamedKey, PhysicalKey};
 use winit::window::CursorIcon;
 
 use super::{ImageSlot, images::ImageFailure, is_remote, shown_area};
@@ -36,7 +36,8 @@ pub(crate) struct ImageViewer {
     press: Option<Press>,
     /// 返回侧键关闭后，它的松开仍由查看器处理。
     back_pressed: bool,
-    escape: bool,
+    /// 退出查看后消费同一物理键的连发和松开。
+    dismiss_key: Option<PhysicalKey>,
 }
 
 pub(crate) struct ViewedImage {
@@ -141,6 +142,7 @@ impl App {
             presented: None,
         });
         self.pointer.last_click = None;
+        self.cancel_chord();
         self.taps = Default::default();
         self.update_ime_area();
         self.set_hover(Hover::None);
@@ -150,8 +152,10 @@ impl App {
         self.sync_window_input();
     }
 
-    fn close_markdown_image_viewer(&mut self) {
+    pub(in crate::app) fn close_markdown_image_viewer(&mut self) {
         if self.preview.markdown_image_viewer.view.take().is_some() {
+            self.cancel_chord();
+            self.taps = Default::default();
             self.request_redraw();
             self.update_cursor_icon();
             #[cfg(windows)]
@@ -411,7 +415,6 @@ impl App {
         let viewer = &mut self.preview.markdown_image_viewer;
         viewer.press = None;
         viewer.back_pressed = false;
-        viewer.escape = false;
     }
 
     pub(in crate::app) fn markdown_image_viewer_cursor(&self) -> Option<CursorIcon> {
@@ -432,21 +435,33 @@ impl App {
     pub(in crate::app) fn markdown_image_viewer_key(
         &mut self,
         key: &Key,
+        physical: PhysicalKey,
         state: ElementState,
         repeat: bool,
+        shortcut: impl FnOnce(&mut Self),
     ) -> bool {
         let viewer = &mut self.preview.markdown_image_viewer;
-        let escape = *key == Key::Named(NamedKey::Escape);
-        let pressed = state == ElementState::Pressed;
-        let held_escape = escape && viewer.escape && (repeat || !pressed);
-        if viewer.view.is_none() && !held_escape {
+        if viewer.dismiss_key == Some(physical) {
+            match state {
+                ElementState::Released => {
+                    viewer.dismiss_key = None;
+                    return true;
+                }
+                ElementState::Pressed if repeat => return true,
+                ElementState::Pressed => viewer.dismiss_key = None,
+            }
+        }
+        if viewer.view.is_none() {
             return false;
         }
-        if escape {
-            viewer.escape = pressed;
-            if pressed {
-                self.close_markdown_image_viewer();
-            }
+        let pressed = state == ElementState::Pressed;
+        if pressed && *key == Key::Named(NamedKey::Escape) {
+            self.close_markdown_image_viewer();
+        } else {
+            shortcut(self);
+        }
+        if pressed && !self.markdown_image_viewer_open() {
+            self.preview.markdown_image_viewer.dismiss_key = Some(physical);
         }
         true
     }

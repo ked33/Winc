@@ -69,7 +69,26 @@ impl App {
     /// 处理顺序：取消文件树拖动、关闭「⋯」菜单、设置浮层（模态）、键位表中的快捷键，
     /// 最后按焦点分发。
     pub(in crate::app) fn on_key(&mut self, event: &KeyEvent) {
-        if self.markdown_image_viewer_key(&event.logical_key, event.state, event.repeat) {
+        if self.markdown_image_viewer_key(
+            &event.logical_key,
+            event.physical_key,
+            event.state,
+            event.repeat,
+            |app| {
+                app.track_tap(event);
+                if event.state == ElementState::Pressed
+                    && !event.repeat
+                    && let Some(stroke) = app.stroke_of(
+                        &event.logical_key,
+                        &app.key_base(event),
+                        event.physical_key,
+                        event.location,
+                    )
+                {
+                    app.on_shortcut(stroke);
+                }
+            },
+        ) {
             return;
         }
         let trace_find_key = self.config.find_diagnostics == Some(true)
@@ -398,14 +417,16 @@ impl App {
     /// 是快捷键则执行并返回 `true`；是两步组合键的第一步则等待第二步，同样返回 `true`。
     /// 不是快捷键时返回 `false`，按键交给焦点所在的部件。
     pub(in crate::app) fn on_shortcut(&mut self, stroke: Stroke) -> bool {
+        let viewing_image = self.markdown_image_viewer_open();
         // 表格结构刚被编辑过时，按最新解析结果选择作用范围，避免同键误落入普通插行。
-        if self.focus == Focus::Editor && self.markdown_live() {
+        if !viewing_image && self.focus == Focus::Editor && self.markdown_live() {
             self.parse_markdown_inline();
         }
         let table = keymap::current();
 
         // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
-        if self.focus == Focus::Terminal
+        if !viewing_image
+            && self.focus == Focus::Terminal
             && self.pending_chord.is_some()
             && (!self.terminal_at_prompt()
                 || self.config.terminal_application_priority == Some(true))
@@ -439,7 +460,8 @@ impl App {
 
         // 在提交列表里点文件后焦点留在列表上，差异显示在编辑区：在差异里导航的快捷键也要生效，焦点
         // 不移动，上下键仍然在列表里选文件。
-        if self.focus == Focus::CommitList
+        if !viewing_image
+            && self.focus == Focus::CommitList
             && (self.diff_active() || self.combined_active())
             && let Lookup::Run(actions) = keymap::lookup(&table, stroke, None, Context::Editor)
             && let Some(&action) = actions.iter().find(|a| a.navigates_diff())
@@ -449,7 +471,8 @@ impl App {
 
         match self.lookup_shortcut(stroke, None) {
             Lookup::Run(actions)
-                if self.focus == Focus::Terminal
+                if !viewing_image
+                    && self.focus == Focus::Terminal
                     && self.run_terminal_shortcut(stroke, &actions) =>
             {
                 true
@@ -492,6 +515,7 @@ impl App {
     pub(in crate::app) fn keyboard_action(&self, action: Action) -> Action {
         if cfg!(target_os = "macos")
             && action == Action::CloseTab
+            && !self.markdown_image_viewer_open()
             && self.editor.documents.is_empty()
             && !self.git_panel_focused()
         {

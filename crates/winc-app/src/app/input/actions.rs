@@ -22,6 +22,11 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if action == CloseTab && self.markdown_image_viewer_open() {
+            self.close_markdown_image_viewer();
+            return true;
+        }
+
         // 表格结构可刚被编辑过：先同步局部解析，再判断光标是否仍在可编辑表格中。
         if (action.markdown_table_op().is_some()
             || matches!(action, InsertLineAbove | InsertLineBelow))

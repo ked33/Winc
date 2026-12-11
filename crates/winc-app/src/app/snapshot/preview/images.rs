@@ -611,6 +611,77 @@ fn back_side_button_exits_image_viewing_before_navigating() {
 }
 
 #[test]
+fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
+    use crate::keymap::{self, Action, Custom, KeyCode, Mods, Preset, Stroke};
+    use winit::event::ElementState::{Pressed, Released};
+    use winit::keyboard::{Key, KeyCode as PhysicalCode, NamedKey, PhysicalKey};
+
+    let (mut app, dir) = readme("md-picture-close-shortcut", false, PreviewMode::Preview);
+    let markdown = app.editor.active().unwrap().id;
+    let click_picture = |app: &mut App| {
+        settle(app);
+        let image = app.hits.markdown_pictures[0].0;
+        click(app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
+        assert!(app.markdown_image_viewer_open());
+    };
+    let button = |key, code, n| {
+        (
+            Key::Named(key),
+            PhysicalKey::Code(code),
+            Stroke {
+                key: KeyCode::F(n),
+                mods: Mods::NONE,
+            },
+        )
+    };
+    let close = button(NamedKey::F8, PhysicalCode::F8, 8);
+    let first = button(NamedKey::F9, PhysicalCode::F9, 9);
+    let second = button(NamedKey::F10, PhysicalCode::F10, 10);
+    let unrelated = button(NamedKey::F11, PhysicalCode::F11, 11);
+    let mut custom = Custom::default();
+    custom.set(
+        Action::CloseTab,
+        vec![(close.2, None), (first.2, Some(second.2))],
+    );
+    custom.set(Action::NewFile, vec![(unrelated.2, None)]);
+    keymap::install(Preset::VsCode, &custom);
+
+    let send =
+        |app: &mut App, (key, physical, stroke): &(Key, PhysicalKey, Stroke), state, repeat| {
+            if !app.markdown_image_viewer_key(key, *physical, state, repeat, |app| {
+                if state == Pressed && !repeat {
+                    app.on_shortcut(*stroke);
+                }
+            }) && state == Pressed
+            {
+                app.on_shortcut(*stroke);
+            }
+        };
+    click_picture(&mut app);
+    send(&mut app, &unrelated, Pressed, false);
+    assert!(app.markdown_image_viewer_open());
+    assert_eq!(app.editor.tab_count(), 1);
+    send(&mut app, &first, Pressed, false);
+    assert!(app.pending_chord.is_some());
+    send(&mut app, &second, Pressed, false);
+    assert!(!app.markdown_image_viewer_open());
+    send(&mut app, &second, Released, false);
+    assert!(app.pending_chord.is_none());
+
+    click_picture(&mut app);
+    send(&mut app, &close, Pressed, false);
+    assert!(!app.markdown_image_viewer_open());
+    send(&mut app, &close, Pressed, true);
+    send(&mut app, &close, Released, false);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.id, markdown);
+    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    send(&mut app, &close, Pressed, false);
+    assert_eq!(app.editor.tab_count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn bitmap_viewer_at_4k_keeps_the_anchor_and_clears_old_pixels() {
     use winit::event::{MouseScrollDelta, TouchPhase};
 

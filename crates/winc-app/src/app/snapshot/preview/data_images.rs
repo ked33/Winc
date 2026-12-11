@@ -398,8 +398,15 @@ fn data_images_open_in_place_and_can_also_be_exported_from_a_tab() {
     let viewer = app.preview.markdown_image_viewer.view.as_ref().unwrap();
     assert_eq!(viewer.picture.as_ref().unwrap().width, 1);
     let escape = Key::Named(NamedKey::Escape);
-    assert!(app.markdown_image_viewer_key(&escape, ElementState::Pressed, false));
-    assert!(app.markdown_image_viewer_key(&escape, ElementState::Released, false));
+    let physical = winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape);
+    assert!(app.markdown_image_viewer_key(&escape, physical, ElementState::Pressed, false, |_| {}));
+    assert!(app.markdown_image_viewer_key(
+        &escape,
+        physical,
+        ElementState::Released,
+        false,
+        |_| {}
+    ));
     settle(&mut app);
 
     let point = image_point(&app);

@@ -55,7 +55,7 @@ impl App {
             })
     }
 
-    /// 查找当前窗口中的按键，被终端输入策略排除的命令也不占用组合键第一段。
+    /// 查找当前窗口中的按键，按模态浮层和终端的输入范围筛选命令。
     ///
     /// macOS 上带 ⌘ 的组合和连按两下修饰键不会发送给程序，让出后按键只会失效，因此不参与让出。
     pub(in crate::app) fn lookup_shortcut(
@@ -63,6 +63,7 @@ impl App {
         stroke: Stroke,
         pending: Option<Stroke>,
     ) -> Lookup {
+        let viewing_image = self.markdown_image_viewer_open();
         let terminal = self.focus == Focus::Terminal;
         let application = self.config.terminal_application_priority == Some(true);
         let prompt = !terminal || self.terminal_at_prompt();
@@ -74,6 +75,9 @@ impl App {
             self.key_context(),
             |binding| {
                 let action = binding.action;
+                if viewing_image {
+                    return action == Action::CloseTab;
+                }
                 if action == Action::MarkdownBold {
                     return !self.bold_yields(binding);
                 }
