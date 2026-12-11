@@ -240,12 +240,3 @@ fn the_pdf_preview_scrolls_by_its_scrollbar() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// 第 1 页上有三条书签（一章和它的两节，各在页内不同高度），第 9 页一条（页从 0 起）。
-#[cfg(any(target_os = "macos", windows))]
-const BOOKMARKS: [(&str, usize, usize, u32); 4] = [
-    ("Introduction", 0, 1, 792),
-    ("Background", 1, 1, 500),
-    ("Method", 1, 1, 200),
-    ("Results", 0, 9, 792),
-];
