@@ -28,17 +28,6 @@ pub struct NameInput {
     pub save: Option<DocumentId>,
 }
 
-impl NameInput {
-    /// 新建项在父目录行后插入；根目录中的新项在树顶插入。
-    fn new_slot(ws: &Workspace, dir: &Path) -> Option<(usize, usize)> {
-        if dir == ws.root {
-            return Some((0, 0));
-        }
-        let row = ws.row_of(dir)?;
-        Some((row + 1, ws.rows()[row].depth + 1))
-    }
-}
-
 /// 返回文件树的最大滚动位置（逻辑像素）。
 ///
 /// 末尾多留一行：滚到底时最后一行下方还有一行高度的空白。内容不足一屏时为负数。

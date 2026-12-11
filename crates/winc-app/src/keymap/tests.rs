@@ -2,6 +2,17 @@
 
 use super::*;
 
+fn runs(os: Os, mods: Mods, key: KeyCode, context: Context) -> Option<Action> {
+    match press(os, mods, key, context) {
+        Lookup::Run(actions) => actions.first().copied(),
+        _ => None,
+    }
+}
+
+fn press(os: Os, mods: Mods, key: KeyCode, context: Context) -> Lookup {
+    lookup(&bindings(os), Stroke { key, mods }, None, context)
+}
+
 fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
     RowQuery::new(query, os, recorded).matches(row)
 }

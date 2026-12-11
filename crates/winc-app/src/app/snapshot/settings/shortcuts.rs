@@ -2,7 +2,7 @@
 //! （去掉已有的键、加上新键、冲突说明、保存与放弃），恢复默认、右键菜单，以及采用导入的快捷键。
 
 use super::*;
-use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Preset, Stroke};
+use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Os, Preset, Stroke};
 
 /// 主修饰键：macOS 上是 ⌘，其他系统上是 Ctrl。
 fn command() -> Mods {

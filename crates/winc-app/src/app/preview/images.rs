@@ -746,3 +746,15 @@ fn preview_key(kind: PreviewKind) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl PictureCache {
+    /// 返回已光栅化的缓存位图宽度（物理像素）。
+    ///
+    /// # Panics
+    ///
+    /// 尚未光栅化时panic。
+    pub(crate) fn width(&self) -> u32 {
+        self.sharp.as_ref().expect("已光栅化").pixels.width
+    }
+}

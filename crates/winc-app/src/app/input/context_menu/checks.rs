@@ -11,7 +11,7 @@ use super::*;
 
 impl App {
     /// 是否给菜单项 `command` 打勾；系统菜单和测试使用。
-    #[cfg(any(all(test, unix), target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos"))]
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         self.menu_check(command) == Some(true)
     }

@@ -2,6 +2,7 @@
 //! `markdown.shortcuts` 关掉后源代码不再使用这些键。
 
 use super::*;
+use crate::keymap::Action;
 
 mod heading_labels;
 

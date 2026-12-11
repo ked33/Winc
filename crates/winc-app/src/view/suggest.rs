@@ -281,7 +281,10 @@ fn row_texts(hit: &Hit) -> (Cow<'_, str>, &str, Cow<'_, str>) {
             row.suffix.as_str(),
             row.detail.as_str().into(),
         ),
-        Hit::Command(command) => (command.label().into(), "", "".into()),
+        Hit::Command(command) => {
+            let key = command.action().and_then(crate::keymap::shortcut);
+            (command.label().into(), "", key.unwrap_or_default().into())
+        }
     }
 }
 

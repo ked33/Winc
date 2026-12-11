@@ -249,11 +249,6 @@ fn a_cut_short_html_copy_pastes_the_whole_text() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 测量约 1 MB 的文档在预览中执行各步骤后增加的堆内存（MB）和排版缓存的条目数。
-#[test]
-#[ignore = "测量，手动运行"]
-// 按全局分配器（`large_alloc`，仅 macOS）记录的大块内存计算。
-
 /// 预览左侧有标题指示条，每个标题一条；鼠标停留满延时后标题列表在原处展开，点击一项滚动到该标题。
 /// 分栏时正文同样为指示条留出位置。
 #[test]

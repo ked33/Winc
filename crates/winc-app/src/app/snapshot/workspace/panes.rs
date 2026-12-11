@@ -2,8 +2,9 @@
 //! 以及随现场保存和恢复。
 
 use super::*;
+use crate::app::workspace::panes::TabDrop;
 use crate::keymap::Action;
-use winc_editor::panes::PaneId;
+use winc_editor::panes::{Axis, PaneId};
 
 /// 真实点击、快捷键切换窗格时目录跟随前台文件；后台绘制和悬停用的临时切换不改变目录。
 #[test]

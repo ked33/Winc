@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::app::Drag;
-use crate::app::preview::markdown::drag::Element;
+use crate::app::preview::markdown::drag::{Boundary, Element};
+
+/// 固定60Hz帧间隔，拖动回归不随运行机器改变。
+const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
 
 /// 打开拖动测试文档，并显式打开默认关闭的拖动开关。
 fn drag_doc(name: &str, text: &str) -> (App, PathBuf) {

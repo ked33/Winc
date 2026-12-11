@@ -2,6 +2,8 @@
 //! 粘贴为新文件的文本与图片）。
 
 use super::*;
+use crate::app::snapshot::editor::navigation::press;
+use crate::keymap::KeyCode::Char;
 
 /// 在 `dir` 的 `docs` 子目录中写入内容为 `text` 的 `notes.md` 并打开，光标放在末尾。
 fn open_markdown(app: &mut App, dir: &Path, text: &str) -> PathBuf {

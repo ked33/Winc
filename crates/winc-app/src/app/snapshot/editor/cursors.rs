@@ -51,6 +51,15 @@ fn carets(app: &App) -> Vec<((usize, usize), (usize, usize))> {
         .collect()
 }
 
+/// 当前系统上「在上下行添加光标」所用的修饰键，取自键位表。
+fn add_cursor_mods() -> &'static [&'static str] {
+    match Os::CURRENT {
+        Os::Mac => &["cmd", "alt"],
+        Os::Windows => &["ctrl", "alt"],
+        Os::Linux => &["shift", "alt"],
+    }
+}
+
 /// 位置 `pos`（行，列）处的光标，起点与终点相同。
 fn caret(pos: (usize, usize)) -> ((usize, usize), (usize, usize)) {
     (pos, pos)

@@ -6,11 +6,6 @@ use super::*;
 /// Markdown 写作命令的图形。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritingGlyph {
-    Bold,
-    Italic,
-    Strike,
-    Code,
-    Highlight,
     Link,
     /// 正文段落（¶）。
     Paragraph,
@@ -159,11 +154,7 @@ pub fn writing(
             });
             return;
         }
-        WritingGlyph::Bold => Icon::Bold,
-        WritingGlyph::Italic => Icon::Italic,
-        WritingGlyph::Strike => Icon::Strikethrough,
-        WritingGlyph::Code | WritingGlyph::CodeBlock => Icon::Code,
-        WritingGlyph::Highlight => Icon::Highlight,
+        WritingGlyph::CodeBlock => Icon::Code,
         WritingGlyph::Link => Icon::Link,
         WritingGlyph::Heading(0 | 1) => Icon::Heading1,
         WritingGlyph::Heading(2) => Icon::Heading2,

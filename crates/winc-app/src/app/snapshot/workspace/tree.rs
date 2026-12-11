@@ -1,6 +1,8 @@
 //! 文件树各行的测试：合并显示的目录、新建条目的输入行、排除规则。
 
 use super::*;
+use crate::keymap::Action;
+use winit::keyboard::{Key, NamedKey};
 
 mod rows;
 

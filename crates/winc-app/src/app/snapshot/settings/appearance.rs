@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// 当前配色是否为 `dark` 外观列表中的第 `i` 个主题。
+pub(super) fn shows_theme(app: &App, dark: bool, i: usize) -> bool {
+    Arc::ptr_eq(&app.palette, &app.themes.list(dark)[i].palette)
+}
+
 /// 新建主题时用于测试的配置目录：`config.json` 放在临时目录中，主题目录在它旁边。
 ///
 /// 外观固定为浅色：跟随系统时，系统为深色外观的机器上选用浅色主题不改变当前的配色。
