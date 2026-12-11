@@ -389,11 +389,15 @@ impl Action {
 
     /// 返回命令在名称之外的搜索别名，中英文都列出，与界面语言无关。
     ///
-    /// 别名只用于「快捷键」页和设置页的搜索，不显示。用于收录命令的常见叫法，例如「显示所有
+    /// 别名只用于命令面板、「快捷键」页和设置页的搜索，不显示。用于收录命令的常见叫法，例如「显示所有
     /// 命令」通常称为 Command Palette。
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
             Action::ShowCommands => &["Command Palette", "命令面板"],
+            Action::QuickOpen => &["快速打开", "Quick Open"],
+            Action::Settings => &["首选项", "Preferences"],
+            Action::KeyboardShortcuts => &["热键", "Keybindings", "Hotkeys"],
+            Action::FindInFiles => &["全局搜索", "项目搜索", "Project Search"],
             _ => &[],
         }
     }

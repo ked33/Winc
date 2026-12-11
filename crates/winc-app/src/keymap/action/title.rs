@@ -5,18 +5,6 @@ use winc_i18n::t;
 use super::*;
 
 impl Action {
-    /// 命令面板和快捷键设置中的搜索别名，兼容常用的中英文称呼。
-    pub fn aliases(self) -> &'static [&'static str] {
-        match self {
-            Action::ShowCommands => &["命令面板", "Command Palette"],
-            Action::QuickOpen => &["快速打开", "Quick Open"],
-            Action::Settings => &["首选项", "Preferences"],
-            Action::KeyboardShortcuts => &["热键", "Keybindings", "Hotkeys"],
-            Action::FindInFiles => &["全局搜索", "项目搜索", "Project Search"],
-            _ => &[],
-        }
-    }
-
     /// 返回命令在当前界面语言中的名称，命令面板、「快捷键」页和菜单都使用它。
     pub fn title(self) -> &'static str {
         use Action::*;

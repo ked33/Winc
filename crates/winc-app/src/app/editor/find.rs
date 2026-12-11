@@ -1096,11 +1096,18 @@ pub struct FindBar {
 impl Default for FindBar {
     fn default() -> Self {
         Self {
+            diagnostics: None,
             open: false,
             replace_open: false,
+            top_inset: None,
             filter_lines: false,
             filter_key: None,
+            anchor: None,
             pending_jump: None,
+            pending_markdown: None,
+            live_match: None,
+            #[cfg(test)]
+            live_find_clock: None,
             // 查找、替换文字可以含换行符和制表符：粘贴的多行代码保留换行和缩进，跨行查找和替换。
             input: TextField::multiline().keeping_tabs(),
             replace_input: TextField::multiline().keeping_tabs(),

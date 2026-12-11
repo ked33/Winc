@@ -81,6 +81,7 @@ impl QuestionView {
                 },
             ],
             confirm: t!("preview-table-insert-confirm"),
+            remember: "",
         }
     }
 

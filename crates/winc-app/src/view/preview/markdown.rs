@@ -1364,25 +1364,31 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     if laid.left - area.x < TOC_ROOM {
         return;
     }
-    // 各标题：（级别，原文字，所在顶层块的上边缘，块高，块序号）。只借用文字，
+    // 各标题：（级别，显示文字，所在顶层块的上边缘，块高，块序号）。未编号时借用文字，
     // 收起的指示条无需清洗全部标题；展开时只清洗测宽和实际绘制所需的标题。
-    let headings: Vec<(u8, &str, f32, f32, usize)> = parsed
+    let headings: Vec<(u8, std::borrow::Cow<'_, str>, f32, f32, usize)> = parsed
         .blocks
         .iter()
         .zip(laid.tops.iter().zip(&laid.blocks))
         .enumerate()
         .filter_map(|(i, (block, (&top, entry)))| match block {
             winc_preview::markdown::Block::Heading(level, inline) => {
-                let title = heading_title(&inline.text);
                 let title = match labels.as_ref().and_then(|n| n.heading(i)) {
-                    Some(number) if !title.is_empty() => format!("{number} {title}"),
-                    _ => title,
+                    Some(number) => {
+                        let title = heading_title(&inline.text);
+                        if title.is_empty() {
+                            std::borrow::Cow::Borrowed(inline.text.as_str())
+                        } else {
+                            std::borrow::Cow::Owned(format!("{number} {title}"))
+                        }
+                    }
+                    None => std::borrow::Cow::Borrowed(inline.text.as_str()),
                 };
                 Some((*level, title, top, entry.block.height, i))
             }
             _ => None,
         })
-        .filter(|(_, title, ..)| heading_has_text(title))
+        .filter(|(_, title, ..)| heading_has_text(title.as_ref()))
         .collect();
     if headings.len() < 2 {
         return;
@@ -1470,7 +1476,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let open = hovered || stays || closing.is_some();
     let natural = open.then(|| {
         let widths = headings.iter().map(|(level, title, ..)| {
-            let title = heading_title(title);
+            let title = heading_title(title.as_ref());
             depth(*level) * TOC_INDENT + frame.measure(Font::ui(size), &title)
         });
         toc_natural_width(widths, inner)
@@ -1599,7 +1605,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                 // 第一行的右端是图钉按钮。
                 let pin_room = if n == 0 { TOC_PIN } else { 0.0 };
                 let room = (band.right() - 8.0 - pin_room - tx).max(0.0);
-                let title = heading_title(title);
+                let title = heading_title(title.as_ref());
                 let title = crate::view::ellipsize(frame, &title, size, room);
                 // 当前所在一节的标题加粗显示。
                 let font = if current == Some(i) {
@@ -1869,4 +1875,20 @@ fn number_room(app: &App, frame: &mut Frame<'_>) -> f32 {
     };
     let cell = frame.measure(Font::mono(app.fonts.code), "0");
     rope.len_lines().to_string().len() as f32 * cell + drag::NUMBER_GAP
+}
+
+/// 文中是否有表格：有表格时才计算两侧留白；没有表格时排版不随留白变化，改变窗口宽度不必重排。
+fn has_tables(parsed: &winc_preview::markdown::Markdown) -> bool {
+    use winc_preview::markdown::Block;
+    fn any_table(blocks: &[Block]) -> bool {
+        blocks.iter().any(|block| match block {
+            Block::Table(..) => true,
+            Block::Quote(_, blocks)
+            | Block::Footnote(_, blocks)
+            | Block::Details { blocks, .. } => any_table(blocks),
+            Block::List(_, items) => items.iter().any(|item| any_table(&item.blocks)),
+            _ => false,
+        })
+    }
+    any_table(&parsed.blocks)
 }

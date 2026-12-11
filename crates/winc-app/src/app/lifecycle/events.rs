@@ -354,7 +354,7 @@ impl ApplicationHandler<UserEvent> for App {
         if interacting {
             self.pause_markdown_idle();
         }
-        self.handle_window_event(event);
+        self.handle_window_event(_event_loop, event);
         self.settle_focus();
         #[cfg(windows)]
         self.first_frame_failed(_event_loop);
@@ -363,7 +363,7 @@ impl ApplicationHandler<UserEvent> for App {
 
 impl App {
     /// 处理窗口事件 `event`。
-    fn handle_window_event(&mut self, event: WindowEvent) {
+    fn handle_window_event(&mut self, _event_loop: &ActiveEventLoop, event: WindowEvent) {
         if matches!(
             event,
             WindowEvent::KeyboardInput { .. }

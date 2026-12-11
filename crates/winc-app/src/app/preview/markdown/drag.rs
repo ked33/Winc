@@ -30,6 +30,8 @@ pub(crate) const HEADING_FOLD_ROOM: f32 = 28.0;
 /// 把手上方和下方插入块按钮的高度（逻辑像素，取自调参）：紧贴把手上下边缘，指针上下移动时
 /// 不断开悬停。
 pub(crate) const INSERT_HEIGHT: f32 = 12.0;
+/// 原文行号右缘与正文之间的距离（逻辑像素）。
+pub(crate) const NUMBER_GAP: f32 = 12.0;
 /// 把手相对预留槽位再向左移的距离（逻辑像素，取自调参）：折叠箭头的位置不变，把手与箭头
 /// 之间的空隙加大，指针在两者之间移动时不易按错。
 pub(crate) const HANDLE_LEFT_OFFSET: f32 = 8.0;

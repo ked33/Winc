@@ -75,7 +75,7 @@ impl App {
             event.state,
             event.repeat,
             |app| {
-                app.track_tap(event);
+                app.track_tap(&event.logical_key, event.state, event.repeat);
                 if event.state == ElementState::Pressed
                     && !event.repeat
                     && let Some(stroke) = app.stroke_of(
