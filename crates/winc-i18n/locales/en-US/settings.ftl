@@ -1183,7 +1183,7 @@ theme-color-syntax_interpolation-name = Interpolation
 theme-color-syntax_interpolation-description = Embedded expressions inside strings.
 
 settings-markdown-source-line-numbers = Source line numbers
-settings-markdown-source-line-numbers-desc = Show source line numbers beside the editable Markdown preview.
+settings-markdown-source-line-numbers-desc = Show source line numbers beside the editable Markdown preview, hidden by default.
 
 theme-color-diff_modified_head-name = Modified conflict heading background
 theme-color-diff_modified_head-description = Background of the modified side heading in merge conflicts

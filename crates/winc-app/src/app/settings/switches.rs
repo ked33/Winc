@@ -80,10 +80,8 @@ impl App {
             }
             Setting::MarkdownDiagnostics => self.config.markdown_diagnostics == Some(true),
             Setting::MarkdownFitTables => self.config.markdown_fit_tables != Some(false),
-            Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
-            Setting::MarkdownSourceLineNumbers => {
-                self.config.markdown_source_line_numbers == Some(true)
-            }
+            Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
+            Setting::MarkdownSourceLineNumbers => self.markdown_source_line_numbers_on(),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
             Setting::MarkdownToc => self.markdown_toc_on(),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),

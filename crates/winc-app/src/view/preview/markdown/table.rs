@@ -56,6 +56,11 @@ pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) 
             })
             .collect();
     }
+    hits.markdown_code_blocks = hits
+        .markdown_code_blocks
+        .drain(..)
+        .flat_map(|rect| uncovered(rect, cover))
+        .collect();
     hits.markdown_links = hits
         .markdown_links
         .drain(..)

@@ -124,6 +124,7 @@ menu-reveal-source = 在源代码中显示
 menu-filter-no-match = 无匹配项
 menu-markdown-format = 格式
 menu-text-width = 正文宽度
+menu-markdown-code-line-numbers = 代码块行号
 menu-markdown-line-numbers = 显示行号
 menu-add-bookmark = 添加书签
 menu-remove-bookmark = 移除书签

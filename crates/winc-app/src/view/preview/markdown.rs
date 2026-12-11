@@ -915,6 +915,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
+                        if !*diagram {
+                            let visible = r.intersect(area);
+                            if visible.w > 0.0 && visible.h > 0.0 {
+                                app.hits.markdown_code_blocks.push(visible);
+                            }
+                        }
                         if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
                             let button = copy_button(r);
                             code_button(frame, p, button, area, icons::copy);
@@ -1867,7 +1873,7 @@ pub(crate) mod tests;
 
 /// 原文行号设置与代码块内部行号独立。
 fn number_room(app: &App, frame: &mut Frame<'_>) -> f32 {
-    if app.config.markdown_source_line_numbers == Some(false) || !app.markdown_live() {
+    if !app.markdown_source_line_numbers_on() || !app.markdown_live() {
         return 0.0;
     }
     let Some(rope) = app.editor.active().and_then(|d| d.text().rope()) else {

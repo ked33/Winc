@@ -1180,7 +1180,7 @@ theme-color-syntax_interpolation-name = 字符串插值
 theme-color-syntax_interpolation-description = 字符串中嵌入的表达式。
 
 settings-markdown-source-line-numbers = 原文行号
-settings-markdown-source-line-numbers-desc = 在可编辑 Markdown 预览左侧显示原文行号。
+settings-markdown-source-line-numbers-desc = 在可编辑 Markdown 预览左侧显示原文行号，默认隐藏。
 
 theme-color-diff_modified_head-name = 差异修改冲突标题底色
 theme-color-diff_modified_head-description = 合并冲突中修改一方标题条的底色

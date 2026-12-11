@@ -1373,6 +1373,11 @@ impl App {
         self.config.markdown_line_numbers != Some(false)
     }
 
+    /// 是否明确开启预览左侧行号（`markdown.sourceLineNumbers`，默认关闭）。
+    pub(crate) fn markdown_source_line_numbers_on(&self) -> bool {
+        self.config.markdown_source_line_numbers == Some(true)
+    }
+
     /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览）。
     pub(crate) fn markdown_live(&self) -> bool {
         shown_area(self).is_some_and(|a| a == self.layout.markdown_content())

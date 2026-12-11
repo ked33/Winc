@@ -125,7 +125,7 @@ pub(super) fn room_below(laid: &Laid, i: usize) -> f32 {
 ///
 /// `skip` 是画了折叠箭头的行，不再写行号。
 pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect, skip: &[usize]) {
-    if app.config.markdown_source_line_numbers == Some(false) || !app.markdown_live() {
+    if !app.markdown_source_line_numbers_on() || !app.markdown_live() {
         return;
     }
     let (Some(laid), Some(doc)) = (app.preview.markdown.layout.as_ref(), app.editor.active())

@@ -536,6 +536,7 @@ impl App {
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
+                    MenuEntry::Item(MenuCommand::MarkdownSourceLineNumbers, true),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                     MenuEntry::Separator,
                     MenuEntry::Item(
@@ -1015,6 +1016,20 @@ impl App {
                 crate::app::git::branch::tag_ops(*index, self.git.branch.running.is_some())
             }
         };
+
+        // 菜单固定按弹出时的点击位置判断，不能使用留在其他代码块中的光标位置。
+        let on_code_block = matches!(&target, MenuTarget::Markdown(..))
+            && self.preview.markdown.area.contains(at.0, at.1)
+            && self
+                .hits
+                .markdown_code_blocks
+                .iter()
+                .any(|rect| rect.contains(at.0, at.1));
+        if !on_code_block {
+            entries.retain(|entry| {
+                !matches!(entry, MenuEntry::Item(MenuCommand::MarkdownLineNumbers, _))
+            });
+        }
 
         let document = match &target {
             MenuTarget::Editor(id) | MenuTarget::Markdown(id, _) => self.editor.document(*id),

@@ -687,8 +687,10 @@ pub enum MenuCommand {
     SelectAll,
     /// Markdown 预览：把光标放到右键点中的字在原文中的位置，切回文字（只看预览时改为分栏）。
     RevealSource,
-    /// Markdown 预览：显示行号（显示时打勾）。
+    /// Markdown 预览：代码块内部行号（显示时打勾）。
     MarkdownLineNumbers,
+    /// 可编辑 Markdown 预览：左侧行号（默认隐藏，显示时打勾）。
+    MarkdownSourceLineNumbers,
     /// 终端：查找。
     TerminalFind,
     /// 终端：清屏和回滚缓冲。
