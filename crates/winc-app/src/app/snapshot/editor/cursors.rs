@@ -29,6 +29,12 @@ fn point(app: &App, row: usize, col: usize) -> (f32, f32) {
     )
 }
 
+/// 单击第 `row` 个显示行第 `col` 列；修饰键取 `app.pointer.modifiers`。
+fn click_at(app: &mut App, row: usize, col: usize) {
+    let at = point(app, row, col);
+    click(app, at);
+}
+
 fn text(app: &App) -> String {
     let doc = app.editor.active().unwrap();
     doc.text_range(0, usize::MAX).unwrap()

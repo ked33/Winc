@@ -1163,3 +1163,11 @@ fn split_text_ends_where_it_was_measured() {
         assert!(pieces > 2, "{markdown}");
     }
 }
+
+/// 返回不同基线的个数，即文字的行数。
+fn lines(out: &Out) -> usize {
+    let mut baselines: Vec<i32> = texts(out).iter().map(|t| t.0.round() as i32).collect();
+    baselines.sort_unstable();
+    baselines.dedup();
+    baselines.len()
+}

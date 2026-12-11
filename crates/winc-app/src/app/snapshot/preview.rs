@@ -323,3 +323,180 @@ fn open_pdf(path: &Path, dark: bool) -> App {
     paint(&mut app);
     app
 }
+
+/// 覆盖常用 Markdown 写法的 README 样本。
+const SAMPLE: &str = r#"<p align="center"><img src="logo.svg" width="64" alt="logo"></p>
+
+# winc 编辑器
+
+一个用 **Rust** 写的轻量编辑器，*启动快*、占内存少。支持 `cargo xtask test`、~~旧的写法~~，
+中文和 English 混排时按字换行，链接比如 [GitHub](https://github.com) 和 [安装](#安装)。
+
+> [!NOTE]
+> 预览跟着左边的文字实时更新。
+
+## 安装
+
+1. 下载发行版
+2. 解压到 `/Applications`
+   - 第一次打开要在设置里允许
+   - 也可以自己编译
+
+- [x] 三段切换
+- [ ] Typora 式编辑
+
+```rust
+fn main() {
+    // 打印一行
+    println!("hello, {}", 42);
+}
+```
+
+| 功能 | 状态 | 说明 |
+|:-----|:----:|-----:|
+| 分栏 | ✅ | 左边改，右边看 |
+| 预览 | ✅ | 只读 |
+| 表格 | ✅ | 隔行铺底色 |
+
+> 引用的文字是灰色的，
+> 可以有多行。
+
+---
+
+脚注写在最后[^1]。
+
+[^1]: 这是脚注的内容。
+"#;
+
+const LOGO: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect x="5" y="5" width="90" height="90" rx="22" fill="#3296FC"/>
+  <path d="M28 34 L40 68 L50 44 L60 68 L72 34" fill="none" stroke="#fff" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"##;
+
+/// 打开 README，等预览完成解析与图片加载，返回应用和临时目录。
+///
+/// 读取与绘制图片的请求在绘制一帧时发出，因此用 `settle` 绘制多轮。
+fn readme(name: &str, dark: bool, mode: PreviewMode) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
+    let path = dir.join("README.md");
+    std::fs::write(&path, SAMPLE).unwrap();
+    let mut app = app_with(&path, dark);
+    paint(&mut app);
+    app.set_preview_mode(mode);
+    settle(&mut app);
+    (app, dir)
+}
+
+/// 把鼠标移到标题指示条上的 `(x, y)`，并把停留时间记为已满 `TOC_HOVER_DELAY`：
+/// 标题列表在下一次绘制时展开。
+fn rest_on_toc(app: &mut App, x: f32, y: f32) {
+    app.on_mouse_move(x, y);
+    let delay = crate::theme::TOC_HOVER_DELAY;
+    app.preview.markdown.toc_rest = Some(std::time::Instant::now() - delay);
+}
+
+/// 返回预览上按下位置落在字符偏移 `offset` 之前的一点（逻辑像素）。
+///
+/// # Panics
+///
+/// 预览上找不到落在该字符上的一点时 panic。
+fn point_of(app: &App, offset: usize) -> (f32, f32) {
+    let area = app.preview.markdown.area;
+    // 在预览上逐行扫描，寻找落在该字符上的位置。
+    let mut y = area.y;
+    while y < area.bottom() {
+        let mut x = area.x;
+        while x < area.right() {
+            if crate::app::preview::markdown::laid::offset_at(app, x, y) == Some(offset)
+                && crate::app::preview::markdown::laid::offset_at(app, x + 4.0, y)
+                    == Some(offset + 1)
+            {
+                return (x, y);
+            }
+            x += 2.0;
+        }
+        y += 4.0;
+    }
+    panic!("预览上未找到第 {offset} 个字符");
+}
+
+/// 把 `files`（包中路径、内容）原样存放（不压缩）写成 zip，按 ZIP 文件格式（APPNOTE.TXT）
+/// 逐字段写出；读取时不核对 CRC，校验字段固定写 0。
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let sizes = [
+            (data.len() as u32).to_le_bytes(),
+            (data.len() as u32).to_le_bytes(),
+        ];
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend([20, 0, 0, 0, 0, 0]);
+        out.extend([0; 8]);
+        out.extend(sizes.concat());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(*data);
+        central.extend(0x0201_4b50u32.to_le_bytes());
+        central.extend([20, 0, 20, 0, 0, 0, 0, 0]);
+        central.extend([0; 8]);
+        central.extend(sizes.concat());
+        central.extend((name.len() as u16).to_le_bytes());
+        central.extend([0; 12]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let start = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// 一份 docx：两个标题、一段正文和包中的一张图（[`LOGO`]）。
+fn sample_docx() -> Vec<u8> {
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let root = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" Type=\"{rel}/officeDocument\" Target=\"word/document.xml\"/>\
+         </Relationships>"
+    );
+    let rels = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rI\" Type=\"{rel}/image\" Target=\"media/logo.svg\"/>\
+         </Relationships>"
+    );
+    let heading = |level: u8, text: &str| {
+        format!(
+            "<w:p><w:pPr><w:outlineLvl w:val=\"{level}\"/></w:pPr>\
+             <w:r><w:t>{text}</w:t></w:r></w:p>"
+        )
+    };
+    let document = format!(
+        "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+         xmlns:r=\"{rel}\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">\
+         <w:body>{}{}<w:p><w:r><w:t>正文，</w:t></w:r><w:r><w:rPr><w:b/></w:rPr>\
+         <w:t>加粗</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline>\
+         <wp:extent cx=\"914400\" cy=\"914400\"/><wp:docPr id=\"1\" name=\"标志\"/>\
+         <a:graphic><a:graphicData><a:blip r:embed=\"rI\"/></a:graphicData></a:graphic>\
+         </wp:inline></w:drawing></w:r></w:p></w:body></w:document>",
+        heading(0, "季度报告"),
+        heading(1, "概况"),
+    );
+    stored_zip(&[
+        ("_rels/.rels", root.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+        ("word/_rels/document.xml.rels", rels.as_bytes()),
+        ("word/media/logo.svg", LOGO.as_bytes()),
+    ])
+}

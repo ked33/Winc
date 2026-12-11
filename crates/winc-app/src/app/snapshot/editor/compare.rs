@@ -6,6 +6,18 @@ use crate::keymap::Action;
 
 use super::*;
 
+/// 测试目录中 `src/main.rs` 的内容（见 `sample_folder`）。
+const MAIN: &str = "fn main() {\n    println!(\"hello\");\n}\n";
+
+/// 打开测试目录中的 `src/main.rs`，返回应用和该文档的路径。
+fn main_open(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    let file = app.editor.active().unwrap().path.clone().unwrap();
+    (app, file)
+}
+
 /// 当前标签的差异视图。
 fn active_view(app: &App) -> &DiffView {
     app.editor.active().unwrap().diff.as_deref().unwrap()
