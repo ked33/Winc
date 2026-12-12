@@ -607,8 +607,14 @@ fn rule_separator_line(rope: &ropey::Rope, line: usize) -> bool {
 
 /// 只作解析前的廉价筛选，最终仍由 AST 区分分隔线、Setext、代码和容器。
 fn rule_marker_line(rope: &ropey::Rope, line: usize) -> bool {
+    use winc_preview::markdown::cells;
+
     let row = source_line(rope, line);
     let row = row.trim_end();
+    // GFM 允许表格分隔行省略末尾管道，它的末尾也可能是三个连字符。
+    if row.contains('|') && cells::is_delimiter(cells::unquote(row)) {
+        return false;
+    }
     let Some(marker) = row
         .bytes()
         .next_back()

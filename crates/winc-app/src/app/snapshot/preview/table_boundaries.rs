@@ -259,6 +259,41 @@ fn repeated_blank_line_backspace_stays_rendered_before_background_parse_is_deliv
 }
 
 #[test]
+fn an_unpiped_table_delimiter_does_not_force_parse_during_blank_line_backspace() {
+    let table = "| 标题 | 另一列 |\n--- | ---\n";
+    let original = format!("{table}{}[ref]: https://example.com\n", "\n".repeat(72));
+    let (mut app, dir) = live_doc("md-table-unpiped-delimiter-slow-parse", &original);
+    app.start_live_editing();
+    let before_ref = original.find("[ref]").unwrap();
+    let caret = original[..before_ref - 1].chars().count();
+    app.select(caret, caret);
+    settle(&mut app);
+    app.preview.markdown.cost = Some(Duration::from_secs(1));
+    let parsed = app.preview.markdown.parse_serial;
+    let mut previous = doc_text(&app);
+    for _ in 0..76 {
+        app.press_editor_key(NamedKey::Backspace);
+        app.relayout();
+        app.advance_markdown();
+        draw_prepared(&mut app);
+        assert_table(&app, 1);
+        assert_eq!(app.preview.markdown.parse_serial, parsed);
+        let text = doc_text(&app);
+        assert!(text.starts_with(table.trim_end_matches('\n')));
+        assert!(previous.len() - text.len() <= 1);
+        previous = text;
+        if app.live_leaf().is_some_and(|leaf| leaf.table) {
+            break;
+        }
+    }
+    assert!(app.live_leaf().unwrap().table);
+    assert!(app.selected_markdown_rule().is_none());
+    settle(&mut app);
+    assert_table(&app, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_single_trailing_newline_and_blank_tail_enter_the_last_cell_atomically() {
     for ending in ["\n", "\r\n"] {
         for blank in ["", " \t"] {
