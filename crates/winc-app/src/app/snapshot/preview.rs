@@ -12,6 +12,7 @@ mod backspace_boundaries;
 mod backspace_marks;
 mod block_menu;
 mod cache;
+mod code_language;
 mod data_images;
 mod drag;
 mod drag_drop;

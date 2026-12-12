@@ -344,7 +344,12 @@ impl Cx<'_, '_> {
         let body = if fenced { fenced_code(text) } else { text };
         let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, body));
         let bg_at = out.len();
-        let (mut top, mut first_baseline) = (y + pad, None);
+        let top_pad = if code {
+            pad.max(super::code::CODE_TOOLBAR_HEIGHT)
+        } else {
+            pad
+        };
+        let (mut top, mut first_baseline) = (y + top_pad, None);
         let mut start = leaf.start;
         let count = text.split('\n').count();
         let caret = raw.caret;
@@ -402,7 +407,7 @@ impl Cx<'_, '_> {
         }
         let body = Rect::new(x, y, width, top - y);
         let rect = if code {
-            self.code_footer(lang, language, body, out)
+            self.code_footer(body)
         } else {
             Rect {
                 h: body.h + pad,

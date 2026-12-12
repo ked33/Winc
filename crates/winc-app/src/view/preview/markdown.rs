@@ -960,13 +960,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 app.hits.markdown_links.push((run, RUN.to_owned(), None));
                                 left = run.x;
                             }
-                            // 围栏代码块在可以编辑时另有语言按钮，排在最左；各块绘制完成后再画。
+                            // 语言选择与复制、运行按钮共用顶部工具行，保留本块实际的绘制裁剪区域。
                             if editable
                                 && !*diagram
                                 && let Some(source) = source
                             {
                                 let start = laid.ranges.get(i).map_or(0, |r| r.start);
-                                language = Some((r, button, left, start + *source as usize));
+                                language = Some((r, button, left, area, start + *source as usize));
                             }
                         }
                     }
@@ -1115,7 +1115,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if trace_outlines {
         app.trace_find_outlines(outlined_range, outline_counts, first_outline);
     }
-    if let Some((code, slot, left, at)) = language
+    if let Some((code, slot, left, clip, at)) = language
+        && app
+            .hits
+            .markdown_code_blocks
+            .iter()
+            .any(|rect| rect.contains(mouse.0, mouse.1))
         && let Some(lang) = app.code_language_at(at)
     {
         let name = match winc_syntax::fence(&lang) {
@@ -1123,10 +1128,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             None if lang.is_empty() => winc_syntax::detect("").name,
             None => &lang,
         };
-        if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, area) {
-            app.hits
-                .markdown_links
-                .push((chip, format!("{CODE_LANGUAGE}{at}"), None));
+        let clips = match sticky.as_ref() {
+            Some(head) => table::uncovered(clip, head.rect),
+            None => vec![clip],
+        };
+        for clip in clips {
+            if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, clip) {
+                app.hits
+                    .markdown_links
+                    .push((chip, format!("{CODE_LANGUAGE}{at}"), None));
+            }
         }
     }
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
@@ -1804,8 +1815,7 @@ fn code_button(
     icon(frame, center, p.text_muted, clip);
 }
 
-/// 绘制围栏代码块 `code` 的语言按钮：当前语言的名称和朝下的箭头，右边缘在 `right`，与按钮
-/// `slot`（代码块右上角的复制按钮）同高、同样式；返回按钮的范围，代码块放不下时返回 `None`。
+/// 在围栏代码块 `code` 的顶部工具行绘制语言名称和下拉箭头；返回实际可见的点击范围。
 fn language_button(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -1829,6 +1839,10 @@ fn language_button(
     let gap = if name.is_empty() { 0.0 } else { GAP };
     let w = PAD * 2.0 + name_w + gap + ARROW;
     let chip = Rect::new(right - w, slot.y, w, slot.h);
+    let visible = chip.intersect(clip);
+    if visible.w <= 0.0 || visible.h <= 0.0 {
+        return None;
+    }
     frame.rect_clipped(chip, 6.0, p.editor_bg, clip);
     frame.rect_clipped(chip, 6.0, p.text.alpha(0.08), clip);
     let center_y = chip.y + chip.h / 2.0;
@@ -1836,7 +1850,7 @@ fn language_button(
         Font::ui(SIZE),
         (chip.x + PAD, center_y + SIZE * 0.35),
         &name,
-        p.text_muted,
+        ColorKey::MarkdownCodeLabel.get(p),
         clip,
     );
     let arrow = (chip.right() - PAD - ARROW / 2.0, center_y);
@@ -1845,18 +1859,17 @@ fn language_button(
         arrow,
         ARROW,
         icons::Direction::Down,
-        p.text_muted,
+        ColorKey::MarkdownCodeLabel.get(p),
         clip,
     );
-    Some(chip)
+    Some(visible)
 }
 
 /// 返回代码块 `code`（屏幕坐标，逻辑像素）右上角的复制按钮。
 ///
 /// 边长 28 逻辑像素，离代码块右边和上边各 6 逻辑像素（取自调参）。
 pub(crate) fn copy_button(code: Rect) -> Rect {
-    const SIZE: f32 = 28.0;
-    Rect::new(code.right() - SIZE - 6.0, code.y + 6.0, SIZE, SIZE)
+    winc_typeset::code_copy_button(code)
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

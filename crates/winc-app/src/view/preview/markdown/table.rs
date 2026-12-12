@@ -29,23 +29,25 @@ pub(super) fn caret_clip(area: Rect, head: Option<&StickyHeader>, x: f32, pinned
     area
 }
 
+/// 返回未被覆盖的可见矩形，绘制裁剪与鼠标命中共用。
+pub(super) fn uncovered(rect: Rect, cover: Rect) -> Vec<Rect> {
+    let cut = rect.intersect(cover);
+    if cut.w <= 0.0 || cut.h <= 0.0 {
+        return vec![rect];
+    }
+    [
+        Rect::new(rect.x, rect.y, rect.w, cut.y - rect.y),
+        Rect::new(rect.x, cut.bottom(), rect.w, rect.bottom() - cut.bottom()),
+        Rect::new(rect.x, cut.y, cut.x - rect.x, cut.h),
+        Rect::new(cut.right(), cut.y, rect.right() - cut.right(), cut.h),
+    ]
+    .into_iter()
+    .filter(|r| r.w > 0.0 && r.h > 0.0)
+    .collect()
+}
+
 /// 吸顶表头遮住的正文控件不再响应鼠标；跨越遮挡边缘的链接保留其余可见区域。
 pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) {
-    fn uncovered(rect: Rect, cover: Rect) -> Vec<Rect> {
-        let cut = rect.intersect(cover);
-        if cut.w <= 0.0 || cut.h <= 0.0 {
-            return vec![rect];
-        }
-        [
-            Rect::new(rect.x, rect.y, rect.w, cut.y - rect.y),
-            Rect::new(rect.x, cut.bottom(), rect.w, rect.bottom() - cut.bottom()),
-            Rect::new(rect.x, cut.y, cut.x - rect.x, cut.h),
-            Rect::new(cut.right(), cut.y, rect.right() - cut.right(), cut.h),
-        ]
-        .into_iter()
-        .filter(|r| r.w > 0.0 && r.h > 0.0)
-        .collect()
-    }
     fn clip<T: Clone>(items: &mut Vec<(Rect, T)>, cover: Rect) {
         *items = items
             .drain(..)

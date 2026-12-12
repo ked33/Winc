@@ -442,7 +442,7 @@ fn editable_code_blocks_keep_their_own_line_numbers_when_clicked() {
 }
 
 #[test]
-fn code_language_labels_survive_fence_and_content_edits_without_entering_preview_text() {
+fn code_blocks_keep_language_labels_out_of_the_layout_after_fence_and_content_edits() {
     let source = "前文\n\n~~~js\nconst first = 1;\n~~~\n\n    second\n\n后文\n";
     let (mut app, dir) = live_doc("md-code-language-labels", source);
     let labels = |app: &App| {
@@ -471,16 +471,19 @@ fn code_language_labels_survive_fence_and_content_edits_without_entering_preview
     };
     for needle in ["first", "js", "second", "后文"] {
         put_caret(&mut app, needle, true);
-        assert_eq!(labels(&app), ["JavaScript", "Plain Text"]);
+        assert!(
+            labels(&app).is_empty(),
+            "语言由代码框控件显示，不再重复排版"
+        );
         let shown = full_text(&app).unwrap();
         assert!(!shown.contains("JavaScript") && !shown.contains("Plain Text"));
     }
-    // 改写围栏语言，底部名称随原文切换。
+    // 改写围栏语言也不会把原有底部装饰文字重新排入代码框。
     let from = source[..source.find("js").unwrap()].chars().count();
     app.select(from, from + 2);
     app.run(winc_editor::Command::Paste("py".into()));
     settle(&mut app);
-    assert_eq!(labels(&app), ["Python", "Plain Text"]);
+    assert!(labels(&app).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 

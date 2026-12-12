@@ -39,11 +39,7 @@ fn markdown_theme_overrides_restyle_cached_content_and_paint_search_and_selectio
     assert_eq!(laid.key.background, Color::hex(0x102938));
     assert_ne!(app.palette.editor_bg, laid.key.background);
     let items = || laid.blocks.iter().flat_map(|entry| &entry.block.items);
-    for (word, hex) in [
-        ("TitleOne", 0x8654cf),
-        ("TitleTwo", 0xd14572),
-        ("Python", 0x8a7624),
-    ] {
+    for (word, hex) in [("TitleOne", 0x8654cf), ("TitleTwo", 0xd14572)] {
         assert!(items().any(|item| matches!(item,
             winc_typeset::Item::Text { text, color, .. } if text.as_ref() == word && *color == Color::hex(hex)
         )), "{word}");

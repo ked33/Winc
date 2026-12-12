@@ -701,61 +701,55 @@ fn the_code_of_a_fenced_block_is_the_text_between_its_fences() {
 }
 
 #[test]
-fn code_language_labels_fit_below_the_code_and_stay_out_of_the_copy_payload() {
+fn code_headers_reserve_control_space_without_adding_language_text_to_the_code() {
     let renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+    let fonts = renderer.font_system();
     let long = "测试语言".repeat(100);
-    for (name, width, expected) in [
-        ("py", 400.0, Some("Python")),
-        ("", 400.0, Some("Plain Text")),
-        ("my-dialect", 400.0, Some("my-dialect")),
-        (long.as_str(), 72.0, None),
-        ("py", 1.0, None),
+    for (name, width) in [
+        ("py", 400.0),
+        ("", 400.0),
+        ("my-dialect", 400.0),
+        (long.as_str(), 72.0),
+        ("py", 1.0),
     ] {
-        let markdown = format!("~~~{name}\n123456789\n~~~\n");
-        let laid = lay(&markdown, width);
-        let items = &laid[0].0.items;
-        let rect = items
-            .iter()
-            .find_map(|item| match item {
-                Item::Code { rect, text, .. } if &**text == "123456789" => Some(*rect),
-                _ => None,
-            })
-            .unwrap();
-        let label = items.iter().find_map(|item| match item {
-            Item::Text {
-                x,
-                baseline,
-                text,
-                font,
-                span: None,
-                ..
-            } if font.kind == FontKind::Ui => Some((*x, *baseline, text.as_ref(), font.size)),
-            _ => None,
-        });
-        if width == 1.0 {
-            assert!(label.is_none());
-            continue;
-        }
-        let (x, baseline, label, size) = label.unwrap();
-        if let Some(expected) = expected {
-            assert_eq!(label, expected);
-        } else {
-            assert!(label.ends_with('…'));
-        }
-        let font = Font::ui(size);
-        let fonts = renderer.font_system();
-        let metrics = fonts.metrics(font);
-        assert!(baseline - metrics.ascent >= code_copy_button(rect).bottom());
-        assert!(baseline + metrics.descent <= rect.bottom());
-        assert!(x >= rect.x && x + fonts.measure(font, label) <= rect.right());
-        for item in items {
-            if let Item::Text {
-                span: Some(_),
-                baseline: code,
-                ..
-            } = item
-            {
-                assert!(*code < baseline - metrics.ascent);
+        for code in ["", "123456789", "first\nsecond"] {
+            let markdown = format!("~~~{name}\n{code}\n~~~\n");
+            let laid = lay(&markdown, width);
+            let items = &laid[0].0.items;
+            let rect = items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Code {
+                        rect,
+                        text,
+                        diagram: false,
+                        ..
+                    } if text.as_ref() == code => Some(*rect),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                !items.iter().any(|item| matches!(item,
+                    Item::Text { font, span: None, .. } if font.kind == FontKind::Ui
+                )),
+                "语言显示由预览控件负责，不再生成静态页脚文字"
+            );
+            let toolbar = code_copy_button(rect);
+            assert!(rect.bottom() >= toolbar.bottom() + 6.0);
+            for item in items {
+                if let Item::Text {
+                    font,
+                    baseline,
+                    span: Some(_),
+                    ..
+                } = item
+                {
+                    assert!(
+                        *baseline - fonts.metrics(*font).ascent >= toolbar.bottom() + 6.0,
+                        "顶部控件不能遮住第一行代码"
+                    );
+                    assert!(*baseline + fonts.metrics(*font).descent <= rect.bottom());
+                }
             }
         }
     }

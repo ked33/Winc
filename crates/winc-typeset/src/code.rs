@@ -2,10 +2,18 @@
 
 use super::*;
 
-/// 返回代码框右上角的复制按钮范围；排版时据此为下方的语言名称留出空间。
+const CODE_BUTTON_SIZE: f32 = 28.0;
+const CODE_BUTTON_INSET: f32 = 6.0;
+pub(super) const CODE_TOOLBAR_HEIGHT: f32 = CODE_BUTTON_SIZE + CODE_BUTTON_INSET * 2.0;
+
+/// 返回代码框右上角的复制按钮范围。
 pub fn code_copy_button(code: Rect) -> Rect {
-    const SIZE: f32 = 28.0;
-    Rect::new(code.right() - SIZE - 6.0, code.y + 6.0, SIZE, SIZE)
+    Rect::new(
+        code.right() - CODE_BUTTON_SIZE - CODE_BUTTON_INSET,
+        code.y + CODE_BUTTON_INSET,
+        CODE_BUTTON_SIZE,
+        CODE_BUTTON_SIZE,
+    )
 }
 
 /// 源码编辑器和预览代码块共用的等宽字形：注释用斜体。
@@ -29,7 +37,6 @@ struct CodeLayout {
     gutter: f32,
     cell: f32,
     row: Row,
-    language: Option<&'static winc_syntax::Language>,
     tokens: Vec<Vec<winc_syntax::Token>>,
     background: usize,
     top: f32,
@@ -43,7 +50,7 @@ impl CodeWork {
         Self::default()
     }
 
-    /// 至多排一行；行已全部排完后的下一步提交底色、语言名和复制范围。
+    /// 至多排一行；行已全部排完后的下一步提交底色和复制范围。
     /// 不能发布中间结果；背景最终插入本叶段的开头，与同步代码框的绘制顺序相同。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn step(
@@ -100,10 +107,9 @@ impl CodeWork {
                     ascent: metrics.ascent,
                     descent: metrics.descent,
                 },
-                language,
                 tokens: language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text)),
                 background: out.len(),
-                top: y + pad,
+                top: y + pad.max(CODE_TOOLBAR_HEIGHT),
                 first_baseline: None,
                 next: Some(0),
                 number: 1,
@@ -151,12 +157,7 @@ impl CodeWork {
             layout.number += 1;
             return None;
         }
-        let rect = cx.code_footer(
-            lang,
-            layout.language,
-            Rect::new(x, y, width, layout.top - y),
-            out,
-        );
+        let rect = cx.code_footer(Rect::new(x, y, width, layout.top - y));
         out.insert(
             layout.background,
             Item::Fill {
@@ -232,65 +233,10 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 在最后一行之下右对齐显示语言，返回含底部留白的完整代码框。
-    /// 装饰文字不进入正文及原文映射，复制、查找和选择仍使用代码本身。
-    pub(super) fn code_footer(
-        &mut self,
-        name: &str,
-        language: Option<&winc_syntax::Language>,
-        body: Rect,
-        out: &mut Vec<Item>,
-    ) -> Rect {
-        let label = match (language, name) {
-            (Some(language), _) => language.name,
-            (None, "") => "Plain Text",
-            (None, name) => name,
-        };
-        let size = self.base * 0.75;
-        let inset = self.base * 0.65;
-        let room = body.w - 2.0 * inset;
-        let ellipsis = self.frame.measure(Font::ui(size), "…");
-        let mut width = 0.0;
-        let mut end = 0;
-        let mut prefix = (0, 0.0);
-        let mut shown = None;
-        // 使用绘字时相同的单字/emoji 序列度量，超长的自定义标识只量到填满当前栏为止。
-        for unit in winc_emoji::units(label) {
-            let next = end
-                + match unit {
-                    winc_emoji::Unit::Char(c) => c.len_utf8(),
-                    winc_emoji::Unit::Sequence(s) => s.len(),
-                };
-            width += self.frame.measure(Font::ui(size), &label[end..next]);
-            if width > room {
-                if ellipsis > room {
-                    return Rect {
-                        h: body.h + self.base,
-                        ..body
-                    };
-                }
-                shown = Some(format!("{}…", &label[..prefix.0]).into());
-                width = prefix.1 + ellipsis;
-                break;
-            }
-            end = next;
-            if width + ellipsis <= room {
-                prefix = (end, width);
-            }
-        }
-        let m = self.frame.metrics(Font::ui(size));
-        let top = body.bottom().max(code_copy_button(body).bottom()) + inset * 0.5;
-        out.push(Item::Text {
-            x: body.right() - inset - width,
-            baseline: top + m.ascent,
-            text: shown.unwrap_or_else(|| label.into()),
-            font: Font::ui(size),
-
-            color: self.colors.code_label,
-            span: None,
-        });
+    /// 代码框底部只保留正常内边距；语言名称由顶部交互控件绘制，不进入代码内容和原文映射。
+    pub(super) fn code_footer(&self, body: Rect) -> Rect {
         Rect {
-            h: top + m.ascent + m.descent + inset - body.y,
+            h: body.h + self.base,
             ..body
         }
     }
