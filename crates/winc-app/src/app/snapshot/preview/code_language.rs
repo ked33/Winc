@@ -50,7 +50,7 @@ fn first_code_glyph_top(app: &App, code: Rect, first_line: &str) -> f32 {
     let md = &app.preview.markdown;
     let laid = md.layout.as_ref().unwrap();
     let origin = md.area.y + laid.pad - md.scroll();
-    let renderer = app.frame.renderer.as_ref().unwrap();
+    let fonts = app.frame.renderer.as_ref().unwrap().font_system();
     let source = doc_text(app);
     let from = source.find(first_line).unwrap();
     let to = from + first_line.len();
@@ -73,7 +73,7 @@ fn first_code_glyph_top(app: &App, code: Rect, first_line: &str) -> f32 {
                 let source = laid.ranges.get(i)?.start + span.source? as usize;
                 let baseline = origin + top + baseline;
                 (from <= source && source < to && code.contains(laid.left + x, baseline))
-                    .then(|| baseline - renderer.metrics(*font).ascent)
+                    .then(|| baseline - fonts.metrics(*font).ascent)
             })
         })
         .reduce(f32::min)
