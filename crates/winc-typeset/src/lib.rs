@@ -888,8 +888,6 @@ enum RawState {
     /// 规则见 `winc_preview::markdown::reveal`。光标位于段落之后的空行上时，
     /// 这些空行（原文起点，相对顶层块）各排一行，供光标定位。
     Reveal(Box<Block>, Vec<usize>),
-    /// 光标所在的分隔线，见 [`Cx::raw_rule`]。
-    Rule,
 }
 
 /// `line` 是否为代码块或公式的围栏（三个以上的反引号或波浪号，或 `$$`）。
@@ -1085,7 +1083,6 @@ impl Cx<'_, '_> {
                     first_baseline: None,
                 };
             }
-            RawState::Rule => return self.raw_rule(x, y, width, out),
         }
         let para = self.body_para(env);
         // 叶子块按解析结果排出，原文位置换算到当前文字中；容器中的各块在各自排版时换算，表格

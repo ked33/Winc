@@ -99,7 +99,8 @@ impl Cx<'_, '_> {
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }
                 if matches!(block, Block::Rule(_)) {
-                    return RawState::Rule;
+                    // 分隔线是结构节点：聚焦时保留线条与原文命中映射，不把标记变成可见正文。
+                    return RawState::Laid;
                 }
                 RawState::Show
             }
@@ -244,53 +245,6 @@ impl Cx<'_, '_> {
             height: top - y,
             first_baseline,
         }
-    }
-
-    /// 排版光标所在的分隔线：只显示原文（`---`），以次要色写出，不画分隔线；光标离开这一行后
-    /// 按排版画成整条分隔线。
-    ///
-    /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
-    /// 分隔线时其下方的内容不移动。
-    pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
-        let h = rule_height(self.base);
-        let flow = Flow {
-            height: h,
-            first_baseline: None,
-        };
-        let Some(raw) = &self.raw else {
-            return flow;
-        };
-        let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
-        let text = block.get(leaf.clone()).unwrap_or_default();
-        let line = text.split('\n').next().unwrap_or_default();
-        let line = line.trim_end_matches('\r');
-        let size = self.base * 0.85;
-        let m = self.frame.metrics(Font::mono(size));
-        let row = Row {
-            room: width.max(size),
-            size,
-            line_h: (size * 1.45).round(),
-            ascent: m.ascent,
-            descent: m.descent,
-        };
-        let language = winc_syntax::find("markdown");
-        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, line));
-        let source = u32::try_from(leaf.start).unwrap_or(0);
-        let piece = self.code_piece(line, source, super::code::line_tokens(&tokens, 0), row);
-        let first = out.items.len();
-        self.paste(
-            &piece,
-            x,
-            y + (h - piece.height) / 2.0,
-            source,
-            &mut out.items,
-        );
-        for item in &mut out.items[first..] {
-            if let Item::Text { color, .. } = item {
-                *color = self.colors.muted;
-            }
-        }
-        flow
     }
 
     /// 将光标所在的代码或公式的原文放入代码框，内容按 `lang` 着色。

@@ -279,7 +279,7 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
     }
     // 先按每段第一个字找（每段只看一次），再在找到的那段里逐字找：长列表、长代码块是一个
     // 顶层块，每帧都要找，不逐字看整块。
-    let (top, x, baseline, size, span, text) = laid
+    let text_span = laid
         .spans(block..block + 1)
         .filter(|(.., span, _, _)| span.source.is_some_and(|s| s as usize <= source))
         .max_by_key(|(.., span, _, _)| span.source)
@@ -289,7 +289,33 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
                 .filter(|(.., span, _, _)| span.source.is_some())
                 .min_by_key(|(.., span, _, _)| span.source)
         })
-        .map(|(top, _, x, baseline, size, span, _, text)| (top, x, baseline, size, span, text))?;
+        .map(|(top, _, x, baseline, size, span, _, text)| (top, x, baseline, size, span, text));
+    // 分隔线、公式等无文字节点用显式原文锚点定位；嵌套容器中不能退回此前段落的文字。
+    let spot = laid.blocks[block]
+        .block
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| match item {
+            Item::Spot {
+                rect,
+                at: (_, start),
+            } if *start as usize <= source => Some((i, *rect, *start as usize)),
+            _ => None,
+        })
+        .max_by_key(|(_, _, start)| *start);
+    if let Some((i, rect, start)) = spot
+        && text_span.as_ref().is_none_or(|(_, _, _, _, span, _)| {
+            span.source
+                .is_none_or(|at| (at as usize) < start || (at as usize) > source)
+        })
+    {
+        let h = laid.key.base * 1.5;
+        let x = rect.x - laid.shift(block, i).0;
+        let y = laid.pad + laid.tops[block] + rect.y + (rect.h - h) / 2.0;
+        return Some((x, y, h));
+    }
+    let (top, x, baseline, size, span, text) = text_span?;
     let k = span.char_at_source(text, source).unwrap_or(0);
     let x = x + span.advances[..k].iter().sum::<f32>();
     let (y, h) = line_box(top + baseline, size);
