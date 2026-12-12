@@ -1,6 +1,7 @@
-//! 分隔线按一次回车即进入下方可见的空段落，不拆分标记或误认 Setext 标题。
+//! 分隔线按结构块选中和删除，回车进入下方空段，不误认 Setext 标题或代码。
 
 use super::*;
+use crate::theme::colors::ColorKey;
 use winit::keyboard::{Key, NamedKey};
 
 fn enter(app: &mut App) {
@@ -54,6 +55,38 @@ fn assert_rule_caret(app: &App, hit: Rect, source: usize) {
     );
 }
 
+fn assert_rule_selected(app: &App, start: usize, rule: &str) {
+    let expected = start..start + rule.len();
+    assert_eq!(app.selected_markdown_rule(), Some(expected.clone()));
+    let doc = app.editor.active().unwrap();
+    let rope = doc.text().rope().unwrap();
+    assert_eq!(rope.char_to_byte(doc.selection.anchor), expected.start);
+    assert_eq!(rope.char_to_byte(doc.selection.head), expected.end);
+    assert_eq!(app.live_caret_source(), Some(expected.end));
+    assert!(app.ime.cursor.is_none(), "结构选中时不显示输入光标");
+    assert!(app.motion.caret_motion.is_none());
+}
+
+/// 只读一次画面，在边框顶部查光标色，同时取线条中心以确认没有填充整个选中块。
+fn rule_outline_pixels(app: &App, hit: Rect) -> (bool, u32) {
+    let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+    let color = ColorKey::MarkdownCaret.get(&app.palette);
+    let center_x = hit.x + hit.w / 2.0;
+    let x0 = ((center_x - 3.0).max(0.0) * SCALE).floor() as usize;
+    let x1 = ((center_x + 3.0) * SCALE).ceil() as usize;
+    let y0 = ((hit.y - 1.0).max(0.0) * SCALE).floor() as usize;
+    let y1 = ((hit.y + 2.0) * SCALE).ceil() as usize;
+    let mut border = false;
+    for y in y0..y1.min(image.height as usize) {
+        for x in x0..x1.min(image.width as usize) {
+            border |= near(image.pixels[y * image.width as usize + x], color);
+        }
+    }
+    let x = (center_x * SCALE) as usize;
+    let y = ((hit.y + hit.h / 2.0) * SCALE) as usize;
+    (border, image.pixels[y * image.width as usize + x])
+}
+
 #[test]
 fn pressing_and_releasing_a_rule_keeps_the_line_visible_and_enter_still_works() {
     for (ending_index, ending) in ["\n", "\r\n"].into_iter().enumerate() {
@@ -82,8 +115,7 @@ fn pressing_and_releasing_a_rule_keeps_the_line_visible_and_enter_still_works() 
             assert_eq!(rendered_rule(&app), Some((hit, at)), "松开时仍应保留分隔线");
             assert_eq!(geometry(&app), before);
             assert_eq!(doc_text(&app), source);
-            assert_eq!(app.live_caret_source(), Some(at));
-            assert!(app.editor.active().unwrap().selection.is_empty());
+            assert_rule_selected(&app, at, rule);
             assert_rule_caret(&app, hit, at);
             assert_rule_caret(&app, hit, at + rule.len());
             assert!(
@@ -108,28 +140,217 @@ fn pressing_and_releasing_a_rule_keeps_the_line_visible_and_enter_still_works() 
 }
 
 #[test]
-fn a_clicked_standalone_rule_stays_rendered_and_can_be_deleted_and_undone() {
+fn a_clicked_standalone_rule_is_deleted_by_one_backspace_and_undo_restores_selection() {
     let (mut app, dir) = live_doc("md-rule-click-only", "---");
     let (hit, at) = rendered_rule(&app).unwrap();
     super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
     settle(&mut app);
     assert_eq!(rendered_rule(&app), Some((hit, at)));
-    assert_eq!(app.live_caret_source(), Some(0));
+    assert_rule_selected(&app, 0, "---");
     assert_rule_caret(&app, hit, 0);
     assert_rule_caret(&app, hit, 3);
     assert_eq!(doc_text(&app), "---");
-    app.run(winc_editor::Command::Delete { word: false });
+    let selected = app.editor.active().unwrap().selection;
+    app.press_editor_key(NamedKey::Backspace);
     settle(&mut app);
-    assert_eq!(doc_text(&app), "--");
+    assert_eq!(doc_text(&app), "");
     assert!(rendered_rule(&app).is_none());
-    assert_eq!(
-        crate::app::preview::markdown::laid::full_text(&app).as_deref(),
-        Some("--\n")
-    );
+    assert!(app.selected_markdown_rule().is_none());
     app.run(winc_editor::Command::Undo);
     settle(&mut app);
     assert_eq!(doc_text(&app), "---");
     assert!(rendered_rule(&app).is_some());
+    assert_eq!(app.editor.active().unwrap().selection, selected);
+    assert_rule_selected(&app, 0, "---");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn arrow_keys_select_the_rule_from_each_adjacent_paragraph_and_can_leave_it() {
+    for (index, down) in [true, false].into_iter().enumerate() {
+        let source = "上文\n\n---\n\n下文\n";
+        let (mut app, dir) = live_doc(&format!("md-rule-arrow-{index}"), source);
+        app.focus = Focus::Editor;
+        app.start_live_editing();
+        put_caret(&mut app, if down { "上文" } else { "下文" }, down);
+        assert!(app.selected_markdown_rule().is_none());
+        let key = if down {
+            NamedKey::ArrowDown
+        } else {
+            NamedKey::ArrowUp
+        };
+        app.press_editor_key(key);
+        settle(&mut app);
+        assert_rule_selected(&app, source.find("---").unwrap(), "---");
+        assert_eq!(doc_text(&app), source);
+        app.press_editor_key(key);
+        settle(&mut app);
+        assert!(app.selected_markdown_rule().is_none());
+        assert!(app.editor.active().unwrap().selection.is_empty());
+        assert_eq!(doc_text(&app), source);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn shift_arrows_and_shift_click_keep_text_selection_instead_of_selecting_a_rule() {
+    for (index, click_rule) in [false, true].into_iter().enumerate() {
+        let source = "上文\n\n---\n\n下文\n";
+        let (mut app, dir) = live_doc(&format!("md-rule-shift-{index}"), source);
+        app.focus = Focus::Editor;
+        app.start_live_editing();
+        put_caret(&mut app, "上文", true);
+        let anchor = app.editor.active().unwrap().selection.head;
+        app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        if click_rule {
+            let (hit, _) = rendered_rule(&app).unwrap();
+            super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+        } else {
+            app.press_editor_key(NamedKey::ArrowDown);
+        }
+        app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+        settle(&mut app);
+        assert!(app.selected_markdown_rule().is_none());
+        let selection = app.editor.active().unwrap().selection;
+        assert_eq!(selection.anchor, anchor);
+        assert!(!selection.is_empty());
+        assert_eq!(doc_text(&app), source);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn backspace_removes_only_the_selected_rule_and_undo_restores_it() {
+    for (ending_index, ending) in ["\n", "\r\n"].into_iter().enumerate() {
+        for (rule_index, rule) in ["---", "***", "___", "- - -"].into_iter().enumerate() {
+            let source = format!("前文{ending}{ending}{rule}{ending}{ending}后文{ending}");
+            let (mut app, dir) = live_doc(
+                &format!("md-rule-backspace-{ending_index}-{rule_index}"),
+                &source,
+            );
+            let (hit, at) = rendered_rule(&app).unwrap();
+            super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+            settle(&mut app);
+            assert_rule_selected(&app, at, rule);
+            let selected = app.editor.active().unwrap().selection;
+            app.press_editor_key(NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), source.replacen(rule, "", 1));
+            assert!(rendered_rule(&app).is_none());
+            assert!(app.selected_markdown_rule().is_none());
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert_rule_selected(&app, at, rule);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn rule_deletion_preserves_containers_and_does_not_remove_a_following_rule() {
+    for (index, source) in [
+        "前文\n\n---",
+        "> ---\r\n>\r\n> 后文\r\n",
+        "---\n\n***\n\n后文\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut app, dir) = live_doc(&format!("md-rule-delete-boundary-{index}"), source);
+        let (hit, at) = rendered_rule(&app).unwrap();
+        super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+        settle(&mut app);
+        assert_rule_selected(&app, at, "---");
+        let selected = app.editor.active().unwrap().selection;
+        app.press_editor_key(NamedKey::Backspace);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source.replacen("---", "", 1));
+        app.run(winc_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, selected);
+        assert_rule_selected(&app, at, "---");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn enter_after_a_selected_rule_preserves_it_and_undo_restores_selection() {
+    for (index, ending) in ["\n", "\r\n"].into_iter().enumerate() {
+        for (orientation, reverse) in [false, true].into_iter().enumerate() {
+            let source = format!("---{ending}");
+            let (mut app, dir) = live_doc(
+                &format!("md-rule-selected-enter-{index}-{orientation}"),
+                &source,
+            );
+            let (hit, at) = rendered_rule(&app).unwrap();
+            super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+            settle(&mut app);
+            assert_rule_selected(&app, at, "---");
+            if reverse {
+                let doc = app.editor.active_mut().unwrap();
+                doc.selection = winc_core::Selection::new(doc.selection.head, doc.selection.anchor);
+                settle(&mut app);
+            }
+            let selected = app.editor.active().unwrap().selection;
+            assert_eq!(app.selected_markdown_rule(), Some(at..at + 3));
+            assert!(app.ime.cursor.is_none());
+            enter(&mut app);
+            assert_eq!(doc_text(&app), format!("---{ending}{ending}"));
+            assert!(app.selected_markdown_rule().is_none());
+            assert!(app.live_leaf().unwrap().prose);
+            app.run(winc_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert_eq!(app.selected_markdown_rule(), Some(at..at + 3));
+            assert!(app.ime.cursor.is_none());
+            assert!(app.motion.caret_motion.is_none());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn a_selected_rule_uses_the_preview_caret_color_and_hides_the_input_caret() {
+    let source = "前文\n\n---\n\n后文\n";
+    let (mut app, dir) = live_doc("md-rule-outline-caret-color", source);
+    let mut config = app.config.clone();
+    config.theme = Some(winc_config::ThemeChoice::Light);
+    config.light_theme = Some("winc-day".into());
+    config
+        .theme_colors
+        .entry("winc-day".into())
+        .or_default()
+        .insert("markdown_caret".into(), 0xe31fb3ff);
+    config.smooth_caret_enabled = Some(true);
+    config.smooth_caret_movement = Some(winc_config::SmoothCaret::Gliding);
+    app.adopt_config(config);
+    app.focus = Focus::Editor;
+    app.window.focused = true;
+    app.start_live_editing();
+    put_caret(&mut app, "前文", true);
+    app.blink.visible = true;
+    app.preview.markdown.motion = None;
+    paint(&mut app);
+    assert!(app.ime.cursor.is_some(), "先确认普通正文确实绘制输入光标");
+    assert!(app.motion.caret_motion.is_some());
+    assert_eq!(
+        ColorKey::MarkdownCaret.get(&app.palette),
+        Color::hex(0xe31fb3)
+    );
+    let (hit, at) = rendered_rule(&app).unwrap();
+    let before = rule_outline_pixels(&app, hit);
+    assert!(!before.0);
+    super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
+    settle(&mut app);
+    assert_rule_selected(&app, at, "---");
+    let after = rule_outline_pixels(&app, hit);
+    assert!(after.0, "轮廓采用预览输入光标的主题颜色");
+    assert_eq!(after.1, before.1, "选中结构块只绘轮廓，不填满分隔线");
+    assert_eq!(doc_text(&app), source);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -150,7 +371,7 @@ fn nested_rule_markers_keep_the_caret_on_the_line_between_quoted_paragraphs() {
             super::click(&mut app, (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0));
             settle(&mut app);
             assert_eq!(rendered_rule(&app), Some((hit, at)));
-            assert_eq!(app.live_caret_source(), Some(at));
+            assert_rule_selected(&app, at, "---");
             assert_rule_caret(&app, hit, at);
             assert_rule_caret(&app, hit, at + 3);
             put_caret(&mut app, "---", true);
@@ -180,6 +401,7 @@ fn clicking_setext_titles_and_code_hyphens_keeps_their_own_preview() {
         super::click(&mut app, point);
         settle(&mut app);
         assert!(rendered_rule(&app).is_none());
+        assert!(app.selected_markdown_rule().is_none());
         assert_eq!(doc_text(&app), source);
         assert_eq!(
             crate::app::preview::markdown::laid::full_text(&app).as_deref(),

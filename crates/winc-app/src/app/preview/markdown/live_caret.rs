@@ -988,6 +988,22 @@ impl App {
         if moved.is_none() && down && !extend && self.live_append_paragraph() {
             return;
         }
+        if !extend && by.is_none() {
+            let rule_target = moved.or_else(|| {
+                self.editor.active()?.text().rope().map(
+                    |rope| {
+                        if down { rope.len_bytes() } else { 0 }
+                    },
+                )
+            });
+            if let Some(source) = rule_target
+                && self.select_markdown_rule_at(source)
+            {
+                let head = self.editor.active().map_or(0, |doc| doc.selection.head);
+                self.preview.markdown.goal = Some((goal, head));
+                return;
+            }
+        }
         // 仍在原来的行上（已是第一行或最后一行）时，移到文档的开头或末尾。
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -1042,6 +1058,9 @@ impl App {
         };
         let count = self.click_count(x, y);
         let shift = self.pointer.modifiers.shift_key();
+        if !shift && self.select_markdown_rule_at(source) {
+            return;
+        }
         let upstream = count == 1 && self.live_row_affinity(source, y);
         let Some(line_span) = self.live_line_span(source) else {
             return;

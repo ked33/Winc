@@ -466,6 +466,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 字之后才显示光标；刚打开、只是阅读时不显示，光标停在文首也不会落在居中的图片旁边。
     let editing = app.live_caret_shown();
     let resizable = app.markdown_live();
+    let selected_rule = app.selected_markdown_rule();
     let live_caret = resizable
         .then(|| app.live_caret_source())
         .flatten()
@@ -912,7 +913,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } if overlay.is_none() => {
                         toolbar = Some((fixed(&strip.unwrap_or(*rect)), *align));
                     }
-                    Item::Table { .. } | Item::Spot { .. } => {}
+                    Item::Table { .. } => {}
+                    Item::Spot {
+                        rect,
+                        at: (_, source),
+                    } => {
+                        if selected_rule.as_ref().is_some_and(|rule| {
+                            rule.start == laid.ranges[i].start + *source as usize
+                        }) {
+                            let outline = at(rect).inset(0.5, 0.5);
+                            if outline.w > 0.0 && outline.h > 0.0 {
+                                let strokes = Stroke::rounded_rect(outline, 0.0);
+                                frame.stroke(&strokes, 1.0, ColorKey::MarkdownCaret.get(p), area);
+                            }
+                        }
+                    }
                     Item::Code {
                         rect,
                         text,
@@ -1069,47 +1084,50 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let composing = composing.filter(|_| inline);
     // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
     // 滑动过程中随所在的块移动。
-    let live_point = live_caret.map(|source| {
-        let in_preedit = composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-        let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
-            0.0,
-            pad,
-            (key.base * 0.85 * 1.4).round(),
-        ));
-        let shift = motion.as_ref().map_or(0.0, |m| {
-            let Some(b) = laid
-                .ranges
-                .iter()
-                .rposition(|r| r.start <= source && source <= r.end)
-            else {
-                return 0.0;
+    let live_point = live_caret
+        .filter(|_| selected_rule.is_none())
+        .map(|source| {
+            let in_preedit =
+                composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
+            let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
+                0.0,
+                pad,
+                (key.base * 0.85 * 1.4).round(),
+            ));
+            let shift = motion.as_ref().map_or(0.0, |m| {
+                let Some(b) = laid
+                    .ranges
+                    .iter()
+                    .rposition(|r| r.start <= source && source <= r.end)
+                else {
+                    return 0.0;
+                };
+                // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
+                let below = laid.blocks[b]
+                    .block
+                    .preview
+                    .map(|(_, top)| top + laid.tops[b] + pad);
+                let inner = m
+                    .inner(b)
+                    .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
+                m.offset(b) + inner.map_or(0.0, |(_, d)| d)
+            });
+            let pinned = sticky.as_ref().map_or(0.0, |head| {
+                head.caret_shift((x, y, h), left, area.y - scroll)
+            });
+            let point = (x, y + if pinned != 0.0 { pinned } else { shift }, h);
+            // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
+            let body = Font::new(PROSE_FONT, key.base);
+            let font = match blank {
+                true => Some(body),
+                false => font_at(&laid, source),
             };
-            // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
-            let below = laid.blocks[b]
-                .block
-                .preview
-                .map(|(_, top)| top + laid.tops[b] + pad);
-            let inner = m
-                .inner(b)
-                .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
-            m.offset(b) + inner.map_or(0.0, |(_, d)| d)
+            let shape = match inline {
+                true => Composing::Inline(in_preedit.is_some()),
+                false => Composing::Over(font),
+            };
+            (point, shape, pinned != 0.0)
         });
-        let pinned = sticky.as_ref().map_or(0.0, |head| {
-            head.caret_shift((x, y, h), left, area.y - scroll)
-        });
-        let point = (x, y + if pinned != 0.0 { pinned } else { shift }, h);
-        // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
-        let body = Font::new(PROSE_FONT, key.base);
-        let font = match blank {
-            true => Some(body),
-            false => font_at(&laid, source),
-        };
-        let shape = match inline {
-            true => Composing::Inline(in_preedit.is_some()),
-            false => Composing::Over(font),
-        };
-        (point, shape, pinned != 0.0)
-    });
     md.layout = Some(laid);
     md.motion = motion;
     if trace_outlines {
@@ -1197,6 +1215,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             });
     } else if owns_caret {
         app.caret_hidden();
+        if selected_rule.is_some() {
+            app.ime.cursor = None;
+        }
     }
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewControls);
