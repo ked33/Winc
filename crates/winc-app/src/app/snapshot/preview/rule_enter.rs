@@ -124,7 +124,7 @@ fn a_clicked_standalone_rule_stays_rendered_and_can_be_deleted_and_undone() {
     assert!(rendered_rule(&app).is_none());
     assert_eq!(
         crate::app::preview::markdown::laid::full_text(&app).as_deref(),
-        Some("--")
+        Some("--\n")
     );
     app.run(winc_editor::Command::Undo);
     settle(&mut app);
