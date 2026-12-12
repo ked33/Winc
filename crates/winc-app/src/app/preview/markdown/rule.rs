@@ -127,6 +127,23 @@ impl App {
                     .is_some_and(|leaf| !leaf.prose && !leaf.table)
                 && self.select_markdown_rule_at(caret);
         }
+        if empty {
+            let line = rope.byte_to_line(caret);
+            if !rule_marker_line(rope, line) {
+                let Some(mut above) = line.checked_sub(1) else {
+                    return false;
+                };
+                if rule_separator_line(rope, above) {
+                    let Some(previous) = above.checked_sub(1) else {
+                        return false;
+                    };
+                    above = previous;
+                }
+                if !rule_marker_line(rope, above) {
+                    return false;
+                }
+            }
+        }
         // 连续退格和撤销可以先于重绘；只在可能的节点/段首边界上同步当前 AST。
         if !self.refresh_live_parse(true) {
             return false;
@@ -586,6 +603,25 @@ fn rule_separator_line(rope: &ropey::Rope, line: usize) -> bool {
     source_line(rope, line)
         .chars()
         .all(|c| c.is_whitespace() || c == '>')
+}
+
+/// 只作解析前的廉价筛选，最终仍由 AST 区分分隔线、Setext、代码和容器。
+fn rule_marker_line(rope: &ropey::Rope, line: usize) -> bool {
+    let row = source_line(rope, line);
+    let row = row.trim_end();
+    let Some(marker) = row
+        .bytes()
+        .next_back()
+        .filter(|b| matches!(b, b'-' | b'*' | b'_'))
+    else {
+        return false;
+    };
+    row.bytes()
+        .rev()
+        .take_while(|&b| b == marker || matches!(b, b' ' | b'\t'))
+        .filter(|&b| b == marker)
+        .count()
+        >= 3
 }
 
 fn rule_blank_line(rope: &ropey::Rope, line: usize, depth: usize) -> bool {
