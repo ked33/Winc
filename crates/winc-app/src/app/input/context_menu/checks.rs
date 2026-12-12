@@ -135,9 +135,6 @@ impl App {
         if command == MenuCommand::MarkdownLineNumbers {
             return Some(self.markdown_line_numbers_on());
         }
-        if command == MenuCommand::MarkdownSourceLineNumbers {
-            return Some(self.markdown_source_line_numbers_on());
-        }
         // 日志的作者筛选：现在用着的那一项。
         let query = self.log_view().map(|v| &v.query);
         if let MenuCommand::FormRemote(i) = command {

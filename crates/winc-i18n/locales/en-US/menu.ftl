@@ -135,7 +135,6 @@ menu-filter-no-match = No matches
 menu-markdown-format = Format
 menu-text-width = Text Width
 menu-markdown-code-line-numbers = Code Block Line Numbers
-menu-markdown-line-numbers = Show Line Numbers
 menu-add-bookmark = Add Bookmark
 menu-remove-bookmark = Remove Bookmark
 menu-detect-language = Detect from File Name

@@ -689,8 +689,6 @@ pub enum MenuCommand {
     RevealSource,
     /// Markdown 预览：代码块内部行号（显示时打勾）。
     MarkdownLineNumbers,
-    /// 可编辑 Markdown 预览：左侧行号（默认隐藏，显示时打勾）。
-    MarkdownSourceLineNumbers,
     /// 终端：查找。
     TerminalFind,
     /// 终端：清屏和回滚缓冲。

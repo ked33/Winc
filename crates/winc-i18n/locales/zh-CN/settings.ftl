@@ -1179,8 +1179,8 @@ settings-alt-wheel-acceleration-desc = 启用后，按住 Alt（macOS 为 Option
 theme-color-syntax_interpolation-name = 字符串插值
 theme-color-syntax_interpolation-description = 字符串中嵌入的表达式。
 
-settings-markdown-source-line-numbers = 原文行号
-settings-markdown-source-line-numbers-desc = 在可编辑 Markdown 预览左侧显示原文行号，默认隐藏。
+settings-markdown-source-line-numbers = 预览模式下显示行号
+settings-markdown-source-line-numbers-desc = 在可编辑 Markdown 预览左侧显示原文行号。默认关闭，关闭后不为行号预留正文宽度。
 
 theme-color-diff_modified_head-name = 差异修改冲突标题底色
 theme-color-diff_modified_head-description = 合并冲突中修改一方标题条的底色

@@ -252,7 +252,6 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SelectAll => t!("cmd-select-all"),
         MenuCommand::RevealSource => t!("menu-reveal-source"),
         MenuCommand::MarkdownLineNumbers => t!("menu-markdown-code-line-numbers"),
-        MenuCommand::MarkdownSourceLineNumbers => t!("menu-markdown-line-numbers"),
         MenuCommand::TerminalFind => t!("cmd-find"),
         MenuCommand::TerminalClear => t!("menu-terminal-clear"),
         MenuCommand::TerminalMaximize => t!("menu-terminal-maximize"),

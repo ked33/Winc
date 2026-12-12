@@ -536,7 +536,6 @@ impl App {
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
-                    MenuEntry::Item(MenuCommand::MarkdownSourceLineNumbers, true),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                     MenuEntry::Separator,
                     MenuEntry::Item(

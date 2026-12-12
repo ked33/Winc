@@ -143,17 +143,12 @@ fn code_point(app: &App) -> (f32, f32) {
     panic!("测试文档应包含代码块");
 }
 
-/// 从实际预览右键菜单切换显示选项，重新打开菜单以使用当前文档目标。
-fn toggle_preview_option(app: &mut App, command: MenuCommand) {
-    let area = app.preview.markdown.area;
-    let point = if command == MenuCommand::MarkdownLineNumbers {
-        code_point(app)
-    } else {
-        (area.x + area.w / 2.0, area.y + 40.0)
-    };
+/// 从代码块内部的实际右键菜单切换行号，重新打开菜单以使用当前文档目标。
+fn toggle_code_line_numbers(app: &mut App) {
+    let point = code_point(app);
     right_click(app, point);
-    assert!(menu_commands(app).contains(&(command, true)));
-    app.run_menu_command(command);
+    assert!(menu_commands(app).contains(&(MenuCommand::MarkdownLineNumbers, true)));
+    app.run_menu_command(MenuCommand::MarkdownLineNumbers);
     settle(app);
 }
 
@@ -179,22 +174,23 @@ fn code_line_number_option_follows_the_clicked_code_block_instead_of_the_caret()
                 .iter()
                 .any(|(command, _)| { *command == MenuCommand::MarkdownLineNumbers })
         );
-        assert_eq!(
-            body_commands.contains(&(MenuCommand::MarkdownSourceLineNumbers, true)),
-            app.markdown_live()
-        );
-
         let inside = code_point(&app);
         right_click(&mut app, inside);
-        assert!(menu_commands(&app).contains(&(MenuCommand::MarkdownLineNumbers, true)));
+        let code_commands = menu_commands(&app);
+        assert!(code_commands.contains(&(MenuCommand::MarkdownLineNumbers, true)));
+        for commands in [&body_commands, &code_commands] {
+            assert!(commands.iter().all(|(command, _)| {
+                !matches!(command.label(), "显示行号" | "Show Line Numbers")
+            }));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
-/// 预览左侧行号默认隐藏；右键开关同时控制行号留白，且不修改代码块内部行号。
+/// 预览左侧行号默认隐藏；设置开关同时控制行号留白，且不修改代码块内部行号。
 #[test]
-fn source_line_numbers_default_to_hidden_and_toggle_from_the_preview_menu() {
-    let (mut app, dir) = notes("md-source-number-menu", PreviewMode::Preview);
+fn source_line_numbers_default_to_hidden_and_toggle_from_settings() {
+    let (mut app, dir) = notes("md-source-number-settings", PreviewMode::Preview);
     assert_eq!(app.config.markdown_source_line_numbers, None);
     app.config.markdown_toc = Some(true);
     app.toggle_sidebar();
@@ -208,12 +204,13 @@ fn source_line_numbers_default_to_hidden_and_toggle_from_the_preview_menu() {
     let code_numbers = |app: &App| app.preview.markdown.layout.as_ref().unwrap().key.numbers;
     let without_source = geometry(&app);
     assert_eq!(app.hits.markdown_numbers, 0.0);
-    assert!(!app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(!app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert!(code_numbers(&app) && app.menu_checked(MenuCommand::MarkdownLineNumbers));
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownSourceLineNumbers);
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
     assert_eq!(app.config.markdown_source_line_numbers, Some(true));
-    assert!(app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(app.switch_on(Setting::MarkdownSourceLineNumbers));
     let source_room = app.hits.markdown_numbers;
     assert!(source_room > 0.0);
     let with_source = geometry(&app);
@@ -221,40 +218,42 @@ fn source_line_numbers_default_to_hidden_and_toggle_from_the_preview_menu() {
     assert!(code_numbers(&app));
     assert_eq!(app.config.markdown_line_numbers, None);
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownLineNumbers);
+    toggle_code_line_numbers(&mut app);
     assert_eq!(app.config.markdown_line_numbers, Some(false));
     assert!(!code_numbers(&app));
-    assert!(app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert_eq!(app.hits.markdown_numbers, source_room);
     assert_eq!(geometry(&app), with_source);
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownSourceLineNumbers);
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
     assert_eq!(app.config.markdown_source_line_numbers, Some(false));
-    assert!(!app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(!app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert_eq!(app.hits.markdown_numbers, 0.0);
     assert_eq!(geometry(&app), without_source);
     assert!(!code_numbers(&app));
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownLineNumbers);
+    toggle_code_line_numbers(&mut app);
     assert!(code_numbers(&app));
     assert_eq!(app.config.markdown_source_line_numbers, Some(false));
     assert_eq!(app.hits.markdown_numbers, 0.0);
     assert_eq!(geometry(&app), without_source);
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownSourceLineNumbers);
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
     let mut reset = app.config.clone();
     reset.markdown_source_line_numbers = None;
     app.adopt_config(reset);
     settle(&mut app);
     assert_eq!(app.config.markdown_source_line_numbers, None);
-    assert!(!app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(!app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert_eq!(app.hits.markdown_numbers, 0.0);
     assert_eq!(geometry(&app), without_source);
     assert!(code_numbers(&app));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 取消预览行号时清除左侧墨迹；未配置默认值与显式关闭得到相同的画面。
+/// 预览行号占用正文左侧的一列；取消后该区域恢复到默认隐藏时的画面。
 #[test]
 fn disabling_source_line_numbers_restores_the_preview_gutter_pixels() {
     let (mut app, dir) = live_doc("md-source-number-pixels", "第一段\n\n第二段\n\n第三段\n");
@@ -262,8 +261,9 @@ fn disabling_source_line_numbers_restores_the_preview_gutter_pixels() {
     assert_eq!(app.hits.markdown_numbers, 0.0);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
     let area = app.preview.markdown.area;
-    let x0 = ((laid.left - 40.0).max(area.x + 4.0) * SCALE).ceil() as usize;
-    let x1 = ((laid.left - 4.0) * SCALE).floor() as usize;
+    // 开启行号后正文右移，行号绘制在原正文左边缘，而不是默认正文左侧的空白中。
+    let x0 = ((laid.left + 4.0).max(area.x + 4.0) * SCALE).ceil() as usize;
+    let x1 = ((laid.left + 36.0).min(area.right()) * SCALE).floor() as usize;
     let y0 = ((area.y + laid.pad).max(area.y) * SCALE).ceil() as usize;
     let y1 = ((area.y + laid.pad + laid.height).min(area.bottom()) * SCALE).floor() as usize;
     assert!(x0 < x1 && y0 < y1);
@@ -279,16 +279,56 @@ fn disabling_source_line_numbers_restores_the_preview_gutter_pixels() {
     };
     let hidden = samples(&app);
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownSourceLineNumbers);
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
     assert!(app.hits.markdown_numbers > 0.0);
-    assert!(app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert_ne!(samples(&app), hidden, "开启预览行号后应绘制左侧行号");
 
-    toggle_preview_option(&mut app, MenuCommand::MarkdownSourceLineNumbers);
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
     assert_eq!(app.config.markdown_source_line_numbers, Some(false));
     assert_eq!(app.hits.markdown_numbers, 0.0);
-    assert!(!app.menu_checked(MenuCommand::MarkdownSourceLineNumbers));
+    assert!(!app.switch_on(Setting::MarkdownSourceLineNumbers));
     assert_eq!(samples(&app), hidden, "取消后应清除原文行号墨迹");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 默认标准正文在关闭预览行号时使用完整宽度；开启后只扣除一列，取消后完全恢复。
+#[test]
+fn the_default_body_width_recovers_the_source_number_column() {
+    let (mut app, dir) = live_doc("md-source-number-standard", "第一段\n\n第二段\n");
+    assert_eq!(app.config.markdown_text_width, None);
+    assert_eq!(app.config.markdown_source_line_numbers, None);
+    app.config.markdown_toc = Some(false);
+    app.config.markdown_drag = Some(false);
+    app.toggle_sidebar();
+    settle(&mut app);
+
+    let geometry = |app: &App| {
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        (laid.left, laid.key.width, laid.key.bleed)
+    };
+    let hidden = geometry(&app);
+    assert_eq!(hidden.1, MAX_WIDTH);
+    assert_eq!(app.hits.markdown_numbers, 0.0);
+
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
+    let room = app.hits.markdown_numbers;
+    let shown = geometry(&app);
+    assert!(room > 0.0);
+    assert_eq!(shown.0, hidden.0 + room);
+    assert_eq!(shown.1, (MAX_WIDTH - room).floor());
+    assert!(shown.1 < hidden.1);
+    assert_eq!(app.config.markdown_text_width, None);
+
+    app.settings_toggle(Setting::MarkdownSourceLineNumbers);
+    settle(&mut app);
+    assert_eq!(app.config.markdown_source_line_numbers, Some(false));
+    assert_eq!(app.hits.markdown_numbers, 0.0);
+    assert_eq!(geometry(&app), hidden);
+    assert_eq!(app.config.markdown_text_width, None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

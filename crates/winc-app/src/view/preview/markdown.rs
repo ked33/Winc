@@ -180,17 +180,24 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let numbers = number_room(app, frame);
     let narrowed = |to: f32| (area.right() - pad - to).floor();
     let outline = app.markdown_toc_on() && has_outline(&parsed);
-    let bars = area.x + TOC_ROOM + numbers;
-    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN + numbers;
-    let pinned = outline && app.state.markdown_toc_pinned && narrowed(pushed) >= TOC_PINNED_BODY;
+    let bars = area.x + TOC_ROOM;
+    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
+    let pinned =
+        outline && app.state.markdown_toc_pinned && narrowed(pushed + numbers) >= TOC_PINNED_BODY;
     let (mut left, mut width) = match (outline, pinned) {
         (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
         (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
     let handles = drag::shows_handles(app);
+    // 行号只占用一次正文宽度预算；关闭时归还全部宽度，标准正文宽度也遵循同一规则。
+    let source_width = (width - numbers).max(1.0).floor();
     if handles {
         (left, width) = drag_view::make_room(numbers, (left, width), area.right() - pad);
+        width = width.min(source_width);
+    } else {
+        left += numbers;
+        width = source_width;
     }
     app.hits.markdown_numbers = numbers;
     // 比正文宽的表格占用两侧留白，左侧让出行号、拖动把手和钉住的标题列表；标题指示条浮在

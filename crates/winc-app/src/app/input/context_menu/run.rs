@@ -162,9 +162,6 @@ impl App {
                     MenuCommand::MarkdownLineNumbers => {
                         self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
                     }
-                    MenuCommand::MarkdownSourceLineNumbers => {
-                        self.settings_toggle(crate::layout::Setting::MarkdownSourceLineNumbers);
-                    }
                     MenuCommand::Table(op) => {
                         self.live_table_tool(op);
                     }
