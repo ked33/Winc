@@ -988,14 +988,16 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        self.live_rule_delete() || self.live_image_backspace() || self.live_backspace_from(None)
+        self.live_rule_backspace(true)
+            || self.live_image_backspace()
+            || self.live_backspace_from(None)
     }
 
     /// 普通及按词退格共用：删除最后的可见文字时同步去掉空格式，避免留下标记残片。
     pub(in crate::app) fn live_format_backspace(&mut self, word: bool) -> bool {
         use winc_preview::markdown::format::{HiddenMarks, is_mark};
 
-        if self.live_rule_delete() || self.live_image_backspace() {
+        if self.live_rule_backspace(!word) || self.live_image_backspace() {
             return true;
         }
         if !self.markdown_live() {
@@ -1432,7 +1434,7 @@ impl App {
     /// 时不合并，光标移到下一块的开头。有选区、有多个光标、光标不在行尾、或解析结果不是当前
     /// 版本时返回 `false`，按普通删除处理。
     pub(super) fn live_delete(&mut self) -> bool {
-        if self.live_rule_delete() || self.live_fenced_delete() {
+        if self.live_rule_backspace(false) || self.live_fenced_delete() {
             return true;
         }
         if self.live_leaf().is_none_or(|l| !l.prose) {

@@ -920,8 +920,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         if selected_rule.as_ref().is_some_and(|rule| {
                             rule.start == laid.ranges[i].start + *source as usize
-                        }) {
-                            let outline = at(rect).inset(0.5, 0.5);
+                        }) && let Some(Item::Fill { rect: line, .. }) =
+                            k.checked_sub(1).and_then(|k| block.items.get(k))
+                            && line.w == rect.w
+                            && line.h < rect.h
+                        {
+                            // 点击区域包含上下留白，轮廓只包住实际分隔线。
+                            let outline = at(line).inset(0.5, 0.5);
                             if outline.w > 0.0 && outline.h > 0.0 {
                                 let strokes = Stroke::rounded_rect(outline, 0.0);
                                 frame.stroke(&strokes, 1.0, ColorKey::MarkdownCaret.get(p), area);
