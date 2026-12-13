@@ -33,7 +33,7 @@ enum PaneMotion {
         clock: Clock,
     },
     Curve {
-        curve: ScrollCurve,
+        curve: Box<ScrollCurve>,
         started: Instant,
         #[cfg(test)]
         frozen: Option<Duration>,
@@ -62,7 +62,12 @@ impl PaneGlide {
         Self {
             target,
             motion: PaneMotion::Curve {
-                curve: ScrollCurve::scalar(f64::from(from), f64::from(to), style, 1.0),
+                curve: Box::new(ScrollCurve::scalar(
+                    f64::from(from),
+                    f64::from(to),
+                    style,
+                    1.0,
+                )),
                 started: Instant::now(),
                 #[cfg(test)]
                 frozen: None,
@@ -85,7 +90,7 @@ impl PaneGlide {
         Self {
             target,
             motion: PaneMotion::Curve {
-                curve,
+                curve: Box::new(curve),
                 started: Instant::now(),
                 frozen: Some(elapsed),
             },
@@ -161,7 +166,12 @@ impl PaneGlide {
             }
             _ => {
                 self.motion = PaneMotion::Curve {
-                    curve: ScrollCurve::scalar(f64::from(shown), f64::from(to), style, 1.0),
+                    curve: Box::new(ScrollCurve::scalar(
+                        f64::from(shown),
+                        f64::from(to),
+                        style,
+                        1.0,
+                    )),
                     started: Instant::now(),
                     #[cfg(test)]
                     frozen: None,

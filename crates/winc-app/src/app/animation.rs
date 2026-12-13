@@ -248,11 +248,6 @@ impl Clock {
         from + (to - from) * self.progress()
     }
 
-    /// 返回滚动位置（显示行）从 `from` 过渡到 `to` 在当前进度下的值。
-    pub fn between_rows(&self, from: f64, to: f64) -> f64 {
-        from + (to - from) * f64::from(self.progress())
-    }
-
     /// 返回淡出途中的不透明度：按未加缓动的进度从 1 平滑降到 0。
     pub fn fade_out(&self) -> f32 {
         1.0 - stage(self.linear(), 0.0, 1.0)

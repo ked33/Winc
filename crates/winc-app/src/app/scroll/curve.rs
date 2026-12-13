@@ -409,6 +409,7 @@ impl ScrollCurve {
     }
 
     /// 曲线的总时长（从初始起点计）。
+    #[cfg(test)]
     pub(crate) fn duration(&self) -> Duration {
         self.total_duration
     }

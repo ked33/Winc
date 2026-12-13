@@ -99,7 +99,7 @@ fn impulse_retarget_preserves_velocity_same_direction_and_zeroes_reverse() {
     let vel_before = (curve.scalar_value(t + eps) - pos_before) / eps.as_secs_f64();
 
     // 同向延长目标：起点连续且瞬时速度保持连续。
-    curve.update_target(t, 400.0);
+    curve.update_target(t, (0.0, 400.0));
     assert!((curve.scalar_value(t) - pos_before).abs() < 1e-6);
     let vel_after = (curve.scalar_value(t + eps) - curve.scalar_value(t)) / eps.as_secs_f64();
     assert!(
@@ -110,7 +110,7 @@ fn impulse_retarget_preserves_velocity_same_direction_and_zeroes_reverse() {
     // 反向重定目标：不产生沿原方向的橡皮筋过冲。
     let t2 = Duration::from_millis(120);
     let at_reverse = curve.scalar_value(t2);
-    curve.update_target(t2, at_reverse - 120.0);
+    curve.update_target(t2, (0.0, at_reverse - 120.0));
     let next = curve.scalar_value(t2 + Duration::from_millis(10));
     assert!(next <= at_reverse + 1e-6, "at={at_reverse} next={next}");
 }
