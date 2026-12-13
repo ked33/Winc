@@ -7,6 +7,8 @@ use super::*;
 
 use winc_editor::Document;
 
+use crate::app::scroll::curve::{CurveStyle, ScrollCurve};
+
 /// 触发平滑滚动的最小滚动距离（显示行）。
 ///
 /// 键入或上下移动光标通常只滚动一两行，此时直接到达；否则连续按方向键时画面会滞后于光标。
@@ -16,21 +18,109 @@ pub(crate) const TYPEWRITER_MIN: f64 = 0.05;
 
 /// 编辑区平滑滚动的状态。
 ///
-/// 文档的滚动位置已经是目标，绘制时按时钟从 `from` 插值到目标。
+/// 文档的滚动位置已经是目标，绘制时按速度连续的 `ScrollCurve` 从当前位置过渡到目标。
 #[derive(Debug, Clone)]
 pub struct ScrollGlide {
     /// 正在滚动的文档；切换标签页后停止平滑滚动。
     pub doc: DocumentId,
-    /// 开始时屏幕上的滚动位置（显示行）。
-    pub from: f64,
-    /// 本次平滑滚动的时钟。
-    pub clock: Clock,
+    /// 以显示行为单位的滚动曲线（`px_per_unit` 为行高）。
+    curve: ScrollCurve,
+    /// 动画起始时刻。
+    started: Instant,
+    /// 测试中固定的已用时间，使采样不依赖墙钟。
+    #[cfg(test)]
+    frozen: Option<Duration>,
 }
 
 impl ScrollGlide {
+    /// 创建面向文档 `doc`、从 `from` 滚向 `to`（显示行）的平滑滚动状态。
+    pub(crate) fn new(
+        doc: DocumentId,
+        from: f64,
+        to: f64,
+        style: CurveStyle,
+        line_height: f32,
+    ) -> Self {
+        Self {
+            doc,
+            curve: ScrollCurve::scalar(from, to, style, f64::from(line_height)),
+            started: Instant::now(),
+            #[cfg(test)]
+            frozen: None,
+        }
+    }
+
+    /// 供测试构造已用时间固定的编辑区过渡，不依赖墙钟等待。
+    #[cfg(test)]
+    pub(crate) fn frozen(
+        doc: DocumentId,
+        from: f64,
+        to: f64,
+        style: CurveStyle,
+        line_height: f32,
+        duration: Duration,
+        elapsed: Duration,
+    ) -> Self {
+        let mut curve = ScrollCurve::scalar(from, to, style, f64::from(line_height));
+        curve.override_segment_duration(duration);
+        Self {
+            doc,
+            curve,
+            started: Instant::now(),
+            frozen: Some(elapsed),
+        }
+    }
+
+    fn elapsed(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(at) = self.frozen {
+            return at;
+        }
+        self.started.elapsed()
+    }
+
     /// 返回目标位置为 `to`（显示行）时此刻屏幕上的滚动位置。
     pub(crate) fn shown(&self, to: f64) -> f64 {
-        self.clock.between_rows(self.from, to)
+        let pos = self.curve.scalar_value(self.elapsed());
+        let goal = self.curve.target().1;
+        if (goal - to).abs() < 1e-6 {
+            pos
+        } else {
+            let start = self.curve.initial().1;
+            let span = goal - start;
+            if span.abs() < 1e-9 {
+                to
+            } else {
+                let ratio = ((pos - start) / span).clamp(0.0, 1.0);
+                start + (to - start) * ratio
+            }
+        }
+    }
+
+    /// 返回曲线是否已收敛到目标位置。
+    pub(crate) fn done(&self) -> bool {
+        self.curve.is_done(self.elapsed())
+    }
+
+    /// 平移曲线起点与终点（显示行），保持形状与速度不变。
+    pub(crate) fn shift(&mut self, delta: f64) {
+        self.curve.apply_adjustment((0.0, delta));
+    }
+
+    /// 将进行中的过渡重定目标到 `to`（显示行）；曲线风格未变时保持一阶速度连续。
+    fn retarget(&mut self, to: f64, style: CurveStyle, line_height: f32) {
+        let elapsed = self.elapsed();
+        if self.curve.style() == style {
+            self.curve.update_target(elapsed, (0.0, to));
+        } else {
+            let shown = self.curve.scalar_value(elapsed);
+            self.curve = ScrollCurve::scalar(shown, to, style, f64::from(line_height));
+            self.started = Instant::now();
+            #[cfg(test)]
+            {
+                self.frozen = None;
+            }
+        }
     }
 }
 
@@ -165,28 +255,29 @@ impl App {
     }
 
     /// 视口以上的内容变高、变矮，文档 `doc` 的滚动位置随之移动了 `delta` 行后调用：正在进行的
-    /// 平滑滚动的起点一起移动，屏幕上的内容不跳。
+    /// 平滑滚动的起点与目标一起移动，屏幕上的内容不跳。
     pub(in crate::app) fn shift_scroll_glide(&mut self, doc: DocumentId, delta: f64) {
         if let Some(glide) = self.scroll.glide.as_mut().filter(|g| g.doc == doc) {
-            glide.from += delta;
+            glide.shift(delta);
         }
     }
 
     /// 在编辑区纵向滚动位置从 `from` 变为当前值后调用，距离较远时启动平滑滚动。
     ///
     /// 距离不小于 [`GLIDE_MIN_ROWS`] 行时按 [`ScrollGlide`] 平滑滚动，否则直接到达目标。
-    /// 已在滚动时从屏幕上的当前位置继续滚动，不跳回起点。
+    /// 已在滚动时从屏幕上的当前位置继续滚动并保持速度连续，不跳回起点。
     /// 文档平滑滚动关闭或没有窗口时不播放动画。
     pub(in crate::app) fn glide_scroll(&mut self, from: f64) {
-        self.glide_scroll_over(from, GLIDE_MIN_ROWS);
+        let style = CurveStyle::jump(self.wsp_active());
+        self.glide_scroll_over(from, GLIDE_MIN_ROWS, style);
     }
 
-    /// 同 [`Self::glide_scroll`]，距离不小于 `min` 行时平滑滚动。
-    fn glide_scroll_over(&mut self, from: f64, min: f64) {
+    /// 同 [`Self::glide_scroll`]，距离不小于 `min` 行时按 `style` 平滑滚动。
+    fn glide_scroll_over(&mut self, from: f64, min: f64, style: CurveStyle) {
         // 明确的键盘、查找定位接管滚动，旧滚轮和触摸惯性不能继续改变目标。
         self.scroll.wheel.glide = None;
         self.scroll.fling = None;
-        if !self.smooth_scrolling() || self.unseen() {
+        if !self.smooth_scrolling() || self.unseen() || self.window.handle.is_none() {
             self.scroll.glide = None;
             return;
         }
@@ -194,6 +285,7 @@ impl App {
             return;
         };
         let (id, to) = (doc.id, doc.scroll_line);
+        let lh = self.fonts.line_height;
         let shown = match &self.scroll.glide {
             Some(g) if g.doc == id => g.shown(from),
             _ => from,
@@ -205,16 +297,12 @@ impl App {
             }
             return;
         }
-        self.scroll.glide = self
-            .scroll_clock(crate::app::animation::SCROLL_GLIDE)
-            .map(|clock| ScrollGlide {
-                doc: id,
-                from: shown,
-                clock,
-            });
-        if self.scroll.glide.is_some() {
-            self.request_redraw();
+        if let Some(glide) = self.scroll.glide.as_mut().filter(|g| g.doc == id) {
+            glide.retarget(to, style, lh);
+        } else {
+            self.scroll.glide = Some(ScrollGlide::new(id, shown, to, style, lh));
         }
+        self.request_redraw();
     }
 
     /// 视口是否正在平滑滚动到当前文档的某一位置（跳转、居中光标）。
@@ -258,7 +346,8 @@ impl App {
             } else {
                 GLIDE_MIN_ROWS
             };
-            self.glide_scroll_over(before, min);
+            let style = CurveStyle::keyboard(self.wsp_active());
+            self.glide_scroll_over(before, min, style);
         }
     }
 

@@ -60,6 +60,7 @@ fn finished_animations_are_settled_before_the_last_frame() {
 #[test]
 fn document_scroll_is_independent_and_finishes_at_its_target() {
     use crate::app::animation::SCROLL_GLIDE;
+    use crate::app::scroll::curve::CurveStyle;
     use crate::app::scroll::{PaneGlide, ScrollGlide, ScrollTarget};
 
     let dir = sample_folder("scroll-animation-switches");
@@ -70,18 +71,26 @@ fn document_scroll_is_independent_and_finishes_at_its_target() {
     app.config.ui_animations = Some(false);
     app.set_active_scroll(80.0);
     let clock = Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE);
-    app.scroll.glide = Some(ScrollGlide {
-        doc: app.editor.active().unwrap().id,
-        from: 0.0,
-        clock,
-    });
-    for target in [ScrollTarget::Pdf, ScrollTarget::Tree] {
-        app.scroll.pane_glides.push(PaneGlide {
-            target,
-            from: 0.0,
-            clock,
-        });
-    }
+    app.scroll.glide = Some(ScrollGlide::frozen(
+        app.editor.active().unwrap().id,
+        0.0,
+        80.0,
+        CurveStyle::Impulse,
+        app.fonts.line_height,
+        SCROLL_GLIDE,
+        SCROLL_GLIDE / 2,
+    ));
+    app.scroll.pane_glides.push(PaneGlide::frozen_curve(
+        ScrollTarget::Pdf,
+        0.0,
+        400.0,
+        CurveStyle::Impulse,
+        SCROLL_GLIDE,
+        SCROLL_GLIDE / 2,
+    ));
+    app.scroll
+        .pane_glides
+        .push(PaneGlide::from_clock(ScrollTarget::Tree, 0.0, clock));
     app.preview.pdf.scroll = 400.0;
     app.settle_animations();
     assert!(app.scroll.glide.is_some());
@@ -101,11 +110,9 @@ fn document_scroll_is_independent_and_finishes_at_its_target() {
 
     // 反过来只关闭文档滚动，列表原有的界面过渡仍继续。
     app.config.ui_animations = Some(true);
-    app.scroll.pane_glides.push(PaneGlide {
-        target: ScrollTarget::Tree,
-        from: 0.0,
-        clock,
-    });
+    app.scroll
+        .pane_glides
+        .push(PaneGlide::from_clock(ScrollTarget::Tree, 0.0, clock));
     app.settle_animations();
     assert_eq!(app.scroll.pane_glides.len(), 1);
     assert_eq!(app.scroll.pane_glides[0].target, ScrollTarget::Tree);
@@ -382,6 +389,7 @@ fn arrow_keys_animate_line_changes() {
 fn a_jump_out_of_view_keeps_the_caret_animation() {
     use crate::app::animation::SCROLL_GLIDE;
     use crate::app::scroll::ScrollGlide;
+    use crate::app::scroll::curve::CurveStyle;
 
     let dir = sample_folder("caret-jump");
     let text: String = (0..120).map(|i| format!("line {i}\n")).collect();
@@ -399,11 +407,16 @@ fn a_jump_out_of_view_keeps_the_caret_animation() {
     let target = doc.text().line_start(100);
     app.editor.active_mut().unwrap().selection = winc_core::Selection::point(target);
     app.ensure_caret_visible();
-    app.scroll.glide = Some(ScrollGlide {
-        doc: id,
+    let to = app.editor.active().unwrap().scroll_line;
+    app.scroll.glide = Some(ScrollGlide::frozen(
+        id,
         from,
-        clock: Clock::frozen(Duration::ZERO, SCROLL_GLIDE),
-    });
+        to,
+        CurveStyle::Impulse,
+        app.fonts.line_height,
+        SCROLL_GLIDE,
+        Duration::ZERO,
+    ));
     let frame = app.begin_scroll_frame();
     paint(&mut app);
     app.end_scroll_frame(frame);

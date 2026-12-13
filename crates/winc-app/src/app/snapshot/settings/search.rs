@@ -129,6 +129,8 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(listed(&app).0, [Setting::AltWheelAcceleration]);
     search(&mut app, "滚轮滚动距离");
     assert_eq!(listed(&app).0, [Setting::WheelScrollDistance]);
+    search(&mut app, "Windows Scrolling Personality");
+    assert_eq!(listed(&app).0, [Setting::WindowsScrollingPersonality]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

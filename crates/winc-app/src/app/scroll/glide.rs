@@ -8,6 +8,7 @@ use super::*;
 
 use crate::app::animation::SCROLL_GLIDE;
 use crate::app::git::commit::COMMIT_ROW;
+use crate::app::scroll::curve::{CurveStyle, ScrollCurve};
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
 /// 只保存一个竖直滚动位置的区域，见 [`App::pane_scroll`]；绘制前逐一对齐。
@@ -24,15 +25,150 @@ const PANES: [ScrollTarget; 10] = [
     ScrollTarget::Pdf,
 ];
 
-/// 区域的跳转过渡：区域的滚动位置已经是目标，绘制时按时钟从 `from` 插值到目标。
+/// 区域跳转过渡的运动方式：文档视图使用速度连续的 `ScrollCurve`，普通列表沿用 `Clock`。
+#[derive(Debug, Clone)]
+enum PaneMotion {
+    Clock {
+        from: f32,
+        clock: Clock,
+    },
+    Curve {
+        curve: ScrollCurve,
+        started: Instant,
+        #[cfg(test)]
+        frozen: Option<Duration>,
+    },
+}
+
+/// 区域的跳转过渡：区域的滚动位置已经是目标，绘制时从起点平滑插值到目标。
 #[derive(Debug, Clone)]
 pub(crate) struct PaneGlide {
     /// 正在滚动的区域。
     pub(crate) target: ScrollTarget,
-    /// 开始时屏幕上的滚动位置（逻辑像素）。
-    pub(crate) from: f32,
-    /// 本次过渡的时钟。
-    pub(crate) clock: Clock,
+    motion: PaneMotion,
+}
+
+impl PaneGlide {
+    /// 创建基于固定时钟的列表跳转过渡。
+    pub(crate) fn from_clock(target: ScrollTarget, from: f32, clock: Clock) -> Self {
+        Self {
+            target,
+            motion: PaneMotion::Clock { from, clock },
+        }
+    }
+
+    /// 创建基于 `ScrollCurve` 的文档视图跳转过渡。
+    pub(crate) fn new_curve(target: ScrollTarget, from: f32, to: f32, style: CurveStyle) -> Self {
+        Self {
+            target,
+            motion: PaneMotion::Curve {
+                curve: ScrollCurve::scalar(f64::from(from), f64::from(to), style, 1.0),
+                started: Instant::now(),
+                #[cfg(test)]
+                frozen: None,
+            },
+        }
+    }
+
+    /// 供测试构造已用时间固定的文档视图过渡，不依赖墙钟等待。
+    #[cfg(test)]
+    pub(crate) fn frozen_curve(
+        target: ScrollTarget,
+        from: f32,
+        to: f32,
+        style: CurveStyle,
+        duration: Duration,
+        elapsed: Duration,
+    ) -> Self {
+        let mut curve = ScrollCurve::scalar(f64::from(from), f64::from(to), style, 1.0);
+        curve.override_segment_duration(duration);
+        Self {
+            target,
+            motion: PaneMotion::Curve {
+                curve,
+                started: Instant::now(),
+                frozen: Some(elapsed),
+            },
+        }
+    }
+
+    /// 返回目标为 `to`（逻辑像素）时此刻屏幕上应显示的位置。
+    pub(crate) fn shown(&self, to: f32) -> f32 {
+        match &self.motion {
+            PaneMotion::Clock { from, clock } => clock.between(*from, to),
+            PaneMotion::Curve {
+                curve,
+                started,
+                #[cfg(test)]
+                frozen,
+            } => {
+                #[cfg(test)]
+                let elapsed = frozen.unwrap_or_else(|| started.elapsed());
+                #[cfg(not(test))]
+                let elapsed = started.elapsed();
+                let pos = curve.scalar_value(elapsed);
+                let goal = curve.target().1;
+                let to_f64 = f64::from(to);
+                if (goal - to_f64).abs() < 1e-4 {
+                    pos as f32
+                } else {
+                    let start = curve.initial().1;
+                    let span = goal - start;
+                    if span.abs() < 1e-9 {
+                        to
+                    } else {
+                        let ratio = ((pos - start) / span).clamp(0.0, 1.0);
+                        (start + (to_f64 - start) * ratio) as f32
+                    }
+                }
+            }
+        }
+    }
+
+    /// 返回过渡是否已经完成。
+    pub(crate) fn done(&self) -> bool {
+        match &self.motion {
+            PaneMotion::Clock { clock, .. } => clock.done(),
+            PaneMotion::Curve {
+                curve,
+                started,
+                #[cfg(test)]
+                frozen,
+            } => {
+                #[cfg(test)]
+                let elapsed = frozen.unwrap_or_else(|| started.elapsed());
+                #[cfg(not(test))]
+                let elapsed = started.elapsed();
+                curve.is_done(elapsed)
+            }
+        }
+    }
+
+    /// 将文档过渡重定目标到 `to`（逻辑像素）；曲线风格一致时保持速度连续，否则从 `shown` 重新起步。
+    fn retarget(&mut self, shown: f32, to: f32, style: CurveStyle) {
+        match &mut self.motion {
+            PaneMotion::Curve {
+                curve,
+                started,
+                #[cfg(test)]
+                frozen,
+            } if curve.style() == style => {
+                #[cfg(test)]
+                let elapsed = frozen.unwrap_or_else(|| started.elapsed());
+                #[cfg(not(test))]
+                let elapsed = started.elapsed();
+                curve.update_target(elapsed, (0.0, f64::from(to)));
+            }
+            _ => {
+                self.motion = PaneMotion::Curve {
+                    curve: ScrollCurve::scalar(f64::from(shown), f64::from(to), style, 1.0),
+                    started: Instant::now(),
+                    #[cfg(test)]
+                    frozen: None,
+                };
+            }
+        }
+    }
 }
 
 /// 一帧绘制期间当前文档换入的滚动位置。
@@ -97,20 +233,30 @@ impl App {
             }
             return;
         }
-        let shown = existing.map_or(from, |i| {
-            let glide = &self.scroll.pane_glides[i];
-            glide.clock.between(glide.from, from)
-        });
+        let shown = existing.map_or(from, |i| self.scroll.pane_glides[i].shown(from));
         if (to - shown).abs() < min * self.pane_row(target) {
             // 距离较近时直接到达；进行中的过渡保留，继续滚向新目标。
             return;
         }
-        let clock = if target.is_document() {
-            self.scroll_clock(SCROLL_GLIDE)
-        } else {
-            self.clock(SCROLL_GLIDE)
-        };
-        let Some(clock) = clock else {
+        if target.is_document() {
+            if self.window.handle.is_none() {
+                if let Some(i) = existing {
+                    self.scroll.pane_glides.swap_remove(i);
+                }
+                return;
+            }
+            let style = CurveStyle::jump(self.wsp_active());
+            if let Some(i) = existing {
+                self.scroll.pane_glides[i].retarget(shown, to, style);
+            } else {
+                self.scroll
+                    .pane_glides
+                    .push(PaneGlide::new_curve(target, shown, to, style));
+            }
+            self.request_redraw();
+            return;
+        }
+        let Some(clock) = self.clock(SCROLL_GLIDE) else {
             if let Some(i) = existing {
                 self.scroll.pane_glides.swap_remove(i);
             }
@@ -119,11 +265,9 @@ impl App {
         if let Some(i) = existing {
             self.scroll.pane_glides.swap_remove(i);
         }
-        self.scroll.pane_glides.push(PaneGlide {
-            target,
-            from: shown,
-            clock,
-        });
+        self.scroll
+            .pane_glides
+            .push(PaneGlide::from_clock(target, shown, clock));
         self.request_redraw();
     }
 
@@ -170,7 +314,7 @@ impl App {
         };
         let glide = self.scroll.pane_glides.swap_remove(i);
         if let Some(to) = self.pane_scroll(target) {
-            self.set_pane_raw(target, glide.clock.between(glide.from, to));
+            self.set_pane_raw(target, glide.shown(to));
         }
     }
 
@@ -221,7 +365,7 @@ impl App {
                 continue;
             };
             let glide = self.scroll.pane_glides.iter().find(|g| g.target == target);
-            let shown = glide.map_or(to, |g| g.clock.between(g.from, to));
+            let shown = glide.map_or(to, |g| g.shown(to));
             // Markdown 的块高与阅读锚点含小数；先对滚动取整会破坏高度补偿，
             // 使补排帧与普通帧的文字落在不同像素。仅在最终屏幕坐标光栅化时取整。
             let shown = if target == ScrollTarget::Markdown {

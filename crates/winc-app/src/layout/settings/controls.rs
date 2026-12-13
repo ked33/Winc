@@ -150,6 +150,7 @@ impl Setting {
             | Setting::OpenFilesInNewWindow
             | Setting::Animations
             | Setting::SmoothScrolling
+            | Setting::WindowsScrollingPersonality
             | Setting::RemoteImages
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers

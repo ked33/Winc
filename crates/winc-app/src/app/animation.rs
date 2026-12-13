@@ -620,8 +620,15 @@ impl App {
         }
         self.finish_diff_fold(false);
         self.finish_combined_fold(false);
-        settle(&mut self.scroll.glide, |g| g.clock);
-        self.scroll.pane_glides.retain(|g| !g.clock.done());
+        if self
+            .scroll
+            .glide
+            .as_ref()
+            .is_some_and(scroll::ScrollGlide::done)
+        {
+            self.scroll.glide = None;
+        }
+        self.scroll.pane_glides.retain(|g| !g.done());
         settle(&mut self.overlays.picker.motion, |m| m.clock);
         settle(&mut self.preview.pdf.zoom_motion, |m| m.clock);
         settle(&mut self.preview.picture_view.zoom_motion, |m| m.clock);

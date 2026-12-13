@@ -34,7 +34,7 @@ mod native_tests;
 ///
 /// 系统逻辑像素由物理像素除以窗口的 DPI 缩放系数得到，不再除以界面缩放倍数；布局坐标乘以
 /// 界面缩放倍数后填入。顶栏中的控件按客户区处理；顶栏其余部分和窗口边框交给系统处理。
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct WindowHitTest {
     /// 顶栏高度（系统逻辑像素），从客户区顶边量起。
     pub caption_height: f32,
@@ -192,9 +192,11 @@ impl WindowInput {
         Some(Self(state))
     }
 
-    /// 替换命中区域；锁已中毒时忽略本次更新。
+    /// 替换命中区域；内容未变或锁已中毒时忽略本次更新。
     pub fn update(&self, hit: WindowHitTest) {
-        if let Ok(mut state) = self.0.lock() {
+        if let Ok(mut state) = self.0.lock()
+            && *state != hit
+        {
             *state = hit;
         }
     }

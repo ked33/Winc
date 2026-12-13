@@ -223,8 +223,10 @@ pub enum Setting {
     PopupAnimations,
     /// 文档预览重排、目录与缩放的动画。
     PreviewAnimations,
-    /// 文档的滚轮、翻页与查找跳转平滑滚动（`editor.smoothScrolling`），默认关闭。
+    /// 文档的滚轮、翻页与查找跳转平滑滚动（`editor.smoothScrolling`），默认开启。
     SmoothScrolling,
+    /// Windows Scrolling Personality 滚动手感（`editor.windowsScrollingPersonality`），默认开启。
+    WindowsScrollingPersonality,
     /// 按住中键上下偏移时连续滚动正文（`editor.middleButtonAutoscroll`），默认开启。
     MiddleButtonAutoScroll,
     /// 中键滚动的速度比例（`editor.middleButtonScrollSensitivity`），默认 100%。

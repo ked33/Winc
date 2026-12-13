@@ -4,6 +4,7 @@ use super::*;
 use crate::app::Clock;
 use crate::app::animation::SCROLL_GLIDE;
 use crate::app::scroll::ScrollGlide;
+use crate::app::scroll::curve::{CubicBezier, CurveStyle};
 
 /// 打开一个 480 行的文件并绘制一帧，返回界面与目录。
 ///
@@ -60,11 +61,15 @@ fn document_edge_shortcuts_scroll_without_moving_the_source_selection() {
 #[test]
 fn opening_another_tab_does_not_glide() {
     fn jump(app: &mut App) {
-        app.scroll.glide = Some(ScrollGlide {
-            doc: app.editor.active().unwrap().id,
-            from: 0.0,
-            clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
-        });
+        app.scroll.glide = Some(ScrollGlide::frozen(
+            app.editor.active().unwrap().id,
+            0.0,
+            100.0,
+            CurveStyle::Impulse,
+            app.fonts.line_height,
+            SCROLL_GLIDE,
+            SCROLL_GLIDE / 2,
+        ));
     }
     let (mut app, dir) = long_file("scroll-glide-tab");
     app.config.smooth_scrolling = Some(true);
@@ -92,11 +97,15 @@ fn far_jumps_glide_and_near_ones_do_not() {
     let target = scroll(&app);
 
     // 平滑滚动进行到一半：绘制的帧位于中间位置，绘制后恢复为目标，计算始终按目标进行。
-    app.scroll.glide = Some(ScrollGlide {
-        doc: app.editor.active().unwrap().id,
-        from: 0.0,
-        clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
-    });
+    app.scroll.glide = Some(ScrollGlide::frozen(
+        app.editor.active().unwrap().id,
+        0.0,
+        target,
+        CurveStyle::Impulse,
+        app.fonts.line_height,
+        SCROLL_GLIDE,
+        SCROLL_GLIDE / 2,
+    ));
     let frame = app.begin_scroll_frame();
     let drawn = scroll(&app);
     assert!(drawn > 0.0 && drawn < target, "{drawn} / {target}");
@@ -383,12 +392,11 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     assert!(!app.wheel_glides(LineDelta(0.0, -1.0)));
     app.layout.terminal = cpui_render::Rect::default();
 
-    // 向下滚动 30 行：时钟过半时位于缓出曲线的对应位置。
-    let half = Clock::stopped(LENGTH, LENGTH / 2);
-    let progress = half.progress();
+    // 向下滚动 30 行：时钟过半时位于默认 Impulse 曲线的对应位置。
+    let progress = CubicBezier::IMPULSE.solve(0.5);
     frozen_wheel(&mut app, (0.0, -30.0 * lh), LENGTH, LENGTH / 2);
     app.advance_wheel_glide();
-    assert!((scroll(&app) - 30.0 * f64::from(progress)).abs() < 0.01);
+    assert!((scroll(&app) - 30.0 * progress).abs() < 0.01);
     assert!(app.scroll.wheel.glide.is_some());
     assert!(app.animating());
 
@@ -543,15 +551,16 @@ fn wheel_glides_stop_at_document_edges() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 该开关默认关闭且只影响文档；没有显示链接和真实窗口时即使开启也直接滚动。
+/// 文档平滑滚动与 WSP 默认开启且只影响文档；没有显示链接和真实窗口时仍直接滚动。
 #[test]
-fn document_wheel_smoothing_is_opt_in_and_requires_a_display_link() {
+fn document_wheel_smoothing_defaults_on_and_requires_a_display_link() {
     let (mut app, dir) = long_file("wheel-opt-in");
     assert_eq!(app.config.smooth_scrolling, None);
-    assert!(!app.smooth_scrolling());
+    assert!(app.smooth_scrolling());
+    assert!(app.windows_scrolling_personality());
+    assert!(app.wsp_active());
     let text = app.layout.text;
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
-    app.config.smooth_scrolling = Some(true);
     app.config.ui_animations = Some(false);
     assert!(app.smooth_scrolling());
     let step = f64::from(app.wheel_step().1 / app.fonts.line_height);
@@ -590,12 +599,19 @@ fn a_mouse_wheel_notch_scrolls_the_platform_distance() {
     let text = app.layout.text;
     let lines = (app.metrics.cell * 3.0, app.fonts.line_height * 3.0);
     app.on_mouse_move(text.x + 20.0, text.y + 20.0);
-    // 编辑区中：macOS 上为 3 行；Windows 上随系统设置变化，不检查；其他系统上为 120 像素
-    // （`WHEEL_NOTCH`）。
+    // 关闭 WSP 时回退为平台传统步进：macOS 上为 3 行；Windows 随系统设置变化；其他系统为 120 像素。
+    app.config.windows_scrolling_personality = Some(false);
     if cfg!(target_os = "macos") {
         assert_eq!(app.wheel_step(), lines);
     } else if !cfg!(windows) {
         assert_eq!(app.wheel_step(), (120.0, 120.0));
+    }
+    // 开启 WSP 时编辑区按视口百分比定距（最小 1 逻辑像素）。
+    app.config.windows_scrolling_personality = Some(true);
+    if !cfg!(windows) {
+        let expected_y =
+            (text.h * 3.0 * crate::app::scroll::wheel::WSP_SCROLL_PERCENT_PER_LINE).max(1.0);
+        assert!((app.wheel_step().1 - expected_y).abs() < 0.01);
     }
     // 终端中各平台均为 3 行，行高按终端字号计算。
     app.config.terminal_size = Some(app.fonts.code + 4.0);
@@ -684,11 +700,15 @@ fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
     app.config.smooth_scrolling = Some(true);
     let target = 300.0;
     app.set_active_scroll(target);
-    let glide = ScrollGlide {
-        doc: app.editor.active().unwrap().id,
-        from: 0.0,
-        clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
-    };
+    let glide = ScrollGlide::frozen(
+        app.editor.active().unwrap().id,
+        0.0,
+        target,
+        CurveStyle::Impulse,
+        app.fonts.line_height,
+        SCROLL_GLIDE,
+        SCROLL_GLIDE / 2,
+    );
     let shown = glide.shown(target);
     app.scroll.glide = Some(glide);
 
@@ -713,11 +733,15 @@ fn wheeling_the_sidebar_leaves_the_editor_glide_running() {
     let (mut app, dir) = long_file("glide-sidebar");
     app.config.smooth_scrolling = Some(true);
     app.set_active_scroll(300.0);
-    app.scroll.glide = Some(ScrollGlide {
-        doc: app.editor.active().unwrap().id,
-        from: 0.0,
-        clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
-    });
+    app.scroll.glide = Some(ScrollGlide::frozen(
+        app.editor.active().unwrap().id,
+        0.0,
+        300.0,
+        CurveStyle::Impulse,
+        app.fonts.line_height,
+        SCROLL_GLIDE,
+        SCROLL_GLIDE / 2,
+    ));
     let side = app.layout.sidebar;
     app.on_mouse_move(side.x + 20.0, side.y + 80.0);
     app.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
@@ -827,10 +851,12 @@ fn pane_glides_swap_in_for_drawing_and_settle_where_shown() {
     use crate::app::scroll::PaneGlide;
 
     let (mut app, dir) = long_file("pane-glide");
-    let glide = |from: f32| PaneGlide {
-        target: ScrollTarget::Tree,
-        from,
-        clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
+    let glide = |from: f32| {
+        PaneGlide::from_clock(
+            ScrollTarget::Tree,
+            from,
+            Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
+        )
     };
     app.panels.tree.scroll = 400.0;
     app.scroll.pane_glides = vec![glide(0.0)];

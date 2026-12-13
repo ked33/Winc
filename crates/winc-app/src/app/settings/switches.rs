@@ -60,6 +60,7 @@ impl App {
             Setting::PreviewAnimations => self.config.ui_preview_animations != Some(false),
             Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close != Some(false),
             Setting::SmoothScrolling => self.smooth_scrolling(),
+            Setting::WindowsScrollingPersonality => self.windows_scrolling_personality(),
             Setting::AltWheelAcceleration => self.config.alt_wheel_acceleration == Some(true),
             Setting::MiddleButtonAutoScroll => self.middle_button_autoscroll(),
             Setting::SmoothCaretEnabled => self.config.caret_animations_enabled(),
@@ -226,6 +227,9 @@ impl App {
             Setting::PreviewAnimations => self.config.ui_preview_animations = Some(on),
             Setting::QuitOnLastTabClose => self.config.quit_on_last_tab_close = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
+            Setting::WindowsScrollingPersonality => {
+                self.config.windows_scrolling_personality = Some(on)
+            }
             Setting::AltWheelAcceleration => self.config.alt_wheel_acceleration = Some(on),
             Setting::MiddleButtonAutoScroll => {
                 self.config.middle_button_autoscroll = Some(on);

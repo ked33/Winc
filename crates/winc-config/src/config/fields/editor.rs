@@ -220,6 +220,7 @@ pub(super) const EDITOR: &[Field] = &[
     },
     bool_field!("highlightActiveBracketPair", highlight_active_bracket_pair),
     bool_field!("smoothScrolling", smooth_scrolling),
+    bool_field!("windowsScrollingPersonality", windows_scrolling_personality),
     Field {
         key: "smoothCaretMovement",
         read: |config, value, name, problems| {

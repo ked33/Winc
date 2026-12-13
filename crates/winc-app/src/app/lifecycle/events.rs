@@ -429,10 +429,13 @@ impl App {
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme_changed(theme),
             WindowEvent::Focused(focused) => {
-                // 窗口在文件对话框打开期间被激活（任务栏、Alt+Tab）：对话框回到前台。
+                // 窗口在文件对话框打开期间被激活（任务栏、Alt+Tab）：对话框回到前台，并刷新滚轮缓存。
                 #[cfg(windows)]
-                if focused && let Some(window) = &self.window.handle {
-                    crate::windows::raise_file_dialog(window);
+                if focused {
+                    crate::windows::invalidate_wheel_scroll_amounts();
+                    if let Some(window) = &self.window.handle {
+                        crate::windows::raise_file_dialog(window);
+                    }
                 }
                 // winit 0.30 在 macOS 上可能先送达 `Focused(true)`，再送达创建窗口时排队的
                 // `Focused(false)`，此后直到再次切换应用才有 `Focused(true)`：以窗口当前是否为

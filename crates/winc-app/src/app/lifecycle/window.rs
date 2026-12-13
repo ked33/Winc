@@ -997,9 +997,10 @@ impl App {
         self.track_lsp();
         self.vim_sync();
         self.settle_animations();
-        self.advance_wheel_glide();
-        self.advance_fling(Instant::now());
-        self.advance_middle_scroll(Instant::now());
+        let frame_now = Instant::now();
+        self.advance_wheel_glide_at(frame_now);
+        self.advance_fling(frame_now);
+        self.advance_middle_scroll(frame_now);
         self.continue_drag_scroll();
         self.track_modules();
         self.track_about_logo();

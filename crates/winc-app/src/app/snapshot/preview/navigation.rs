@@ -380,14 +380,16 @@ fn find_diagnostics_link_a_preview_jump_to_the_painted_match() {
     // 模拟重排在动画帧内替换滚动位置，日志应保留原目标、帧起点和替换后的位置。
     app.find_next(false);
     app.preview.markdown.set_scroll(200.0);
-    app.scroll.pane_glides.push(crate::app::scroll::PaneGlide {
-        target: crate::app::ScrollTarget::Markdown,
-        from: 0.0,
-        clock: crate::app::Clock::frozen(
-            std::time::Duration::ZERO,
+    app.scroll
+        .pane_glides
+        .push(crate::app::scroll::PaneGlide::frozen_curve(
+            crate::app::ScrollTarget::Markdown,
+            0.0,
+            200.0,
+            crate::app::scroll::curve::CurveStyle::Impulse,
             crate::app::animation::SCROLL_GLIDE,
-        ),
-    });
+            std::time::Duration::ZERO,
+        ));
     let frame = app.begin_scroll_frame();
     app.preview.markdown.set_scroll(30.0);
     app.end_scroll_frame(frame);

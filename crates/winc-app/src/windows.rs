@@ -39,6 +39,8 @@ pub use touch::{WindowHitTest, WindowInput};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
@@ -48,11 +50,36 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
 
+/// 系统滚轮参数缓存的有效期：滚轮连滚热路径直接命中缓存，避免每格触发两次 Win32 调用。
+const WHEEL_AMOUNTS_TTL: Duration = Duration::from_secs(2);
+
+struct WheelAmountsCache {
+    at: Instant,
+    amounts: (Option<u32>, u32),
+}
+
+static WHEEL_AMOUNTS_CACHE: Mutex<Option<WheelAmountsCache>> = Mutex::new(None);
+
+/// 清除已缓存的系统滚轮行数与字符数（窗口重新获得焦点时调用，立即感知系统设置更改）。
+pub fn invalidate_wheel_scroll_amounts() {
+    if let Ok(mut cache) = WHEEL_AMOUNTS_CACHE.lock() {
+        *cache = None;
+    }
+}
+
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///
 /// 行数设置为一次滚动一屏时为 `None`；读取失败时取系统默认值 3。
+/// 结果短时缓存（2 秒），并在窗口重新激活时失效。
 #[allow(unsafe_code)] // SystemParametersInfoW
 pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
+    let now = Instant::now();
+    if let Ok(cache) = WHEEL_AMOUNTS_CACHE.lock()
+        && let Some(entry) = cache.as_ref()
+        && now.saturating_duration_since(entry.at) < WHEEL_AMOUNTS_TTL
+    {
+        return entry.amounts;
+    }
     /// `WHEEL_PAGESCROLL`（`<winuser.h>`）：一次滚动一屏。
     const PAGE: u32 = u32::MAX;
     let read = |action| {
@@ -62,10 +89,14 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
         if ok != 0 { value } else { 3 }
     };
     let lines = read(SPI_GETWHEELSCROLLLINES);
-    (
+    let amounts = (
         (lines != PAGE).then_some(lines),
         read(SPI_GETWHEELSCROLLCHARS),
-    )
+    );
+    if let Ok(mut cache) = WHEEL_AMOUNTS_CACHE.lock() {
+        *cache = Some(WheelAmountsCache { at: now, amounts });
+    }
+    amounts
 }
 
 /// 把文件或目录 `path` 移到回收站。

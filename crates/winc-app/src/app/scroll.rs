@@ -8,6 +8,7 @@
 use super::*;
 
 pub(crate) mod autoscroll;
+pub(crate) mod curve;
 pub(crate) mod editor;
 pub(crate) mod fling;
 pub(crate) mod glide;
