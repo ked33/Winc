@@ -19,8 +19,8 @@ mod tests;
 const SPLINE_SAMPLES: usize = 11;
 /// 牛顿迭代上限（对应 Chromium `kMaxNewtonIterations`）。
 const MAX_NEWTON_ITERATIONS: usize = 4;
-/// 贝塞尔求解收敛容差：`1e-6` 在 4K 屏下误差低于 0.004 逻辑像素，且收敛更快。
-const BEZIER_EPSILON: f64 = 1e-6;
+/// 贝塞尔求解收敛容差（对应 Chromium `kBezierEpsilon = 1e-7`）。
+const BEZIER_EPSILON: f64 = 1e-7;
 /// `EaseInOut` 斜率夹紧上限，防止极短时间或极小距离导致控制点发散。
 const MAX_SLOPE: f64 = 1000.0;
 

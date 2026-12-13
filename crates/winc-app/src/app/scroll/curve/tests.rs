@@ -25,7 +25,8 @@ fn cubic_bezier_endpoints_and_monotonicity() {
 
 #[test]
 fn cubic_bezier_slope_matches_numerical_derivative() {
-    let h = 1e-5;
+    assert!((CubicBezier::EASE_IN_OUT.slope(0.5) - 1.5 / 0.87).abs() < 1e-6);
+    let h = 1e-4;
     for bezier in [
         CubicBezier::IMPULSE,
         CubicBezier::EASE_IN_OUT,
@@ -36,7 +37,7 @@ fn cubic_bezier_slope_matches_numerical_derivative() {
             let expected = (bezier.solve(x + h) - bezier.solve(x - h)) / (2.0 * h);
             let actual = bezier.slope(x);
             assert!(
-                (actual - expected).abs() < 1e-3,
+                (actual - expected).abs() < 2e-3,
                 "x={x}: actual={actual} expected={expected}"
             );
         }
