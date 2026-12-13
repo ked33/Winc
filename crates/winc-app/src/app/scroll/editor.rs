@@ -268,7 +268,8 @@ impl App {
     /// 已在滚动时从屏幕上的当前位置继续滚动并保持速度连续，不跳回起点。
     /// 文档平滑滚动关闭或没有窗口时不播放动画。
     pub(in crate::app) fn glide_scroll(&mut self, from: f64) {
-        let style = CurveStyle::jump(self.wsp_active());
+        // let style = CurveStyle::jump(self.wsp_active());
+        let style = CurveStyle::jump();
         self.glide_scroll_over(from, GLIDE_MIN_ROWS, style);
     }
 
@@ -346,7 +347,8 @@ impl App {
             } else {
                 GLIDE_MIN_ROWS
             };
-            let style = CurveStyle::keyboard(self.wsp_active());
+            // let style = CurveStyle::keyboard(self.wsp_active());
+            let style = CurveStyle::keyboard();
             self.glide_scroll_over(before, min, style);
         }
     }

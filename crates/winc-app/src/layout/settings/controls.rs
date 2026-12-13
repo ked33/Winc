@@ -87,6 +87,7 @@ impl Setting {
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::ThemeList,
+            // Setting::WindowsScrollingPersonality => SettingControl::Switch,
             Setting::AltWheelAcceleration
             | Setting::QuitOnLastTabClose
             | Setting::SmoothCaretEnabled
@@ -150,7 +151,6 @@ impl Setting {
             | Setting::OpenFilesInNewWindow
             | Setting::Animations
             | Setting::SmoothScrolling
-            | Setting::WindowsScrollingPersonality
             | Setting::RemoteImages
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers

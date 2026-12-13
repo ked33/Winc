@@ -252,34 +252,35 @@ fn document_smooth_scrolling_and_wsp_are_on_by_default_and_independent() {
     let dir = sample_folder("settings-smooth-scrolling");
     let mut app = app_with(&dir.join("short.rs"), false);
     let smooth = Setting::SmoothScrolling;
-    let wsp = Setting::WindowsScrollingPersonality;
+    // let wsp = Setting::WindowsScrollingPersonality;
     assert_eq!(app.config.smooth_scrolling, None);
-    assert_eq!(app.config.windows_scrolling_personality, None);
+    // assert_eq!(app.config.windows_scrolling_personality, None);
     assert!(app.smooth_scrolling() && app.switch_on(smooth));
-    assert!(app.windows_scrolling_personality() && app.switch_on(wsp));
-    assert!(app.wsp_active());
+    // assert!(app.windows_scrolling_personality() && app.switch_on(wsp));
+    // assert!(app.wsp_active());
     assert_eq!(smooth.page(), SettingsPage::Appearance);
     assert_eq!(smooth.key(), Some("editor.smoothScrolling"));
-    assert_eq!(wsp.page(), SettingsPage::Appearance);
-    assert_eq!(wsp.key(), Some("editor.windowsScrollingPersonality"));
-    assert_eq!(wsp.control(), crate::layout::SettingControl::Switch);
+    // assert_eq!(wsp.page(), SettingsPage::Appearance);
+    // assert_eq!(wsp.key(), Some("editor.windowsScrollingPersonality"));
+    // assert_eq!(wsp.control(), crate::layout::SettingControl::Switch);
 
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
-    let layout = app.settings_layout();
-    let at = layout
-        .rows
-        .iter()
-        .position(|row| row.setting == smooth)
-        .unwrap();
-    assert_eq!(layout.rows[at + 1].setting, wsp);
+    assert!(app.settings_layout().row(smooth).is_some());
+    // let layout = app.settings_layout();
+    // let at = layout
+    //     .rows
+    //     .iter()
+    //     .position(|row| row.setting == smooth)
+    //     .unwrap();
+    // assert_eq!(layout.rows[at + 1].setting, wsp);
 
-    // 关闭文档平滑滚动后，WSP 偏好保留但不再激活；界面与光标动画独立。
+    // 关闭文档平滑滚动后，界面与光标动画独立。
     app.settings_toggle(smooth);
     assert_eq!(app.config.smooth_scrolling, Some(false));
     assert!(!app.smooth_scrolling() && !app.switch_on(smooth));
-    assert!(app.windows_scrolling_personality() && app.switch_on(wsp));
-    assert!(!app.wsp_active());
+    // assert!(app.windows_scrolling_personality() && app.switch_on(wsp));
+    // assert!(!app.wsp_active());
     assert!(app.animations_on());
     assert!(!app.switch_on(Setting::SmoothCaretEnabled));
 
@@ -289,32 +290,35 @@ fn document_smooth_scrolling_and_wsp_are_on_by_default_and_independent() {
     assert!(app.switch_on(Setting::SmoothCaretEnabled));
     app.settings_toggle(smooth);
     assert_eq!(app.config.smooth_scrolling, Some(true));
-    assert!(app.smooth_scrolling() && app.wsp_active());
+    // assert!(app.smooth_scrolling() && app.wsp_active());
+    assert!(app.smooth_scrolling());
     assert!(!app.animations_on());
     assert!(app.switch_on(Setting::SmoothCaretEnabled));
 
-    // 独立关闭 WSP：平滑滚动仍保持开启。
-    app.settings_toggle(wsp);
-    assert_eq!(app.config.windows_scrolling_personality, Some(false));
-    assert!(!app.windows_scrolling_personality() && !app.wsp_active());
-    assert!(app.smooth_scrolling());
+    // // 独立关闭 WSP：平滑滚动仍保持开启。
+    // app.settings_toggle(wsp);
+    // assert_eq!(app.config.windows_scrolling_personality, Some(false));
+    // assert!(!app.windows_scrolling_personality() && !app.wsp_active());
+    // assert!(app.smooth_scrolling());
 
     // 保存、重载和恢复默认均不改动另外两类动画。
     let mut config = app.config.clone();
     config.smooth_scrolling = Some(false);
-    config.windows_scrolling_personality = Some(false);
+    // config.windows_scrolling_personality = Some(false);
     let (config, problems) = Config::parse(&config.to_json());
     assert!(problems.is_empty());
     app.adopt_config(config);
-    assert!(!app.switch_on(smooth) && !app.switch_on(wsp));
+    // assert!(!app.switch_on(smooth) && !app.switch_on(wsp));
+    assert!(!app.switch_on(smooth));
     assert!(!app.animations_on());
     assert!(app.switch_on(Setting::SmoothCaretEnabled));
     app.settings_reset(smooth);
     assert_eq!(app.config.smooth_scrolling, None);
-    assert!(app.switch_on(smooth) && !app.wsp_active());
-    app.settings_reset(wsp);
-    assert_eq!(app.config.windows_scrolling_personality, None);
-    assert!(app.switch_on(wsp) && app.wsp_active());
+    // assert!(app.switch_on(smooth) && !app.wsp_active());
+    assert!(app.switch_on(smooth));
+    // app.settings_reset(wsp);
+    // assert_eq!(app.config.windows_scrolling_personality, None);
+    // assert!(app.switch_on(wsp) && app.wsp_active());
     assert!(!app.animations_on());
     assert!(app.switch_on(Setting::SmoothCaretEnabled));
     std::fs::remove_dir_all(&dir).unwrap();

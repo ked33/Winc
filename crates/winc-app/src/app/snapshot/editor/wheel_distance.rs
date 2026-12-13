@@ -152,37 +152,38 @@ fn command_wheel_still_changes_font_size_by_one() {
 fn different_distances_follow_the_active_scroll_curve() {
     const LENGTH: Duration = Duration::from_millis(100);
     let (mut app, dir) = document("wheel-distance-duration", false, false);
-    for (wsp, half_progress) in [
-        (true, CubicBezier::IMPULSE.solve(0.5)),
-        (false, CubicBezier::EASE_IN_OUT.solve(0.5)),
-    ] {
-        app.config.windows_scrolling_personality = Some(wsp);
-        for percent in [50, 100, 200] {
-            app.config.wheel_scroll_distance = Some(percent);
-            reset(&mut app, false);
-            app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
-            let distance = pixels(&app, false) as f32;
-            reset(&mut app, false);
-            app.start_wheel_glide((0.0, -distance));
-            app.scroll
-                .wheel
-                .glide
-                .as_mut()
-                .unwrap()
-                .freeze(LENGTH, LENGTH / 2);
-            app.advance_wheel_glide();
-            assert!((pixels(&app, false) - f64::from(distance) * half_progress).abs() < 0.01);
-            app.scroll
-                .wheel
-                .glide
-                .as_mut()
-                .unwrap()
-                .freeze(LENGTH, LENGTH);
-            app.advance_wheel_glide();
-            assert!((pixels(&app, false) - f64::from(distance)).abs() < 0.01);
-            assert!(app.scroll.wheel.glide.is_none());
-        }
+    // for (wsp, half_progress) in [
+    //     (true, CubicBezier::IMPULSE.solve(0.5)),
+    //     (false, CubicBezier::EASE_IN_OUT.solve(0.5)),
+    // ] {
+    //     app.config.windows_scrolling_personality = Some(wsp);
+    let half_progress = CubicBezier::EASE_IN_OUT.solve(0.5);
+    for percent in [50, 100, 200] {
+        app.config.wheel_scroll_distance = Some(percent);
+        reset(&mut app, false);
+        app.on_wheel(MouseScrollDelta::LineDelta(0.0, -1.0));
+        let distance = pixels(&app, false) as f32;
+        reset(&mut app, false);
+        app.start_wheel_glide((0.0, -distance));
+        app.scroll
+            .wheel
+            .glide
+            .as_mut()
+            .unwrap()
+            .freeze(LENGTH, LENGTH / 2);
+        app.advance_wheel_glide();
+        assert!((pixels(&app, false) - f64::from(distance) * half_progress).abs() < 0.01);
+        app.scroll
+            .wheel
+            .glide
+            .as_mut()
+            .unwrap()
+            .freeze(LENGTH, LENGTH);
+        app.advance_wheel_glide();
+        assert!((pixels(&app, false) - f64::from(distance)).abs() < 0.01);
+        assert!(app.scroll.wheel.glide.is_none());
     }
+    // }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -190,30 +191,32 @@ fn different_distances_follow_the_active_scroll_curve() {
 #[test]
 fn wsp_controls_percentage_steps_and_impulse_vs_ease_in_out_duration() {
     let (mut app, dir) = document("wsp-behavior", false, false);
-    assert!(app.smooth_scrolling() && app.windows_scrolling_personality() && app.wsp_active());
+    // assert!(app.smooth_scrolling() && app.windows_scrolling_personality() && app.wsp_active());
+    assert!(app.smooth_scrolling());
 
-    // 开启 WSP：按视口高度缩放，增大视口高度时单格步长等比例增大。
-    let step_small = app.wheel_step().1;
     let orig_h = app.layout.text.h;
-    app.layout.text.h = orig_h * 2.0;
-    let step_large = app.wheel_step().1;
-    assert!(
-        (step_large - step_small * 2.0).abs() < 0.05,
-        "small={step_small} large={step_large}"
-    );
+    // // 开启 WSP：按视口高度缩放，增大视口高度时单格步长等比例增大。
+    // let step_small = app.wheel_step().1;
+    // app.layout.text.h = orig_h * 2.0;
+    // let step_large = app.wheel_step().1;
+    // assert!(
+    //     (step_large - step_small * 2.0).abs() < 0.05,
+    //     "small={step_small} large={step_large}"
+    // );
 
-    // 关闭文档平滑滚动：即使 WSP 开关仍开启，也彻底回退为传统行高步进（不随视口变化）。
+    // 关闭文档平滑滚动：使用传统行高步进（不随视口变化）。
     app.config.smooth_scrolling = Some(false);
-    assert!(!app.wsp_active());
+    // assert!(!app.wsp_active());
+    app.layout.text.h = orig_h * 2.0;
     let legacy_large = app.wheel_step().1;
     app.layout.text.h = orig_h;
     let legacy_small = app.wheel_step().1;
     assert!((legacy_large - legacy_small).abs() < 0.01);
 
-    // 开启平滑滚动、仅关闭 WSP：同样使用传统行高步进，且滚轮曲线切换为 EaseInOut(InverseDelta)。
+    // 开启平滑滚动（WSP 已注释停用）：同样使用传统行高步进，且滚轮曲线为 EaseInOut(InverseDelta)。
     app.config.smooth_scrolling = Some(true);
-    app.config.windows_scrolling_personality = Some(false);
-    assert!(!app.wsp_active());
+    // app.config.windows_scrolling_personality = Some(false);
+    // assert!(!app.wsp_active());
     assert!((app.wheel_step().1 - legacy_small).abs() < 0.01);
     app.start_wheel_glide((0.0, -100.0));
     let slow_ease = app.scroll.wheel.glide.as_ref().unwrap().duration();
@@ -223,16 +226,16 @@ fn wsp_controls_percentage_steps_and_impulse_vs_ease_in_out_duration() {
     assert_eq!(slow_ease, Duration::from_millis(200));
     assert_eq!(fast_ease, Duration::from_millis(100));
 
-    // 重新开启 WSP：滚轮曲线切换为 Impulse（200ms ~ 500ms，距离越大时长越长）。
-    app.scroll.wheel.glide = None;
-    app.config.windows_scrolling_personality = Some(true);
-    app.start_wheel_glide((0.0, -100.0));
-    let short_impulse = app.scroll.wheel.glide.as_ref().unwrap().duration();
-    app.scroll.wheel.glide = None;
-    app.start_wheel_glide((0.0, -600.0));
-    let long_impulse = app.scroll.wheel.glide.as_ref().unwrap().duration();
-    assert_eq!(short_impulse, Duration::from_millis(200));
-    assert_eq!(long_impulse, Duration::from_millis(500));
+    // // 重新开启 WSP：滚轮曲线切换为 Impulse（200ms ~ 500ms，距离越大时长越长）。
+    // app.scroll.wheel.glide = None;
+    // app.config.windows_scrolling_personality = Some(true);
+    // app.start_wheel_glide((0.0, -100.0));
+    // let short_impulse = app.scroll.wheel.glide.as_ref().unwrap().duration();
+    // app.scroll.wheel.glide = None;
+    // app.start_wheel_glide((0.0, -600.0));
+    // let long_impulse = app.scroll.wheel.glide.as_ref().unwrap().duration();
+    // assert_eq!(short_impulse, Duration::from_millis(200));
+    // assert_eq!(long_impulse, Duration::from_millis(500));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

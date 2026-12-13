@@ -31,15 +31,15 @@ const EARLY_SETTLE_PX: f64 = 0.25;
 /// 启用提前收敛的最小段进度比例，确保短距离动画仍完整展现前中段缓动。
 const EARLY_SETTLE_PROGRESS: f64 = 0.75;
 
-/// `Impulse` 脉冲曲线默认控制点参数。
-const IMPULSE_X1: f64 = 0.25;
-const IMPULSE_X2: f64 = 0.0;
-const IMPULSE_Y2: f64 = 1.0;
-
-/// `Impulse` 时长参数：每像素 1.5 毫秒，夹紧到 200~500 毫秒。
-const IMPULSE_MIN_MS: f64 = 200.0;
-const IMPULSE_MAX_MS: f64 = 500.0;
-const IMPULSE_MS_PER_PX: f64 = 1.5;
+// /// `Impulse` 脉冲曲线默认控制点参数。
+// const IMPULSE_X1: f64 = 0.25;
+// const IMPULSE_X2: f64 = 0.0;
+// const IMPULSE_Y2: f64 = 1.0;
+//
+// /// `Impulse` 时长参数：每像素 1.5 毫秒，夹紧到 200~500 毫秒。
+// const IMPULSE_MIN_MS: f64 = 200.0;
+// const IMPULSE_MAX_MS: f64 = 500.0;
+// const IMPULSE_MS_PER_PX: f64 = 1.5;
 
 /// `EaseInOut` 时长基准参数（以 60 FPS 的帧数记，最终除以 `DURATION_DIVISOR` 转为秒）。
 const DURATION_DIVISOR: f64 = 60.0;
@@ -82,8 +82,8 @@ pub(crate) struct CubicBezier {
 }
 
 impl CubicBezier {
-    /// 静止起动的 `Impulse` 脉冲曲线（编译期预计算）。
-    pub(crate) const IMPULSE: Self = Self::new(IMPULSE_X1, 0.0, IMPULSE_X2, IMPULSE_Y2);
+    // /// 静止起动的 `Impulse` 脉冲曲线（编译期预计算）。
+    // pub(crate) const IMPULSE: Self = Self::new(IMPULSE_X1, 0.0, IMPULSE_X2, IMPULSE_Y2);
     /// 标准 `EaseInOut` 曲线（编译期预计算）。
     pub(crate) const EASE_IN_OUT: Self = Self::new(0.42, 0.0, 0.58, 1.0);
     /// 跳转式平滑滚动曲线（Chromium 桌面端默认编程式曲线，编译期预计算）。
@@ -141,22 +141,22 @@ impl CubicBezier {
         }
     }
 
-    /// 构造初斜率为 `slope`（非负）的 `Impulse` 脉冲曲线。
-    pub(crate) fn impulse_with_slope(slope: f64) -> Self {
-        let slope = if slope.is_finite() && slope > 0.0 {
-            slope.min(MAX_SLOPE)
-        } else {
-            return Self::IMPULSE;
-        };
-        let mut x1 = IMPULSE_X1;
-        let mut y1 = 1.0;
-        if x1 * slope < 1.0 {
-            y1 = x1 * slope;
-        } else {
-            x1 = y1 / slope;
-        }
-        Self::new(x1, y1, IMPULSE_X2, IMPULSE_Y2)
-    }
+    // /// 构造初斜率为 `slope`（非负）的 `Impulse` 脉冲曲线。
+    // pub(crate) fn impulse_with_slope(slope: f64) -> Self {
+    //     let slope = if slope.is_finite() && slope > 0.0 {
+    //         slope.min(MAX_SLOPE)
+    //     } else {
+    //         return Self::IMPULSE;
+    //     };
+    //     let mut x1 = IMPULSE_X1;
+    //     let mut y1 = 1.0;
+    //     if x1 * slope < 1.0 {
+    //         y1 = x1 * slope;
+    //     } else {
+    //         x1 = y1 / slope;
+    //     }
+    //     Self::new(x1, y1, IMPULSE_X2, IMPULSE_Y2)
+    // }
 
     /// 构造初斜率为 `slope` 的 `EaseInOut` 曲线。
     pub(crate) fn ease_in_out_with_slope(behavior: DurationBehavior, slope: f64) -> Self {
@@ -295,43 +295,52 @@ pub(crate) enum DurationBehavior {
 /// 滚动曲线的风格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CurveStyle {
-    /// Windows Scrolling Personality 的 `Impulse` 脉冲贝塞尔曲线。
-    Impulse,
+    // /// Windows Scrolling Personality 的 `Impulse` 脉冲贝塞尔曲线。
+    // Impulse,
     /// Chromium 标准的 `EaseInOut` 缓入缓出曲线。
     EaseInOut(DurationBehavior),
 }
 
 impl CurveStyle {
+    // pub(crate) const fn wheel(wsp: bool) -> Self {
+    //     if wsp {
+    //         Self::Impulse
+    //     } else {
+    //         Self::EaseInOut(DurationBehavior::InverseDelta)
+    //     }
+    // }
     /// 鼠标滚轮使用的曲线风格。
-    pub(crate) const fn wheel(wsp: bool) -> Self {
-        if wsp {
-            Self::Impulse
-        } else {
-            Self::EaseInOut(DurationBehavior::InverseDelta)
-        }
+    pub(crate) const fn wheel() -> Self {
+        Self::EaseInOut(DurationBehavior::InverseDelta)
     }
 
+    // pub(crate) const fn keyboard(wsp: bool) -> Self {
+    //     if wsp {
+    //         Self::Impulse
+    //     } else {
+    //         Self::EaseInOut(DurationBehavior::Constant)
+    //     }
+    // }
     /// 键盘翻页与跟随光标滚屏使用的曲线风格。
-    pub(crate) const fn keyboard(wsp: bool) -> Self {
-        if wsp {
-            Self::Impulse
-        } else {
-            Self::EaseInOut(DurationBehavior::Constant)
-        }
+    pub(crate) const fn keyboard() -> Self {
+        Self::EaseInOut(DurationBehavior::Constant)
     }
 
+    // pub(crate) const fn jump(wsp: bool) -> Self {
+    //     if wsp {
+    //         Self::Impulse
+    //     } else {
+    //         Self::EaseInOut(DurationBehavior::DeltaBased)
+    //     }
+    // }
     /// 文档跳转（查找、居中、跳到行、大纲等）使用的曲线风格。
-    pub(crate) const fn jump(wsp: bool) -> Self {
-        if wsp {
-            Self::Impulse
-        } else {
-            Self::EaseInOut(DurationBehavior::DeltaBased)
-        }
+    pub(crate) const fn jump() -> Self {
+        Self::EaseInOut(DurationBehavior::DeltaBased)
     }
 
     const fn default_bezier(self) -> CubicBezier {
         match self {
-            Self::Impulse => CubicBezier::IMPULSE,
+            // Self::Impulse => CubicBezier::IMPULSE,
             Self::EaseInOut(DurationBehavior::DeltaBased) => CubicBezier::PROGRAMMATIC,
             Self::EaseInOut(DurationBehavior::Constant | DurationBehavior::InverseDelta) => {
                 CubicBezier::EASE_IN_OUT
@@ -472,13 +481,13 @@ impl ScrollCurve {
         let delayed_by = self.last_retarget.saturating_sub(t);
         let t = t.max(self.last_retarget);
 
-        if matches!(self.style, CurveStyle::EaseInOut(_)) {
-            let diff = (new_target.0 - self.target.0, new_target.1 - self.target.1);
-            if max_dim(diff).abs() * self.px_per_unit < EPSILON {
-                self.target = new_target;
-                return;
-            }
+        // if matches!(self.style, CurveStyle::EaseInOut(_)) {
+        let diff = (new_target.0 - self.target.0, new_target.1 - self.target.1);
+        if max_dim(diff).abs() * self.px_per_unit < EPSILON {
+            self.target = new_target;
+            return;
         }
+        // }
 
         let current = self.value(t);
         let new_delta = (new_target.0 - current.0, new_target.1 - current.1);
@@ -505,15 +514,19 @@ impl ScrollCurve {
         }
 
         let velocity = self.calculate_velocity(t);
-        let new_duration = match self.style {
-            CurveStyle::Impulse => impulse_segment_duration(new_delta_px, delayed_by),
-            CurveStyle::EaseInOut(behavior) => {
-                let base = ease_in_out_segment_duration(new_delta_px, behavior, delayed_by);
-                let bound =
-                    velocity_based_duration_bound(velocity, new_delta_max, self.px_per_unit);
-                base.min(bound)
-            }
-        };
+        let CurveStyle::EaseInOut(behavior) = self.style;
+        // let new_duration = match self.style {
+        //     CurveStyle::Impulse => impulse_segment_duration(new_delta_px, delayed_by),
+        //     CurveStyle::EaseInOut(behavior) => {
+        //         let base = ease_in_out_segment_duration(new_delta_px, behavior, delayed_by);
+        //         let bound =
+        //             velocity_based_duration_bound(velocity, new_delta_max, self.px_per_unit);
+        //         base.min(bound)
+        //     }
+        // };
+        let base = ease_in_out_segment_duration(new_delta_px, behavior, delayed_by);
+        let bound = velocity_based_duration_bound(velocity, new_delta_max, self.px_per_unit);
+        let new_duration = base.min(bound);
 
         if new_duration.as_secs_f64() < EPSILON {
             self.initial = current;
@@ -523,21 +536,23 @@ impl ScrollCurve {
             return;
         }
 
-        let mut new_slope = velocity * (new_duration.as_secs_f64() / new_delta_max);
-        self.bezier = match self.style {
-            CurveStyle::Impulse => {
-                let eps_unit = EPSILON / self.px_per_unit;
-                if is_opposite_direction(current, self.target, new_target, eps_unit)
-                    || new_slope < 0.0
-                {
-                    new_slope = 0.0;
-                }
-                CubicBezier::impulse_with_slope(new_slope)
-            }
-            CurveStyle::EaseInOut(behavior) => {
-                CubicBezier::ease_in_out_with_slope(behavior, new_slope)
-            }
-        };
+        // let mut new_slope = velocity * (new_duration.as_secs_f64() / new_delta_max);
+        // self.bezier = match self.style {
+        //     CurveStyle::Impulse => {
+        //         let eps_unit = EPSILON / self.px_per_unit;
+        //         if is_opposite_direction(current, self.target, new_target, eps_unit)
+        //             || new_slope < 0.0
+        //         {
+        //             new_slope = 0.0;
+        //         }
+        //         CubicBezier::impulse_with_slope(new_slope)
+        //     }
+        //     CurveStyle::EaseInOut(behavior) => {
+        //         CubicBezier::ease_in_out_with_slope(behavior, new_slope)
+        //     }
+        // };
+        let new_slope = velocity * (new_duration.as_secs_f64() / new_delta_max);
+        self.bezier = CubicBezier::ease_in_out_with_slope(behavior, new_slope);
 
         self.initial = current;
         self.target = new_target;
@@ -587,23 +602,23 @@ fn max_dim(delta: (f64, f64)) -> f64 {
     }
 }
 
-/// 判断 `new_target` 相对 `old_target` 是否在主运动轴上反向（对应 Chromium `IsNewTargetInOppositeDirection`）。
-fn is_opposite_direction(
-    current: (f64, f64),
-    old_target: (f64, f64),
-    new_target: (f64, f64),
-    epsilon: f64,
-) -> bool {
-    let old_delta = (old_target.0 - current.0, old_target.1 - current.1);
-    let new_delta = (new_target.0 - current.0, new_target.1 - current.1);
-    if (old_delta.0 - new_delta.0).abs() < epsilon {
-        (old_delta.1 >= 0.0) != (new_delta.1 >= 0.0)
-    } else if (old_delta.1 - new_delta.1).abs() < epsilon {
-        (old_delta.0 >= 0.0) != (new_delta.0 >= 0.0)
-    } else {
-        false
-    }
-}
+// /// 判断 `new_target` 相对 `old_target` 是否在主运动轴上反向（对应 Chromium `IsNewTargetInOppositeDirection`）。
+// fn is_opposite_direction(
+//     current: (f64, f64),
+//     old_target: (f64, f64),
+//     new_target: (f64, f64),
+//     epsilon: f64,
+// ) -> bool {
+//     let old_delta = (old_target.0 - current.0, old_target.1 - current.1);
+//     let new_delta = (new_target.0 - current.0, new_target.1 - current.1);
+//     if (old_delta.0 - new_delta.0).abs() < epsilon {
+//         (old_delta.1 >= 0.0) != (new_delta.1 >= 0.0)
+//     } else if (old_delta.1 - new_delta.1).abs() < epsilon {
+//         (old_delta.0 >= 0.0) != (new_delta.0 >= 0.0)
+//     } else {
+//         false
+//     }
+// }
 
 /// 速度界时长上限：高初速配合短剩余距离时缩短时长，避免橡皮筋过冲。
 fn velocity_based_duration_bound(velocity: f64, new_delta: f64, px_per_unit: f64) -> Duration {
@@ -622,19 +637,21 @@ fn velocity_based_duration_bound(velocity: f64, new_delta: f64, px_per_unit: f64
 }
 
 fn segment_duration(style: CurveStyle, delta_px: f64, delayed_by: Duration) -> Duration {
-    match style {
-        CurveStyle::Impulse => impulse_segment_duration(delta_px, delayed_by),
-        CurveStyle::EaseInOut(behavior) => {
-            ease_in_out_segment_duration(delta_px, behavior, delayed_by)
-        }
-    }
+    // match style {
+    //     CurveStyle::Impulse => impulse_segment_duration(delta_px, delayed_by),
+    //     CurveStyle::EaseInOut(behavior) => {
+    //         ease_in_out_segment_duration(delta_px, behavior, delayed_by)
+    //     }
+    // }
+    let CurveStyle::EaseInOut(behavior) = style;
+    ease_in_out_segment_duration(delta_px, behavior, delayed_by)
 }
 
-/// `Impulse` 时长公式：`clamp(1.5 ms/px * |delta_px|, 200ms, 500ms) - delayed_by`。
-fn impulse_segment_duration(delta_px: f64, delayed_by: Duration) -> Duration {
-    let ms = (IMPULSE_MS_PER_PX * delta_px.abs()).clamp(IMPULSE_MIN_MS, IMPULSE_MAX_MS);
-    Duration::from_nanos((ms * 1_000_000.0).round() as u64).saturating_sub(delayed_by)
-}
+// /// `Impulse` 时长公式：`clamp(1.5 ms/px * |delta_px|, 200ms, 500ms) - delayed_by`。
+// fn impulse_segment_duration(delta_px: f64, delayed_by: Duration) -> Duration {
+//     let ms = (IMPULSE_MS_PER_PX * delta_px.abs()).clamp(IMPULSE_MIN_MS, IMPULSE_MAX_MS);
+//     Duration::from_nanos((ms * 1_000_000.0).round() as u64).saturating_sub(delayed_by)
+// }
 
 /// `EaseInOut` 时长公式（对应 Chromium `EaseInOutSegmentDuration`）。
 fn ease_in_out_segment_duration(

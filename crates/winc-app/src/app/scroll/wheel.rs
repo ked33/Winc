@@ -17,21 +17,22 @@ use crate::app::scroll::curve::{CurveStyle, ScrollCurve};
 #[cfg(not(any(windows, target_os = "macos")))]
 const WHEEL_NOTCH: f32 = 120.0;
 
+// #[cfg(not(windows))]
 /// 非 Windows 系统上鼠标滚轮一格对应的默认行数，横向滚动时为字符数。
 ///
 /// macOS 与 Linux 无统一的每格行数系统设置，取 Windows 的默认设置 3。
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 const WHEEL_LINES: u32 = 3;
 
-/// Windows Scrolling Personality 百分比滚动中每行（或每字符）对应的视口比例（5%）。
-///
-/// 对应 Chromium `ui::kScrollPercentPerLineOrChar`：默认每格 3 行即滚动视口高度的 15%。
-pub(in crate::app) const WSP_SCROLL_PERCENT_PER_LINE: f32 = 0.05;
-
-/// Windows Scrolling Personality 在系统设为「一次滚动一屏」时每格滚动的视口比例（87.5%）。
-///
-/// 对应 Chromium `cc::kMinFractionToStepWhenPaging`，保留 12.5% 视口上下文便于续读。
-pub(in crate::app) const WSP_PAGE_SCROLL_FRACTION: f32 = 0.875;
+// /// Windows Scrolling Personality 百分比滚动中每行（或每字符）对应的视口比例（5%）。
+// ///
+// /// 对应 Chromium `ui::kScrollPercentPerLineOrChar`：默认每格 3 行即滚动视口高度的 15%。
+// pub(in crate::app) const WSP_SCROLL_PERCENT_PER_LINE: f32 = 0.05;
+//
+// /// Windows Scrolling Personality 在系统设为「一次滚动一屏」时每格滚动的视口比例（87.5%）。
+// ///
+// /// 对应 Chromium `cc::kMinFractionToStepWhenPaging`，保留 12.5% 视口上下文便于续读。
+// pub(in crate::app) const WSP_PAGE_SCROLL_FRACTION: f32 = 0.875;
 
 /// 按住 `Alt`（`⌥`）转动鼠标滚轮时每格滚动距离的倍数。
 ///
@@ -384,7 +385,7 @@ impl App {
     }
 
     /// 按目标区域 `target` 与设备来源换算鼠标滚轮一格的距离（逻辑像素）。
-    fn wheel_step_for(&self, target: ScrollTarget, from_touchpad: bool) -> (f32, f32) {
+    fn wheel_step_for(&self, _target: ScrollTarget, _from_touchpad: bool) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
         if self.terminal_contains(x, y) {
             return (
@@ -392,29 +393,29 @@ impl App {
                 self.fonts.terminal_line_height * 3.0,
             );
         }
-        if self.wsp_percent_scroll_applies(target, from_touchpad)
-            && let Some((vw, vh)) = self.scroll_viewport_size(target)
-        {
-            #[cfg(windows)]
-            let (rows, chars) = crate::windows::wheel_scroll_amounts();
-            #[cfg(not(windows))]
-            let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
-            let pct_x = chars as f32 * WSP_SCROLL_PERCENT_PER_LINE;
-            let pct_y = rows.map_or(WSP_PAGE_SCROLL_FRACTION, |n| {
-                n as f32 * WSP_SCROLL_PERCENT_PER_LINE
-            });
-            let step_x = if pct_x > 0.0 {
-                (pct_x * vw).max(1.0)
-            } else {
-                0.0
-            };
-            let step_y = if pct_y > 0.0 {
-                (pct_y * vh).max(1.0)
-            } else {
-                0.0
-            };
-            return (step_x, step_y);
-        }
+        // if self.wsp_percent_scroll_applies(target, from_touchpad)
+        //     && let Some((vw, vh)) = self.scroll_viewport_size(target)
+        // {
+        //     #[cfg(windows)]
+        //     let (rows, chars) = crate::windows::wheel_scroll_amounts();
+        //     #[cfg(not(windows))]
+        //     let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
+        //     let pct_x = chars as f32 * WSP_SCROLL_PERCENT_PER_LINE;
+        //     let pct_y = rows.map_or(WSP_PAGE_SCROLL_FRACTION, |n| {
+        //         n as f32 * WSP_SCROLL_PERCENT_PER_LINE
+        //     });
+        //     let step_x = if pct_x > 0.0 {
+        //         (pct_x * vw).max(1.0)
+        //     } else {
+        //         0.0
+        //     };
+        //     let step_y = if pct_y > 0.0 {
+        //         (pct_y * vh).max(1.0)
+        //     } else {
+        //         0.0
+        //     };
+        //     return (step_x, step_y);
+        // }
         self.wheel_step_legacy()
     }
 
@@ -437,33 +438,33 @@ impl App {
         }
     }
 
-    /// 当前目标是否应用 Windows Scrolling Personality 的百分比滚动步进。
-    fn wsp_percent_scroll_applies(&self, target: ScrollTarget, from_touchpad: bool) -> bool {
-        if !self.wsp_active() || from_touchpad || !target.is_document() {
-            return false;
-        }
-        let (x, y) = self.pointer.mouse;
-        if self
-            .hits
-            .suggest_card
-            .is_some_and(|card| card.contains(x, y))
-        {
-            return false;
-        }
-        !(target == ScrollTarget::Markdown && self.markdown_toc_scrolls_at(x, y))
-    }
-
-    /// 返回文档目标 `target` 的可视区域尺寸（宽，高）（逻辑像素）；尚未布局完成时返回 `None`。
-    fn scroll_viewport_size(&self, target: ScrollTarget) -> Option<(f32, f32)> {
-        let rect = match target {
-            ScrollTarget::Editor(_) => self.layout.text,
-            ScrollTarget::Markdown => self.preview.markdown.area,
-            ScrollTarget::Pdf => self.preview.pdf.area,
-            ScrollTarget::Picture | ScrollTarget::Table => self.layout.editor,
-            _ => return None,
-        };
-        (rect.w > 0.0 && rect.h > 0.0).then_some((rect.w, rect.h))
-    }
+    // /// 当前目标是否应用 Windows Scrolling Personality 的百分比滚动步进。
+    // fn wsp_percent_scroll_applies(&self, target: ScrollTarget, from_touchpad: bool) -> bool {
+    //     if !self.wsp_active() || from_touchpad || !target.is_document() {
+    //         return false;
+    //     }
+    //     let (x, y) = self.pointer.mouse;
+    //     if self
+    //         .hits
+    //         .suggest_card
+    //         .is_some_and(|card| card.contains(x, y))
+    //     {
+    //         return false;
+    //     }
+    //     !(target == ScrollTarget::Markdown && self.markdown_toc_scrolls_at(x, y))
+    // }
+    //
+    // /// 返回文档目标 `target` 的可视区域尺寸（宽，高）（逻辑像素）；尚未布局完成时返回 `None`。
+    // fn scroll_viewport_size(&self, target: ScrollTarget) -> Option<(f32, f32)> {
+    //     let rect = match target {
+    //         ScrollTarget::Editor(_) => self.layout.text,
+    //         ScrollTarget::Markdown => self.preview.markdown.area,
+    //         ScrollTarget::Pdf => self.preview.pdf.area,
+    //         ScrollTarget::Picture | ScrollTarget::Table => self.layout.editor,
+    //         _ => return None,
+    //     };
+    //     (rect.w > 0.0 && rect.h > 0.0).then_some((rect.w, rect.h))
+    // }
 
     /// 是否对鼠标滚轮使用过渡。
     ///
@@ -483,15 +484,15 @@ impl App {
         self.config.smooth_scrolling != Some(false)
     }
 
-    /// Windows Scrolling Personality 开关是否开启（`editor.windowsScrollingPersonality`，默认开启）。
-    pub(in crate::app) fn windows_scrolling_personality(&self) -> bool {
-        self.config.windows_scrolling_personality != Some(false)
-    }
-
-    /// Windows Scrolling Personality 当前是否生效：仅在开启文档平滑滚动时生效。
-    pub(in crate::app) fn wsp_active(&self) -> bool {
-        self.smooth_scrolling() && self.windows_scrolling_personality()
-    }
+    // /// Windows Scrolling Personality 开关是否开启（`editor.windowsScrollingPersonality`，默认开启）。
+    // pub(in crate::app) fn windows_scrolling_personality(&self) -> bool {
+    //     self.config.windows_scrolling_personality != Some(false)
+    // }
+    //
+    // /// Windows Scrolling Personality 当前是否生效：仅在开启文档平滑滚动时生效。
+    // pub(in crate::app) fn wsp_active(&self) -> bool {
+    //     self.smooth_scrolling() && self.windows_scrolling_personality()
+    // }
 
     /// 将鼠标所在文档的新距离续接到速度连续的滚动曲线；切换目标时只结算原文档的余量。
     pub(in crate::app) fn start_wheel_glide(&mut self, delta: (f32, f32)) {
@@ -504,7 +505,8 @@ impl App {
         let now = Instant::now();
         let pane = self.editor.panes.focused;
         let document = self.editor.active().map(|doc| doc.id);
-        let style = CurveStyle::wheel(self.wsp_active());
+        // let style = CurveStyle::wheel(self.wsp_active());
+        let style = CurveStyle::wheel();
         let mut continued = false;
         if let Some(mut glide) = self.scroll.wheel.glide.take() {
             let same_place = glide.pane == pane

@@ -386,7 +386,8 @@ fn find_diagnostics_link_a_preview_jump_to_the_painted_match() {
             crate::app::ScrollTarget::Markdown,
             0.0,
             200.0,
-            crate::app::scroll::curve::CurveStyle::Impulse,
+            // crate::app::scroll::curve::CurveStyle::Impulse,
+            crate::app::scroll::curve::CurveStyle::jump(),
             crate::app::animation::SCROLL_GLIDE,
             std::time::Duration::ZERO,
         ));

@@ -65,7 +65,7 @@ fn middle_button_scroll_preferences_survive_export_and_import() {
         middle_button_scroll_sensitivity: Some(160),
         wheel_scroll_distance: Some(210),
         smooth_scrolling: Some(true),
-        windows_scrolling_personality: Some(false),
+        // windows_scrolling_personality: Some(false),
         ..Config::default()
     };
     std::fs::write(&source, config.to_json()).unwrap();
@@ -79,32 +79,32 @@ fn middle_button_scroll_preferences_survive_export_and_import() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Windows Scrolling Personality 开关默认未设置，显式偏好往返读写且重置独立于平滑滚动。
-#[test]
-fn windows_scrolling_personality_round_trips_and_resets() {
-    let key = "editor.windowsScrollingPersonality";
-    let (defaults, problems) = Config::parse("{}");
-    assert!(problems.is_empty());
-    assert_eq!(defaults.windows_scrolling_personality, None);
-    assert!(!defaults.is_set(key));
-    assert!(!defaults.to_json().contains("windowsScrollingPersonality"));
-    for enabled in [false, true] {
-        let text = format!(
-            r#"{{"editor":{{"windowsScrollingPersonality":{enabled},"smoothScrolling":false}}}}"#
-        );
-        let (mut config, problems) = Config::parse(&text);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(config.windows_scrolling_personality, Some(enabled));
-        assert!(config.is_set(key));
-        let (restored, problems) = Config::parse(&config.to_json());
-        assert!(problems.is_empty());
-        assert_eq!(restored, config);
-        config.unset(key);
-        assert_eq!(config.windows_scrolling_personality, None);
-        assert_eq!(config.smooth_scrolling, Some(false));
-        assert!(!config.to_json().contains("windowsScrollingPersonality"));
-    }
-    let (config, problems) = Config::parse(r#"{"editor":{"windowsScrollingPersonality":"yes"}}"#);
-    assert_eq!(config.windows_scrolling_personality, None);
-    assert!(!problems.is_empty());
-}
+// /// Windows Scrolling Personality 开关默认未设置，显式偏好往返读写且重置独立于平滑滚动。
+// #[test]
+// fn windows_scrolling_personality_round_trips_and_resets() {
+//     let key = "editor.windowsScrollingPersonality";
+//     let (defaults, problems) = Config::parse("{}");
+//     assert!(problems.is_empty());
+//     assert_eq!(defaults.windows_scrolling_personality, None);
+//     assert!(!defaults.is_set(key));
+//     assert!(!defaults.to_json().contains("windowsScrollingPersonality"));
+//     for enabled in [false, true] {
+//         let text = format!(
+//             r#"{{"editor":{{"windowsScrollingPersonality":{enabled},"smoothScrolling":false}}}}"#
+//         );
+//         let (mut config, problems) = Config::parse(&text);
+//         assert!(problems.is_empty(), "{problems:?}");
+//         assert_eq!(config.windows_scrolling_personality, Some(enabled));
+//         assert!(config.is_set(key));
+//         let (restored, problems) = Config::parse(&config.to_json());
+//         assert!(problems.is_empty());
+//         assert_eq!(restored, config);
+//         config.unset(key);
+//         assert_eq!(config.windows_scrolling_personality, None);
+//         assert_eq!(config.smooth_scrolling, Some(false));
+//         assert!(!config.to_json().contains("windowsScrollingPersonality"));
+//     }
+//     let (config, problems) = Config::parse(r#"{"editor":{"windowsScrollingPersonality":"yes"}}"#);
+//     assert_eq!(config.windows_scrolling_personality, None);
+//     assert!(!problems.is_empty());
+// }

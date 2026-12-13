@@ -194,7 +194,7 @@ impl SettingsPage {
                             S::PopupAnimations,
                             S::PreviewAnimations,
                             S::SmoothScrolling,
-                            S::WindowsScrollingPersonality,
+                            // S::WindowsScrollingPersonality,
                         ],
                     ),
                     group(
@@ -629,12 +629,10 @@ impl Setting {
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }
-            S::Zoom
-            | S::StatusBar
-            | S::Animations
-            | S::SmoothScrolling
-            | S::WindowsScrollingPersonality
-            | S::SystemTitleBar => SettingsPage::Appearance,
+            // S::WindowsScrollingPersonality => SettingsPage::Appearance,
+            S::Zoom | S::StatusBar | S::Animations | S::SmoothScrolling | S::SystemTitleBar => {
+                SettingsPage::Appearance
+            }
             S::BackgroundImage
             | S::BackgroundFit
             | S::BackgroundOpacity

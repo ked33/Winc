@@ -164,8 +164,8 @@ pub struct Config {
     pub minimap_mode: Option<MinimapMode>,
     /// 文档平滑滚动：鼠标滚轮、翻页和查找跳转平滑地到位，独立于界面和光标动画；默认开启。
     pub smooth_scrolling: Option<bool>,
-    /// Windows Scrolling Personality：启用脉冲滚动曲线与按视口比例定距，仅在开启文档平滑滚动时生效；默认开启。
-    pub windows_scrolling_personality: Option<bool>,
+    // /// Windows Scrolling Personality：启用脉冲滚动曲线与按视口比例定距，仅在开启文档平滑滚动时生效；默认开启。
+    // pub windows_scrolling_personality: Option<bool>,
     /// 按住鼠标中键上下偏移时连续滚动文本和 Markdown 预览，松开停止；默认开启。
     pub middle_button_autoscroll: Option<bool>,
     /// 中键滚动的速度比例（百分比），默认 100%，范围 10% 到 300%；不改变起点静止范围。

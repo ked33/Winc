@@ -255,7 +255,8 @@ impl App {
                 }
                 return;
             }
-            let style = CurveStyle::jump(self.wsp_active());
+            // let style = CurveStyle::jump(self.wsp_active());
+            let style = CurveStyle::jump();
             if let Some(i) = existing {
                 self.scroll.pane_glides[i].retarget(shown, to, style);
             } else {

@@ -71,7 +71,7 @@ impl Setting {
             S::RestoreWindow => "editor.restoreWindow",
             S::OpenFilesInNewWindow => "editor.openFilesInNewWindow",
             S::SmoothScrolling => "editor.smoothScrolling",
-            S::WindowsScrollingPersonality => "editor.windowsScrollingPersonality",
+            // S::WindowsScrollingPersonality => "editor.windowsScrollingPersonality",
             S::MiddleButtonAutoScroll => "editor.middleButtonAutoscroll",
             S::MiddleButtonScrollSensitivity => "editor.middleButtonScrollSensitivity",
             S::AltWheelAcceleration => "editor.altWheelAcceleration",
@@ -298,7 +298,7 @@ impl Setting {
             Setting::PreviewAnimations => t!("settings-preview-animations"),
             Setting::QuitOnLastTabClose => t!("settings-quit-on-last-tab-close"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
-            Setting::WindowsScrollingPersonality => t!("settings-windows-scrolling-personality"),
+            // Setting::WindowsScrollingPersonality => t!("settings-windows-scrolling-personality"),
             Setting::MiddleButtonAutoScroll => t!("settings-middle-button-autoscroll"),
             Setting::MiddleButtonScrollSensitivity => {
                 t!("settings-middle-button-scroll-sensitivity")
@@ -547,9 +547,9 @@ impl Setting {
             Setting::PreviewAnimations => Some(t!("settings-preview-animations-desc")),
             Setting::QuitOnLastTabClose => Some(t!("settings-quit-on-last-tab-close-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
-            Setting::WindowsScrollingPersonality => {
-                Some(t!("settings-windows-scrolling-personality-desc"))
-            }
+            // Setting::WindowsScrollingPersonality => {
+            //     Some(t!("settings-windows-scrolling-personality-desc"))
+            // }
             Setting::MiddleButtonAutoScroll => Some(t!("settings-middle-button-autoscroll-desc")),
             Setting::MiddleButtonScrollSensitivity => {
                 Some(t!("settings-middle-button-scroll-sensitivity-desc"))

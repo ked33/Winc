@@ -65,7 +65,8 @@ fn opening_another_tab_does_not_glide() {
             app.editor.active().unwrap().id,
             0.0,
             100.0,
-            CurveStyle::Impulse,
+            // CurveStyle::Impulse,
+            CurveStyle::jump(),
             app.fonts.line_height,
             SCROLL_GLIDE,
             SCROLL_GLIDE / 2,
@@ -101,7 +102,8 @@ fn far_jumps_glide_and_near_ones_do_not() {
         app.editor.active().unwrap().id,
         0.0,
         target,
-        CurveStyle::Impulse,
+        // CurveStyle::Impulse,
+        CurveStyle::jump(),
         app.fonts.line_height,
         SCROLL_GLIDE,
         SCROLL_GLIDE / 2,
@@ -392,8 +394,9 @@ fn a_mouse_wheel_notch_glides_and_a_trackpad_follows_directly() {
     assert!(!app.wheel_glides(LineDelta(0.0, -1.0)));
     app.layout.terminal = cpui_render::Rect::default();
 
-    // 向下滚动 30 行：时钟过半时位于默认 Impulse 曲线的对应位置。
-    let progress = CubicBezier::IMPULSE.solve(0.5);
+    // 向下滚动 30 行：时钟过半时位于标准 EaseInOut 曲线的对应位置。
+    // let progress = CubicBezier::IMPULSE.solve(0.5);
+    let progress = CubicBezier::EASE_IN_OUT.solve(0.5);
     frozen_wheel(&mut app, (0.0, -30.0 * lh), LENGTH, LENGTH / 2);
     app.advance_wheel_glide();
     assert!((scroll(&app) - 30.0 * progress).abs() < 0.01);
@@ -557,8 +560,8 @@ fn document_wheel_smoothing_defaults_on_and_requires_a_display_link() {
     let (mut app, dir) = long_file("wheel-opt-in");
     assert_eq!(app.config.smooth_scrolling, None);
     assert!(app.smooth_scrolling());
-    assert!(app.windows_scrolling_personality());
-    assert!(app.wsp_active());
+    // assert!(app.windows_scrolling_personality());
+    // assert!(app.wsp_active());
     let text = app.layout.text;
     app.on_mouse_move(text.x + 100.0, text.y + 100.0);
     app.config.ui_animations = Some(false);
@@ -599,20 +602,20 @@ fn a_mouse_wheel_notch_scrolls_the_platform_distance() {
     let text = app.layout.text;
     let lines = (app.metrics.cell * 3.0, app.fonts.line_height * 3.0);
     app.on_mouse_move(text.x + 20.0, text.y + 20.0);
-    // 关闭 WSP 时回退为平台传统步进：macOS 上为 3 行；Windows 随系统设置变化；其他系统为 120 像素。
-    app.config.windows_scrolling_personality = Some(false);
+    // 平台传统步进：macOS 上为 3 行；Windows 随系统设置变化；其他系统为 120 像素。
+    // app.config.windows_scrolling_personality = Some(false);
     if cfg!(target_os = "macos") {
         assert_eq!(app.wheel_step(), lines);
     } else if !cfg!(windows) {
         assert_eq!(app.wheel_step(), (120.0, 120.0));
     }
-    // 开启 WSP 时编辑区按视口百分比定距（最小 1 逻辑像素）。
-    app.config.windows_scrolling_personality = Some(true);
-    if !cfg!(windows) {
-        let expected_y =
-            (text.h * 3.0 * crate::app::scroll::wheel::WSP_SCROLL_PERCENT_PER_LINE).max(1.0);
-        assert!((app.wheel_step().1 - expected_y).abs() < 0.01);
-    }
+    // // 开启 WSP 时编辑区按视口百分比定距（最小 1 逻辑像素）。
+    // app.config.windows_scrolling_personality = Some(true);
+    // if !cfg!(windows) {
+    //     let expected_y =
+    //         (text.h * 3.0 * crate::app::scroll::wheel::WSP_SCROLL_PERCENT_PER_LINE).max(1.0);
+    //     assert!((app.wheel_step().1 - expected_y).abs() < 0.01);
+    // }
     // 终端中各平台均为 3 行，行高按终端字号计算。
     app.config.terminal_size = Some(app.fonts.code + 4.0);
     app.apply_font_sizes();
@@ -704,7 +707,8 @@ fn a_click_during_a_glide_lands_on_the_line_under_the_pointer() {
         app.editor.active().unwrap().id,
         0.0,
         target,
-        CurveStyle::Impulse,
+        // CurveStyle::Impulse,
+        CurveStyle::jump(),
         app.fonts.line_height,
         SCROLL_GLIDE,
         SCROLL_GLIDE / 2,
@@ -737,7 +741,8 @@ fn wheeling_the_sidebar_leaves_the_editor_glide_running() {
         app.editor.active().unwrap().id,
         0.0,
         300.0,
-        CurveStyle::Impulse,
+        // CurveStyle::Impulse,
+        CurveStyle::jump(),
         app.fonts.line_height,
         SCROLL_GLIDE,
         SCROLL_GLIDE / 2,

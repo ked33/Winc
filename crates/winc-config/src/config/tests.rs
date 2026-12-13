@@ -780,7 +780,7 @@ fn round_trips_through_json() {
         ui_preview_animations: Some(false),
         quit_on_last_tab_close: Some(false),
         smooth_scrolling: Some(false),
-        windows_scrolling_personality: Some(false),
+        // windows_scrolling_personality: Some(false),
         middle_button_autoscroll: Some(false),
         middle_button_scroll_sensitivity: Some(140),
         wheel_scroll_distance: Some(180),
