@@ -873,7 +873,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 跳转到第 `i` 个符号并选中它的名字，焦点交给编辑区。
+    /// 跳转到第 `i` 个符号，焦点交给编辑区；代码符号选中它的名字，Markdown 标题只移动光标。
     pub(in crate::app) fn jump_to_outline(&mut self, i: usize) {
         let Some(symbol) = self.panels.outline.items.get(i) else {
             return;
@@ -883,7 +883,7 @@ impl App {
         self.panels.outline.selected = None;
         self.panels.outline.revealed = Some(i);
         match &self.panels.outline.kind {
-            OutlineKind::Symbols if heading => self.jump_to_outline_heading(line, col, len),
+            OutlineKind::Symbols if heading => self.jump_to_outline_heading(line, col),
             OutlineKind::Symbols => self.jump_to(line, col, len),
             // PDF 的书签、EPUB 的目录：转到指向的位置；指向书外（网址、别的文件）的不动。
             OutlineKind::Pages(tops) => {

@@ -42,6 +42,9 @@ fn preview_top(app: &App, name: &str) -> f32 {
 fn assert_top(app: &App, index: usize, mode: PreviewMode) {
     let symbol = &app.panels.outline.items[index];
     let doc = app.editor.active().unwrap();
+    assert!(doc.selection.is_empty(), "点击大纲标题后不应选中标题文本");
+    let caret = doc.text().pos_to_line_col(doc.selection.head);
+    assert_eq!(caret, (symbol.line, symbol.col));
     if mode != PreviewMode::Preview {
         assert!((doc.scroll_line - doc.row_of(symbol.line) as f64).abs() < 0.01);
     }

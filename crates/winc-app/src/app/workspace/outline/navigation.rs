@@ -41,11 +41,11 @@ impl App {
         }
     }
 
-    /// 保留符号跳转的名字选择、源码折叠展开，只把 Markdown 标题改为顶部定位。
-    pub(super) fn jump_to_outline_heading(&mut self, line: usize, col: usize, len: usize) {
+    /// 保留源码折叠展开，仅将光标移到标题文字起点，不选中标题文本，并将 Markdown 标题对齐到视口顶部。
+    pub(super) fn jump_to_outline_heading(&mut self, line: usize, col: usize) {
         self.set_focus(Focus::Editor);
         self.when_loaded(move |app| {
-            app.go_to(line, col, len);
+            app.go_to(line, col, 0);
             let Some(doc) = app.editor.active() else {
                 return;
             };
