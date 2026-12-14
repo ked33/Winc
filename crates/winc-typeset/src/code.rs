@@ -16,6 +16,27 @@ pub fn code_copy_button(code: Rect) -> Rect {
     )
 }
 
+/// 返回代码框首行左侧的折叠/展开按钮范围，与 [`code_copy_button`] 位于同一工具行。
+pub fn code_fold_button(code: Rect) -> Rect {
+    Rect::new(
+        code.x + CODE_BUTTON_INSET,
+        code.y + CODE_BUTTON_INSET,
+        CODE_BUTTON_SIZE,
+        CODE_BUTTON_SIZE,
+    )
+}
+
+/// 返回代码块的内容哈希（见 [`Cx::toggle_id`]）；忽略行尾 `\r`，与编辑态原文保持一致。
+pub(super) fn code_id(text: &str) -> u64 {
+    memo::key(|h| {
+        b"code".hash(h);
+        for line in text.split('\n') {
+            line.strip_suffix('\r').unwrap_or(line).hash(h);
+            b'\n'.hash(h);
+        }
+    })
+}
+
 /// 源码编辑器和预览代码块共用的等宽字形：注释用斜体。
 pub fn token_font(kind: TokenKind, size: f32) -> Font {
     match kind {
@@ -33,6 +54,7 @@ pub(super) struct CodeWork {
 }
 
 struct CodeLayout {
+    id: u64,
     pad: f32,
     gutter: f32,
     cell: f32,
@@ -66,7 +88,7 @@ impl CodeWork {
             unreachable!("代码续排始终使用同一个代码块");
         };
         debug_assert_ne!(lang, "mermaid");
-        self.step_parts(cx, lang, text, map, x, y, width, &mut out.items)
+        self.step_parts(cx, lang, text, map, x, y, width, false, &mut out.items)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -79,42 +101,73 @@ impl CodeWork {
         x: f32,
         y: f32,
         width: f32,
+        force_open: bool,
         out: &mut Vec<Item>,
     ) -> Option<Flow> {
         if self.finished {
             return None;
         }
-        let layout = self.layout.get_or_insert_with(|| {
-            let pad = cx.base;
-            let size = cx.base * 0.95;
-            let line_h = (size * 1.45).round();
-            let metrics = cx.frame.metrics(Font::mono(size));
-            // 行号栏按完整行数定宽；末尾空行与空代码均沿用 split 的语义。
-            let gutter = if cx.line_numbers {
-                (text.split('\n').count().to_string().len() + 1) as f32 * metrics.cell
-            } else {
-                0.0
-            };
-            let language = winc_syntax::fence_language(lang);
-            CodeLayout {
-                pad,
-                gutter,
-                cell: metrics.cell,
-                row: Row {
-                    room: (width - pad * 2.0 - gutter).max(size),
-                    size,
-                    line_h,
-                    ascent: metrics.ascent,
-                    descent: metrics.descent,
-                },
-                tokens: language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, text)),
-                background: out.len(),
-                top: y + pad.max(CODE_TOOLBAR_HEIGHT),
-                first_baseline: None,
-                next: Some(0),
-                number: 1,
+        let layout = match &mut self.layout {
+            Some(layout) => layout,
+            None => {
+                let id = cx.toggle_id(code_id(text));
+                if !force_open && cx.toggled.contains(&id) {
+                    let rect = Rect::new(x, y, width, CODE_TOOLBAR_HEIGHT);
+                    out.push(Item::Fill {
+                        rect,
+                        color: cx.colors.code_block,
+                        radius: 6.0,
+                    });
+                    out.push(Item::Code {
+                        rect,
+                        text: text.into(),
+                        diagram: false,
+                        command: runs_in_terminal(lang),
+                        source: map.source(0).and_then(|at| u32::try_from(at).ok()),
+                        fold: Some((id, true)),
+                    });
+                    self.finished = true;
+                    return Some(Flow {
+                        height: rect.h,
+                        first_baseline: None,
+                    });
+                }
+                let pad = cx.base;
+                let size = cx.base * 0.95;
+                let line_h = (size * 1.45).round();
+                let metrics = cx.frame.metrics(Font::mono(size));
+                // 行号栏按完整行数定宽；末尾空行与空代码均沿用 split 的语义。
+                let gutter = if cx.line_numbers {
+                    (text.split('\n').count().to_string().len() + 1) as f32 * metrics.cell
+                } else {
+                    0.0
+                };
+                let language = winc_syntax::fence_language(lang);
+                let tokens = match language {
+                    Some(l) => winc_syntax::highlight_block(l, text),
+                    None => Vec::new(),
+                };
+                self.layout.insert(CodeLayout {
+                    id,
+                    pad,
+                    gutter,
+                    cell: metrics.cell,
+                    row: Row {
+                        room: (width - pad * 2.0 - gutter).max(size),
+                        size,
+                        line_h,
+                        ascent: metrics.ascent,
+                        descent: metrics.descent,
+                    },
+                    tokens,
+                    background: out.len(),
+                    top: y + pad.max(CODE_TOOLBAR_HEIGHT),
+                    first_baseline: None,
+                    next: Some(0),
+                    number: 1,
+                })
             }
-        });
+        };
         if let Some(start) = layout.next {
             let rest = &text[start..];
             let line = if let Some(end) = rest.find('\n') {
@@ -173,6 +226,7 @@ impl CodeWork {
             diagram: false,
             command: runs_in_terminal(lang),
             source: map.source(0).and_then(|at| u32::try_from(at).ok()),
+            fold: Some((layout.id, false)),
         });
         self.finished = true;
         Some(Flow {
@@ -223,11 +277,13 @@ impl Cx<'_, '_> {
         x: f32,
         y: f32,
         width: f32,
+        force_open: bool,
         out: &mut Vec<Item>,
     ) -> Flow {
         let mut work = CodeWork::new();
         loop {
-            if let Some(flow) = work.step_parts(self, lang, text, map, x, y, width, out) {
+            let next = work.step_parts(self, lang, text, map, x, y, width, force_open, out);
+            if let Some(flow) = next {
                 return flow;
             }
         }

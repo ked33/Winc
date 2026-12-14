@@ -250,12 +250,14 @@ impl Item {
                 diagram,
                 command,
                 source,
+                fold,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
                 diagram: *diagram,
                 command: *command,
                 source: *source,
+                fold: *fold,
             },
             Item::Path {
                 rect: r,

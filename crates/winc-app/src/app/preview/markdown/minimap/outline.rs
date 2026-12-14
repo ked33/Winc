@@ -246,6 +246,7 @@ mod tests {
                 diagram: false,
                 command: false,
                 source: None,
+                fold: None,
             },
             Item::Table {
                 rect,

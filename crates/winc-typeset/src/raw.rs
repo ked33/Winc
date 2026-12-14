@@ -66,7 +66,7 @@ impl Cx<'_, '_> {
                     && let Some((first, last)) = map.source(0).zip(map.source(text.len()))
                     && (first..=last).contains(&raw.caret)
                 {
-                    return RawState::Laid;
+                    return RawState::ActiveCode;
                 }
                 // 结构编辑后，当前文字可能先于后台解析增加/减少了行列。此时保持有效的
                 // 表格排版，等新解析结果更新结构；不要把解析延迟显示成整表源码闪帧。
@@ -138,13 +138,20 @@ impl Cx<'_, '_> {
         env: Env,
         out: &mut Out,
     ) -> Flow {
+        let pending = self.raw.as_ref().is_some_and(|r| r.pending);
+        let code_key = match block {
+            Block::Code { lang, text, .. } if lang != "mermaid" => {
+                (!pending).then_some(text.as_str())
+            }
+            _ => None,
+        };
         // 缩进代码块没有开围栏供原文识别。沿用解析出的块类型，当前文字仍逐行映射到原文。
         let indented = matches!(block, Block::Code { .. })
             && self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Plain);
         let flow = if indented {
-            self.raw_box("", x, y, width, &mut out.items)
+            self.raw_box("", code_key, x, y, width, &mut out.items)
         } else {
-            self.raw(x, y, width, &mut out.items)
+            self.raw_with_code_key(code_key, x, y, width, &mut out.items)
         };
         let boxed = self
             .raw
@@ -204,6 +211,17 @@ impl Cx<'_, '_> {
     /// 代码和公式放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
     pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
+        self.raw_with_code_key(None, x, y, width, out)
+    }
+
+    fn raw_with_code_key(
+        &mut self,
+        code_key: Option<&str>,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Vec<Item>,
+    ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow {
                 height: 0.0,
@@ -213,7 +231,7 @@ impl Cx<'_, '_> {
         match &raw.kind {
             RawKind::Fenced(lang) => {
                 let lang = lang.clone();
-                return self.raw_box(&lang, x, y, width, out);
+                return self.raw_box(&lang, code_key, x, y, width, out);
             }
             RawKind::Prose | RawKind::Plain => {}
         }
@@ -255,6 +273,7 @@ impl Cx<'_, '_> {
     pub(super) fn raw_box(
         &mut self,
         lang: &str,
+        code_key: Option<&str>,
         x: f32,
         y: f32,
         width: f32,
@@ -376,14 +395,17 @@ impl Cx<'_, '_> {
                 radius: 6.0,
             },
         );
-        // 代码块在编辑时同样显示复制按钮，复制围栏之间的代码。
+        // 代码块在编辑时同样显示复制和折叠按钮，复制围栏之间的代码。
         if fenced && !matches!(lang, "mermaid" | "latex") {
+            let code_text = fenced_code(text);
+            let id = self.toggle_id(super::code::code_id(code_key.unwrap_or(code_text)));
             out.push(Item::Code {
                 rect,
-                text: fenced_code(text).into(),
+                text: code_text.into(),
                 diagram: false,
                 command: runs_in_terminal(lang),
                 source: u32::try_from(leaf.start).ok(),
+                fold: Some((id, false)),
             });
         }
         let mut blank_out = Out::default();

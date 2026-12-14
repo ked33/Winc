@@ -69,12 +69,11 @@ pub(super) fn live_raw(app: &App, parsed: &Markdown, live: Option<&LiveLeaf>) ->
     })
 }
 
-/// 块中是否有开合状态（`<details>` 折叠块、mermaid 图）：这样的块按内容相同的块中的序号区分
+/// 块中是否有开合状态（`<details>` 折叠块、代码块、mermaid 图）：这样的块按内容相同的块中的序号区分
 /// 开合状态（见 `Cx::repeat`）。
 pub(super) fn has_toggles(block: &Block) -> bool {
     match block {
-        Block::Details { .. } => true,
-        Block::Code { lang, .. } => lang == "mermaid",
+        Block::Details { .. } | Block::Code { .. } => true,
         Block::Quote(_, inner) | Block::Footnote(_, inner) => inner.iter().any(has_toggles),
         Block::List(_, items) => (items.iter()).any(|item| item.blocks.iter().any(has_toggles)),
         _ => false,

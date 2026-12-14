@@ -53,7 +53,7 @@ mod toc;
 mod words;
 
 pub use code::runs_in_terminal;
-pub use code::{code_copy_button, token_font};
+pub use code::{code_copy_button, code_fold_button, token_font};
 pub use colors::Colors;
 pub use diagram::{DiagramColors, DiagramOverrides};
 pub use math::idle_math;
@@ -221,6 +221,11 @@ impl LaidBlock {
         let images = self.image_paths().cloned();
         let links = self.items.iter().filter_map(|item| match item {
             Item::Link { rect, url, .. } => Some((Arc::clone(url), rect.y, rect.h)),
+            Item::Code {
+                rect,
+                fold: Some((id, _)),
+                ..
+            } => Some((format!("{CODE_FOLD}{id:x}").into(), rect.y, rect.h)),
             _ => None,
         });
         LaidBlock {
@@ -244,14 +249,28 @@ impl LaidBlock {
 
     /// 返回块里第一个指向 `url` 的链接的上边缘和高度（块里的坐标，逻辑像素）。
     pub fn link_box(&self, url: &str) -> Option<(f32, f32)> {
-        let kept = self.shed.iter().flat_map(|shed| shed.links.iter());
-        let kept = kept.map(|(u, y, h)| (&**u, *y, *h));
-        let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Link { rect, url, .. } => Some((&**url, rect.y, rect.h)),
+        if let Some(shed) = &self.shed
+            && let Some((_, y, h)) = shed.links.iter().find(|(u, ..)| &**u == url)
+        {
+            return Some((*y, *h));
+        }
+        if let Some(id) = url
+            .strip_prefix(CODE_FOLD)
+            .and_then(|id| u64::from_str_radix(id, 16).ok())
+        {
+            return self.items.iter().find_map(|item| match item {
+                Item::Code {
+                    rect,
+                    fold: Some((code_id, _)),
+                    ..
+                } if *code_id == id => Some((rect.y, rect.h)),
+                _ => None,
+            });
+        }
+        self.items.iter().find_map(|item| match item {
+            Item::Link { rect, url: u, .. } if &**u == url => Some((rect.y, rect.h)),
             _ => None,
-        });
-        let mut links = kept.chain(drawn);
-        links.find(|(u, ..)| *u == url).map(|(_, y, h)| (y, h))
+        })
     }
 
     /// 第 `item` 项所在的可横向滚动的表格的序号（[`LaidBlock::scrolls`]）；不在其中时为 `None`。
@@ -566,6 +585,8 @@ pub enum Item {
         command: bool,
         /// 代码在所在顶层块原文中的位置（字节偏移）；没有对照时（HTML 的 `<pre>`）为 `None`。
         source: Option<u32>,
+        /// 代码块的折叠标识和当前是否已折叠；mermaid 图等不支持首行折叠的项为 `None`。
+        fold: Option<(u64, bool)>,
     },
     /// 表格的范围和单元格。
     ///
@@ -881,6 +902,8 @@ type LiveCell = (usize, usize, std::ops::Range<usize>);
 /// [`Cx::raw_state`] 的结果：块不在光标所在的叶子块里、显示原文、或者原文已经显示过。
 enum RawState {
     Laid,
+    /// 光标位于代码块正文内：沿用普通代码排版，且不按折叠状态收起。
+    ActiveCode,
     Show,
     Skip,
     /// 光标所在的段落、标题：按当前原文更新排版，隐藏语法标记，保留组字位置。
@@ -1067,8 +1090,9 @@ impl Cx<'_, '_> {
             .raw
             .as_ref()
             .is_some_and(|raw| raw.render_html && !raw.done);
-        match self.raw_state(block) {
-            RawState::Laid => {}
+        let active_code = match self.raw_state(block) {
+            RawState::Laid => false,
+            RawState::ActiveCode => true,
             RawState::Show => return self.raw_with_preview(block, x, y, width, env, out),
             RawState::Reveal(revealed, blanks) => {
                 let raw = self.raw.take();
@@ -1083,7 +1107,7 @@ impl Cx<'_, '_> {
                     first_baseline: None,
                 };
             }
-        }
+        };
         let para = self.body_para(env);
         // 叶子块按解析结果排出，原文位置换算到当前文字中；容器中的各块在各自排版时换算，表格
         // 逐格换算（光标所在的单元格按当前文字排出）。
@@ -1107,7 +1131,9 @@ impl Cx<'_, '_> {
                 let diagram = (lang == "mermaid")
                     .then(|| self.diagram(text, x, y, width, env, &mut out.items))
                     .flatten();
-                diagram.unwrap_or_else(|| self.code(lang, text, map, x, y, width, &mut out.items))
+                diagram.unwrap_or_else(|| {
+                    self.code(lang, text, map, x, y, width, active_code, &mut out.items)
+                })
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),
@@ -1451,6 +1477,9 @@ pub fn margins(block: &Block, base: f32, tight: bool) -> (f32, f32) {
 
 /// 折叠块标题的「链接」地址的开头，后面接 `details_id`：点击不是打开链接，而是展开、收起。
 pub const DETAILS: &str = "\u{1}details:";
+
+/// 代码块折叠按钮的「链接」地址的开头，后面接代码块开合标识：点击不是打开链接，而是折叠、展开。
+pub const CODE_FOLD: &str = "\u{1}code-fold:";
 
 /// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
 fn details_id(block: &Block) -> u64 {

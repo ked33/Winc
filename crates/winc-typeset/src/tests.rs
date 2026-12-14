@@ -756,6 +756,110 @@ fn code_headers_reserve_control_space_without_adding_language_text_to_the_code()
 }
 
 #[test]
+fn folded_code_blocks_keep_only_the_top_toolbar_row() {
+    let markdown = "```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n";
+    let has_text = |out: &Out| out.items.iter().any(|item| matches!(item, Item::Text { .. }));
+    let expanded = lay(markdown, 400.0);
+    let (expanded_out, expanded_h) = &expanded[0];
+    let (expanded_rect, id) = expanded_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Code {
+                rect,
+                diagram: false,
+                fold: Some((id, false)),
+                ..
+            } => Some((*rect, *id)),
+            _ => None,
+        })
+        .expect("普通代码块应带未折叠标识");
+    let fold_btn = code_fold_button(expanded_rect);
+    let copy_btn = code_copy_button(expanded_rect);
+    assert_eq!(fold_btn.y, copy_btn.y);
+    assert_eq!(fold_btn.h, copy_btn.h);
+    assert_eq!(fold_btn.w, copy_btn.w);
+    assert!(fold_btn.right() < copy_btn.x);
+    assert!(*expanded_h > fold_btn.h + 12.0);
+    assert!(has_text(expanded_out));
+
+    let parsed = winc_preview::markdown::parse(markdown);
+    let toggled = HashSet::from([id]);
+    let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+    let mut memo = Memo::default();
+    let mut folded_out = Out::default();
+    let mut folded_h = 0.0;
+    renderer.draw(|frame| {
+        let accent = Color::hex(0x3574f0);
+        let mut cx = Cx {
+            frame,
+            base: 16.0,
+            prose: FontKind::Ui,
+            token: &|kind| if kind == TokenKind::Text { TEXT } else { TOKEN },
+            surface: Color::hex(0xffffff),
+            accent,
+            colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
+            dark: false,
+            images: &HashMap::new(),
+            image_path: &|_| None,
+            wanted: Vec::new(),
+            memo: &mut memo,
+            toggled: &toggled,
+            text: String::new(),
+            chars: 0,
+            raw: None,
+            cell: None,
+            preedit: false,
+            line_numbers: true,
+            tall: f32::INFINITY,
+            repeat: 0,
+            toggles: HashMap::new(),
+            bleed: (0.0, 0.0),
+            heading_number: None,
+        };
+        let env = Env {
+            color: TEXT,
+            depth: 0,
+        };
+        let flow = cx.block(&parsed.blocks[0], 0.0, 0.0, 400.0, env, &mut folded_out);
+        folded_h = flow.height;
+    });
+
+    let (folded_rect, folded_text) = folded_out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Code {
+                rect,
+                text,
+                diagram: false,
+                fold: Some((code_id, true)),
+                ..
+            } if *code_id == id => Some((*rect, text.to_string())),
+            _ => None,
+        })
+        .expect("折叠后代码块应保留 Item::Code 且标为已折叠");
+    let folded_btn = code_fold_button(folded_rect);
+    assert_eq!(folded_rect.h, fold_btn.h + 12.0);
+    assert_eq!(folded_h, folded_rect.h);
+    assert_eq!(folded_btn.bottom() + 6.0, folded_rect.bottom());
+    assert!(folded_text.contains("println!"));
+    assert!(!has_text(&folded_out), "折叠后不应再排代码正文或行号");
+
+    let url = format!("{CODE_FOLD}{id:x}");
+    let block = LaidBlock::new(
+        folded_h,
+        folded_out.items,
+        folded_out.anchors,
+        "".into(),
+        0,
+        Box::default(),
+    );
+    assert!(block.links_to(&url));
+    assert!(block.shed().links_to(&url));
+}
+
+#[test]
 fn links_cover_their_text() {
     let laid = lay("see [the site](https://example.com) for more\n", 600.0);
     let link = laid[0].0.items.iter().find_map(|item| match item {

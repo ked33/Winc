@@ -195,7 +195,9 @@ pub(super) fn resolve_layout(
                     app.preview.markdown.find_doc = None;
                 }
                 let clicked = app.preview.markdown.clicked.take();
-                still = old_caret(app, old.as_ref(), source, live_key, clicked);
+                if toggled.is_none() {
+                    still = old_caret(app, old.as_ref(), source, live_key, clicked);
+                }
                 let slide = std::mem::take(&mut app.preview.markdown.slide) || reordered;
                 // 在预览中输入了文字：各块直接到位（见 `Before::motion`），不记录各块的位置。
                 let revision = app.editor.active().map(|d| d.revision);
@@ -206,10 +208,11 @@ pub(super) fn resolve_layout(
                 if typed && !slide && !refold && !reordered {
                     app.preview.markdown.motion = None;
                 } else {
-                    // 收起、展开标题、拖动块之后，各块同样滑到新位置，不只在可编辑的预览中。
+                    // 收起、展开标题、折叠代码块、拖动块之后，各块同样滑到新位置，不只在可编辑的预览中。
+                    let animate = app.markdown_live() || slide || refold || reordered;
                     before = old
                         .as_ref()
-                        .filter(|l| l.key == key && (app.markdown_live() || refold || reordered))
+                        .filter(|l| l.key == key && animate)
                         .map(|l| (Before::of(app, l), slide, reordered));
                 }
             }

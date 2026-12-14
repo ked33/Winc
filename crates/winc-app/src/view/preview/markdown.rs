@@ -939,6 +939,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         diagram,
                         command,
                         source,
+                        fold,
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
@@ -948,7 +949,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 app.hits.markdown_code_blocks.push(visible);
                             }
                         }
-                        if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
+                        let hovered =
+                            r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+                        if let Some((id, folded)) = *fold
+                            && (folded || hovered)
+                        {
+                            let button = fold_button(r);
+                            let visible = button.intersect(area);
+                            if visible.w > 0.0 && visible.h > 0.0 {
+                                let hot = visible.contains(mouse.0, mouse.1);
+                                code_fold_toggle(frame, p, button, area, folded, hot);
+                                let url = format!("{CODE_FOLD}{id:x}");
+                                app.hits.markdown_links.push((visible, url, None));
+                            }
+                        }
+                        if hovered {
                             let button = copy_button(r);
                             code_button(frame, p, button, area, icons::copy);
                             app.hits
@@ -1841,6 +1856,27 @@ fn code_button(
     icon(frame, center, p.text_muted, clip);
 }
 
+/// 绘制代码块首行左侧的折叠/展开按钮：样式与 [`code_button`] 相同，展开态朝下，折叠态朝右。
+fn code_fold_toggle(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    clip: Rect,
+    folded: bool,
+    hovered: bool,
+) {
+    frame.rect_clipped(button, 6.0, p.markdown_bg(), clip);
+    frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
+    let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let direction = if folded {
+        icons::Direction::Right
+    } else {
+        icons::Direction::Down
+    };
+    let color = if hovered { p.text } else { p.text_muted };
+    icons::chevron(frame, center, ARROW, direction, color, clip);
+}
+
 /// 在围栏代码块 `code` 的顶部工具行绘制语言名称和下拉箭头；返回实际可见的点击范围。
 fn language_button(
     frame: &mut Frame<'_>,
@@ -1856,7 +1892,8 @@ fn language_button(
     const PAD: f32 = 8.0;
     const ARROW: f32 = 8.0;
     const GAP: f32 = 4.0;
-    let room = right - (code.x + 6.0) - PAD * 2.0 - ARROW;
+    let min_left = fold_button(code).right() + 4.0;
+    let room = right - min_left - PAD * 2.0 - ARROW;
     if room < 0.0 {
         return None;
     }
@@ -1896,6 +1933,13 @@ fn language_button(
 /// 边长 28 逻辑像素，离代码块右边和上边各 6 逻辑像素（取自调参）。
 pub(crate) fn copy_button(code: Rect) -> Rect {
     winc_typeset::code_copy_button(code)
+}
+
+/// 返回代码块 `code`（屏幕坐标，逻辑像素）首行左侧的折叠/展开按钮。
+///
+/// 边长 28 逻辑像素，离代码块左边和上边各 6 逻辑像素，与 [`copy_button`] 位于同一行。
+pub(crate) fn fold_button(code: Rect) -> Rect {
+    winc_typeset::code_fold_button(code)
 }
 
 /// 任务列表的勾选框（逻辑像素）：选中时填强调色并画对勾，未选中时只画一个细边框。

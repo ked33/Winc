@@ -112,11 +112,11 @@ impl App {
             .position(|(rect, ..)| rect.contains(x, y))
     }
 
-    /// 第 `index` 个链接是否为预览自身的控件（代码块的复制和运行按钮、图的全屏按钮、折叠块的标题、
-    /// 勾选框、自动生成的文档目录），而非正文中的链接。
+    /// 第 `index` 个链接是否为预览自身的控件（代码块的折叠、复制、运行和语言按钮、图的全屏按钮、
+    /// 折叠块的标题、勾选框、自动生成的文档目录），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{
-            CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
+            CODE_FOLD, CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
         };
         self.hits
             .markdown_links
@@ -131,6 +131,7 @@ impl App {
                     TABLE,
                     TASK,
                     CONTENTS,
+                    CODE_FOLD,
                     CODE_LANGUAGE,
                 ]
                 .iter()
@@ -184,6 +185,13 @@ impl App {
         }
         if let Some(key) = url.strip_prefix(crate::app::preview::markdown::laid::FOLD) {
             self.toggle_heading_fold(key);
+            return;
+        }
+        if let Some(id) = url
+            .strip_prefix(crate::app::preview::markdown::laid::CODE_FOLD)
+            .and_then(|id| u64::from_str_radix(id, 16).ok())
+        {
+            self.toggle_code_fold(id, url);
             return;
         }
         if let Some(id) = url.strip_prefix(crate::app::preview::markdown::laid::DETAILS) {

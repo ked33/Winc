@@ -64,6 +64,74 @@ impl App {
         true
     }
 
+    /// 折叠或展开标识为 `id` 的代码块；`url` 是按钮的控件地址，用于局部重排所在顶层块。
+    ///
+    /// 按当前排版中的显示状态切换：被光标临时展开的已折叠代码块再次点击后会重新收起；
+    /// 收起时若光标仍在其中则退出预览编辑状态，避免游离光标落回文档起点。
+    pub(in crate::app) fn toggle_code_fold(&mut self, id: u64, url: String) {
+        let shown_folded = self.preview.markdown.layout.as_ref().map(|laid| {
+            laid.blocks.iter().any(|entry| {
+                entry.block.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        winc_typeset::Item::Code {
+                            fold: Some((code_id, true)),
+                            ..
+                        } if *code_id == id
+                    )
+                })
+            })
+        });
+        let folding = match shown_folded {
+            Some(folded) => !folded,
+            None => !self.preview.markdown.toggled.contains(&id),
+        };
+        if folding {
+            self.preview.markdown.toggled.insert(id);
+            self.leave_folded_code(id);
+        } else {
+            self.preview.markdown.toggled.remove(&id);
+        }
+        self.preview.markdown.toggled_now = Some(url);
+        self.preview.markdown.slide = true;
+        self.request_redraw();
+    }
+
+    /// 光标位于刚折叠的代码块所在顶层块中时退出预览编辑状态，并同步跟随记录，防止下一帧
+    /// 误判为光标移动而重新进入编辑。
+    fn leave_folded_code(&mut self, id: u64) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let (doc_id, revision) = (doc.id, doc.revision);
+        if self.preview.markdown.editing != Some(doc_id) {
+            return;
+        }
+        let Some(caret) = self.live_caret_source() else {
+            return;
+        };
+        let drift = self.markdown_drift();
+        let in_block = self.preview.markdown.layout.as_ref().is_some_and(|laid| {
+            laid.blocks.iter().zip(&laid.ranges).any(|(entry, range)| {
+                drift.moved_start(range.start) <= caret
+                    && caret <= drift.moved(range.end)
+                    && entry.block.items.iter().any(|item| {
+                        matches!(
+                            item,
+                            winc_typeset::Item::Code {
+                                fold: Some((code_id, _)),
+                                ..
+                            } if *code_id == id
+                        )
+                    })
+            })
+        });
+        if in_block {
+            self.preview.markdown.editing = None;
+            self.preview.markdown.followed = Some((doc_id, caret, revision));
+        }
+    }
+
     /// 光标在键为 `key` 的一节里时移到标题末尾。
     fn leave_folded_section(&mut self, key: &str) {
         let Some(laid) = self.preview.markdown.layout.as_ref() else {

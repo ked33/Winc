@@ -1145,6 +1145,7 @@ mod tests {
                     diagram: ad,
                     command: ac,
                     source: ast,
+                    fold: af,
                 },
                 Item::Code {
                     rect: br,
@@ -1152,8 +1153,9 @@ mod tests {
                     diagram: bd,
                     command: bc,
                     source: bst,
+                    fold: bf,
                 },
-            ) => assert_eq!((ar, at, ad, ac, ast), (br, bt, bd, bc, bst)),
+            ) => assert_eq!((ar, at, ad, ac, ast, af), (br, bt, bd, bc, bst, bf)),
             (Item::Spot { rect: ar, at: aa }, Item::Spot { rect: br, at: ba }) => {
                 assert_eq!((ar, aa), (br, ba));
             }

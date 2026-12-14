@@ -10,7 +10,7 @@ use std::sync::Arc;
 use cpui_render::{Color, Frame, Rect};
 use winc_typeset::{Item, LaidBlock, Span};
 
-pub(crate) use winc_typeset::{DETAILS, Memo};
+pub(crate) use winc_typeset::{CODE_FOLD, DETAILS, Memo};
 
 use crate::app::{App, Focus};
 
