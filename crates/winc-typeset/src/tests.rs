@@ -758,7 +758,11 @@ fn code_headers_reserve_control_space_without_adding_language_text_to_the_code()
 #[test]
 fn folded_code_blocks_keep_only_the_top_toolbar_row() {
     let markdown = "```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n";
-    let has_text = |out: &Out| out.items.iter().any(|item| matches!(item, Item::Text { .. }));
+    let has_text = |out: &Out| {
+        out.items
+            .iter()
+            .any(|item| matches!(item, Item::Text { .. }))
+    };
     let expanded = lay(markdown, 400.0);
     let (expanded_out, expanded_h) = &expanded[0];
     let (expanded_rect, id) = expanded_out

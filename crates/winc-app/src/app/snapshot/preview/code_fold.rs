@@ -23,12 +23,8 @@ fn code_rects(app: &App) -> Vec<(Rect, Option<(u64, bool)>)> {
                     fold,
                     ..
                 } => {
-                    let screen = Rect::new(
-                        laid.left + rect.x,
-                        top + block_top + rect.y,
-                        rect.w,
-                        rect.h,
-                    );
+                    let screen =
+                        Rect::new(laid.left + rect.x, top + block_top + rect.y, rect.w, rect.h);
                     Some((screen, *fold))
                 }
                 _ => None,
@@ -70,7 +66,10 @@ fn code_fold_button_shares_the_top_toolbar_and_collapses_to_header_only() {
 
         app.on_mouse_move(0.0, 0.0);
         paint(&mut app);
-        assert!(fold_hits(&app).is_empty(), "未悬停且未折叠时不应显示折叠按钮");
+        assert!(
+            fold_hits(&app).is_empty(),
+            "未悬停且未折叠时不应显示折叠按钮"
+        );
 
         let (expanded, fold_state) = code_rects(&app)[0];
         assert!(matches!(fold_state, Some((_, false))));
@@ -109,7 +108,11 @@ fn code_fold_button_shares_the_top_toolbar_and_collapses_to_header_only() {
         paint(&mut app);
         let hits = fold_hits(&app);
         assert_eq!(hits.len(), 1);
-        let has_copy = app.hits.markdown_links.iter().any(|(_, url, _)| url == COPY);
+        let has_copy = app
+            .hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, _)| url == COPY);
         assert!(!has_copy);
 
         // 折叠态悬停首行仍可复制完整代码。
