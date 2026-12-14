@@ -55,6 +55,7 @@ pub(super) struct CodeWork {
 
 struct CodeLayout {
     id: u64,
+    folded: bool,
     pad: f32,
     gutter: f32,
     cell: f32,
@@ -111,27 +112,7 @@ impl CodeWork {
             Some(layout) => layout,
             None => {
                 let id = cx.toggle_id(code_id(text));
-                if !force_open && cx.toggled.contains(&id) {
-                    let rect = Rect::new(x, y, width, CODE_TOOLBAR_HEIGHT);
-                    out.push(Item::Fill {
-                        rect,
-                        color: cx.colors.code_block,
-                        radius: 6.0,
-                    });
-                    out.push(Item::Code {
-                        rect,
-                        text: text.into(),
-                        diagram: false,
-                        command: runs_in_terminal(lang),
-                        source: map.source(0).and_then(|at| u32::try_from(at).ok()),
-                        fold: Some((id, true)),
-                    });
-                    self.finished = true;
-                    return Some(Flow {
-                        height: rect.h,
-                        first_baseline: None,
-                    });
-                }
+                let folded = !force_open && cx.toggled.contains(&id);
                 let pad = cx.base;
                 let size = cx.base * 0.95;
                 let line_h = (size * 1.45).round();
@@ -142,13 +123,20 @@ impl CodeWork {
                 } else {
                     0.0
                 };
+                // 折叠时只着色、排版第一逻辑行，保留它的折行和原文位置；复制仍用全文。
+                let visible = if folded {
+                    text.split_once('\n').map_or(text, |(line, _)| line)
+                } else {
+                    text
+                };
                 let language = winc_syntax::fence_language(lang);
                 let tokens = match language {
-                    Some(l) => winc_syntax::highlight_block(l, text),
+                    Some(l) => winc_syntax::highlight_block(l, visible),
                     None => Vec::new(),
                 };
                 self.layout.insert(CodeLayout {
                     id,
+                    folded,
                     pad,
                     gutter,
                     cell: metrics.cell,
@@ -171,7 +159,7 @@ impl CodeWork {
         if let Some(start) = layout.next {
             let rest = &text[start..];
             let line = if let Some(end) = rest.find('\n') {
-                layout.next = Some(start + end + 1);
+                layout.next = (!layout.folded).then_some(start + end + 1);
                 &rest[..end]
             } else {
                 layout.next = None;
@@ -226,7 +214,7 @@ impl CodeWork {
             diagram: false,
             command: runs_in_terminal(lang),
             source: map.source(0).and_then(|at| u32::try_from(at).ok()),
-            fold: Some((layout.id, false)),
+            fold: Some((layout.id, layout.folded)),
         });
         self.finished = true;
         Some(Flow {

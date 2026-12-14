@@ -520,7 +520,7 @@ impl App {
     /// 分栏时源代码滚动或预览重排后，将预览滚动到对应位置。
     ///
     /// 绘制预览之前调用。
-    pub(crate) fn sync_markdown_scroll(&mut self) {
+    pub(crate) fn sync_markdown_scroll(&mut self, toggling_code: bool) {
         let (Some(laid), Some(doc)) = (self.preview.markdown.layout.as_ref(), self.editor.active())
         else {
             return;
@@ -528,6 +528,11 @@ impl App {
         // 内容或预览区域的高度变化后同样重新对齐。
         let bottom = laid.height() - self.preview.markdown.area.h;
         let now = (doc.id, doc.scroll_line, bottom);
+        // 开合代码块时保持工具栏的屏幕位置。记下新高度，下一帧起仍跟随源码滚动。
+        if toggling_code {
+            self.preview.markdown.synced = Some(now);
+            return;
+        }
         let synced = self.preview.markdown.synced;
         // 绘制帧会把源码滚动临时对齐到像素。大型目录的许多条目只对应一行源码，
         // 不能把这次舍入当作用户滚动，再以源码行覆盖条目补排后的阅读位置。

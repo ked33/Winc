@@ -242,6 +242,8 @@ pub(crate) struct Before {
     pub(crate) blocks: Vec<BeforeBlock>,
     /// 排版时的文档版本（见 [`LiveKey`]）；版本未变表示只移动了光标。
     pub(crate) revision: Option<u64>,
+    /// 刚点击的代码块标识，以及在上次动画尚未结束时的可见高度。
+    code_fold: Option<(u64, Option<f32>)>,
 }
 
 /// 重排之前的一块：排版结果、两种哈希和绘制位置。
@@ -252,9 +254,18 @@ pub(crate) struct BeforeBlock {
 }
 
 impl Before {
-    pub(crate) fn of(app: &App, laid: &Laid) -> Before {
+    pub(crate) fn of(app: &App, laid: &Laid, code_id: Option<u64>) -> Before {
         let scroll = app.preview.markdown.scroll();
         let motion = app.preview.markdown.motion.as_ref();
+        let code_fold = code_id.map(|id| {
+            let height = motion.and_then(|m| {
+                m.code_fold
+                    .as_ref()
+                    .filter(|fold| fold.id == id)
+                    .map(|fold| fold.height(&m.clock))
+            });
+            (id, height)
+        });
         let blocks = laid
             .blocks
             .iter()
@@ -273,6 +284,7 @@ impl Before {
         Before {
             blocks,
             revision: laid.live.as_ref().map(|k| k.2).or(current),
+            code_fold,
         }
     }
 
@@ -338,9 +350,17 @@ impl Before {
         };
         let mut from = Vec::with_capacity(new.len());
         let mut last = 0.0;
+        let mut code_fold = None;
         for (i, j) in matched.iter().enumerate() {
             if let Some(j) = j {
                 last = old[*j].top - (laid.tops[i] - scroll);
+                if code_fold.is_none()
+                    && let Some((id, height)) = self.code_fold
+                    && !Arc::ptr_eq(&old[*j].entry.block, &new[i].block)
+                {
+                    code_fold =
+                        CodeFold::between(id, height, i, &old[*j].entry.block, &new[i].block);
+                }
             }
             from.push(last);
         }
@@ -402,7 +422,82 @@ impl Before {
             fading,
             inner,
             leaving,
+            code_fold,
         }
+    }
+}
+
+/// 工具栏固定在代码框顶部，底边随高度改变；收起时保留旧排版以绘制尚未隐藏的行。
+pub(crate) struct CodeFold {
+    pub(super) block: usize,
+    pub(crate) id: u64,
+    pub(crate) old: Arc<LaidBlock>,
+    /// 旧代码框对齐到首行后的范围，跳过编辑时临时显示的开围栏。
+    pub(crate) old_body: Rect,
+    pub(crate) rect: Rect,
+    pub(crate) folded: bool,
+    from: f32,
+}
+
+impl CodeFold {
+    fn between(
+        id: u64,
+        height: Option<f32>,
+        block: usize,
+        old: &Arc<LaidBlock>,
+        new: &LaidBlock,
+    ) -> Option<Self> {
+        let find = |laid: &LaidBlock| {
+            laid.items.iter().find_map(|item| match item {
+                Item::Code {
+                    rect,
+                    source,
+                    fold: Some((code_id, folded)),
+                    ..
+                } if *code_id == id => Some((*rect, *folded, *source)),
+                _ => None,
+            })
+        };
+        let (mut old_body, was_folded, old_source) = find(old)?;
+        let (rect, folded, source) = find(new)?;
+        let from = height.unwrap_or(old_body.h);
+        if folded == was_folded || (from - rect.h).abs() < 0.5 {
+            return None;
+        }
+        if folded
+            && old_source != source
+            && let Some(at) = source
+        {
+            // 光标在开围栏时，旧排版会多出围栏本身的行高（也可能折行）。
+            let baseline = |block: &LaidBlock| {
+                block.items.iter().find_map(|item| match item {
+                    Item::Text {
+                        baseline,
+                        span: Some(span),
+                        ..
+                    } if span.source == Some(at) => Some(*baseline),
+                    _ => None,
+                })
+            };
+            if let Some((before, after)) = baseline(old).zip(baseline(new)) {
+                let extra = (before - old_body.y) - (after - rect.y);
+                old_body.y += extra;
+                old_body.h -= extra;
+            }
+        }
+        Some(Self {
+            block,
+            id,
+            old: Arc::clone(old),
+            old_body,
+            rect,
+            folded,
+            from,
+        })
+    }
+
+    pub(super) fn height(&self, clock: &crate::app::Clock) -> f32 {
+        clock.between(self.from, self.rect.h)
     }
 }
 

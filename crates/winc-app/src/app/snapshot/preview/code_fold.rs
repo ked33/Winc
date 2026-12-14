@@ -1,6 +1,7 @@
 //! 预览代码块首行工具栏按钮：常显折叠/展开、复制与多代码块独立状态。
 
 use super::*;
+use crate::app::animation::MARKDOWN_MOTION;
 use crate::app::preview::markdown::laid::{CODE_FOLD, CODE_LANGUAGE, COPY, full_text};
 use winc_typeset::Item;
 
@@ -50,7 +51,7 @@ fn copy_hits(app: &App) -> Vec<Rect> {
 }
 
 #[test]
-fn code_fold_button_shares_the_top_toolbar_and_collapses_to_header_only() {
+fn code_fold_keeps_the_top_toolbar_and_first_code_line() {
     let source = concat!(
         "前文\n\n",
         "```rust\nfn main() {\n    let value = 1;\n    println!(\"{value}\");\n}\n```\n\n",
@@ -96,17 +97,20 @@ fn code_fold_button_shares_the_top_toolbar_and_collapses_to_header_only() {
 
         let (collapsed, fold_state) = code_rects(&app)[0];
         assert!(matches!(fold_state, Some((_, true))));
-        assert!((collapsed.h - (expected_fold.h + 12.0)).abs() < 0.5);
+        assert!(collapsed.h >= expected_fold.h + app.fonts.line_height);
         assert!(collapsed.h < expanded.h);
-        assert!(!full_text(&app).unwrap().contains("println!"));
+        let shown = full_text(&app).unwrap();
+        assert!(shown.contains("fn main() {"));
+        assert!(!shown.contains("let value = 1;"));
+        assert!(!shown.contains("println!"));
         assert_eq!(doc_text(&app), source);
 
         // 折叠态移开鼠标后，首行左侧展开按钮与右侧复制按钮均常显，且可直接复制完整代码。
         app.on_mouse_move(0.0, 0.0);
         paint(&mut app);
-        assert_eq!(fold_hits(&app).len(), 1);
+        assert_eq!(fold_hits(&app), [fold]);
         let copies = copy_hits(&app);
-        assert_eq!(copies.len(), 1);
+        assert_eq!(copies, [copy]);
         super::click(&mut app, center(copies[0]));
         assert_eq!(
             app.clipboard.copied.as_deref(),
@@ -121,6 +125,79 @@ fn code_fold_button_shares_the_top_toolbar_and_collapses_to_header_only() {
         assert!(matches!(fold_state, Some((_, false))));
         assert!((reopened.h - expanded.h).abs() < 0.5);
         assert!(full_text(&app).unwrap().contains("println!"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn code_fold_moves_only_the_bottom_edge_even_at_the_end_of_the_document() {
+    let source = format!(
+        "{}~~~rust\nfn main() {{\n    let a = 1;\n    let b = 2;\n    dbg!(a, b);\n}}\n~~~\n",
+        "前文\n\n".repeat(45),
+    );
+    for (mode, name) in [
+        (PreviewMode::Preview, "md-code-fold-end-preview"),
+        (PreviewMode::Split, "md-code-fold-end-split"),
+    ] {
+        let (mut app, dir) = live_doc(name, &source);
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        let max = app.preview.markdown.max_scroll();
+        assert!(max > 0.0);
+        app.scroll_markdown_to(max);
+        settle(&mut app);
+
+        let button = fold_hits(&app)[0];
+        let expanded = app.hits.markdown_code_blocks[0];
+        // 排版会先切到目标高度，动画期间要看当前画面的命中区。
+        let bottom = |app: &App| {
+            let rect = app.hits.markdown_code_blocks[0];
+            assert!(
+                (rect.y - expanded.y).abs() < 0.5,
+                "{expanded:?} -> {rect:?}"
+            );
+            assert!((fold_hits(app)[0].y - button.y).abs() < 0.5);
+            rect.bottom()
+        };
+        let finish = |app: &mut App| {
+            let motion = app
+                .preview
+                .markdown
+                .motion
+                .as_mut()
+                .expect("代码块应有动画");
+            motion.clock = crate::app::Clock::frozen(MARKDOWN_MOTION, MARKDOWN_MOTION);
+            app.settle_animations();
+            settle(app);
+        };
+
+        app.preview.markdown.frozen = Some(MARKDOWN_MOTION / 2);
+        super::click(&mut app, center(button));
+        settle(&mut app);
+        let closing = bottom(&app);
+        finish(&mut app);
+        let collapsed = bottom(&app);
+        assert!(collapsed < closing && closing < expanded.bottom());
+
+        super::click(&mut app, center(button));
+        settle(&mut app);
+        let opening = bottom(&app);
+        assert!(collapsed < opening && opening < expanded.bottom());
+        finish(&mut app);
+        assert!((bottom(&app) - expanded.bottom()).abs() < 0.5);
+
+        // 收起中途反向展开，首帧应从点击时的底边继续，不跳到完全收起的高度。
+        super::click(&mut app, center(button));
+        settle(&mut app);
+        let interrupted = bottom(&app);
+        assert!(collapsed < interrupted && interrupted < expanded.bottom());
+        app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
+        super::click(&mut app, center(button));
+        settle(&mut app);
+        assert!((bottom(&app) - interrupted).abs() < 0.5);
+        finish(&mut app);
+        assert!((bottom(&app) - expanded.bottom()).abs() < 0.5);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -164,7 +241,9 @@ fn identical_and_edited_code_blocks_fold_and_copy_independently() {
     assert!(matches!(after[2].1, Some((_, false))));
     assert!(after[0].0.h < before[0].0.h);
     assert!((after[1].0.h - before[1].0.h).abs() < 0.5);
-    assert!(full_text(&app).unwrap().contains("let x = 1;"));
+    let shown = full_text(&app).unwrap();
+    assert_eq!(shown.matches("let x = 1;").count(), 2);
+    assert_eq!(shown.matches("let y = 2;").count(), 1);
 
     app.on_mouse_move(0.0, 0.0);
     paint(&mut app);

@@ -756,13 +756,8 @@ fn code_headers_reserve_control_space_without_adding_language_text_to_the_code()
 }
 
 #[test]
-fn folded_code_blocks_keep_only_the_top_toolbar_row() {
+fn folded_code_blocks_keep_the_toolbar_and_first_line() {
     let markdown = "```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n";
-    let has_text = |out: &Out| {
-        out.items
-            .iter()
-            .any(|item| matches!(item, Item::Text { .. }))
-    };
     let expanded = lay(markdown, 400.0);
     let (expanded_out, expanded_h) = &expanded[0];
     let (expanded_rect, id) = expanded_out
@@ -785,7 +780,7 @@ fn folded_code_blocks_keep_only_the_top_toolbar_row() {
     assert_eq!(fold_btn.w, copy_btn.w);
     assert!(fold_btn.right() < copy_btn.x);
     assert!(*expanded_h > fold_btn.h + 12.0);
-    assert!(has_text(expanded_out));
+    assert_eq!(lines(expanded_out), 3);
 
     let parsed = winc_preview::markdown::parse(markdown);
     let toggled = HashSet::from([id]);
@@ -793,6 +788,8 @@ fn folded_code_blocks_keep_only_the_top_toolbar_row() {
     let mut memo = Memo::default();
     let mut folded_out = Out::default();
     let mut folded_h = 0.0;
+    let mut visible = String::new();
+    let mut chars = 0;
     renderer.draw(|frame| {
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
@@ -827,6 +824,9 @@ fn folded_code_blocks_keep_only_the_top_toolbar_row() {
         };
         let flow = cx.block(&parsed.blocks[0], 0.0, 0.0, 400.0, env, &mut folded_out);
         folded_h = flow.height;
+        assert!(flow.first_baseline.is_some());
+        visible = cx.text;
+        chars = cx.chars;
     });
 
     let (folded_rect, folded_text) = folded_out
@@ -843,20 +843,29 @@ fn folded_code_blocks_keep_only_the_top_toolbar_row() {
             _ => None,
         })
         .expect("折叠后代码块应保留 Item::Code 且标为已折叠");
-    let folded_btn = code_fold_button(folded_rect);
-    assert_eq!(folded_rect.h, fold_btn.h + 12.0);
+    assert_eq!(code_fold_button(folded_rect), fold_btn);
+    assert_eq!(code_copy_button(folded_rect), copy_btn);
+    assert!(folded_h < *expanded_h);
     assert_eq!(folded_h, folded_rect.h);
-    assert_eq!(folded_btn.bottom() + 6.0, folded_rect.bottom());
-    assert!(folded_text.contains("println!"));
-    assert!(!has_text(&folded_out), "折叠后不应再排代码正文或行号");
+    assert_eq!(folded_text, fenced_code(markdown.trim_end()));
+    assert_eq!(visible, "fn main() {\n");
+    assert_eq!(lines(&folded_out), 1);
+    assert!(folded_out.items.iter().any(|item| matches!(item,
+        Item::Text { span: None, text, .. } if text.as_ref() == "1"
+    )));
+    assert!(folded_out.items.iter().any(|item| matches!(item,
+        Item::Text { span: Some(span), text, color, baseline, .. }
+            if span.source == Some(8) && text.as_ref() == "fn"
+                && *color == TOKEN && *baseline > fold_btn.bottom()
+    )));
 
     let url = format!("{CODE_FOLD}{id:x}");
     let block = LaidBlock::new(
         folded_h,
         folded_out.items,
         folded_out.anchors,
-        "".into(),
-        0,
+        visible.into_boxed_str(),
+        chars,
         Box::default(),
     );
     assert!(block.links_to(&url));

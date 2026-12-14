@@ -40,6 +40,8 @@ pub(super) struct LayoutInput<'a> {
 pub(super) struct LayoutOutput {
     /// 本帧是否重新排版或刷新了保留范围。
     pub(super) changed: bool,
+    /// 本帧是否切换了代码折叠状态，供预览和分栏保持滚动位置。
+    pub(super) toggling_code: bool,
     /// 排版结果。
     pub(super) laid: Laid,
     /// 重排之前光标在旧排版里的高度，见 [`old_caret`]。
@@ -73,6 +75,10 @@ pub(super) fn resolve_layout(
         refold,
     } = input;
     let image_events = loaded.len();
+    let code_id = toggled
+        .as_deref()
+        .and_then(|url| url.strip_prefix(CODE_FOLD))
+        .and_then(|id| u64::from_str_radix(id, 16).ok());
     let mut resumed_layout = false;
     let mut rebuilt = false;
     let mut work_resets = 0;
@@ -213,7 +219,7 @@ pub(super) fn resolve_layout(
                     before = old
                         .as_ref()
                         .filter(|l| l.key == key && animate)
-                        .map(|l| (Before::of(app, l), slide, reordered));
+                        .map(|l| (Before::of(app, l, code_id), slide, reordered));
                 }
             }
             // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
@@ -323,13 +329,17 @@ pub(super) fn resolve_layout(
             if laid.incomplete() || old.as_ref().is_some_and(Laid::incomplete) {
                 app.preview.markdown.find_doc = None;
                 app.preview.markdown.selection = None;
-                before = None;
+                // 屏外仍有占位时，已排好的代码块仍可按自身高度开合。
+                if code_id.is_none() {
+                    before = None;
+                }
             }
             if let Some(old) = old.as_ref().filter(|_| toggled.is_none() && !refold) {
                 toc_delta = laid.toc_scroll_delta(app, old);
             }
             // 分帧排版、图片加载完成、收起或展开标题后，视口顶边所在块的屏幕位置不变。
-            let anchored = was_pending || laid.pending() || !loaded.is_empty() || refold;
+            let anchored = code_id.is_none()
+                && (was_pending || laid.pending() || !loaded.is_empty() || refold);
             if let Some((i, share)) = held.filter(|_| anchored) {
                 let y = laid.tops[i] + share.min(1.0) * room_below(&laid, i) + pad;
                 app.preview.markdown.set_scroll(y);
@@ -372,6 +382,7 @@ pub(super) fn resolve_layout(
     }
     LayoutOutput {
         changed,
+        toggling_code: code_id.is_some(),
         laid,
         still,
         toc_delta,

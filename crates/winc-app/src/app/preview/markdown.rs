@@ -290,6 +290,8 @@ pub(crate) struct MarkdownPreview {
     pub toggled: HashSet<u64>,
     /// 刚点击的折叠块标题的地址：只重排其所在的块。
     pub toggled_now: Option<String>,
+    /// 收起文末代码块后，为保持工具栏位置而临时保留的最大滚动位置（逻辑像素）。
+    pub(crate) code_fold_scroll: f32,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
     /// 分帧期间延后的文内跳转；与待跳转目标吻合时，完成后沿用脚注留白与定位提示。
@@ -445,6 +447,8 @@ pub(crate) struct Moves {
     pub inner: Vec<(usize, u32, f32)>,
     /// 刚恢复排版的块原来的原文。
     pub leaving: Vec<laid::Leaving>,
+    /// 刚点击的代码块，从当前可见高度过渡到重排后的高度。
+    pub code_fold: Option<laid::CodeFold>,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -463,9 +467,17 @@ pub(crate) struct BlockMotion {
     pub inner: Vec<(usize, u32, f32)>,
     /// 刚恢复排版的块原来的原文，在原处淡出。
     pub leaving: Vec<laid::Leaving>,
+    /// 与后续块共用时钟，文末没有后续块时也单独改变代码框高度。
+    code_fold: Option<laid::CodeFold>,
 }
 
 impl BlockMotion {
+    /// 返回第 `block` 块内正在开合的代码框和它当前的可见高度。
+    pub fn code_fold(&self, block: usize) -> Option<(&laid::CodeFold, f32)> {
+        let fold = self.code_fold.as_ref().filter(|fold| fold.block == block)?;
+        Some((fold, fold.height(&self.clock)))
+    }
+
     /// 返回第 `block` 块恢复排版前的原文。
     pub fn leaving(&self, block: usize) -> Option<&laid::Leaving> {
         self.leaving.iter().find(|l| l.block == block)
@@ -487,7 +499,9 @@ impl BlockMotion {
 
     /// 是否仍有块未到达新位置。
     pub fn moving(&self) -> bool {
-        self.from.iter().any(|d| d.abs() >= 0.5) || !self.inner.is_empty()
+        self.code_fold.is_some()
+            || !self.inner.is_empty()
+            || self.from.iter().any(|d| d.abs() >= 0.5)
     }
 
     /// 返回第 `block` 块中淡入的项。
@@ -532,6 +546,7 @@ impl Default for MarkdownPreview {
             loaded: Vec::new(),
             toggled: HashSet::new(),
             toggled_now: None,
+            code_fold_scroll: 0.0,
             pending_anchor: None,
             pending_anchor_jump: None,
             toc_fade: None,
@@ -648,6 +663,26 @@ impl MarkdownPreview {
         (self.height - self.area.h).max(0.0)
     }
 
+    /// 重算文档高度后，给收起的代码块补足保持工具栏不动所需的文末空白。
+    /// 滚回正文时逐步撤销空白，让滚动条、缩略图和预览沿用同一内容高度。
+    pub(crate) fn update_code_fold_scroll(&mut self, toggling_code: bool) {
+        if !toggling_code && self.code_fold_scroll == 0.0 {
+            return;
+        }
+        let scroll = self.scroll();
+        let keep = if toggling_code {
+            scroll
+        } else {
+            scroll.min(self.code_fold_scroll)
+        };
+        if keep > self.max_scroll() {
+            self.code_fold_scroll = keep;
+            self.height = keep + self.area.h;
+        } else {
+            self.code_fold_scroll = 0.0;
+        }
+    }
+
     /// 滚动到 `y`（逻辑像素），限制在内容范围内，并取消先前的阅读位置恢复。
     pub fn scroll_to(&mut self, y: f32) {
         self.cancel_place();
@@ -714,6 +749,7 @@ impl MarkdownPreview {
         self.anchor_flash = None;
         self.refold = false;
         self.toggled_now = None;
+        self.code_fold_scroll = 0.0;
         self.pending_select_all = false;
         self.deferred_selection = None;
         self.idle = idle::IdleLayout::default();
@@ -1399,8 +1435,9 @@ impl App {
             fading,
             inner,
             leaving,
+            code_fold,
         } = moves;
-        let still = from.iter().all(|d| d.abs() < 0.5);
+        let still = code_fold.is_none() && from.iter().all(|d| d.abs() < 0.5);
         if still && fading.is_empty() && inner.is_empty() && leaving.is_empty() {
             self.preview.markdown.motion = None;
             return;
@@ -1411,6 +1448,7 @@ impl App {
             fading,
             inner,
             leaving,
+            code_fold,
         };
         #[cfg(test)]
         if let Some(at) = self.preview.markdown.frozen {

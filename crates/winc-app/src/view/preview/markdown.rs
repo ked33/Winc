@@ -87,6 +87,35 @@ fn draw_plain(frame: &mut Frame<'_>, items: &[Item], (left, top): (f32, f32), cl
     }
 }
 
+/// 收起时新排版只含首行。底边以上尚未收完的行从旧排版按可见范围取出，
+/// 只绘制文字和行号，不把旧选区、链接或按钮带回新排版。
+fn draw_closing_rows(frame: &mut Frame<'_>, fold: &CodeFold, rect: Rect, pad: f32, area: Rect) {
+    let start = rect.y + fold.rect.h - pad;
+    let clip = Rect::new(rect.x, start, rect.w, rect.h - fold.rect.h).intersect(area);
+    if clip.w <= 0.0 || clip.h <= 0.0 {
+        return;
+    }
+    let left = rect.x - fold.old_body.x;
+    let top = rect.y - fold.old_body.y;
+    let mut rows = Vec::new();
+    fold.old
+        .visible(clip.y - top, clip.bottom() - top, &mut rows);
+    for k in rows {
+        if let Item::Text {
+            x,
+            baseline,
+            text,
+            font,
+            color,
+            ..
+        } = &fold.old.items[k as usize]
+            && (start - top..fold.old_body.bottom()).contains(baseline)
+        {
+            text.draw(frame, *font, (left + x, top + baseline), *color, clip);
+        }
+    }
+}
+
 /// 在指向不存在的文件或标题的链接下方绘制错误色的虚线。
 fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let color = app.palette.error.alpha(0.7);
@@ -308,6 +337,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let layout::LayoutOutput {
         mut laid,
+        toggling_code,
         still,
         toc_delta,
         mut before,
@@ -355,6 +385,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(top) = app.outline_heading_top(&laid) {
         app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
     }
+    app.preview.markdown.update_code_fold_scroll(toggling_code);
     let mut compensated = false;
     if !keep_scroll && !app.preview.markdown.holds_place() {
         if toc_delta != 0.0 && !align_outline {
@@ -379,7 +410,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.follow_live_caret(keep_scroll || aligned);
     // 分栏时右边跟着左边滚。
     if !full {
-        app.sync_markdown_scroll();
+        app.sync_markdown_scroll(toggling_code);
     }
     app.scroll_to_pending_target();
     app.scroll_to_pending_anchor();
@@ -409,6 +440,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         if let Some(top) = app.outline_heading_top(&laid) {
             app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
         }
+        app.preview.markdown.update_code_fold_scroll(toggling_code);
     }
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewRestore);
@@ -422,7 +454,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         &laid,
         changed || pad_changed || restore_refreshed || refreshed || tocs_refreshed,
     );
-    let max = (app.preview.markdown.height - area.h).max(0.0);
+    let max = app.preview.markdown.max_scroll();
     let scroll = app.preview.markdown.scroll().min(max);
     let origin_y = area.y + pad - scroll;
     if let Some((before, slide, reordered)) =
@@ -601,13 +633,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         };
         let fading = motion.as_ref().map_or(&[][..], |m| m.fading(i));
         let fade = motion.as_ref().map_or(1.0, |m| m.clock.progress());
-        let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
+        let code = motion
+            .as_ref()
+            .and_then(|m| m.code_fold(i))
+            .filter(|_| overlay.is_none());
         // 刚显示原文的块：渲染结果另有偏移，原文裁剪到渲染结果的上边缘。
         let inner = overlay
             .is_none()
             .then(|| motion.as_ref().and_then(|m| m.inner(i)))
             .flatten();
         let reach = inner.map_or(0.0, |(_, d)| d.abs());
+        // 引用或列表中，代码框后面可能还有同一顶层块的内容，随底边一起移动。
+        let shift = code.map_or(0.0, |(fold, h)| h - fold.rect.h);
+        let shift_below = |y: f32| match code {
+            Some((fold, _)) if y >= fold.rect.bottom() => shift,
+            _ => 0.0,
+        };
+        let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y + shift_below(r.y), r.w, r.h);
         if let Some(head) = overlay {
             shown.clear();
             shown.extend(head.items.clone());
@@ -615,11 +657,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             // 表头底色本身半透明；先铺实色，避免透出下方正文。
             table::draw_header_background(frame, head.rect, background);
         } else {
-            block.visible(
-                area.y - top - reach,
-                area.bottom() - top + reach,
-                &mut shown,
-            );
+            let start = area.y - top - reach;
+            let end = area.bottom() - top + reach;
+            block.visible(start, end, &mut shown);
+            if let Some((fold, _)) = code
+                && block.height > fold.rect.bottom()
+                && end - shift > fold.rect.bottom()
+            {
+                let mut after = Vec::new();
+                block.visible(
+                    (start - shift).max(fold.rect.bottom()),
+                    end - shift,
+                    &mut after,
+                );
+                shown.extend(after);
+                shown.sort_unstable();
+                shown.dedup();
+            }
         }
         if let Some(leaving) = motion
             .as_ref()
@@ -643,7 +697,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 else {
                     continue;
                 };
-                let top = top + dy;
+                let top = top
+                    + dy
+                    + if code.is_some() {
+                        shift_below(item.span_y().0)
+                    } else {
+                        0.0
+                    };
                 let (top, area) = match inner {
                     Some((first, d)) if k >= first => (top + d, area),
                     Some((_, d)) => {
@@ -670,6 +730,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         color,
                         span,
                     } => {
+                        let area = match code {
+                            Some((fold, h))
+                                if !fold.folded
+                                    && (fold.rect.y..fold.rect.bottom()).contains(baseline) =>
+                            {
+                                let bottom = (top + fold.rect.y + h - base).min(area.bottom());
+                                Rect::new(area.x, area.y, area.w, (bottom - area.y).max(0.0))
+                            }
+                            _ => area,
+                        };
                         let mut current_match_rect = None;
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
@@ -768,10 +838,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         color,
                         radius,
-                    } if *color == background => {
-                        frame.surface_clipped(at(rect), *radius, *color, area);
+                    } => {
+                        let mut r = at(rect);
+                        if let Some((fold, _)) = code
+                            && rect.y <= fold.rect.y
+                            && rect.bottom() >= fold.rect.bottom()
+                        {
+                            r.h += shift;
+                        }
+                        if *color == background {
+                            frame.surface_clipped(r, *radius, *color, area);
+                        } else {
+                            frame.rect_clipped(r, *radius, *color, area);
+                        }
                     }
-                    Item::Fill { .. } | Item::Corners { .. } | Item::Highlight { .. } => {
+                    Item::Corners { .. } | Item::Highlight { .. } => {
                         item.draw_background(frame, (left, top), area);
                     }
                     Item::Image {
@@ -941,7 +1022,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         source,
                         fold,
                     } => {
-                        let r = at(rect);
+                        let mut r = at(rect);
+                        if let Some((motion, height)) = code
+                            && fold.is_some_and(|(id, _)| id == motion.id)
+                        {
+                            r.h = height;
+                            if motion.folded {
+                                draw_closing_rows(frame, motion, r, base, area);
+                            }
+                        }
                         if *diagram {
                             app.hits.markdown_codes.push(r);
                         } else {

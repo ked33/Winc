@@ -1650,6 +1650,40 @@ mod tests {
     }
 
     #[test]
+    fn idle_folded_code_preserves_wrapped_and_blank_first_lines() {
+        for first in ["", "// 自动换行 long first line"] {
+            let code = format!("{first}{}", "\nhidden".repeat(9));
+            let parsed = winc_preview::markdown::parse(&format!("~~~rust\n{code}\n~~~\n"));
+            let block = &parsed.blocks[0];
+            let toggled = HashSet::from([toggle_key(crate::code::code_id(&code), 0, 0)]);
+            with_toggled_cx((0.0, 0.0), false, &|_| None, &toggled, |cx| {
+                cx.line_numbers = true;
+                let mut work = StagedBlock::for_idle(block).unwrap();
+                let env = Env {
+                    color: Color::hex(0x202020),
+                    depth: 0,
+                };
+                // 即使整块有十行，排完首行就应收尾，空行也须占据一行。
+                let laid = (0..3)
+                    .find_map(|_| work.advance(cx, block, 110.0, env, Instant::now()))
+                    .expect("折叠后不再续排隐藏行");
+                assert_eq!(&*laid.text, format!("{first}\n"));
+                assert_eq!(laid.chars, first.chars().count() + 1);
+                let mut baselines = laid.items.iter().filter_map(|item| match item {
+                    Item::Text {
+                        baseline,
+                        span: Some(_),
+                        ..
+                    } => Some(*baseline),
+                    _ => None,
+                });
+                let top = baselines.next().expect("空行也应有基线");
+                assert_eq!(baselines.any(|y| y > top), !first.is_empty());
+            });
+        }
+    }
+
+    #[test]
     fn wide_row_yields_between_cells_and_matches_the_complete_table() {
         let cells: Vec<_> = (0..STAGED_MIN)
             .map(|i| match i {
