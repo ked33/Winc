@@ -1958,7 +1958,7 @@ fn code_button(
     icon(frame, center, p.text_muted, clip);
 }
 
-/// 绘制代码块首行左侧的折叠/展开按钮：样式与 [`code_button`] 相同，展开态朝下，折叠态朝右。
+/// 绘制代码块首行左侧的折叠/展开按钮：样式与 [`code_button`] 相同，展开态朝上，折叠态朝下。
 fn code_fold_toggle(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -1971,9 +1971,9 @@ fn code_fold_toggle(
     frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     let direction = if folded {
-        icons::Direction::Right
-    } else {
         icons::Direction::Down
+    } else {
+        icons::Direction::Up
     };
     let color = if hovered { p.text } else { p.text_muted };
     icons::chevron(frame, center, ARROW, direction, color, clip);
