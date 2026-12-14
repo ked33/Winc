@@ -159,16 +159,22 @@ impl App {
             self.open_diagram_view();
             return;
         }
-        if url == crate::app::preview::markdown::laid::COPY {
-            let Some(code) = self.hits.markdown_copy.clone() else {
+        if let Some(id) = url
+            .strip_prefix(crate::app::preview::markdown::laid::COPY)
+            .and_then(|id| id.parse::<usize>().ok())
+        {
+            let Some(code) = self.hits.markdown_copies.get(id).cloned() else {
                 return;
             };
             self.set_clipboard(code.to_string(), false);
             self.flash(t!("preview-markdown-code-copied"));
             return;
         }
-        if url == crate::app::preview::markdown::laid::RUN {
-            if let Some(code) = self.hits.markdown_copy.clone() {
+        if let Some(id) = url
+            .strip_prefix(crate::app::preview::markdown::laid::RUN)
+            .and_then(|id| id.parse::<usize>().ok())
+        {
+            if let Some(code) = self.hits.markdown_copies.get(id).cloned() {
                 self.run_in_terminal(&code, false);
             }
             return;

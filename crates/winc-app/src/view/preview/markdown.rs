@@ -531,7 +531,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut images = Vec::new();
     let mut shown = Vec::new();
     let mut toolbar = None;
-    let mut language = None;
+    let mut languages = Vec::new();
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
     let first = laid
@@ -942,8 +942,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         fold,
                     } => {
                         let r = at(rect);
-                        app.hits.markdown_codes.push(r);
-                        if !*diagram {
+                        if *diagram {
+                            app.hits.markdown_codes.push(r);
+                        } else {
                             let visible = r.intersect(area);
                             if visible.w > 0.0 && visible.h > 0.0 {
                                 app.hits.markdown_code_blocks.push(visible);
@@ -951,9 +952,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         }
                         let hovered =
                             r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
-                        if let Some((id, folded)) = *fold
-                            && (folded || hovered)
-                        {
+                        if let Some((id, folded)) = *fold {
                             let button = fold_button(r);
                             let visible = button.intersect(area);
                             if visible.w > 0.0 && visible.h > 0.0 {
@@ -963,13 +962,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 app.hits.markdown_links.push((visible, url, None));
                             }
                         }
-                        if hovered {
+                        if !*diagram || hovered {
                             let button = copy_button(r);
-                            code_button(frame, p, button, area, icons::copy);
-                            app.hits
-                                .markdown_links
-                                .push((button, COPY.to_owned(), None));
-                            app.hits.markdown_copy = Some(text.clone());
+                            let copy_visible = button.intersect(area);
+                            let copy_id = if copy_visible.w > 0.0 && copy_visible.h > 0.0 {
+                                let id = app.hits.markdown_copies.len();
+                                app.hits.markdown_copies.push(text.clone());
+                                code_button(frame, p, button, area, icons::copy);
+                                let url = format!("{COPY}{id}");
+                                app.hits.markdown_links.push((copy_visible, url, None));
+                                Some(id)
+                            } else {
+                                None
+                            };
                             // 其余按钮从复制按钮起向左依次排开。
                             let mut left = button.x;
                             // 图的复制按钮左侧另有全屏查看按钮。
@@ -978,11 +983,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     x: left - button.w - 4.0,
                                     ..button
                                 };
-                                code_button(frame, p, expand, area, icons::expand);
-                                app.hits
-                                    .markdown_links
-                                    .push((expand, EXPAND.to_owned(), None));
-                                app.hits.markdown_expand = Some(text.clone());
+                                let visible = expand.intersect(area);
+                                if visible.w > 0.0 && visible.h > 0.0 {
+                                    code_button(frame, p, expand, area, icons::expand);
+                                    let url = EXPAND.to_owned();
+                                    app.hits.markdown_links.push((visible, url, None));
+                                    app.hits.markdown_expand = Some(text.clone());
+                                }
                                 left = expand.x;
                             }
                             // shell 等命令的复制按钮左侧另有「在终端中运行」按钮。
@@ -991,17 +998,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     x: left - button.w - 4.0,
                                     ..button
                                 };
-                                code_button(frame, p, run, area, icons::play);
-                                app.hits.markdown_links.push((run, RUN.to_owned(), None));
+                                let visible = run.intersect(area);
+                                if visible.w > 0.0 && visible.h > 0.0 {
+                                    let id = copy_id.unwrap_or_else(|| {
+                                        let id = app.hits.markdown_copies.len();
+                                        app.hits.markdown_copies.push(text.clone());
+                                        id
+                                    });
+                                    code_button(frame, p, run, area, icons::play);
+                                    let url = format!("{RUN}{id}");
+                                    app.hits.markdown_links.push((visible, url, None));
+                                }
                                 left = run.x;
                             }
                             // 语言选择与复制、运行按钮共用顶部工具行，保留本块实际的绘制裁剪区域。
                             if editable
                                 && !*diagram
                                 && let Some(source) = source
+                                && copy_visible.h > 0.0
                             {
                                 let start = laid.ranges.get(i).map_or(0, |r| r.start);
-                                language = Some((r, button, left, area, start + *source as usize));
+                                let at = start + *source as usize;
+                                languages.push((r, button, left, area, at));
                             }
                         }
                     }
@@ -1153,14 +1171,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if trace_outlines {
         app.trace_find_outlines(outlined_range, outline_counts, first_outline);
     }
-    if let Some((code, slot, left, clip, at)) = language
-        && app
-            .hits
-            .markdown_code_blocks
-            .iter()
-            .any(|rect| rect.contains(mouse.0, mouse.1))
-        && let Some(lang) = app.code_language_at(at)
-    {
+    for (code, slot, left, clip, at) in languages {
+        let Some(lang) = app.code_language_at(at) else {
+            continue;
+        };
         let name = match winc_syntax::fence(&lang) {
             Some(known) => known.name,
             None if lang.is_empty() => winc_syntax::detect("").name,
@@ -1172,9 +1186,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         };
         for clip in clips {
             if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, clip) {
-                app.hits
-                    .markdown_links
-                    .push((chip, format!("{CODE_LANGUAGE}{at}"), None));
+                let url = format!("{CODE_LANGUAGE}{at}");
+                app.hits.markdown_links.push((chip, url, None));
             }
         }
     }

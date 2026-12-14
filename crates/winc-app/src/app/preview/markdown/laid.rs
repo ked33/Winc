@@ -1515,7 +1515,7 @@ pub(crate) fn full_text(app: &App) -> Option<String> {
     (!laid.incomplete()).then(|| laid.blocks.iter().map(|entry| &*entry.block.text).collect())
 }
 
-/// 复制按钮的「链接」地址前缀，后面接代码：点击时把代码放进剪贴板。
+/// 复制按钮的「链接」地址前缀，后面接 `hits.markdown_copies` 中的下标：点击时把代码放进剪贴板。
 ///
 /// 开头的 `\u{1}` 不是合法的 URL 字符，用来和文档里的真实链接区分。
 pub(crate) const COPY: &str = "\u{1}copy:";
@@ -1523,9 +1523,9 @@ pub(crate) const COPY: &str = "\u{1}copy:";
 /// 图的全屏按钮的「链接」地址：点击后全屏查看 `MarkdownPreview::expand` 中的图。
 pub(crate) const EXPAND: &str = "\u{1}expand";
 
-/// 代码块的「在终端中运行」按钮的「链接」地址：点击后把复制按钮所在代码块的代码送到终端执行
-/// （见 `App::run_in_terminal`）。
-pub(crate) const RUN: &str = "\u{1}run";
+/// 代码块的「在终端中运行」按钮的「链接」地址前缀，后面接 `hits.markdown_copies` 中的下标：
+/// 点击后把对应代码块的代码送到终端执行（见 `App::run_in_terminal`）。
+pub(crate) const RUN: &str = "\u{1}run:";
 
 /// 勾选框链接的地址前缀，其后为 `[ ]` 在原文中的位置（字节偏移）；点击时切换勾选状态。
 pub(crate) const TASK: &str = "\u{1}task:";

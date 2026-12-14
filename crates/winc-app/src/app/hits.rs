@@ -167,17 +167,15 @@ pub struct Hits {
     pub(crate) markdown_pictures: Vec<(cpui_render::Rect, std::path::PathBuf)>,
     /// 图片可见区域与精确原文起点；同源图片的不同引用仍各自独立。
     pub(crate) markdown_picture_sources: Vec<(cpui_render::Rect, usize)>,
-    /// 上一帧绘制的代码块（屏幕坐标）：鼠标移入、移出时重绘，以显示或隐藏复制按钮。
+    /// 上一帧绘制的图（屏幕坐标）：鼠标移入、移出时重绘，以显示或隐藏右上角按钮。
     pub(crate) markdown_codes: Vec<cpui_render::Rect>,
     /// 上一帧绘制的非图形代码块的可见区域；右键菜单按实际点击位置显示代码块行号开关。
     pub(crate) markdown_code_blocks: Vec<cpui_render::Rect>,
     /// 编辑区顶部钉住的各行，绘制时记录，点击和悬停时使用。
     pub(crate) sticky: Vec<StickyRow>,
-    /// 上一帧绘制了复制按钮的代码块的内容；按钮在 `links` 中只记录 `COPY`，点击时才取这里的
-    /// 文字。
-    ///
-    /// 与排版结果共用同一段文字：鼠标停在代码块上时每帧都要绘制按钮，无需每帧复制整块。
-    pub(crate) markdown_copy: Option<std::sync::Arc<str>>,
+    /// 上一帧绘制了复制或运行按钮的代码块内容；按钮在 `links` 中记录各自下标，支持同屏多个
+    /// 常显代码块各自复制、运行对应代码，无需把整段代码拼进链接地址。
+    pub(crate) markdown_copies: Vec<std::sync::Arc<str>>,
     /// 上一帧绘制了全屏按钮的图的源码。
     ///
     /// `links` 中的按钮只记录 `EXPAND`，点击时从这里取源码，绘制时不必复制源码。
@@ -278,7 +276,7 @@ impl Hits {
             markdown_codes,
             markdown_code_blocks,
             sticky,
-            markdown_copy,
+            markdown_copies,
             markdown_expand,
             markdown_table_bar,
             markdown_toc,
@@ -353,7 +351,7 @@ impl Hits {
         markdown_codes.clear();
         markdown_code_blocks.clear();
         sticky.clear();
-        *markdown_copy = None;
+        markdown_copies.clear();
         *markdown_expand = None;
         *markdown_table_bar = None;
         markdown_toc.clear();
