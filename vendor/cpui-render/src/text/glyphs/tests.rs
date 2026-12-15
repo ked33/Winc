@@ -759,7 +759,7 @@ fn ranges_cut_anywhere_add_up_to_the_whole_text() {
 /// With a font in the repository: one with programming ligatures is not on every machine.
 #[test]
 fn a_ligature_asked_for_again_is_the_one_shaped() {
-    let inter = include_bytes!("../../../../../assets/fonts/Inter-Regular.ttf");
+    let inter = include_bytes!("../../../tests/fonts/Inter-Regular.ttf");
     let set = FontSet {
         ui: vec![crate::FontSpec::Bytes(inter)],
         ..FontSet::default()
