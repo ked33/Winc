@@ -3,11 +3,13 @@
 //! 列表只含前台窗格的标签页，按最近成为当前标签页的先后排列。从命令面板打开时没有按住的
 //! 修饰键，按回车切换。
 
+use cpui_render::Rect;
 use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 use crate::keymap::{self, Action, Context, Lookup};
+use crate::theme::PICKER_WIDTH;
 
 /// 记录的最近使用的标签页数（个）；更早的不再参与排序，按标签栏的顺序排在后面。
 ///
@@ -33,7 +35,53 @@ pub(crate) struct SwitchList {
     held: ModifiersState,
 }
 
+/// 绘制和鼠标命中使用同一份布局，连续关闭时不沿用上一帧的行号。
+pub(crate) struct SwitchLayout {
+    pub(crate) card: Rect,
+    first: usize,
+    shown: usize,
+}
+
+impl SwitchLayout {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (Rect, usize)> {
+        let card = self.card;
+        (0..self.shown).map(move |slot| {
+            let top = card.y + PICKER_PAD + slot as f32 * PICKER_ROW;
+            (
+                Rect::new(card.x, top, card.w, PICKER_ROW),
+                self.first + slot,
+            )
+        })
+    }
+
+    pub(in crate::app) fn row_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.rows().find(|(r, _)| r.contains(x, y)).map(|(_, i)| i)
+    }
+}
+
 impl App {
+    pub(crate) fn tab_switch_layout(&self) -> Option<SwitchLayout> {
+        let list = self.tab_switch.list.as_ref()?;
+        let window = self.layout.window;
+        let w = PICKER_WIDTH.min(window.w - 48.0);
+        let shown = list.rows.len().min(PICKER_MAX_ROWS);
+        if w <= 0.0 || shown == 0 {
+            return None;
+        }
+        let h = shown as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
+        let x = (window.x + (window.w - w) / 2.0).round();
+        Some(SwitchLayout {
+            card: Rect::new(x, self.layout.editor.y + 8.0, w, h),
+            first: (list.selected + 1).saturating_sub(shown),
+            shown,
+        })
+    }
+
+    pub(in crate::app) fn tab_switch_at(&self, x: f32, y: f32) -> Option<SwitchLayout> {
+        self.tab_switch_layout()
+            .filter(|layout| layout.card.contains(x, y))
+    }
+
     /// 记下当前标签页为最近使用的；列表打开期间不记录，选择过程不改变顺序。
     ///
     /// 由 [`App::relayout`] 调用：每帧绘制前以及切换标签页之后都会执行。
@@ -189,24 +237,60 @@ impl App {
         })
     }
 
-    /// 列表打开时处理鼠标按键 `button` 的按下，返回是否已处理：左键点在某一行上切到该标签页，
-    /// 其他键点在行上不起作用，点在别处关闭列表。
+    /// 左键切换，中键走标签栏相同的关闭流程，点击列表外关闭列表。
     pub(in crate::app) fn tab_switch_mouse_down(&mut self, button: MouseButton) -> bool {
         if self.tab_switch.list.is_none() {
             return false;
         }
         let (x, y) = self.pointer.mouse;
-        let hit = (self.hits.tab_switch.iter()).find(|(rect, _)| rect.contains(x, y));
-        match hit.map(|&(_, row)| row) {
-            Some(_) if button != MouseButton::Left => {}
-            Some(row) => {
+        let Some(layout) = self.tab_switch_at(x, y) else {
+            self.close_tab_switch();
+            return true;
+        };
+        let Some(row) = layout.row_at(x, y) else {
+            return true;
+        };
+        match button {
+            MouseButton::Left => {
                 if let Some(list) = &mut self.tab_switch.list {
                     list.selected = row;
                 }
                 self.accept_tab_switch();
             }
-            None => self.close_tab_switch(),
+            MouseButton::Middle => self.close_switch_row(row),
+            _ => {}
         }
         true
+    }
+
+    fn close_switch_row(&mut self, row: usize) {
+        let Some(list) = &self.tab_switch.list else {
+            return;
+        };
+        let id = list.rows[row];
+        let Some(index) = self.editor.tabs().iter().position(|doc| doc.id == id) else {
+            self.close_tab_switch();
+            return;
+        };
+        let pane = self.editor.panes.focused;
+        self.close_tab(index);
+        // 未保存的文件或运行中的终端需要确认；松开 Ctrl 不应再切走。
+        // 同一文档可能还在后台窗格，只看原窗格中的标签。
+        if self.editor.panes.focused != pane || self.editor.tabs().iter().any(|doc| doc.id == id) {
+            self.close_tab_switch();
+            return;
+        }
+        if let Some(list) = &mut self.tab_switch.list {
+            list.rows.remove(row);
+            if list.rows.is_empty() {
+                self.close_tab_switch();
+                return;
+            }
+            // 保持键盘所选文档；它本身被关闭时优先选下一行。
+            if row < list.selected || list.selected == list.rows.len() {
+                list.selected -= 1;
+            }
+            self.request_redraw();
+        }
     }
 }

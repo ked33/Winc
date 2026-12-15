@@ -283,6 +283,9 @@ impl App {
         if self.modal_open() {
             return Hover::None;
         }
+        if let Some(layout) = self.tab_switch_at(x, y) {
+            return Hover::TabSwitch(layout.row_at(x, y));
+        }
         // 诊断卡片中有选区时指针可以离开卡片，仍指着该诊断。
         if let hover @ Hover::LspDiagnostic(_) = self.pointer.hover
             && self.lsp_tip_holds(TipCard::Diagnostic)
@@ -447,7 +450,7 @@ impl App {
     }
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
-        if self.markdown_image_viewer_open() {
+        if self.markdown_image_viewer_open() || self.tab_switch_at(x, y).is_some() {
             return Target::Blocked;
         }
         if self.picker_chooses_form_base() {

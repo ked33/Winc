@@ -4,43 +4,28 @@ use std::path::Path;
 
 use super::top_bar::file_name_color;
 use super::*;
-use crate::app::{PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X};
+use crate::app::{PICKER_ICON_X, PICKER_TEXT_X};
 
-/// 绘制标签页切换列表，并把各行的位置记入 `App::hits`；列表未打开时不绘制。
+/// 绘制标签页切换列表；列表未打开时不绘制。
 ///
 /// 位置和宽度与快速打开卡片相同；行数超过一屏时，列表滚动到选中行可见。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    let Some(list) = &app.tab_switch.list else {
+    let (Some(list), Some(layout)) = (&app.tab_switch.list, app.tab_switch_layout()) else {
         return;
     };
-    let (window, editor) = (app.layout.window, app.layout.editor);
-    let w = PICKER_WIDTH.min(window.w - 48.0);
-    let shown = list.rows.len().min(PICKER_MAX_ROWS);
-    if w <= 0.0 || shown == 0 {
-        return;
-    }
-    let h = shown as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
-    let x = (window.x + (window.w - w) / 2.0).round();
-    let card = Rect::new(x, editor.y + 8.0, w, h);
+    let card = layout.card;
     let p = &*app.palette;
     draw_card(frame, p, card, RADIUS_BAR, p.popup_bg);
 
-    let first = (list.selected + 1).saturating_sub(shown);
     let root = app.editor.root().map(Path::to_path_buf);
-    let mut hits = Vec::with_capacity(shown);
-    for (slot, row_index) in (first..first + shown).enumerate() {
+    for (row, row_index) in layout.rows() {
         let Some(doc) = (list.rows.get(row_index)).and_then(|&id| app.editor.document(id)) else {
             continue;
         };
-        let row = Rect::new(
-            card.x,
-            card.y + PICKER_PAD + slot as f32 * PICKER_ROW,
-            card.w,
-            PICKER_ROW,
-        );
-        hits.push((row, row_index));
         if row_index == list.selected {
             frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.selected_inactive, card);
+        } else if app.pointer.hover == Hover::TabSwitch(Some(row_index)) {
+            frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.hover, card);
         }
         let cy = icon_center_y(app, row, app.fonts.ui);
         if doc.terminal {
@@ -76,5 +61,4 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             ui_text_small(frame, app, dir_x, row, &dim, p.text_dim, card);
         }
     }
-    app.hits.tab_switch = hits;
 }

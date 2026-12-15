@@ -117,11 +117,24 @@ impl App {
                         Box::new(move |app| {
                             app.disk.loads.parents.remove(&id);
                             app.open_active_file_parent();
+                            app.checkpoint_open_tabs();
                         }),
                     ));
                 }
             }
         }
+    }
+
+    /// 排在父目录跟随之后；恢复期间即使文件已经读好，也等旧标签全部就位再记录。
+    pub(super) fn checkpoint_after_open(&mut self, id: DocumentId) {
+        if self.store.state_path.is_none() || self.one_off.enabled {
+            return;
+        }
+        self.disk
+            .loads
+            .then
+            .push((id, Box::new(Self::checkpoint_open_tabs)));
+        self.run_when_loaded();
     }
 
     /// 本机文本标签成为当前标签时，文件树跟随它的父目录，保留全部标签、修改和窗格。

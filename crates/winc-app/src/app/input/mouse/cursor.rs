@@ -12,6 +12,11 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
+        let (x, y) = self.pointer.mouse;
+        if self.tab_switch_at(x, y).is_some() {
+            self.set_cursor_icon(CursorIcon::Default);
+            return;
+        }
         if self.update_middle_scroll_cursor() {
             return;
         }

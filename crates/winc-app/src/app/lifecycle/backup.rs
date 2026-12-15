@@ -1072,6 +1072,17 @@ impl App {
         self.backup.lock = None;
     }
 
+    /// 打开文件时只看已有的读取和监视结果，不在界面线程逐个访问磁盘。
+    pub(in crate::app) fn checkpoint_tab(&self, doc: &winc_editor::Document) -> Option<Tab> {
+        if let Some(path) = &doc.path {
+            let missing =
+                doc.is_new_file() || doc.is_deleted_on_disk() || doc.unsupported.is_some();
+            return (!doc.terminal && (!missing || self.backup.written.contains_key(&doc.id)))
+                .then(|| Tab::File(path.clone()));
+        }
+        self.session_tab(doc)
+    }
+
     /// 返回 `doc` 在现场中的记录方式；不需要记录时返回 `None`。
     ///
     /// 有路径的文档记录路径（文件已不在磁盘上但仍有未保存内容的也记录）；从未保存过的新文档

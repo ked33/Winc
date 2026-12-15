@@ -19,6 +19,108 @@ fn tab_point(app: &App, index: usize) -> (f32, f32) {
     (rect.x + 20.0, rect.y + rect.h / 2.0)
 }
 
+#[test]
+fn recent_tab_hover_and_middle_close_preserve_keyboard_selection() {
+    let dir = sample_folder("tabs-switch-hover");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.open_path(&dir.join("short.rs"));
+    app.open_path(&dir.join("Cargo.toml"));
+    app.pointer.modifiers = ModifiersState::CONTROL;
+    app.switch_tab(true);
+    paint(&mut app);
+    let list = app.tab_switch.list.as_ref().unwrap();
+    let selected = list.rows[list.selected];
+    let first = list.rows[0];
+    let layout = app.tab_switch_layout().unwrap();
+    let (row, _) = layout.rows().next().unwrap();
+    let (x, y) = (row.right() - 24.0, row.y + row.h / 2.0);
+    let plain = pixel(&app, (x, y));
+    app.on_mouse_move(x, layout.card.y + 1.0);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    assert_eq!(app.pointer.hover, Hover::TabSwitch(None));
+    app.on_mouse_move(x, y);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    assert_eq!(app.pointer.hover, Hover::TabSwitch(Some(0)));
+    paint(&mut app);
+    assert_ne!(pixel(&app, (x, y)), plain);
+    assert_eq!(app.tab_switch.list.as_ref().unwrap().selected, 1);
+
+    app.on_mouse_down(MouseButton::Middle);
+    assert!(app.editor.document(first).is_none());
+    app.on_mouse_up(MouseButton::Middle);
+    let list = app.tab_switch.list.as_ref().unwrap();
+    assert_eq!(list.rows.len(), 2);
+    assert_eq!(list.rows[list.selected], selected);
+    assert!(app.scroll.middle.is_none());
+    app.pointer.modifiers = ModifiersState::empty();
+    app.tab_switch_modifiers();
+    assert!(app.tab_switch.list.is_none());
+    assert_eq!(app.editor.active().unwrap().id, selected);
+}
+
+#[test]
+fn recent_tab_middle_closes_the_pointed_document_and_respects_cancel() {
+    let dir = sample_folder("tabs-switch-close");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.run(winc_editor::Command::Insert("draft".into()));
+    let dirty = app.editor.active().unwrap().id;
+    app.open_path(&dir.join("short.rs"));
+    app.switch_tab(true);
+    let layout = app.tab_switch_layout().unwrap();
+    let (row, _) = layout.rows().nth(1).unwrap();
+    app.on_mouse_move(row.x + 24.0, row.y + row.h / 2.0);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    assert!(app.tab_switch.list.is_none());
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(app.editor.document(dirty).unwrap().is_dirty());
+}
+
+#[test]
+fn recent_tab_middle_close_keeps_a_shared_document_in_the_other_pane() {
+    let dir = sample_folder("tabs-switch-split");
+    let mut app = app_with(&dir.join("a.txt"), false);
+    let shared = app.editor.active().unwrap().id;
+    app.run_action(crate::keymap::Action::SplitRight);
+    app.open_path(&dir.join("short.rs"));
+    app.switch_tab(true);
+    let layout = app.tab_switch_layout().unwrap();
+    let (row, _) = layout.rows().nth(1).unwrap();
+    app.on_mouse_move(row.x + 24.0, row.y + row.h / 2.0);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    assert!(app.editor.document(shared).is_some());
+    assert_eq!(app.editor.tab_count(), 1);
+    let list = app.tab_switch.list.as_ref().unwrap();
+    assert_eq!(list.rows, [app.editor.active().unwrap().id]);
+    assert_eq!(list.selected, 0);
+}
+
+#[test]
+fn recent_tab_middle_close_tracks_scrolled_rows_until_empty() {
+    let mut app = blank_app(false);
+    app.config.quit_on_last_tab_close = Some(false);
+    for _ in 0..PICKER_MAX_ROWS + 2 {
+        app.new_file();
+    }
+    app.switch_tab(false);
+    let layout = app.tab_switch_layout().unwrap();
+    let (row, at) = layout.rows().next().unwrap();
+    assert_eq!(at, 2);
+    let target = app.tab_switch.list.as_ref().unwrap().rows[at];
+    app.on_mouse_move(row.x + 20.0, row.y + row.h / 2.0);
+    // 两次按下之间不重绘，仍按滚动后的行命中。
+    for left in (0..PICKER_MAX_ROWS + 2).rev() {
+        app.on_mouse_down(MouseButton::Middle);
+        app.on_mouse_up(MouseButton::Middle);
+        assert!(app.editor.document(target).is_none());
+        assert_eq!(app.editor.tab_count(), left);
+        assert_eq!(app.tab_switch.list.is_some(), left > 0);
+    }
+}
+
 /// 未命名文档的标签拖到文件树中的目录上松开：在该目录中插入填好名字的输入行，确认后文档保存为
 /// 该目录中的新文件，仍是原来的标签。
 #[test]

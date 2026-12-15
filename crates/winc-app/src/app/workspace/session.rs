@@ -365,6 +365,7 @@ impl App {
         let (run, folder) = run.unwrap_or_default();
         self.switch_run_configs(run, folder);
 
+        self.run_when_loaded();
         self.relayout();
         self.clamp_scroll();
         self.reset_blink();
@@ -573,7 +574,7 @@ impl App {
         if self.session_key().is_some() {
             return None;
         }
-        let tabs = self.session_tabs(false);
+        let tabs = self.session_tabs(TabSnapshot::Standalone);
         (!tabs.tabs.is_empty()).then(|| Session {
             tabs: tabs.tabs,
             active: tabs.active,
@@ -583,16 +584,47 @@ impl App {
         })
     }
 
-    /// 返回记入现场的标签（见 [`Self::session_tab`]）、当前标签在其中的位置、各文档对应的
-    /// 位置，以及标签上手动选过的语言和编码；`remote` 为假时不含远端主机上的文件。
-    fn session_tabs(&self, remote: bool) -> SessionTabs {
+    /// 文件打开后立即把可恢复的标签交给状态写入线程，不等正常退出，也不改动文件内容。
+    pub(super) fn checkpoint_open_tabs(&mut self) {
+        if self.store.state_path.is_none() || self.one_off.enabled || self.restoring_tabs() {
+            return;
+        }
+        let Some(folder) = self.session_key() else {
+            return;
+        };
+        let snapshot = self.session_tabs(TabSnapshot::Checkpoint);
+        if snapshot.active.is_none() {
+            return;
+        }
+        let panes = self.session_panes(&snapshot.slots);
+        self.update_state(move |state| {
+            let previous = state.session_for(&folder).cloned().unwrap_or_default();
+            state.last = Some(folder.clone());
+            state.set_session(Session {
+                folder,
+                tabs: snapshot.tabs,
+                active: snapshot.active,
+                languages: snapshot.languages,
+                encodings: snapshot.encodings,
+                panes,
+                ..previous
+            });
+        });
+    }
+
+    /// 返回记入现场的标签、当前标签在其中的位置、各文档对应的位置，以及手动选过的语言和编码。
+    fn session_tabs(&self, kind: TabSnapshot) -> SessionTabs {
         let mut out = SessionTabs::default();
         for (i, doc) in self.editor.documents.iter().enumerate() {
-            let Some(tab) = self.session_tab(doc) else {
+            let tab = match kind {
+                TabSnapshot::Checkpoint => self.checkpoint_tab(doc),
+                _ => self.session_tab(doc),
+            };
+            let Some(tab) = tab else {
                 continue;
             };
             if let winc_config::Tab::File(path) = &tab {
-                if !remote && winc_backend::is_remote(path) {
+                if matches!(kind, TabSnapshot::Standalone) && winc_backend::is_remote(path) {
                     continue;
                 }
                 // 未命名文档的语言记在备份中。
@@ -645,7 +677,7 @@ impl App {
             slots,
             languages,
             encodings,
-        } = self.session_tabs(true);
+        } = self.session_tabs(TabSnapshot::Workspace);
         let panes = self.session_panes(&slots);
 
         let terminal = self.terminal_session_with_tabs(&slots);
@@ -1028,6 +1060,12 @@ fn report_state_error(result: &std::io::Result<()>) {
 
 /// 后台读好的、恢复标签要用的内容：目录、它的现场和读到的备份。
 pub(in crate::app) type PreparedTabs = Arc<Mutex<Vec<(PathBuf, Option<Session>, Prepared)>>>;
+
+enum TabSnapshot {
+    Workspace,
+    Standalone,
+    Checkpoint,
+}
 
 /// 记入现场的标签，见 [`App::session_tabs`]。
 #[derive(Default)]

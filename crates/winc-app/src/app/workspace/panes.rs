@@ -558,6 +558,7 @@ impl App {
             || self.popup().is_some()
             || self.overlays.has_dialog()
             || self.settings.open
+            || self.tab_switch_at(x, y).is_some()
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 

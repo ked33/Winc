@@ -368,6 +368,9 @@ impl App {
             self.load_active_in_background();
         }
         self.open_active_file_parent();
+        if added {
+            self.checkpoint_after_open(id);
+        }
 
         self.make_room_for_editor();
         self.set_focus(Focus::Editor);

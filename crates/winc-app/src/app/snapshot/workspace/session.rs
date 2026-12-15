@@ -795,6 +795,36 @@ fn unsaved_changes_survive_a_crash() {
 }
 
 #[test]
+fn opening_a_clean_tab_survives_a_crash_without_an_exit_save() {
+    for (name, first) in [
+        ("open-clean-tab", "short.rs"),
+        ("open-clean-follow-parent", "src/main.rs"),
+    ] {
+        let dir = sample_folder(name);
+        let state_path = dir.join("state.json");
+        let first = dir.join(first);
+        let added = dir.join("a.txt");
+        let mut app = app_with(&first, false);
+        app.store.state_path = Some(state_path.clone());
+        app.save_session();
+        app.open_path(&added);
+        // 不编辑、不备份、不执行退出保存，直接从状态文件启动另一个编辑器。
+        drop(app);
+        let state = State::load_from(&state_path);
+        let session = state.last_session().unwrap();
+        assert_eq!(session.folder, dir);
+        assert_eq!(session.tabs, [Tab::File(first), Tab::File(added.clone())]);
+        assert_eq!(session.active, Some(1));
+        let mut editor = Editor::default();
+        assert!(crate::open_session_folder(&mut editor, session));
+        crate::app::restore_at_launch(&mut editor, Some(session), None);
+        assert_eq!(editor.tab_count(), 2);
+        assert_eq!(editor.active().unwrap().path.as_ref(), Some(&added));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn closing_a_tab_updates_the_recovery_state_before_exit() {
     for (name, discard_changes, follows_parent) in [
         ("close-clean-tab", false, false),
@@ -1397,6 +1427,8 @@ fn only_the_latest_stored_state_replaces_the_one_in_memory() {
 fn a_file_opened_while_tabs_are_restored_stays_current() {
     let dir = sample_folder("restore-gap");
     let mut app = app_with(&dir, false);
+    let state_path = dir.join("state.json");
+    app.store.state_path = Some(state_path.clone());
     let root = app.editor.root().unwrap().to_path_buf();
     let (first, second) = (root.join("src/main.rs"), root.join("notes.md"));
     std::fs::write(&second, "notes\n").unwrap();
@@ -1416,6 +1448,10 @@ fn a_file_opened_while_tabs_are_restored_stays_current() {
     app.open_path(&second);
     app.remember_session();
     assert_eq!(app.state.session_for(&root), Some(&session));
+    assert_eq!(
+        State::load_from(&state_path).session_for(&root),
+        Some(&session)
+    );
 
     let prepared = crate::app::prepare_restore(Some(&root), Some(&session), None);
     *app.disk.prepared.lock().unwrap() = vec![(root, Some(session), prepared)];
@@ -1432,6 +1468,10 @@ fn a_file_opened_while_tabs_are_restored_stays_current() {
         app.editor.active().unwrap().path.as_deref(),
         Some(second.as_path())
     );
+    let state = State::load_from(&state_path);
+    let saved = state.last_session().unwrap();
+    assert_eq!(saved.tabs, [Tab::File(first), Tab::File(second)]);
+    assert_eq!(saved.active, Some(1));
 }
 
 #[test]

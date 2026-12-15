@@ -41,6 +41,12 @@ impl App {
 
     /// [`Self::on_mouse_move`] 中更新悬停、指针样式和拖动的部分。
     fn follow_pointer(&mut self, x: f32, y: f32) {
+        if self.tab_switch_at(x, y).is_some() && !self.modal_open() {
+            self.pointer.mouse = (x, y);
+            self.refresh_pointer_hover();
+            self.update_cursor_icon();
+            return;
+        }
         if self.pointer.mouse != (x, y) {
             self.overlays.tooltip.lsp_dismissed = false;
         }
