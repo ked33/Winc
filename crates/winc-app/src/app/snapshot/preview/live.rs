@@ -637,3 +637,85 @@ fn task_items_draw_one_box_each() {
     assert_eq!(with_caret(&app), "- [ ] dd|\n- [ ] hh\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn deleting_selected_link_label_in_live_preview_removes_whole_link() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("md-delete-link");
+    let path = dir.join("doc.md");
+    std::fs::write(
+        &path,
+        "# [标题](https://example.com)\n\n看 [文档](https://winc.dev) 与 [参考][ref]\n\n[ref]: https://example.org\n",
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let content = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+
+    // 1. 全选标题中链接的全部可见文字「标题」后退格，不残留 `[](https://example.com)`。
+    let text = content(&app);
+    let start = text.find("标题").unwrap();
+    let (a, b) = (
+        text[..start].chars().count(),
+        text[..start + "标题".len()].chars().count(),
+    );
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(a, b);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    assert_eq!(
+        content(&app),
+        "# \n\n看 [文档](https://winc.dev) 与 [参考][ref]\n\n[ref]: https://example.org\n"
+    );
+
+    // 2. 全选引用式链接的可见文字「参考」后删除，连同 `[` 与 `][ref]` 一并删除。
+    let text = content(&app);
+    let start = text.find("参考").unwrap();
+    let (a, b) = (
+        text[..start].chars().count(),
+        text[..start + "参考".len()].chars().count(),
+    );
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(a, b);
+    assert!(app.markdown_key(&Key::Named(NamedKey::Delete), false));
+    assert_eq!(
+        content(&app),
+        "# \n\n看 [文档](https://winc.dev) 与 \n\n[ref]: https://example.org\n"
+    );
+
+    // 3. 只选「文档」中的「文」后删除，仍保留链接结构。
+    let text = content(&app);
+    let start = text.find("文档").unwrap();
+    let (a, b) = (
+        text[..start].chars().count(),
+        text[..start + "文".len()].chars().count(),
+    );
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::new(a, b);
+    assert!(!app.markdown_key(&Key::Named(NamedKey::Delete), false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_find_marks_follow_source_bytes_and_query_changes() {
+    let text = "开头的中文段落\n\n第一处\n\n第二处\n";
+    let (mut app, dir) = live_doc("md-find-marks", text);
+    assert!(app.run_action(crate::keymap::Action::Find));
+    for query in ["第一处", "第二处"] {
+        app.bars.find.input.set_text(query);
+        app.bars.search.query = query.into();
+        app.search_changed();
+        settle(&mut app);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let (_, y, _) = laid.caret_point(text.find(query).unwrap()).unwrap();
+        let row = y.round() as usize;
+        assert_eq!(app.markdown_find_marks(), Some(&[row][..]));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

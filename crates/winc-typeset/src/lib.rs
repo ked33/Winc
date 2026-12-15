@@ -542,6 +542,8 @@ pub enum Item {
         source_end: Option<u32>,
         /// 图片左侧光标的基线和字号（逻辑像素）。
         caret: (f32, f32),
+        /// 图片标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 链接能点的范围，不画。
     Link {
@@ -551,6 +553,8 @@ pub enum Item {
         url: Arc<str>,
         /// 跨越所有折行的链接文字。预览控件为 `None`。
         text: Option<Arc<str>>,
+        /// 链接标题（Markdown 或 HTML 的 `title` 属性），悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 点击时光标移到原文 `at` 处的范围，不画：单独成行的公式中没有可定位的文字。
     ///
@@ -579,6 +583,8 @@ pub enum Item {
         rect: Rect,
         /// 代码或图的源码。
         text: Arc<str>,
+        /// 代码文字在所属块 `text` 中的字符范围（不含末尾换行）；非可选代码（如 mermaid 图）为空。
+        chars: std::ops::Range<usize>,
         /// 是否为 mermaid 图。
         diagram: bool,
         /// 是否为在终端里运行的命令（见 [`runs_in_terminal`]）。

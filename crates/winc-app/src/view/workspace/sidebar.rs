@@ -699,6 +699,9 @@ fn draw_tree_entry(
         );
     }
 
+    // 含 LSP 错误的文件或目录：在名称下方绘制红色波浪线，与 Git 状态颜色互不干扰。
+    draw_tree_error_wave(app, frame, entry, (label_x, label_end), row, text_clip);
+
     // 截断的名字逐渐淡出，避免在半个字处直接截断。悬停时不淡：完整名称继续绘制在编辑区上方
     // （[`draw_tree_overflow`]），淡出会使两段接不上。
     // 收回途中名字还连着编辑区上方那一段，到最后才淡出，名字不会先变暗、再缩回来。
@@ -706,7 +709,7 @@ fn draw_tree_entry(
     if cut && !expand && reach > 0.0 {
         let solid = background.map_or(p.sidebar_bg, |c| panel::over(p.sidebar_bg, c));
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
-        frame.within(clip, |frame| fade(frame, edge, solid, false));
+        frame.within(clip, |frame| fade(app, frame, edge, solid, false));
     }
 
     if let Some(change) = change {
@@ -943,6 +946,9 @@ pub(in crate::view) fn tree_overflow(app: &App, frame: &mut Frame<'_>) -> Option
             .0
         }
     };
+    if row.y < tree.y || row.bottom() > tree.bottom() {
+        return None;
+    }
     let shift = -app.panels.tree.scroll_x;
     let end = tree_label_x(row, entry.depth, shift) + label_width(app, frame, entry);
 
@@ -1028,6 +1034,9 @@ fn draw_overflow_band(
     let p = &*app.palette;
     let tree = app.layout.tree;
     let row = Rect::new(tree.x, rect.y - 1.0, tree.w, rect.h + 2.0);
+    if row.y < tree.y || row.bottom() > tree.bottom() {
+        return;
+    }
     let x = tree_label_x(row, entry.depth, -app.panels.tree.scroll_x);
     // 命中范围按完整宽度计算，绘制时才按当前宽度露出：过渡途中鼠标移过去不会落空。
     let right = view.map_or(rect.right(), |v| rect.right().min(x + v.width + 8.0));
@@ -1086,8 +1095,9 @@ fn draw_overflow_band(
     if let Some(view) = view {
         draw_old_label(app, frame, (x, row), view, color, clip);
     }
+    let mut end = x;
     if entry.chain().is_empty() {
-        ui_text(frame, app, x, row, &entry.label(), color, clip);
+        end = ui_text(frame, app, x, row, &entry.label(), color, clip);
     } else {
         draw_chain(
             app,
@@ -1096,8 +1106,23 @@ fn draw_overflow_band(
             (x, row, None, view),
             (color, selected),
             clip,
-            |_, _, _| {},
+            |_, r, _| end = r,
         );
+    }
+    draw_tree_error_wave(app, frame, entry, (x, end), row, clip);
+}
+
+/// 含 LSP 错误的文件或目录在名称 `x0..x1` 下方绘制红色波浪线（正文行与悬停溢出条共用）。
+fn draw_tree_error_wave(
+    app: &App,
+    frame: &mut Frame<'_>,
+    entry: &Entry,
+    (x0, x1): (f32, f32),
+    row: Rect,
+    clip: Rect,
+) {
+    if app.tree_has_error(&entry.path) && x1 > x0 {
+        draw_curly_underline(frame, (x0, x1), row.bottom() - 3.5, app.palette.error, clip);
     }
 }
 

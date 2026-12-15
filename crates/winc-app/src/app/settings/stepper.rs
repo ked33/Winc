@@ -139,6 +139,10 @@ impl App {
                 self.config.tab_width.unwrap_or(self.editor.tab_width) as f32,
                 Config::TAB_WIDTH_RANGE,
             ),
+            Setting::MaxTabs => (
+                self.config.max_tabs.unwrap_or(0) as f32,
+                Config::MAX_TABS_RANGE,
+            ),
             Setting::GitScanDepth => (
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
@@ -158,6 +162,7 @@ impl App {
                 format!("{value:.0}%")
             }
             Setting::EditorLineHeight => line_height_text(value),
+            Setting::MaxTabs if value == 0.0 => t!("settings-max-tabs-unlimited").to_owned(),
             _ => format!("{value:.0}"),
         };
         (text, value <= *range.start(), value >= *range.end())
@@ -268,6 +273,10 @@ impl App {
                 self.config.tab_width = Some(next);
                 self.editor.tab_width = next;
                 self.ensure_caret_visible();
+            }
+            Setting::MaxTabs => {
+                let current = self.config.max_tabs.unwrap_or(0) as f32;
+                self.config.max_tabs = Some(step(current, up, Config::MAX_TABS_RANGE) as usize);
             }
             // 加深后查找新增的层；减少层数不移除已列出的仓库。
             Setting::GitScanDepth => {

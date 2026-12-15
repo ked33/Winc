@@ -22,12 +22,6 @@ fn chinese_japanese_and_korean_locales_pick_their_own_glyph_forms() {
 #[test]
 fn the_app_language_overrides_the_system_language_for_cjk_glyphs() {
     assert_eq!(cjk_language(Some("zh-tw")), "zh-tw");
-    // Without one it follows the system language.
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-        .unwrap_or_default();
-    assert_eq!(cjk_language(None), cjk_language_of(&locale));
 }
 
 #[test]

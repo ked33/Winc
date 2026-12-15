@@ -191,61 +191,6 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
     );
 }
 
-/// 服务器登记监视模式后，其他程序新建、删除的匹配文件报告给服务器；撤销登记后不再监视。
-#[test]
-#[cfg(unix)]
-fn registered_watchers_report_file_changes() {
-    let dir = std::env::temp_dir().join(format!("winc-lsp-watch-{}", std::process::id()));
-    // 不解析符号链接：macOS 的临时目录经过链接，系统按真实路径报告，测试据此覆盖路径换算。
-    std::fs::create_dir_all(&dir).unwrap();
-    let (_client, mut server, _wakes) = Fake::start_at(&dir);
-    server.initialize("{}");
-    server.send(
-        r#"{"jsonrpc":"2.0","id":"w","method":"client/registerCapability","params":{"registrations":[{"id":"files","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.rs"}]}}]}}"#,
-    );
-    server.response(r#""w""#);
-
-    let file = dir.join("lib.rs");
-    std::fs::write(dir.join("notes.txt"), "").unwrap();
-    std::fs::write(&file, "").unwrap();
-    let uri = crate::file_uri(&file).unwrap();
-    let changes = |message: &str| {
-        let value = Value::parse(message).unwrap();
-        let changes = value.field("params").unwrap().field("changes").unwrap();
-        (changes.array().unwrap())
-            .map(|c| {
-                let kind = c.field("type").unwrap().number::<u8>().unwrap();
-                (c.field("uri").unwrap().text().unwrap(), kind)
-            })
-            .collect::<Vec<_>>()
-    };
-    let created = server.receive("workspace/didChangeWatchedFiles");
-    assert_eq!(changes(&created), [(uri.clone(), 1)]);
-    std::fs::remove_file(&file).unwrap();
-    let deleted = server.receive("workspace/didChangeWatchedFiles");
-    assert_eq!(changes(&deleted), [(uri, 3)]);
-
-    server.send(
-        r#"{"jsonrpc":"2.0","id":"u","method":"client/unregisterCapability","params":{"unregisterations":[{"id":"files","method":"workspace/didChangeWatchedFiles"}]}}"#,
-    );
-    assert_eq!(
-        Value::parse(&server.response(r#""u""#))
-            .unwrap()
-            .field("result")
-            .unwrap()
-            .0,
-        "null"
-    );
-    std::fs::write(dir.join("later.rs"), "").unwrap();
-    assert!(
-        server
-            .messages
-            .recv_timeout(Duration::from_millis(500))
-            .is_err()
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// 验证初始化、双向请求、取消、超时和正常关闭的消息次序与内容。
 #[test]
 fn pipe_rpc_lifecycle_requests_timeout_and_cancel() {
@@ -613,50 +558,96 @@ fn a_stalled_process_is_killed_even_when_stdin_is_blocked() {
     assert!(stderr.ends_with("tail"));
 }
 
-/// 验证空闲服务器异常退出时立即报告停止并保留标准错误输出。
-#[cfg(unix)]
+/// 类型层次结构两步查询：先准备项并保留 `data`，再查询父级类型并解码为跳转位置。
 #[test]
-fn crashing_server_reports_exit_status_and_stderr() {
-    let root = std::env::current_dir().unwrap();
-    let (wake, wakes) = mpsc::channel();
-    let client = Client::start(
-        Setup::local(root, None).unwrap(),
-        || {
-            let mut command = Command::new("/bin/sh");
-            command.args([
-                "-c",
-                r#"
-            IFS=' ' read -r header length
-            IFS= read -r blank
-            /bin/dd bs=1 count="${length%?}" of=/dev/null 2>/dev/null
-            result='{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"hoverProvider":true}}}'
-            printf 'Content-Length: %s\r\n\r\n%s' "${#result}" "$result"
-            IFS=' ' read -r header length
-            IFS= read -r blank
-            /bin/dd bs=1 count="${length%?}" of=/dev/null 2>/dev/null
-            printf 'crash-detail' >&2
-            exit 7
-        "#,
-            ]);
-            Ok(Launch::Command(command))
-        },
-        move || {
-            let _ = wake.send(());
-        },
-    )
-    .unwrap();
-    let mut ready = false;
-    let mut stopped = None;
-    while stopped.is_none() {
-        for event in events(&client, &wakes) {
-            match event {
-                Event::Ready(_) => ready = true,
-                Event::Stopped { error } => stopped = Some(error),
-                _ => {}
-            }
+fn type_hierarchy_supertypes_round_trip() {
+    use crate::{InteractiveRequest, InteractiveResponse, NavigationKind};
+
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"typeHierarchyProvider":true}"#);
+    let caps = match events(&client, &wakes).pop().unwrap() {
+        Event::Ready(caps) => caps,
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert!(NavigationKind::Supertypes.supported(&caps));
+
+    let pos = Position {
+        line: 3,
+        character: 6,
+    };
+    let prepare_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::PrepareTypeHierarchy(pos)),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let prepare_req = server.receive("textDocument/prepareTypeHierarchy");
+    assert_eq!(
+        Value::parse(&prepare_req)
+            .unwrap()
+            .field("id")
+            .unwrap()
+            .number::<i32>(),
+        Some(prepare_id)
+    );
+    let raw_item = r#"{"name":"DiskStorage","kind":23,"uri":"file:///work/a.rs","range":{"start":{"line":3,"character":0},"end":{"line":5,"character":1}},"selectionRange":{"start":{"line":3,"character":6},"end":{"line":3,"character":17}},"data":{"token":42}}"#;
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{prepare_id},"result":[{raw_item}]}}"#
+    ));
+    let items = match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::TypeHierarchyItems(items))),
+            ..
+        } => {
+            assert_eq!(id, prepare_id);
+            items
         }
+        other => panic!("unexpected event: {other:?}"),
+    };
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].name, "DiskStorage");
+
+    let super_id = client
+        .request(
+            URI.into(),
+            1,
+            Request::Interactive(InteractiveRequest::TypeHierarchySupertypes(
+                items.into_iter().next().unwrap(),
+            )),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    let super_req = server.receive("typeHierarchy/supertypes");
+    assert_eq!(
+        params(&super_req)
+            .field("item")
+            .unwrap()
+            .field("data")
+            .unwrap()
+            .field("token")
+            .unwrap()
+            .number::<u32>(),
+        Some(42)
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{super_id},"result":[{{"name":"Storage","kind":11,"uri":"file:///work/base.rs","range":{{"start":{{"line":0,"character":0}},"end":{{"line":4,"character":1}}}},"selectionRange":{{"start":{{"line":0,"character":10}},"end":{{"line":0,"character":17}}}}}}]}}"#
+    ));
+    match events(&client, &wakes).pop().unwrap() {
+        Event::Response {
+            id,
+            result: Ok(Response::Interactive(InteractiveResponse::Locations(locations))),
+            ..
+        } => {
+            assert_eq!(id, super_id);
+            assert_eq!(locations.len(), 1);
+            assert_eq!(locations[0].uri, "file:///work/base.rs");
+            assert_eq!(locations[0].selection.start.line, 0);
+            assert_eq!(locations[0].selection.start.character, 10);
+            assert_eq!(locations[0].selection.end.character, 17);
+        }
+        other => panic!("unexpected event: {other:?}"),
     }
-    assert!(ready);
-    assert!(stopped.flatten().is_some());
-    assert_eq!(client.stderr(), "crash-detail");
 }

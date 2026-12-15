@@ -66,10 +66,10 @@ pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) 
     hits.markdown_links = hits
         .markdown_links
         .drain(..)
-        .flat_map(|(rect, url, text)| {
+        .flat_map(|(rect, url, text, title)| {
             uncovered(rect, cover)
                 .into_iter()
-                .map(move |r| (r, url.clone(), text.clone()))
+                .map(move |r| (r, url.clone(), text.clone(), title.clone()))
         })
         .collect();
     clip(&mut hits.markdown_pictures, cover);
@@ -84,6 +84,7 @@ pub(super) fn cover_header_hits(hits: &mut crate::app::hits::Hits, cover: Rect) 
 /// 画可横向滚动的表格被裁掉一侧的渐隐，提示可以横向滚动：`strip` 是显示区域（窗口坐标），
 /// `off` 是滚动位置。渐隐的强度随离该侧尽头的距离在 [`TABLE_FADE`] 内线性变化，裁剪到 `area` 内。
 pub(super) fn draw_table_fades(
+    wallpaper: bool,
     frame: &mut Frame<'_>,
     p: &Palette,
     scroller: &winc_typeset::Scroller,
@@ -106,12 +107,14 @@ pub(super) fn draw_table_fades(
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);
-            frame.with_opacity(left, |f| crate::view::fade(f, edge, p.markdown_bg(), true));
+            frame.with_opacity(left, |f| {
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 90.0)
+            });
         }
         if right > 0.0 {
             let edge = Rect::new(table.right() - TABLE_FADE, table.y, TABLE_FADE, table.h);
             frame.with_opacity(right, |f| {
-                crate::view::fade(f, edge, p.markdown_bg(), false)
+                crate::view::fade_along(wallpaper, f, edge, p.editor_bg, 270.0)
             });
         }
     });
@@ -174,7 +177,7 @@ pub(super) fn table_toolbar(
     align: winc_preview::markdown::Align,
     area: Rect,
     mouse: (f32, f32),
-    links: &mut Vec<(Rect, String, Option<std::sync::Arc<str>>)>,
+    links: &mut Vec<crate::app::hits::MarkdownLinkHit>,
 ) {
     use winc_preview::markdown::Align;
     // 工具栏高 26、内边距 3、按钮字号 12（逻辑像素，取自调参）。
@@ -244,7 +247,7 @@ pub(super) fn table_toolbar(
         let op = if on { "none" } else { op };
         let hit = button.intersect(area);
         if hit.w > 0.0 && hit.h > 0.0 {
-            links.push((hit, format!("{TABLE}{op}"), None));
+            links.push((hit, format!("{TABLE}{op}"), None, None));
         }
         x += bw;
     }

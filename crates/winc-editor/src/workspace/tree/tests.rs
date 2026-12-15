@@ -342,42 +342,19 @@ fn lazy_expand_cache_and_reveal() {
     assert_eq!(names, vec!["docs", "src", "README.md"]);
     assert_eq!(ws.selected_entry().map(|e| e.name.as_str()), Some("src"));
 
-    fs::remove_dir_all(&root).unwrap();
-}
+    // 多目录工作区中，全部折叠同时收起所有顶层目录行。
+    let extra = crate::test_util::scratch("ws-tree-extra");
+    fs::create_dir_all(extra.join("sub")).unwrap();
+    fs::write(extra.join("sub/file.rs"), "").unwrap();
+    ws.add_folder(&extra).unwrap();
+    ws.reveal(&extra.join("sub/file.rs"));
+    assert!(ws.rows().len() > 2);
+    ws.collapse_all();
+    assert_eq!(ws.rows().len(), 2);
+    assert!(ws.rows().iter().all(|e| !e.expanded));
+    fs::remove_dir_all(&extra).unwrap();
 
-/// 回归：去掉上级目录也选中了的项时两两比较，全选上万项时是平方级。
-///
-/// 结果按显示顺序，只留最上层的项。
-#[test]
-fn selection_roots_drop_entries_under_selected_folders() {
-    let root = crate::test_util::scratch("ws-roots");
-    fs::create_dir_all(root.join("a/b")).unwrap();
-    fs::create_dir_all(root.join("a2")).unwrap();
-    fs::write(root.join("a/b/x.txt"), "").unwrap();
-    fs::write(root.join("a/y.txt"), "").unwrap();
-    fs::write(root.join("a2/z.txt"), "").unwrap();
-    let mut ws = Workspace::open(&root).unwrap();
-    let root = ws.root.clone();
-    ws.reveal(&root.join("a/b/x.txt"));
-    ws.reveal(&root.join("a2/z.txt"));
-    // `a2` 的名字以 `a` 开头，但不在 `a` 下面；`a/b/x.txt` 和 `a/y.txt` 都在选中的 `a` 下面。
-    for path in ["a", "a/b", "a/b/x.txt", "a/y.txt", "a2/z.txt"] {
-        ws.marked.insert(root.join(path));
-    }
-    assert_eq!(
-        ws.selection_roots(),
-        [root.join("a"), root.join("a2/z.txt")]
-    );
-    ws.marked.remove(&root.join("a"));
-    assert_eq!(
-        ws.selection_roots(),
-        [
-            root.join("a/b"),
-            root.join("a/y.txt"),
-            root.join("a2/z.txt")
-        ]
-    );
-    let _ = fs::remove_dir_all(&root);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 /// 返回各行显示的名字和缩进层级。

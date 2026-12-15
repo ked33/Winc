@@ -204,17 +204,25 @@ impl Item {
                 at,
                 source_end,
                 caret,
+                title,
             } => Item::Image {
                 rect: rect(r),
                 path: path.clone(),
                 at: at.map(|(c, s)| (c + dc, s)),
                 source_end: *source_end,
                 caret: (caret.0 + dy, caret.1),
+                title: title.clone(),
             },
-            Item::Link { rect: r, url, text } => Item::Link {
+            Item::Link {
+                rect: r,
+                url,
+                text,
+                title,
+            } => Item::Link {
                 rect: rect(r),
                 url: Arc::clone(url),
                 text: text.clone(),
+                title: title.clone(),
             },
             Item::Spot { rect: r, at } => Item::Spot {
                 rect: rect(r),
@@ -247,6 +255,7 @@ impl Item {
             Item::Code {
                 rect: r,
                 text,
+                chars,
                 diagram,
                 command,
                 source,
@@ -254,6 +263,11 @@ impl Item {
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
+                chars: if chars.is_empty() {
+                    0..0
+                } else {
+                    chars.start + dc..chars.end + dc
+                },
                 diagram: *diagram,
                 command: *command,
                 source: *source,

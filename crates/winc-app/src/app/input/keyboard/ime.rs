@@ -48,6 +48,10 @@ impl App {
                 self.ime.field_preedit.clear();
                 self.scroll.keyed = true;
 
+                if self.table_filter_commit(&text) {
+                    self.request_redraw();
+                    return;
+                }
                 let focus = self.focus;
                 match focus {
                     focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
@@ -96,6 +100,9 @@ impl App {
         if self.markdown_image_viewer_open() {
             return false;
         }
+        if self.table_filter_open() {
+            return true;
+        }
         match self.focus {
             Focus::SearchDialog | Focus::SearchMask if self.search_dialog_normal() => false,
             Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
@@ -120,7 +127,8 @@ impl App {
     /// 上一次输入的位置。位置没有变化时不重复设置。窗口按系统的逻辑坐标接收位置，界面的逻辑
     /// 像素乘以界面缩放倍数后传入。
     pub(in crate::app) fn update_ime_area(&mut self) {
-        let allowed = self.takes_text();
+        // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
+        let allowed = self.takes_text() && self.pending_chord.is_none();
         if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {
@@ -139,10 +147,13 @@ impl App {
         {
             self.ime.last_area = Some(area);
             let zoom = f64::from(self.zoom());
+            let position = LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom);
             window.set_ime_cursor_area(
-                LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom),
+                position,
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
+            #[cfg(windows)]
+            crate::windows::set_ime_composition_position(window, position);
         }
     }
 }

@@ -14,6 +14,7 @@
 
 <p align="center">
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
+  <a href="https://discord.gg/6jd567tUkH"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865f2?logo=discord&logoColor=white" /></a>
   <a href="https://winc.si/zh-cn/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
   <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
@@ -117,6 +118,10 @@ Winc 读作 /wɪŋk/，同 wink（眨眼）。
 在独立图片或 SVG 标签页中，直接滚动鼠标滚轮即可围绕指针缩放，触控板滚动和鼠标拖动用于平移。
 PDF 预览按住 Ctrl（macOS 为 ⌘）滚动鼠标滚轮可缩放。图片、SVG 和 PDF 预览也支持双指捏合和
 Ctrl/⌘ 加 `+`、`-`、`0`，双击可恢复适应窗口。
+
+要让某个项目的 Python 文件使用 Pyright，可在该目录的 `.winc/config.json` 中写入 `{"lsp":{"select":{"python":"pyright-langserver"}}}`。程序名从该语言已配置的命令中选，未配置命令时可选内置服务器。要使用项目自己环境中安装的服务器（`.venv`、`node_modules/.bin` 等），可将值写为 `"environment"`。首次启动选中的服务器时，Winc 会请你确认。名称无法识别时，Winc 自动改用默认服务器并显示警告。
+
+## 平台
 
 在「设置 → 外观」中按分类编辑主题颜色，包括光标、选区、查找、语法高亮、终端、差异和徽章。
 颜色使用 `#RRGGBB`；需要透明度时使用 `#RRGGBBAA`，最后两位 `00` 为透明、`FF` 为不透明。
@@ -263,6 +268,8 @@ Winc 免费开源，感谢每一位赞助者。您的支持将持续投入 Winc 
 
 企业与基础设施赞助请联系 [support@deeix.com](mailto:support@deeix.com) 或 [chenyme03@gmail.com](mailto:chenyme03@gmail.com)。
 
+Windows 版本的签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 签发，详见[代码签名政策](.github/SECURITY.md#code-signing-policy)。
+
 希望列入赞助者名单？请发邮件至 [support@deeix.com](mailto:support@deeix.com)，注明昵称，可附想说的话。
 
 ## 上游联系方式
@@ -272,6 +279,7 @@ Winc 免费开源，感谢每一位赞助者。您的支持将持续投入 Winc 
 - 网站：[winc.si](https://winc.si)
 - 邮箱：[support@deeix.com](mailto:support@deeix.com)
 - Telegram：[t.me/deeix_chat](https://t.me/deeix_chat)
+- Discord：[discord.gg/6jd567tUkH](https://discord.gg/6jd567tUkH)
 - QQ 群：260867503
 - X：[@DEEIX_AI](https://x.com/DEEIX_AI)
 

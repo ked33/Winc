@@ -69,8 +69,7 @@ impl App {
             return true;
         };
         let (line, col) = text.pos_to_line_col(target);
-        let cell =
-            winc_core::text::col_to_cell(text.line(line), col, self.editor.active_tab_width());
+        let units = view.row_x_units(side, line, col, self.editor.active_tab_width());
         let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
             return true;
         };
@@ -78,7 +77,7 @@ impl App {
             side,
             range: (target, target),
         });
-        self.diff_scroll_to(index, side, (line, col), cell);
+        self.diff_scroll_to(index, side, (line, col), units);
         self.reset_blink();
         self.request_redraw();
         true
@@ -119,6 +118,8 @@ impl App {
         // 在与该侧共用文本的只读文档上移动，结果写回该侧的选区。
         let id = self.editor.documents[index].id;
         let mut doc = Document::snapshot(id, view.side(read.side).text.clone());
+        doc.set_render_controls(view.render_controls());
+        doc.set_advance(self.metrics.advance);
         let end = doc.text().end_pos();
         doc.selection = Selection::new(read.range.0.min(end), read.range.1.min(end));
         let (page, tab_width) = (self.visible_lines(), self.editor.active_tab_width());
@@ -203,10 +204,9 @@ impl App {
         };
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(pos);
-        let cell = winc_core::text::col_to_cell(text.line(line), col, tab_width);
-        let before = doc.scroll_line;
-        set_scroll_line(doc, (before + lines).max(0.0));
-        self.diff_scroll_to(index, side, (line, col), cell);
+        let units = view.row_x_units(side, line, col, tab_width);
+        set_scroll_line(doc, (doc.scroll_line + lines).max(0.0));
+        self.diff_scroll_to(index, side, (line, col), units);
         self.glide_scroll(before);
         self.request_redraw();
     }

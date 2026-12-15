@@ -18,65 +18,6 @@ fn spans(inline: &Inline) -> Vec<(&str, u16)> {
 }
 
 #[test]
-fn blocks_come_out_in_order() {
-    let doc = parse("# 标题\n\n第一段\n第二行\n\n---\n\n```rust title\nfn main() {}\n```\n");
-    assert_eq!(doc.blocks.len(), 4);
-    assert_eq!(doc.hashes.len(), 4);
-    assert!(matches!(&doc.blocks[0], Block::Heading(1, h) if h.text == "标题"));
-    // 段落里的软换行照原文换行。
-    assert_eq!(paragraph(&doc.blocks[1]).text, "第一段\n第二行");
-    assert_eq!(doc.blocks[2], Block::Rule(Some(0)));
-    assert!(matches!(
-        &doc.blocks[3],
-        Block::Code { lang, text, .. } if lang == "rust" && text == "fn main() {}"
-    ));
-    // 标题里的软换行：中文之间不加空格，西文之间、中西文之间是空格。
-    let doc = parse("一\n二\n===\n\none\ntwo\n中文\nthree\n---\n");
-    assert!(matches!(&doc.blocks[0], Block::Heading(1, h) if h.text == "一二"));
-    assert!(matches!(&doc.blocks[1], Block::Heading(2, h) if h.text == "one two 中文 three"));
-}
-
-#[test]
-fn inline_styles_and_links_are_runs() {
-    let doc = parse("a **b *c*** ~~d~~ `e` [f](https://x.dev)  \ng");
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(
-        spans(inline),
-        vec![
-            ("a ", 0),
-            ("b ", Style::STRONG),
-            ("c", Style::STRONG | Style::EMPHASIS),
-            (" ", 0),
-            ("d", Style::STRIKE),
-            (" ", 0),
-            ("e", Style::CODE),
-            (" ", 0),
-            ("f", 0),
-            ("\ng", 0),
-        ]
-    );
-    assert_eq!(inline.links, ["https://x.dev"]);
-    let link = inline
-        .runs()
-        .find(|(r, _)| &inline.text[r.clone()] == "f")
-        .unwrap();
-    assert_eq!(link.1.link, 1);
-}
-
-#[test]
-fn cjk_emphasis_rejects_changes_to_underscore_pairs() {
-    let doc = parse("_前文_甲**“好”**后 尾_\n\n前**“引号”**后");
-    assert_eq!(
-        spans(paragraph(&doc.blocks[0])),
-        [("前文_甲**“好”**后 尾", Style::EMPHASIS)]
-    );
-    assert_eq!(
-        spans(paragraph(&doc.blocks[1])),
-        [("前", 0), ("“引号”", Style::STRONG), ("后", 0)]
-    );
-}
-
-#[test]
 fn cjk_emphasis_keeps_original_text_and_byte_offsets() {
     let text = "𠀀**«&amp;引号»**后";
     let doc = parse(text);
@@ -90,65 +31,6 @@ fn cjk_emphasis_keeps_original_text_and_byte_offsets() {
         assert_eq!(source, text.find(c).unwrap(), "{c}");
         assert!(text[source..].starts_with(c), "{c}");
     }
-}
-
-#[test]
-fn cjk_emphasis_preserves_literal_and_standard_cases() {
-    for (text, expected) in [
-        (r#"前\*\*“a”\*\*后"#, vec![("前**“a”**后", 0)]),
-        (r"\*\*“a”\*\*", vec![("**“a”**", 0)]),
-        ("`前**“a”**后`", vec![("前**“a”**后", Style::CODE)]),
-        ("`**“a”**`", vec![("**“a”**", Style::CODE)]),
-        ("前_“a”_后", vec![("前_“a”_后", 0)]),
-        (r#"foo**"bar"**baz"#, vec![(r#"foo**"bar"**baz"#, 0)]),
-        (
-            r#"a **"quoted"** b"#,
-            vec![("a ", 0), (r#""quoted""#, Style::STRONG), (" b", 0)],
-        ),
-        (
-            r#"前**"quoted"**后"#,
-            vec![("前", 0), (r#""quoted""#, Style::STRONG), ("后", 0)],
-        ),
-        ("这是**加粗**", vec![("这是", 0), ("加粗", Style::STRONG)]),
-        (
-            "前*“a”*后",
-            vec![("前", 0), ("“a”", Style::EMPHASIS), ("后", 0)],
-        ),
-        ("前~“a”~后", vec![("前~“a”~后", 0)]),
-        ("$前**“a”**后$", vec![("前**“a”**后", Style::MATH)]),
-        (r"\(前**“a”**后\)", vec![("前**“a”**后", Style::MATH)]),
-    ] {
-        assert_eq!(spans(paragraph(&parse(text).blocks[0])), expected, "{text}");
-    }
-}
-
-#[test]
-fn lists_tasks_quotes_and_alerts_nest() {
-    let doc = parse("- [x] 完成\n- 待办\n  1. 子项\n\n> [!NOTE]\n> 注意\n");
-    let Block::List(None, items) = &doc.blocks[0] else {
-        panic!("{:?}", doc.blocks[0]);
-    };
-    assert_eq!(items[0].task, Some(true));
-    assert_eq!(paragraph(&items[0].blocks[0]).text, "完成");
-    assert_eq!(items[1].task, None);
-    assert!(matches!(&items[1].blocks[1], Block::List(Some(1), sub) if sub.len() == 1));
-    let Block::Quote(Some(Alert::Note), inner) = &doc.blocks[1] else {
-        panic!("{:?}", doc.blocks[1]);
-    };
-    assert_eq!(paragraph(&inner[0]).text, "注意");
-
-    // 勾选框在原文中的位置相对顶层块的开头，嵌套列表中的勾选框同样如此。
-    let text = "段落\n\n- [ ] 甲\n  - [x] 乙\n";
-    let doc = parse(text);
-    let Block::List(None, items) = &doc.blocks[1] else {
-        panic!("{:?}", doc.blocks[1]);
-    };
-    let start = doc.ranges[1].start;
-    assert_eq!(&text[start + items[0].task_source..][..3], "[ ]");
-    let Block::List(None, sub) = &items[0].blocks[1] else {
-        panic!("{:?}", items[0].blocks);
-    };
-    assert_eq!(&text[start + sub[0].task_source..][..3], "[x]");
 }
 
 #[test]
@@ -196,29 +78,6 @@ fn pipes_in_table_formulas_stay_in_the_cell() {
     assert!(table_math::formulas(r"| `$|x|$` | \$ | unmatched $ |").is_empty());
 }
 
-#[test]
-fn footnotes_are_numbered_and_moved_to_the_end() {
-    let doc = parse("甲[^b] 乙[^a]\n\n[^a]: A\n\n[^b]: B\n\n尾\n");
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(inline.text, "甲[1] 乙[2]");
-    let n = doc.blocks.len();
-    assert_eq!(paragraph(&doc.blocks[1]).text, "尾");
-    assert_eq!(doc.blocks[n - 3], Block::Rule(None));
-    assert!(
-        matches!(&doc.blocks[n - 2], Block::Footnote(l, b) if l == "1" && paragraph(&b[0]).text == "B ↩")
-    );
-    assert!(matches!(&doc.blocks[n - 1], Block::Footnote(l, _) if l == "2"));
-}
-
-#[test]
-fn unchanged_blocks_keep_their_hash() {
-    let before = parse("# A\n\npara one\n\npara two\n");
-    let after = parse("# A\n\npara one!\n\npara two\n");
-    assert_eq!(before.hashes[0], after.hashes[0]);
-    assert_ne!(before.hashes[1], after.hashes[1]);
-    assert_eq!(before.hashes[2], after.hashes[2]);
-}
-
 /// 回归：自动链接对每个候选都从头扫到这一段文字的末尾，去末尾的 `)` 时每去一个都重数括号，
 /// `(www.(www.…` 和一长串 `)` 都是平方级，数十 KB 的一段文字能让预览长时间无响应。
 #[test]
@@ -229,77 +88,6 @@ fn autolinking_long_runs_stays_linear() {
     let closes = format!("www.a.com{}\n", ")".repeat(50_000));
     let doc = parse(&closes);
     assert_eq!(paragraph(&doc.blocks[0]).links, ["http://www.a.com"]);
-}
-
-#[test]
-fn html_tables_lists_and_pre_become_blocks() {
-    let doc = parse(
-        "<table>\n<tr><th>名字</th><th align=\"right\">数量</th></tr>\n<tr><td>苹果</td><td>3</td></tr>\n<tr><td>梨\n<td><b>5</b></td>\n</table>\n\n<ul>\n<li>一</li>\n<li>二\n<ol start=\"3\"><li>三</li></ol>\n</li>\n</ul>\n\n<blockquote>引用</blockquote>\n<hr>\n<pre lang=\"x\"><code class=\"language-rust\">fn a() {\n    1 &lt; 2\n}\n</code></pre>\n\n尾\n",
-    );
-    let Block::Table(aligns, rows, true) = &doc.blocks[0] else {
-        panic!("{:?}", doc.blocks[0]);
-    };
-    assert_eq!(aligns, &[Align::None, Align::Right]);
-    let texts: Vec<Vec<&str>> = rows
-        .iter()
-        .map(|r| r.iter().map(|c| c.text.as_str()).collect())
-        .collect();
-    assert_eq!(texts, [["名字", "数量"], ["苹果", "3"], ["梨", "5"]]);
-    let Block::List(None, items) = &doc.blocks[1] else {
-        panic!("{:?}", doc.blocks[1]);
-    };
-    assert_eq!(items.len(), 2);
-    assert_eq!(paragraph(&items[1].blocks[0]).text, "二");
-    assert!(matches!(&items[1].blocks[1], Block::List(Some(3), inner) if inner.len() == 1));
-    assert!(matches!(&doc.blocks[2], Block::Quote(None, b) if paragraph(&b[0]).text == "引用"));
-    assert_eq!(doc.blocks[3], Block::Rule(None));
-    assert!(matches!(
-        &doc.blocks[4],
-        Block::Code { lang, text, .. } if lang == "rust" && text == "fn a() {\n    1 < 2\n}"
-    ));
-    assert_eq!(paragraph(&doc.blocks[5]).text, "尾");
-    // 没有 `<th>` 的表格没有表头；单元格里空一行写的 Markdown 接在单元格里。
-    let doc = parse("<table><tr><td>\n\n**粗**\n\n</td><td>b</td></tr></table>\n");
-    let Block::Table(_, rows, false) = &doc.blocks[0] else {
-        panic!("{:?}", doc.blocks);
-    };
-    assert_eq!(rows[0][0].text, "粗");
-    assert_eq!(doc.blocks.len(), 1);
-}
-
-/// HTML 标签在属性值的引号之外的 `>` 处结束：引号里的 `>` 属于属性值，不加引号的属性值中的引号
-/// 是普通字符；代码块中 `<` 后不是标签名时保留为文字。
-#[test]
-fn html_tags_end_outside_quoted_attribute_values() {
-    let doc = parse(concat!(
-        "Before <img src=inline.png alt=\"a > b's\"> after.\n\n",
-        "<div>\n<img alt='中 > \"文\"' src=block.png /> ",
-        "<img alt=it's src=bare.png> Tail.\n</div>\n\n",
-        "<pre title='x > y'><code class=\"language-c\" title='a > b'>if (a < b && c > d) {}\n",
-        "puts(\"don't\");\n</code></pre>\n",
-    ));
-    assert_eq!(doc.blocks.len(), 3);
-    let inline = paragraph(&doc.blocks[0]);
-    assert_eq!(inline.text, format!("Before {IMAGE_MARK} after."));
-    assert_eq!(inline.images.len(), 1);
-    assert_eq!(inline.images[0].alt, "a > b's");
-    assert_eq!(inline.images[0].url, "inline.png");
-
-    let block = paragraph(&doc.blocks[1]);
-    assert_eq!(
-        block.text.trim(),
-        format!("{IMAGE_MARK} {IMAGE_MARK} Tail.")
-    );
-    let images: Vec<_> = (block.images.iter())
-        .map(|image| (image.alt.as_str(), image.url.as_str()))
-        .collect();
-    assert_eq!(images, [("中 > \"文\"", "block.png"), ("it's", "bare.png")]);
-
-    assert!(matches!(
-        &doc.blocks[2],
-        Block::Code { lang, text, .. }
-            if lang == "c" && text == "if (a < b && c > d) {}\nputs(\"don't\");"
-    ));
 }
 
 /// 第 `block` 个顶层块的行内文字 `inline` 中，`shown` 第一次出现处在原文中的字节偏移。

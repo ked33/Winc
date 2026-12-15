@@ -1,14 +1,17 @@
 //! Windows 上交由系统的操作，读取的系统设置，任务栏的跳转列表，在文件管理器中显示文件，
-//! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，以及文件拖进拖出时的
-//! 鼠标位置、鼠标下的窗口和系统拖放。
+//! 文件对话框的拥有者，按屏幕刷新绘制动画的显示链接，启动时的窗口遮蔽，拖过缩放比例不同的
+//! 显示器时窗口的位置，读剪贴板中的图片，以及文件拖进拖出时的鼠标位置、鼠标下的窗口和
+//! 系统拖放。
 
 mod background;
 mod browser;
+// 测试不访问系统剪贴板（`Clipboard` 在测试中用自己保存的内容）。
 #[cfg_attr(test, allow(dead_code))]
 mod clipboard;
 mod cloak;
 mod corners;
 mod display_link;
+mod dpi;
 // 测试中以 `TreeState::dragged_out` 代替系统的拖放。
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
@@ -22,14 +25,18 @@ mod touch;
 pub(crate) use background::WindowBackground;
 pub(crate) use browser::open_in_browser;
 #[cfg_attr(test, allow(unused_imports))]
-pub(crate) use clipboard::{clipboard_bitmap, clipboard_has_image};
+pub(crate) use clipboard::{
+    ClipboardImage, clipboard_bitmap, clipboard_has_image, clipboard_image,
+};
 #[cfg(test)]
 pub(crate) use cloak::show_cloaked;
-pub(crate) use corners::{corner_radius, keep_shadow, request_round_corners};
+pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
-pub use file_dialog::{DialogOwner, MainWindow, raise_file_dialog};
+pub use file_dialog::{
+    DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
+};
 pub(crate) use first_frame::FirstFrame;
 pub use jump_list::sync_jump_list;
 pub use pointer::{middle_mouse_held, mouse_location, topmost_at_cursor, wheel_from_touchpad};
@@ -99,19 +106,28 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
     amounts
 }
 
-/// 把文件或目录 `path` 移到回收站。
+/// 把多个文件或目录一次性移到回收站（`SHFileOperationW` 单次批量调用），避免批量回滚或
+/// 删除时按文件逐个触发系统确认弹窗。
 ///
-/// 放不进回收站的项（太大、在网络位置上）由系统先询问是否彻底删除，不会直接删除；用户在询问时
-/// 取消也算失败。
+/// 放不进回收站的项（太大、在网络位置上）由系统统一询问一次是否彻底删除，不会直接删除；
+/// 用户取消也算失败。
 ///
 /// # Errors
 ///
 /// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
 #[allow(unsafe_code)] // SHFileOperationW
-pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
-    let path = std::path::absolute(path)?;
+pub fn move_all_to_recycle_bin(paths: &[std::path::PathBuf]) -> io::Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
     // 可以一次给多个路径：各以 NUL 结尾，最后再多一个 NUL。
-    let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut from: Vec<u16> = Vec::new();
+    for path in paths {
+        let abs = std::path::absolute(path)?;
+        from.extend(abs.as_os_str().encode_wide());
+        from.push(0);
+    }
+    from.push(0);
     let mut operation = SHFILEOPSTRUCTW {
         hwnd: std::ptr::null_mut(),
         wFunc: FO_DELETE,
@@ -143,6 +159,15 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// 把 `path` 移到系统回收站。
+///
+/// # Errors
+///
+/// 系统没能移动（文件正被占用、没有权限等）或用户取消时返回 `io::Error`。
+pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
+    move_all_to_recycle_bin(&[path.to_path_buf()])
 }
 
 /// 系统有没有终端要用的伪终端接口（ConPTY，Windows 10 1809 起才有）。
@@ -190,6 +215,51 @@ pub fn focus_window(window: &winit::window::Window) {
     };
     // SAFETY: 句柄属于仍然存活的 `window`；系统拒绝时返回 0，没有其他影响。
     unsafe { SetForegroundWindow(handle.hwnd.get() as _) };
+}
+
+/// 将组字窗的起点设在光标左上角，保留候选窗的避让区域。
+///
+/// 部分输入法根据组字起点放置首次出现的候选窗。以光标左下角为起点会使候选窗下移一行。
+#[allow(unsafe_code)] // ImmGetContext、ImmSetCompositionWindow、ImmReleaseContext
+pub(crate) fn set_ime_composition_position(
+    window: &winit::window::Window,
+    position: winit::dpi::LogicalPosition<f64>,
+) {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CFS_POINT, COMPOSITIONFORM, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
+    };
+    use winit::dpi::Position;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get() as _;
+    let (x, y) = Position::from(position)
+        .to_physical::<i32>(window.scale_factor())
+        .into();
+    let form = COMPOSITIONFORM {
+        dwStyle: CFS_POINT,
+        ptCurrentPos: POINT { x, y },
+        rcArea: RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+    };
+    // SAFETY: 句柄属于仍然存活的 `window`。`form` 在调用期间有效，非空上下文用同一窗口句柄释放。
+    unsafe {
+        let context = ImmGetContext(hwnd);
+        if !context.is_null() {
+            ImmSetCompositionWindow(context, &form);
+            ImmReleaseContext(hwnd, context);
+        }
+    }
 }
 
 /// 从命令行启动时接上该命令行的控制台，之后的 `println!`、`eprintln!` 输出到该控制台；从图形

@@ -211,7 +211,10 @@ fn strict_break_switch_rejects_the_previous_modes_background_result() {
     let (id, revision) = (doc.id, doc.revision);
     let before = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
     app.config.markdown_strict_breaks = Some(true);
-    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    assert_eq!(
+        app.markdown_options().soft_breaks,
+        markdown::SoftBreaks::Joined
+    );
     // 新旧任务可以对应同一文档版本，换行模式仍必须匹配。
     app.preview.markdown.pending = Some(revision);
     app.preview

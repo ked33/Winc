@@ -2,6 +2,7 @@
 //! alternates and ligatures (OpenType `calt`, `liga`), its glyphs kept on their characters'
 //! cells.
 
+use std::hash::BuildHasher;
 use std::rc::Rc;
 
 use harfrust::Script;
@@ -11,8 +12,17 @@ use crate::FontKind;
 use crate::cache::FastMap;
 use crate::text::shaper::Settings;
 
-/// One generation of shaped runs, including those for which the font substitutes nothing.
-pub(super) type Cache = FastMap<(u8, i16, Box<str>), Option<Rc<Ligated>>>;
+/// One generation of shaped runs, including those for which the font substitutes nothing, under
+/// the hash of what each was shaped from: finding one again does not allocate.
+pub(super) type Cache = FastMap<u64, Shaped>;
+
+/// A run as shaped with the font of `slot` at an optical size.
+pub(super) struct Shaped {
+    slot: u8,
+    optical: i16,
+    run: Box<str>,
+    ligated: Option<Rc<Ligated>>,
+}
 
 /// A run shaped with ligatures, in units of the font size.
 #[derive(Debug)]
@@ -35,31 +45,41 @@ impl GlyphCache {
         run: &str,
     ) -> Option<Rc<Ligated>> {
         let mut slot = None;
-        let mut plain = Vec::with_capacity(run.len());
         for c in run.chars() {
             let (found, glyph) = self.fonts.resolve(kind, italic, c);
             if glyph == 0 || slot.is_some_and(|slot| slot != found) {
                 return None;
             }
             slot = Some(found);
-            plain.push(glyph);
         }
         let slot = slot?;
         self.fonts.face(slot)?;
         let optical = self.optical(slot, size);
-        let key = (slot, optical, Box::<str>::from(run));
-        if let Some(found) = self.ligated[0].get(&key) {
-            return found.clone();
+        let key = self.ligated[0].hasher().hash_one((slot, optical, run));
+        let same =
+            |shaped: &Shaped| (shaped.slot, shaped.optical, &*shaped.run) == (slot, optical, run);
+        if let Some(found) = self.ligated[0].get(&key).filter(|found| same(found)) {
+            return found.ligated.clone();
         }
         if self.ligated[0].len() >= SEQUENCE_ENTRIES {
             self.ligated.swap(0, 1);
             self.ligated[0].clear();
         }
-        let ligated = match self.ligated[1].remove(&key) {
+        let shaped = match self.ligated[1].remove(&key).filter(same) {
             Some(kept) => kept,
-            None => self.ligate(slot, optical, run, &plain).map(Rc::new),
+            None => {
+                let glyph = |c| self.fonts.resolve(kind, italic, c).1;
+                let plain: Vec<u16> = run.chars().map(glyph).collect();
+                Shaped {
+                    slot,
+                    optical,
+                    run: run.into(),
+                    ligated: self.ligate(slot, optical, run, &plain).map(Rc::new),
+                }
+            }
         };
-        self.ligated[0].insert(key, ligated.clone());
+        let ligated = shaped.ligated.clone();
+        self.ligated[0].insert(key, shaped);
         ligated
     }
 

@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.89"
 name = "cpui-render"
-version = "0.2.1"
+version = "0.3.0"
 authors = [
     "Chenyme",
     "DEEIX AI",
@@ -52,7 +52,7 @@ version = "0.16.2"
 version = "0.9"
 
 [dependencies.miniz_oxide]
-version = "0.8"
+version = "0.9"
 
 [dependencies.skrifa]
 version = "0.50"
@@ -72,7 +72,7 @@ default-features = false
 version = "1"
 
 [dependencies.winit]
-version = "0.30"
+version = "0.30.13"
 features = ["android-native-activity"]
 
 [dependencies.zeno]
@@ -83,6 +83,13 @@ version = "0.3"
 
 [target.'cfg(not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))'.dependencies.softbuffer]
 version = "0.4"
+features = [
+    "x11",
+    "x11-dlopen",
+    "wayland",
+    "wayland-dlopen",
+]
+default-features = false
 
 [target.'cfg(target_arch = "wasm32")'.dependencies.wasm-bindgen]
 version = "0.2"

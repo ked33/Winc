@@ -5,7 +5,6 @@
 //! 打开那个文件。光标在只读的一侧（`HEAD`、暂存区、历史版本）时，按光标处的名字在项目中查找。
 //! 「未提交的更改」按当前段处理。
 
-use winc_editor::display_name;
 use winc_syntax::Language;
 
 use super::*;
@@ -154,14 +153,10 @@ impl App {
             row - view.side_scroll(side, pos, f64::from(parts.body.h / lh))
         };
         let y = parts.body.y + top as f32 * lh;
-        let text = &view.side(side).text;
-        let cell = match view.is_wrapping() {
-            true => 0,
-            false => winc_core::text::col_to_cell(text.line(line), col, self.editor.tab_width),
-        };
+        let units = view.row_x_units(side, line, col, self.editor.active_tab_width());
         let x = parts.panes[side].text.x + DIFF_TEXT_PAD - doc.scroll_x;
         let shown = y >= parts.body.y && y + lh <= parts.body.bottom();
-        shown.then_some((x + cell as f32 * self.metrics.cell, y))
+        shown.then_some((self.metrics.text_x(x).x(units), y))
     }
 
     /// 当前标签是否为右侧显示文件 `path` 的差异。
@@ -233,8 +228,7 @@ impl App {
     fn diff_read_name(&mut self) -> Option<(String, &'static Language)> {
         let view = self.editor.active().and_then(|d| d.diff.as_deref())?;
         let (side, pos) = view.read_caret()?;
-        let path = view.side(side).path.as_deref().or(view.file_path());
-        let language = winc_syntax::detect(&path.map(display_name).unwrap_or_default());
+        let language = view.side(side).highlighter.language();
         let word = match view.read_selected().filter(|text| !text.is_empty()) {
             Some(selected) => selected,
             None => {

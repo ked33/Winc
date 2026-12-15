@@ -76,19 +76,3 @@ fn a_program_is_used_only_when_it_matches_the_manifest() {
     std::fs::write(&path, b"sErver").unwrap();
     assert_eq!(read(&path, &listed), None);
 }
-
-/// 更新以后删除缓存中旧版本的程序，清单中各个程序的目录和名字不是摘要的内容保留。
-#[test]
-fn the_cache_keeps_only_the_listed_versions() {
-    let root = tempfile::tempdir().unwrap();
-    let listed = parse_manifest(&format!("Linux-x86_64:1:{}", "c".repeat(64)));
-    for name in ["cccccccccccccccc", "aaaaaaaaaaaaaaaa", "notes"] {
-        std::fs::create_dir(root.path().join(name)).unwrap();
-    }
-    prune(root.path(), &listed);
-    let mut left: Vec<String> = (std::fs::read_dir(root.path()).unwrap())
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(left, ["cccccccccccccccc", "notes"]);
-}

@@ -440,7 +440,6 @@ fn a_configured_font_stays_in_its_own_area() {
     let hiragino = FontSpec::Path("/System/Library/Fonts/Hiragino Sans GB.ttc".into());
     let mut builtin = defaults();
     let ui = builtin.resolve(FontKind::Ui, false, '中');
-    let mono = builtin.resolve(FontKind::Mono, false, '中');
     assert!(
         fallbacks(&mut builtin, FontKind::Ui).contains(&ui.0),
         "{ui:?}"
@@ -466,7 +465,6 @@ fn a_configured_font_stays_in_its_own_area() {
         let (slot, _) = fonts.resolve(kind, false, '中');
         assert!(fallbacks(&mut fonts, kind).contains(&slot), "{kind:?}");
     }
-    let _ = mono;
 
     // Nor at a separate stack weight: it comes only after everything else.
     let fonts = fonts_with(&[], &[hiragino], &[], (400, 400, 300));

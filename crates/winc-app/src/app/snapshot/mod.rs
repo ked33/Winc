@@ -5,6 +5,11 @@
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
+
+fn use_vscode_keys() {
+    crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
+}
+
 use std::sync::LazyLock;
 
 use cpui_render::{Color, Frame, Rect, Renderer, Snapshot};
@@ -17,8 +22,8 @@ use crate::app::StartAction;
 use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
     PanelButton, PickerParts, RowAction, Scrollbar, Setting, SettingsPage, SettingsPart,
-    SidebarView, StepperParts, THEME_CHOICES, TREE_NAME_MIN, row_actions, scrollbar_thumb,
-    theme_tile,
+    SidebarView, StepperParts, THEME_CHOICES, TREE_NAME_MIN, icon_tile, row_actions,
+    scrollbar_thumb, theme_tile,
 };
 
 mod animation;
@@ -113,11 +118,6 @@ fn sample_folder(name: &str) -> PathBuf {
     dir
 }
 
-/// 让本测试线程使用 VS Code 方案：测试按的是该方案中的键。
-fn use_vscode_keys() {
-    crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
-}
-
 /// 打开 `path`（目录或文件），按给定主题准备好一个画进内存的界面。
 ///
 /// `path` 为文件时，按命令行打开文件的流程先打开其所在目录，再打开该文件。
@@ -157,6 +157,7 @@ fn blank_app(dark: bool) -> App {
     // 日志的测试按编辑区模式写：日志是编辑区的标签。Git 面板（默认的面板模式）由
     // `git::panel` 的测试另外检查。配置不改：设置页的测试按全部取默认值检查。
     app.git.panel.docked = false;
+    app.measure_fonts();
     app.relayout();
     app
 }
@@ -273,48 +274,6 @@ fn offscreen(app: &App, size: (f32, f32), scale: f32) -> OffscreenRenderer {
         pooled,
         drawn: false,
     }
-}
-
-#[test]
-fn an_offscreen_buffer_starts_empty_when_reused() {
-    let app = App::for_test(Editor::default(), Config::default());
-    let mut first = offscreen(&app, SIZE, SCALE);
-    first.set_background(Color::hex(0x0055aa));
-    first.draw(|_| {});
-    let buffer = first.snapshot().unwrap().pixels.as_ptr();
-    first.set_zoom(1.25);
-    first.cover_next_frame(Rect::new(0.0, 0.0, 100.0, 100.0));
-    first.damage_next_frame(Rect::new(0.0, 0.0, 1.0, 1.0));
-    drop(first);
-
-    let mut second = offscreen(&app, SIZE, SCALE);
-    assert_eq!(second.scale(), SCALE);
-    assert!(second.snapshot().unwrap().pixels.iter().all(|&p| p == 0));
-    assert_eq!(second.take_reclaimed(), 0);
-    second.draw(|_| {});
-    let frame = second.snapshot().unwrap();
-    assert_eq!(frame.pixels.as_ptr(), buffer);
-    assert!(frame.pixels.iter().all(|&p| near(p, app.palette.frame_bg)));
-}
-
-#[test]
-fn reloading_fonts_does_not_change_another_test_window() {
-    let mut app = blank_app(false);
-    let other = blank_app(false);
-    let original = other.frame.fonts.revision();
-    assert_eq!(app.frame.fonts.revision(), original);
-    app.apply_fonts().unwrap();
-    assert_ne!(app.frame.fonts.revision(), original);
-    assert_eq!(other.frame.fonts.revision(), original);
-    assert_eq!(
-        app.frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .font_system()
-            .revision(),
-        app.frame.fonts.revision()
-    );
 }
 
 /// 返回文件树中第一个名字以 `prefix` 开头的行的行号（从 0 起）。
@@ -509,17 +468,57 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
+        // 取最近一次绘制登记的位置：滚动以后，之前登记的位置可能尚未清除。
         SettingsPart::Reset(s) => {
-            let links = app.hits.reset_links.iter();
-            links.clone().find(|(setting, _)| *setting == s).unwrap().1
+            let mut links = app.hits.reset_links.iter();
+            links.rfind(|(setting, _)| *setting == s).unwrap().1
         }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
-            layout.row(s).unwrap().control
+            let row = layout.row(s).unwrap();
+            if matches!(part, SettingsPart::Action(Setting::Plugin(_))) {
+                row.row
+            } else {
+                row.control
+            }
         }
+        SettingsPart::PluginMenu(index) => match layout.row(Setting::PluginHeader(index)) {
+            Some(row) => crate::layout::plugin_header_menu_rect(row),
+            None => {
+                crate::layout::plugin_row_menu_rect(layout.row(Setting::Plugin(index)).unwrap())
+            }
+        },
+        SettingsPart::PluginSearch => {
+            crate::layout::plugin_search_rect(layout.row(Setting::InstallPlugin).unwrap())
+        }
+        SettingsPart::PluginBack => layout.plugin_back.unwrap(),
+        SettingsPart::PluginDoc(index, kind) => {
+            let row = layout.row(Setting::PluginHeader(index)).unwrap();
+            let docs = &app.settings.listed.plugin_details_page[index].docs;
+            let font = cpui_render::Font::ui(app.fonts.ui);
+            let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+            let right = app.plugin_doc_right(row);
+            let buttons =
+                crate::layout::plugin_doc_buttons(row.row, right, docs, |t| fonts.measure(font, t));
+            buttons.into_iter().find(|(doc, _)| *doc == kind).unwrap().1
+        }
+        SettingsPart::PluginUpdate(index) => {
+            let row = layout.row(Setting::Plugin(index)).unwrap();
+            let font = cpui_render::Font::ui(app.fonts.ui);
+            let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+            app.plugin_update_rect(row, index, |t| fonts.measure(font, t))
+                .unwrap()
+        }
+        SettingsPart::PluginSearchHit(setting) => layout.row(setting).unwrap().row,
+        SettingsPart::Check(s, index) => {
+            crate::layout::plugin_check_rect(layout.row(s).unwrap().control, index)
+        }
+        SettingsPart::CommunityMenu(index) => crate::layout::plugin_menu_rect(
+            layout.row(Setting::CommunityPlugin(index)).unwrap().control,
+        ),
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             app.settings_value_area(&layout, s).unwrap()
         }
-        SettingsPart::FontMenu(s) => {
+        SettingsPart::FontMenu(s) | SettingsPart::Browse(s) => {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
@@ -540,13 +539,20 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             };
             theme_tile(layout.row(setting).unwrap().control, i)
         }
+        SettingsPart::AppIcon(icon) => {
+            let i = winc_config::AppIcon::ALL
+                .iter()
+                .position(|&other| other == icon)
+                .unwrap();
+            icon_tile(layout.row(Setting::AppIcon).unwrap().control, i)
+        }
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,
         // 取一行左端名称前的空白，右侧的键帽和悬停时的链接不会挡住。
-        SettingsPart::KeyRow(action) => {
+        SettingsPart::KeyRow(id) => {
             let keys = app.keys_layout();
-            let row = keys.rows().find(|(_, row)| row.action == action).unwrap().0;
+            let row = keys.rows().find(|(_, row)| row.id == id).unwrap().0;
             Rect::new(
                 row.x,
                 row.y,

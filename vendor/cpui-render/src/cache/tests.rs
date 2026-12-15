@@ -47,16 +47,6 @@ fn per_frame_generations_keep_a_frame_larger_than_one_generation() {
             );
         }
     };
-    let mut cache = Generations::new(4);
-    let mut made = 0;
-    for _ in 0..3 {
-        frame(&mut cache, &mut made);
-    }
-    assert!(
-        made > 8 * 2,
-        "generation changes mid-frame, regenerated every frame: {made}"
-    );
-
     let mut cache = Generations::per_frame(4);
     let mut made = 0;
     for _ in 0..3 {

@@ -71,6 +71,8 @@ enum AtomKind {
         h: f32,
         /// 图片写法在原文中的结束位置。
         source_end: Option<u32>,
+        /// 图片标题，悬停时提示。
+        title: Option<Arc<str>>,
     },
     /// 行内公式：排好的结果和原文（复制、查找用）。
     Math { b: Arc<MathBox>, tex: Arc<str> },
@@ -105,8 +107,11 @@ struct Line {
     joined_suffix: usize,
 }
 
-/// 按链接序号收集完整的文字，保留自动折行时省略的空格，并用替代文字表示图片。
-fn inline_links(inline: &Inline) -> Vec<(Arc<str>, Arc<str>)> {
+/// 链接的地址、完整文字与悬停标题。
+type InlineLink = (Arc<str>, Arc<str>, Option<Arc<str>>);
+
+/// 按链接序号收集链接地址、完整文字与标题，保留自动折行时省略的空格，并用替代文字表示图片。
+fn inline_links(inline: &Inline) -> Vec<InlineLink> {
     if inline.links.is_empty() {
         return Vec::new();
     }
@@ -136,8 +141,16 @@ fn inline_links(inline: &Inline) -> Vec<(Arc<str>, Arc<str>)> {
     inline
         .links
         .iter()
+        .enumerate()
         .zip(labels)
-        .map(|(url, label)| (url.as_str().into(), label.replace('\t', " ").into()))
+        .map(|((i, url), label)| {
+            let title = inline
+                .link_titles
+                .get(i)
+                .and_then(Option::as_deref)
+                .map(Arc::from);
+            (url.as_str().into(), label.replace('\t', " ").into(), title)
+        })
         .collect()
 }
 
@@ -306,6 +319,7 @@ impl Cx<'_, '_> {
                                 path,
                                 h,
                                 source_end: source.map(|s| s.saturating_add(image.source_len)),
+                                title: image.title.as_deref().map(Arc::from),
                             },
                             paragraph_at: 0,
                             width: w,
@@ -658,7 +672,7 @@ impl Cx<'_, '_> {
         paragraph: &Arc<str>,
         pen: &mut f32,
         line: Line,
-        links: &[(Arc<str>, Arc<str>)],
+        links: &[InlineLink],
         out: &mut Vec<Item>,
     ) {
         let baseline = line.baseline;
@@ -700,6 +714,7 @@ impl Cx<'_, '_> {
                         path,
                         h,
                         source_end,
+                        title,
                     } => {
                         flush_text(out, &mut text, at, st, paragraph);
                         out.push(Item::Image {
@@ -708,6 +723,7 @@ impl Cx<'_, '_> {
                             at: atom.source.map(|s| (self.chars, s)),
                             source_end: *source_end,
                             caret: (line.image_caret_baseline, st.font.size),
+                            title: title.clone(),
                         });
                     }
                     AtomKind::Math { b, tex } => {
@@ -825,7 +841,7 @@ impl Cx<'_, '_> {
                 });
             }
             if st.link != 0
-                && let Some((url, text)) = links.get(st.link as usize - 1)
+                && let Some((url, text, title)) = links.get(st.link as usize - 1)
             {
                 out.push(Item::Link {
                     rect: Rect::new(
@@ -836,6 +852,7 @@ impl Cx<'_, '_> {
                     ),
                     url: Arc::clone(url),
                     text: Some(Arc::clone(text)),
+                    title: title.clone(),
                 });
             }
             i = j;
@@ -1062,6 +1079,3 @@ fn bounded(width: f32, height: f32) -> (f32, f32) {
     let side = |side: f32| (side * shrink).floor().clamp(1.0, MAX_IMAGE_AREA);
     (side(width), side(height))
 }
-
-#[cfg(test)]
-mod tests;

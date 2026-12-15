@@ -7,6 +7,7 @@ use super::*;
 
 pub(super) mod bookmarks;
 pub(crate) mod clipboard;
+pub(crate) mod color_picker;
 pub(crate) mod compare;
 pub(super) mod conflict;
 pub(super) mod cursors;
@@ -23,6 +24,7 @@ pub(crate) mod links;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(super) mod scrollbar;
+pub(super) mod snippet;
 pub(super) mod sticky;
 pub(super) mod symbols;
 

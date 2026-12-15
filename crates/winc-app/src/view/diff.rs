@@ -195,6 +195,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     let Some(mut view) = app.editor.documents[index].diff.take() else {
         return;
     };
+    view.set_render_controls(app.render_control_characters());
     let parts = app.diff_parts(&view);
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
@@ -756,7 +757,13 @@ fn draw_body(
     let lh = app.fonts.line_height;
     let body = parts.body;
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
-    let tab_width = app.editor.tab_width;
+    let tab_width = app.editor.active_tab_width();
+    let mut lsp_hits = Vec::new();
+    let diag_doc = view.new.path.as_deref().and_then(|path| {
+        app.editor.documents.iter().position(|d| {
+            d.diff.is_none() && d.path.as_deref() == Some(path) && d.has_diagnostics()
+        })
+    });
     let brace = code_fold::matching_brace(view, edit);
     // 光标只在编辑区有焦点时绘制。
     let carets_shown = edit.editing && app.focus == Focus::Editor;
@@ -823,7 +830,9 @@ fn draw_body(
     // 同一行的各段共用字符、分段和着色，切换到另一行时才重新读取。
     let mut loaded = None;
     let mut breaks = Breaks::default();
-    let mut prefix = std::cell::OnceCell::new();
+    let mut guide_indent = [0usize; 2];
+    let cell = app.metrics.cell;
+    let indent_unit = tab_width.max(1);
     for &DrawnRow {
         side,
         row,
@@ -836,6 +845,7 @@ fn draw_body(
         let baseline = baseline_in(band, ascent, descent);
         let (line, hunk, part) = match view.rows[side][row] {
             SideRow::Fold { gap, ref lines } => {
+                guide_indent[side] = 0;
                 // 折叠的一段：绘制一条淡色底（不绘制上下边线，边线在中间一栏处会断开），行号栏中
                 // 一对朝外的小箭头表示可以展开；悬停时底色加深。
                 let hovered = app.pointer.hover == Hover::Diff(DiffTarget::Fold(gap));
@@ -965,25 +975,50 @@ fn draw_body(
         if loaded != Some((side, line)) {
             loaded = Some((side, line));
             line_chars(text_side, line, &mut chars);
+            let rope_line = text_side.text.line(line);
+            if !text::is_blank(rope_line) {
+                guide_indent[side] = text::indent_cells(rope_line, tab_width);
+            }
             breaks = match view_wrap[side] {
-                Some((width, tab)) => wrap::breaks(&chars, width, tab),
+                Some((width, tab)) => wrap::breaks(&chars, width, app.cell_rule(tab)),
                 None => Breaks::default(),
             };
-            prefix = std::cell::OnceCell::new();
             text_side
                 .highlighter
                 .tokens(&text_side.text, line, &mut tokens);
         }
-        // 本行各字符之前的格数在首次使用时计算一次，改动的字符、查找结果、选区、光标均按列查表。
-        // 本段之外的列限制到本段的两端，绘制宽度为 0。
-        let range = breaks.range(part.min(breaks.rows() - 1), chars.len());
+        // 段内的制表位从缩进处起算，文字与所有标记共用同一张位置表。
+        let part = part.min(breaks.rows() - 1);
+        let range = breaks.range(part, chars.len());
         let last = range.end == chars.len();
-        let cells = |col: usize| {
-            prefix.get_or_init(|| text::prefix_cells(&chars, tab_width))[col.min(chars.len())]
-        };
-        let lead = breaks.indent_of(part) as f32 - cells(range.start) as f32;
-        let at = |col: usize| cells(col.clamp(range.start, range.end)) as f32 + lead;
+        let rule = view.cell_rule(tab_width);
+        let row_x = text::RowX::of(
+            &chars[range.clone()],
+            breaks.indent_units(part),
+            rule,
+            text::Gaps::NONE,
+        );
         let origin_x = pane.text.x + DIFF_TEXT_PAD - scroll.x;
+        let axis = app.metrics.text_x(origin_x);
+        let at = |col: usize| axis.x(row_x.x_of(col.saturating_sub(range.start)));
+
+        // 缩进参考线与长行参考线（`editor.rulers`）：绘制在改动底色之上、文字与选区之下，
+        // 与普通编辑区保持一致，且不穿过折叠的未改动行条。
+        for level in (0..guide_indent[side]).step_by(indent_unit) {
+            if part == 0 || level < breaks.indent / text::SUB {
+                let x = (origin_x + level as f32 * cell).round();
+                frame.rect_clipped(Rect::new(x, y, 1.0, lh), 0.0, p.indent_guide, pane.text);
+            }
+        }
+        for &column in &app.config.editor_rulers {
+            let x = (origin_x + column as f32 * cell).round();
+            frame.rect_clipped(
+                Rect::new(x, y, 1.0, lh),
+                0.0,
+                p.indent_guide_active,
+                pane.text,
+            );
+        }
 
         // 改动的字符：含文字的改动不带首尾的空白，只含空白的改动照常标出。
         if let (Some(h), Some(shade)) = (hunk, shade)
@@ -1013,8 +1048,8 @@ fn draw_body(
                 if to <= range.start || from >= range.end {
                     continue;
                 }
-                let x0 = origin_x + at(from) * app.metrics.cell;
-                let x1 = origin_x + at(to) * app.metrics.cell;
+                let x0 = at(from);
+                let x1 = at(to);
                 let rect = Rect::new(x0, y + 2.0, (x1 - x0).max(2.0), lh - 4.0);
                 frame.rect_clipped(rect, 3.0, word, pane.text);
             }
@@ -1037,8 +1072,8 @@ fn draw_body(
                 if !visible {
                     continue;
                 }
-                let x0 = origin_x + at(a) * app.metrics.cell;
-                let x1 = origin_x + at(b) * app.metrics.cell;
+                let x0 = at(a);
+                let x1 = at(b);
                 if let Some(rect) = find::mark(app, frame, (from, to), (x0, x1, y), pane.text) {
                     current_match_rect = Some(rect);
                 }
@@ -1057,9 +1092,8 @@ fn draw_body(
         for &((l0, c0), (l1, c1)) in selections[skip..].iter().take_while(|s| s.0.0 <= line) {
             let from = if line == l0 { c0 } else { 0 };
             let to = if line == l1 { c1 } else { chars.len() + 1 };
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x
-                + at(to) * app.metrics.cell
+            let x0 = at(from);
+            let x1 = at(to)
                 + if to > chars.len() && last {
                     app.metrics.cell * 0.5
                 } else {
@@ -1076,16 +1110,12 @@ fn draw_body(
         let shown = if app.word_highlights.is_empty() {
             0..0
         } else {
-            let prefix = prefix.get_or_init(|| text::prefix_cells(&chars, tab_width));
-            let cell_at = |x: f32| ((x - origin_x) / app.metrics.cell - lead).max(0.0) as usize;
-            let (left, right) = (cell_at(pane.text.x), cell_at(pane.text.right()) + 1);
-            let first = prefix.partition_point(|&c| c <= left).saturating_sub(1);
-            let last = prefix.partition_point(|&c| c <= right);
-            first.max(range.start)..last.min(range.end).max(first.max(range.start))
+            let under = |x| range.start + row_x.col_under(axis.units(x));
+            under(pane.text.x)..(under(pane.text.right()) + 1).min(range.end)
         };
         for (from, to, color) in marked_occurrences(app, &chars, shown) {
-            let x0 = origin_x + at(from) * app.metrics.cell;
-            let x1 = origin_x + at(to) * app.metrics.cell;
+            let x0 = at(from);
+            let x1 = at(to);
             let rect = Rect::new(x0, y + 1.0, (x1 - x0).max(2.0), lh - 2.0);
             frame.rect_clipped(rect, 3.0, color, pane.text);
         }
@@ -1098,18 +1128,18 @@ fn draw_body(
         {
             let col = pos.saturating_sub(line_start);
             if pos >= line_start && col < chars.len() && range.contains(&col) {
-                let x = origin_x + at(col) * app.metrics.cell;
-                let rect = Rect::new(x, y + 1.0, app.metrics.cell, lh - 2.0);
+                let x = at(col);
+                let rect = Rect::new(x, y + 1.0, (at(col + 1) - x).max(1.0), lh - 2.0);
                 frame.rect_clipped(rect, 3.0, p.match_brace, pane.text);
             }
         }
 
-        // 整行从行首绘制（制表符的宽度取决于其在行内的位置），只显示本段的范围。
+        // 只显示本段的范围。
         let clip = if breaks.starts.is_empty() {
             pane.text
         } else {
-            let from = origin_x + at(range.start) * app.metrics.cell;
-            let to = origin_x + at(range.end) * app.metrics.cell;
+            let from = at(range.start);
+            let to = at(range.end);
             Rect::new(from, pane.text.y, (to - from).max(0.0), pane.text.h).intersect(pane.text)
         };
 
@@ -1127,27 +1157,78 @@ fn draw_body(
                 };
                 let outside = [None, None];
                 if whitespace_shown(whitespace, &chars, col, boundary, outside, in_selection) {
-                    let x = origin_x + at(col) * app.metrics.cell;
+                    let x = at(col);
                     if x > clip.right() {
                         break;
                     }
-                    let width = (at(col + 1) - at(col)) * app.metrics.cell;
+                    let width = at(col + 1) - at(col);
                     draw_whitespace_mark(app, frame, c, (x, y), width, clip);
                 }
             }
         }
 
-        let cells = draw_glyphs(
+        let style = super::editor::LineStyle {
+            tokens: &tokens,
+            faded: &[],
+            brackets: &[],
+        };
+        super::editor::draw_glyph_run(
             app,
             frame,
-            &chars,
-            &tokens,
-            origin_x + lead * app.metrics.cell,
-            baseline,
-            tab_width,
+            (&chars, range.clone()),
+            style,
+            (origin_x, baseline),
+            (&row_x, text::Gaps::NONE),
             clip,
         );
 
+        // 未暂存差异的工作树一侧复用当前文件的诊断标记与悬停命中范围（并排右侧，单栏新增及上下文行）。
+        if side == RIGHT
+            && let Some(doc_idx) = diag_doc
+        {
+            let source = &app.editor.documents[doc_idx];
+            let line_end = line_start + chars.len();
+            for (nth, (diag_range, diagnostic)) in source.diagnostics(line..line + 1).enumerate() {
+                let start = diag_range.start.max(line_start);
+                let end = diag_range.end.min(line_end);
+                if start > end {
+                    continue;
+                }
+                let c0 = start - line_start;
+                let c1 = end - line_start;
+                let visible = (c0 < range.end && c1 > range.start)
+                    || (c0 == c1 && (range.contains(&c0) || (last && c0 == range.end)));
+                if !visible {
+                    continue;
+                }
+                let a = at(c0.max(range.start));
+                let b = at(c1.min(range.end)).max(a + CURLY_STEP);
+                let left = a.max(pane.text.x);
+                let right = b.min(pane.text.right());
+                if left >= right || y >= pane.text.bottom() || y + lh <= pane.text.y {
+                    continue;
+                }
+                let severe = !matches!(
+                    diagnostic.severity,
+                    Some(winc_lsp::Severity::Information | winc_lsp::Severity::Hint)
+                );
+                let curly = severe || !(diagnostic.tags.unnecessary || diagnostic.tags.deprecated);
+                if curly {
+                    let line_y = super::editor::underline_rect(a, b, y, lh).y;
+                    let color = super::editor::severity_color(p, diagnostic.severity);
+                    draw_curly_underline(frame, (a, b), line_y, color, pane.text);
+                }
+                let top = y.max(pane.text.y);
+                let bottom = (y + lh).min(pane.text.bottom());
+                lsp_hits.push(crate::app::hits::DiagnosticHit {
+                    rect: Rect::new(left, top, right - left, bottom - top),
+                    doc: source.id,
+                    line,
+                    nth,
+                    gutter: false,
+                });
+            }
+        }
         if let Some(rect) = current_match_rect {
             draw_current_match_outline(
                 frame,
@@ -1158,14 +1239,14 @@ fn draw_body(
         }
 
         if last && view.collapsed_code_fold(side, line).is_some() {
-            let x = (origin_x + (cells + 1) as f32 * app.metrics.cell).round();
+            let x = axis.x(row_x.end() + text::SUB);
             code_fold::draw_ellipsis(app, frame, (side, line), (x, y), pane.text, hits);
         }
 
         // 光标处字符的位置与宽度；行尾与空行上的光标占一格。
         let place = |col: usize| {
-            let width = Some((at(col + 1) - at(col)) * app.metrics.cell).filter(|w| *w > 0.0);
-            let x = origin_x + at(col) * app.metrics.cell;
+            let width = Some(at(col + 1) - at(col)).filter(|w| *w > 0.0);
+            let x = at(col);
             (x, y, width.unwrap_or(app.metrics.cell))
         };
 
@@ -1197,7 +1278,7 @@ fn draw_body(
             && caret_line == line
             && breaks.row_of(col) == part
         {
-            let x = origin_x + at(col) * app.metrics.cell;
+            let x = at(col);
             caret_bar(app, frame, x, y, pane.text);
         }
     }
@@ -1393,6 +1474,7 @@ fn draw_body(
     }
 
     transfer::draw_arrows(app, frame, view, parts, hits, row_y, hunk_y);
+    app.hits.lsp_diagnostics.extend(lsp_hits);
     drawn
 }
 

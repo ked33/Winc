@@ -173,6 +173,7 @@ impl Document {
                     selection: v.selection,
                     goal_cell: v.goal_cell,
                     scroll: v.scroll,
+                    mapped: self.hex.as_ref().and(v.mapped),
                     scroll_x: v.scroll_x,
                     ..View::default()
                 })
@@ -190,6 +191,10 @@ impl Document {
         let pos = pos.min(end);
         let generation = self.folds.generation();
         self.scroll_line = match view.mapped {
+            Some((_, _, row)) if self.hex.is_some() => {
+                let rows = self.hex.as_ref().map_or(0, |hex| hex.rows());
+                row.clamp(0.0, rows.saturating_sub(1) as f64)
+            }
             Some((revision, mapping, row))
                 if (revision, mapping) == (self.revision, generation) =>
             {
@@ -219,6 +224,7 @@ impl Document {
                 selection: v.selection,
                 goal_cell: v.goal_cell,
                 scroll: v.scroll,
+                mapped: self.hex.as_ref().and(v.mapped),
                 scroll_x: v.scroll_x,
                 ..View::default()
             },

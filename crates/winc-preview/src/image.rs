@@ -14,6 +14,8 @@ use std::thread;
 
 use crate::svg::Drawing;
 
+mod animation;
+pub use animation::Gif;
 #[cfg(target_os = "macos")]
 mod imageio;
 #[cfg(windows)]
@@ -297,6 +299,22 @@ pub fn load(path: &Path) -> Result<Picture, ImageLoadError> {
     load_raster(format, &bytes, file_size, Some(path))
 }
 
+/// 读取图片标签的首帧，多帧 GIF 在开始播放时再从原路径读取。
+///
+/// # Errors
+///
+/// 文件读取或首帧解码失败时返回与 [`load`] 相同的错误。
+pub fn load_tab(path: &Path) -> Result<(Picture, Option<Gif>), String> {
+    let (format, bytes, file_size) = read(path)?;
+    let picture = load_raster(format, &bytes, file_size, Some(path))?;
+    let gif = if format == "GIF" && animation::animated(&bytes) {
+        Some(Gif::new(path, &picture))
+    } else {
+        None
+    };
+    Ok((picture, gif))
+}
+
 fn load_raster(
     format: &'static str,
     bytes: &[u8],
@@ -436,6 +454,16 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     decode(format, bytes, KEEP_MAX)
         .map(|(pixels, _)| pixels)
         .map_err(Into::into)
+}
+
+/// 解压 zlib 流，输出字节数不超过 `limit`。
+///
+/// # Errors
+///
+/// 数据损坏或解压结果超过 `limit` 时返回错误。
+pub fn inflate_zlib(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, limit)
+        .map_err(|e| format!("zlib: {e:?}"))
 }
 
 /// 解码一张图，长边缩到不超过 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）；返回缩小后的图和原图的

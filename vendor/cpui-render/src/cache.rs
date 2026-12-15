@@ -115,7 +115,9 @@ impl<K: Hash + Eq + Copy, V> Generations<K, V> {
     }
 
     fn swap(&mut self) {
-        self.old = std::mem::take(&mut self.new);
+        std::mem::swap(&mut self.old, &mut self.new);
+        // Cleared rather than replaced, so that it does not grow again from nothing.
+        self.new.clear();
         self.bytes = 0;
     }
 

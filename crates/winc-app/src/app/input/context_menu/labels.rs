@@ -8,6 +8,44 @@ impl App {
     /// 返回命令 `command` 的菜单项文字。
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         match command {
+            MenuCommand::PluginContribution(index) => {
+                MenuLabel::plain(self.plugin_menu_title(index))
+            }
+            MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
+            MenuCommand::Language(index)
+            | MenuCommand::UseLanguage(index)
+            | MenuCommand::SkipOnSave(index) => MenuLabel::plain(
+                self.editor
+                    .languages()
+                    .get(index)
+                    .map_or("", |language| language.name),
+            ),
+            MenuCommand::PluginGrant(index, grant) => {
+                let label = self.plugin_grant_label(index, grant);
+                MenuLabel::plain(&label)
+            }
+            MenuCommand::PluginPick(index) => self.discover_label(index),
+            MenuCommand::PluginChoice(index) => {
+                let label =
+                    self.overlays
+                        .context_menu
+                        .as_ref()
+                        .and_then(|menu| match menu.target {
+                            MenuTarget::PluginChoice(row) => {
+                                self.plugin_setting(row)?.1.option_label(index)
+                            }
+                            MenuTarget::PluginInputChoice(field) => self
+                                .overlays
+                                .plugin_input
+                                .as_ref()?
+                                .fields
+                                .get(field)?
+                                .spec
+                                .option_label(index),
+                            _ => None,
+                        });
+                MenuLabel::plain(label.unwrap_or(""))
+            }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             // 块把手菜单里的各项：标题随操作而定。
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
@@ -76,6 +114,40 @@ impl App {
                 };
                 MenuLabel {
                     title: title.to_owned(),
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
+            MenuCommand::PickSearchHistory(i) => {
+                let title = self
+                    .state
+                    .search_history
+                    .get(i)
+                    .map(|q| {
+                        let single: String =
+                            q.chars().map(|c| if c == '\n' { '↵' } else { c }).collect();
+                        if single.chars().count() > 48 {
+                            format!("{}…", single.chars().take(48).collect::<String>())
+                        } else {
+                            single
+                        }
+                    })
+                    .unwrap_or_default();
+                MenuLabel {
+                    title,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
+            MenuCommand::OpenRecentFile(i) => {
+                let title = self
+                    .state
+                    .recent_files
+                    .get(i)
+                    .map(|p| winc_editor::segment_name(p).into_owned())
+                    .unwrap_or_default();
+                MenuLabel {
+                    title,
                     subtitle: None,
                     tooltip: None,
                 }
@@ -192,6 +264,7 @@ impl App {
                 }
             }
             MenuCommand::StatusPlace(i) => self.location_menu_label(i),
+            MenuCommand::UpdatePluginFromGit => self.plugin_update_menu_label(command.label()),
             MenuCommand::CommitMessage(_) | MenuCommand::CommitCoAuthor(_) => self
                 .compose_menu_label(command)
                 .unwrap_or_else(|| MenuLabel::plain("")),
@@ -219,6 +292,11 @@ impl App {
         let Some(ContextMenu { target, .. }) = &self.overlays.context_menu else {
             return MenuLabel::plain(command.label());
         };
+        // 多选的提交一起拣选：标题同单个提交的拣选。
+        if command == MenuCommand::LogCherryPick && matches!(target, MenuTarget::LogCommits(_)) {
+            let branch = self.current_branch_label();
+            return MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch));
+        }
         let (oid, in_log) = match target {
             MenuTarget::LogCommit(oid) => (oid, true),
             MenuTarget::HistoryCommit(oid) => (oid, false),

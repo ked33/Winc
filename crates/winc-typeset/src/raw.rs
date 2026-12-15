@@ -402,6 +402,7 @@ impl Cx<'_, '_> {
             out.push(Item::Code {
                 rect,
                 text: code_text.into(),
+                chars: 0..0,
                 diagram: false,
                 command: runs_in_terminal(lang),
                 source: u32::try_from(leaf.start).ok(),

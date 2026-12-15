@@ -6,10 +6,12 @@ use winc_core::transform::{Case, JsonLayout};
 use winc_editor::panes::Axis;
 use winc_editor::{Command, EntryKind, FoldCommand};
 use winc_i18n::t;
+use winc_lsp::NavigationKind::{Declaration, Implementation, Supertypes, TypeDefinition};
 use winc_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
 use super::*;
+use crate::app::plugins::SnippetPlace;
 use crate::keymap::{Action, Context, Group};
 use crate::layout::{PanelButton, SearchButton, SettingsPage, SidebarView, TreeTool};
 
@@ -106,22 +108,29 @@ impl App {
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
-            GoToImplementation => self.go_to_implementation(),
+            GoToImplementation => self.go_to_lsp_symbol(Implementation),
+            GoToSupertypes => self.go_to_lsp_symbol(Supertypes),
+            GoToDeclaration => self.go_to_lsp_symbol(Declaration),
+            GoToTypeDefinition => self.go_to_lsp_symbol(TypeDefinition),
+            SwitchHeaderSource => self.switch_header_source(),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
             GoForward => self.navigate_history(true),
+            JumpHistory => self.list_jump_history(),
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
             ImportSettings => self.pick(Pick::ImportSettings),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
             KeyboardShortcuts => {
-                self.open_settings();
-                self.settings_show_page(SettingsPage::Keys);
+                self.open_settings_target(crate::winc::SettingsTarget::Page(SettingsPage::Keys));
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
+            NewPlugin => self.open_new_plugin_dialog(),
+            EditSnippets => self.edit_snippet_file(SnippetPlace::User),
+            EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
             NewFile => self.new_file(),
             NewWindow => self.new_window(None),
@@ -162,8 +171,8 @@ impl App {
             }
             CloseOtherTabs => {
                 if let Some(id) = self.editor.active().map(|d| d.id) {
-                    let others = self.editor.tabs().iter().map(|d| d.id);
-                    self.close_tabs(others.filter(|&other| other != id).collect());
+                    let others = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
+                    self.close_tabs(others.map(|d| d.id).filter(|&other| other != id).collect());
                 }
             }
             CloseTabsLeft | CloseTabsRight | CloseSavedTabs => {
@@ -177,8 +186,8 @@ impl App {
                 }
             }
             CloseAllTabs => {
-                let all = self.editor.tabs().iter().map(|d| d.id).collect();
-                self.close_tabs(all);
+                let all = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
+                self.close_tabs(all.map(|d| d.id).collect());
             }
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),
@@ -402,6 +411,7 @@ impl App {
             JoinLines => editing(self, Command::JoinLines),
             ExpandSelection => editing(self, Command::ExpandSelection),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
+            SelectLine => editing(self, Command::SelectLine),
             AddCursorAbove => self.add_cursor_vertically(false),
             AddCursorBelow => self.add_cursor_vertically(true),
             AddNextOccurrence => self.add_next_occurrence(false),
@@ -431,7 +441,18 @@ impl App {
             TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
             SortLinesAscending => editing(self, Command::SortLines { descending: false }),
             SortLinesDescending => editing(self, Command::SortLines { descending: true }),
-            TrimTrailingWhitespace => editing(self, Command::TrimTrailingWhitespace),
+            TrimTrailingWhitespace => {
+                if let Some(id) = self
+                    .editor
+                    .active()
+                    .filter(|d| d.is_large() && d.readonly_reason().is_none())
+                    .map(|d| d.id)
+                {
+                    self.trim_large_trailing_whitespace(id);
+                } else {
+                    editing(self, Command::TrimTrailingWhitespace);
+                }
+            }
             UnescapeUnicode | EscapeUnicode => {
                 // 所有选区都是空的才转换整个文件，否则只转换选中的部分。
                 let whole = (self.editor.active())
@@ -454,6 +475,7 @@ impl App {
             DetectIndentation => self.detect_indentation(),
             ChangeEndOfLine => self.open_line_ending_menu(),
             ChangeLanguageMode => self.open_language_menu(),
+            InsertSnippet => self.open_snippet_picker(),
             Fold => self.run_fold(FoldCommand::Fold),
             Unfold => self.run_fold(FoldCommand::Unfold),
             ToggleFold => self.run_fold(FoldCommand::Toggle),
@@ -600,7 +622,7 @@ impl App {
             ShowPreviewOnly => self.choose_preview_mode(winc_editor::PreviewMode::Preview),
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
-            ToggleWordWrap => self.settings_toggle(crate::layout::Setting::WordWrap),
+            ToggleWordWrap => self.toggle_word_wrap(),
             ToggleLineNumbers => self.settings_toggle(crate::layout::Setting::LineNumbers),
             ToggleStatusBar => self.settings_toggle(crate::layout::Setting::StatusBar),
             // 其他选项都按「全部显示」切换；再次切换时不显示。
@@ -738,6 +760,7 @@ impl App {
             }
             GitFileHistory => self.git_current_file_history(),
             GitCompareWithBranch => self.git_compare_active_with_branch(),
+            GitCompareWithPrevious => self.git_compare_active_with_previous(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
             GitRevertChange if self.combined_active() => {
@@ -882,7 +905,11 @@ impl App {
 
         let terminal_problem =
             matches!(action, Action::LspNextProblem | Action::LspPreviousProblem)
-                && self.marks_terminal_errors();
+                && (self.marks_terminal_errors()
+                    || self
+                        .editor
+                        .active()
+                        .is_some_and(winc_editor::Document::has_diagnostics));
         // 终端错误同样可导航；其他模块关闭时先说明启用入口。
         if let Some(module) = action.module()
             && !self.module_enabled(Some(module))
@@ -950,6 +977,11 @@ impl App {
             Action::ToggleAlwaysOnTop if !self.can_toggle_always_on_top() => {
                 return Some(t!("cmd-unavailable-always-on-top"));
             }
+            Action::RunConfiguration | Action::EditProjectSnippets
+                if self.editor.root().is_none() =>
+            {
+                return Some(t!("cmd-unavailable-folder"));
+            }
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
                 return (self.focus != Focus::Tree
@@ -967,6 +999,14 @@ impl App {
                 if self.document_edge_scroll_target().is_none() =>
             {
                 return Some(t!("cmd-unavailable-text-document"));
+            }
+            Action::InsertSnippet if !self.can_insert_plugin_snippet() => {
+                return Some(t!("cmd-unavailable-text-document"));
+            }
+            Action::LspComplete
+                if self.focus != Focus::GitPanel && self.snippet_completion_available() =>
+            {
+                return None;
             }
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self
@@ -1028,7 +1068,20 @@ impl App {
             Action::LspCodeActions if !self.lsp_code_actions_available() => {
                 return Some(t!("cmd-unavailable-lsp-code-actions"));
             }
-            Action::GoToImplementation if !self.lsp_implementation_available() => {
+            // 命令面板只列出当前文档的服务器支持的跳转。
+            Action::GoToImplementation if !self.lsp_navigation_available(Implementation) => {
+                return Some(t!("cmd-unavailable-lsp-running"));
+            }
+            Action::GoToSupertypes if !self.lsp_navigation_available(Supertypes) => {
+                return Some(t!("cmd-unavailable-lsp-running"));
+            }
+            Action::GoToDeclaration if !self.lsp_navigation_available(Declaration) => {
+                return Some(t!("cmd-unavailable-lsp-running"));
+            }
+            Action::GoToTypeDefinition if !self.lsp_navigation_available(TypeDefinition) => {
+                return Some(t!("cmd-unavailable-lsp-running"));
+            }
+            Action::SwitchHeaderSource if !self.switch_header_source_available() => {
                 return Some(t!("cmd-unavailable-lsp-running"));
             }
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
@@ -1150,6 +1203,7 @@ impl App {
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
             Some(crate::keymap::Module::Remote) => self.remote_enabled(),
             Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
+            Some(crate::keymap::Module::Plugins) => self.plugins_enabled(),
             None => true,
         }
     }

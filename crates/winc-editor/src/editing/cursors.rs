@@ -354,7 +354,7 @@ impl Document {
         let columns = columns.as_deref();
         let at = |doc: &Self, pos: usize| {
             let (line, col) = doc.text.pos_to_line_col(pos);
-            (line, doc.col_to_cell_with(columns, line, col, tab_width))
+            (line, doc.col_to_x_with(columns, line, col, tab_width))
         };
         let current = self
             .current_column()
@@ -372,31 +372,40 @@ impl Document {
         if dx != 0 {
             let line = head.0;
             let len = self.text.line_len(line);
-            let target = head.1.saturating_add_signed(dx);
-            let end = self.col_to_cell_with(columns, line, len, tab_width);
+            let target = head
+                .1
+                .saturating_add_signed(dx * winc_core::text::SUB as isize);
+            let end = self.col_to_x_with(columns, line, len, tab_width);
             head.1 = if target.max(head.1) > end {
                 // 在行尾之后：按显示列移动。
                 target
             } else {
                 // 在行内：按字符移动；落在同一个制表符或宽字符里时再移动一个字符。
                 let mut col = self
-                    .cell_to_col_with(columns, line, target, tab_width)
+                    .x_to_col_with(columns, line, target, tab_width, false)
                     .min(len);
-                if self.col_to_cell_with(columns, line, col, tab_width) == head.1 {
+                if self.col_to_x_with(columns, line, col, tab_width) == head.1 {
                     col = col.saturating_add_signed(dx).min(len);
                 }
-                self.col_to_cell_with(columns, line, col, tab_width)
+                self.col_to_x_with(columns, line, col, tab_width)
             };
         }
 
         self.record_cursors();
-        self.select_columns(anchor, head, tab_width);
+        self.select_columns_units(anchor, head, tab_width);
     }
 
-    /// 返回当前列选择的起点（行号，显示列），用于继续框选或从鼠标处框出一列。
+    /// 字体步进变化后，重新从各光标的位置确定目标横坐标。
+    pub(crate) fn clear_horizontal_goals(&mut self) {
+        self.goal_cell = None;
+        self.extra.goals.fill(None);
+        self.cursor_memory.column = None;
+    }
+
+    /// 返回当前列选择的起点（行号，定点位置），用于继续框选或从鼠标处框出一列。
     ///
-    /// 若当前主选区与上次记录的列选择一致且文本未改动，取上次的起点；否则取当前主选区锚点对应的（行，显示列）。
-    pub fn column_anchor(&self, tab_width: usize) -> (usize, usize) {
+    /// 主选区与文本未变时沿用上次的起点，否则取当前主选区的锚点。
+    pub fn column_anchor_units(&self, tab_width: usize) -> (usize, usize) {
         let current = self
             .current_column()
             .filter(|b| b.coordinates == ColumnCoordinates::Logical);
@@ -404,7 +413,7 @@ impl Document {
             Some(b) => b.anchor,
             None => {
                 let (line, col) = self.text.pos_to_line_col(self.selection.anchor);
-                (line, self.col_to_cell(line, col, tab_width))
+                (line, self.col_to_x(line, col, tab_width))
             }
         }
     }
@@ -583,6 +592,17 @@ impl Document {
         head: (usize, usize),
         tab_width: usize,
     ) {
+        let units = |(line, cell): (usize, usize)| (line, cell * winc_core::text::SUB);
+        self.select_columns_units(units(anchor), units(head), tab_width);
+    }
+
+    /// 在各行相同的定点位置之间框选文字。
+    pub fn select_columns_units(
+        &mut self,
+        anchor: (usize, usize),
+        head: (usize, usize),
+        tab_width: usize,
+    ) {
         let last = self.text.line_count().saturating_sub(1);
         let (anchor_line, head_line) = (anchor.0.min(last), head.0.min(last));
         let left = anchor.1.min(head.1);
@@ -591,7 +611,7 @@ impl Document {
         let lines = anchor_line.min(head_line)..=anchor_line.max(head_line);
         let short = |line: usize| {
             let len = self.text.line_len(line);
-            self.col_to_cell_with(columns, line, len, tab_width) < left
+            self.col_to_x_with(columns, line, len, tab_width) < left
         };
         let past_ends = (lines.clone()).all(|line| self.folds.is_hidden(line) || short(line));
         let mut all = Vec::new();
@@ -613,7 +633,7 @@ impl Document {
             let at = |cell: usize| {
                 start
                     + self
-                        .cell_to_col_with(columns, line, cell, tab_width)
+                        .x_to_col_with(columns, line, cell, tab_width, false)
                         .min(len)
             };
             if is_head {
@@ -649,6 +669,12 @@ impl Document {
     ///
     /// 自动换行的各段分别算一行，折叠隐藏的行不计入；布局或 Tab 宽度改变后从当前主选区重新定位。
     pub fn visual_column_anchor(&self, tab_width: usize) -> (usize, usize) {
+        let (row, x) = self.visual_column_anchor_units(tab_width);
+        (row, x / winc_core::text::SUB)
+    }
+
+    /// 返回视觉列选起点，横坐标使用定点单位。
+    pub fn visual_column_anchor_units(&self, tab_width: usize) -> (usize, usize) {
         match self.current_column() {
             Some(b)
                 if b.coordinates
@@ -723,11 +749,22 @@ impl Document {
         head: (usize, usize),
         tab_width: usize,
     ) {
+        let units = |(row, x): (usize, usize)| (row, x.saturating_mul(winc_core::text::SUB));
+        self.select_visual_columns_units(units(anchor), units(head), tab_width);
+    }
+
+    /// 按显示行和定点横坐标框选。
+    pub fn select_visual_columns_units(
+        &mut self,
+        anchor: (usize, usize),
+        head: (usize, usize),
+        tab_width: usize,
+    ) {
         let last = self.row_count().saturating_sub(1);
         let anchor = (anchor.0.min(last), anchor.1);
         let head = (head.0.min(last), head.1);
         if !self.is_wrapping() {
-            self.select_columns(
+            self.select_columns_units(
                 (self.line_of_row(anchor.0), anchor.1),
                 (self.line_of_row(head.0), head.1),
                 tab_width,
@@ -812,7 +849,9 @@ impl Document {
             .saturating_add_signed(dy)
             .min(self.row_count().saturating_sub(1));
         if dx != 0 {
-            let target = head.1.saturating_add_signed(dx);
+            let target = head
+                .1
+                .saturating_add_signed(dx.saturating_mul(winc_core::text::SUB as isize));
             if self.is_wrapping() {
                 let (selection, start, end) =
                     self.column_range_in_row(head.0, (head.1, target), tab_width, &mut None);
@@ -834,20 +873,20 @@ impl Document {
             } else {
                 let line = self.line_of_row(head.0);
                 let len = self.text.line_len(line);
-                let end = self.col_to_cell(line, len, tab_width);
+                let end = self.col_to_x(line, len, tab_width);
                 head.1 = if target.max(head.1) > end {
                     target
                 } else {
-                    let mut col = self.cell_to_col(line, target, tab_width).min(len);
-                    if self.col_to_cell(line, col, tab_width) == head.1 {
+                    let mut col = self.x_to_col(line, target, tab_width).min(len);
+                    if self.col_to_x(line, col, tab_width) == head.1 {
                         col = col.saturating_add_signed(dx).min(len);
                     }
-                    self.col_to_cell(line, col, tab_width)
+                    self.col_to_x(line, col, tab_width)
                 };
             }
         }
         self.record_cursors();
-        self.select_visual_columns(anchor, head, tab_width);
+        self.select_visual_columns_units(anchor, head, tab_width);
     }
 
     /// 在多个选区上执行 `command`；调用方已确认有多个选区、命令不是撤销或重做。
@@ -948,6 +987,7 @@ impl Document {
                 lsp: &mut self.lsp,
                 inlays: &mut self.inlays,
                 run: &mut self.run,
+                snippet: &mut self.snippet_edits,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());

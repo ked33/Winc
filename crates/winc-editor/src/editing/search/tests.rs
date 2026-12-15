@@ -513,69 +513,6 @@ fn replacing_zero_width_anchors_inserts_and_can_be_undone() {
     }
 }
 
-#[test]
-fn regex_replace_expands_groups_and_escapes() {
-    let mut doc = Document::from_text(DocumentId(1), "key=value\nname=中文");
-    let mut search = query(r"(\w+)=(\w+)");
-    search.regex = true;
-    search.replacement = r"$2 <- $1\t\\".into();
-    assert_eq!(search.replace_all(&mut doc), Ok(2));
-    assert_eq!(
-        doc.text().substring(0, 100),
-        "value <- key\t\\\n中文 <- name\t\\"
-    );
-
-    search.query = " <- ".into();
-    search.regex = false;
-    search.replacement = r"\n$1".into();
-    assert_eq!(search.replace_all(&mut doc), Ok(2));
-    // 纯文本模式不解析转义，替换文字原样插入。
-    assert_eq!(
-        doc.text().substring(0, 100),
-        "value\\n$1key\t\\\n中文\\n$1name\t\\"
-    );
-
-    search.query = "key".into();
-    search.regex = true;
-    search.replacement = r"a\nb".into();
-    assert_eq!(search.replace_all(&mut doc), Ok(1));
-    assert!(doc.text().substring(0, 100).contains("$1a\nb\t"));
-}
-
-#[test]
-fn replace_all_expands_backslash_groups_only_in_regex_mode() {
-    let mut doc = Document::from_text(DocumentId(1), "Hello World\r\nTest 2");
-    doc.line_ending = winc_core::LineEnding::CrLf;
-    let mut search = query(r"(?<first>\w+)\s(\w+)");
-    search.regex = true;
-    search.replacement = r"\2 \10 [\0] \\1 \9 $2 ${first} <$9>\n\t".into();
-    assert_eq!(search.replace_all(&mut doc), Ok(2));
-    assert_eq!(
-        doc.text().substring(0, 200),
-        "World Hello0 [Hello World] \\1 \\9 World Hello <>\r\n\t\r\n\
-         2 Test0 [Test 2] \\1 \\9 2 Test <>\r\n\t"
-    );
-
-    search.query = "World".into();
-    search.regex = false;
-    search.replacement = r"\1 \\1".into();
-    assert_eq!(search.replace_all(&mut doc), Ok(3));
-    assert!(doc.text().substring(0, 200).starts_with(r"\1 \\1 Hello0"));
-}
-
-#[test]
-fn replacing_after_a_query_change_restarts_the_search() {
-    let mut doc = Document::from_text(DocumentId(1), "foo bar");
-    let mut search = query("foo");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 3)]);
-    // 更换查询后直接替换（选区不是匹配，因此不替换）：下次更新按新查询从头搜索。
-    search.query = "bar".into();
-    assert_eq!(search.replace_current(&mut doc), Ok(false));
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(4, 7)]);
-}
-
 /// 一直搜索到底（每次 `update` 只搜一个时间片）。
 fn search_all(search: &mut Search, doc: &Document) {
     search.update(doc);
@@ -585,23 +522,7 @@ fn search_all(search: &mut Search, doc: &Document) {
 }
 
 #[test]
-fn line_start_matches_count_beyond_the_cap() {
-    let line = "x\n";
-    let text = line.repeat(29_999);
-    let doc = Document::from_text(DocumentId(1), &text);
-    let mut search = query("^");
-    search.regex = true;
-    search_all(&mut search, &doc);
-    assert_eq!(search.matches().len(), MAX_MATCHES);
-    assert!(search.exceeds_match_limit());
-    assert_eq!(search.searched_lines(), MAX_MATCHES);
-    assert_eq!(search.total_matches(), 30_000);
-    let last = (MAX_MATCHES - 1) * line.len();
-    assert_eq!(search.matches().last(), Some(&(last, last)));
-}
-
-#[test]
-fn joined_matches_count_beyond_the_cap() {
+fn joined_matches_count_and_replace_beyond_the_cap() {
     let text = "中\r\nx\n".repeat(MAX_MATCHES * 2);
     let mut doc = Document::from_text(DocumentId(1), &text);
     let mut search = query("中\nx");
@@ -610,52 +531,27 @@ fn joined_matches_count_beyond_the_cap() {
     assert_eq!(search.matches().len(), MAX_MATCHES);
     assert_eq!(search.matches()[MAX_MATCHES - 1], (49_995, 49_999));
     assert_eq!(search.searched_lines(), MAX_MATCHES * 2);
+    search.replacement = "-".into();
+    assert_eq!(search.replace_all(&mut doc), Ok(MAX_MATCHES * 2));
+    assert_eq!(
+        doc.text().substring(0, usize::MAX),
+        "-\n".repeat(MAX_MATCHES * 2)
+    );
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().substring(0, usize::MAX), text);
+}
+
+#[test]
+fn replace_all_stops_beyond_the_replace_limit() {
+    let text = "a\n".repeat(MAX_REPLACE_ALL + 1);
+    let mut doc = Document::from_text(DocumentId(1), &text);
+    let mut search = query("a");
+    search_all(&mut search, &doc);
     assert_eq!(
         search.replace_all(&mut doc),
         Err(t!("editor-replace-all-too-many"))
     );
-}
-
-#[test]
-fn edits_keep_the_matches_above_them() {
-    let text: String = (0..500).map(|i| format!("foo {i} foo\n")).collect();
-    let mut doc = Document::from_text(DocumentId(1), &text);
-    let mut search = query("foo");
-    search_all(&mut search, &doc);
-    let revision = doc.revision;
-    // 在第 300 行插入一处、在第 400 行删除一处：之前的结果保留，之后的从第 300 行继续搜索。
-    for (line, insert) in [(300, "foo "), (400, "")] {
-        let at = doc.text().line_start(line);
-        let to = if insert.is_empty() { at + 4 } else { at };
-        doc.set_selections(vec![Selection::new(at, to)], 0);
-        doc.execute(Command::Insert(insert.into()), 10, 4);
-    }
-    assert_eq!(doc.unchanged_lines_since(revision), 300);
-    search.update(&doc);
-    assert!(search.matches().len() >= 600, "更改之上的结果还在");
-    search_all(&mut search, &doc);
-    let mut fresh = query("foo");
-    search_all(&mut fresh, &doc);
-    assert_eq!(search.matches(), fresh.matches());
-    assert_eq!(search.lines(), fresh.lines());
-}
-
-#[test]
-fn edits_below_the_saved_matches_update_the_count() {
-    // 保存的范围用完后，改动仍需更新匹配总数。
-    let text = "x\n".repeat(MAX_MATCHES + 50);
-    let mut doc = Document::from_text(DocumentId(1), &text);
-    let mut search = query("x");
-    search_all(&mut search, &doc);
-    assert!(search.exceeds_match_limit());
-    let at = doc.text().line_start(MAX_MATCHES + 40);
-    doc.set_selections(vec![Selection::point(at)], 0);
-    doc.execute(Command::Insert("y".into()), 10, 4);
-    search_all(&mut search, &doc);
-    assert_eq!(search.searched_lines(), MAX_MATCHES);
-    let mut fresh = query("x");
-    search_all(&mut fresh, &doc);
-    assert_eq!(search.matches(), fresh.matches());
+    assert_eq!(doc.text().substring(0, usize::MAX), text);
 }
 
 /// 回归：正则回溯超过上限时，那一行按没有匹配处理，计数和「全部替换」都当作结果完整。

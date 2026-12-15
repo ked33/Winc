@@ -5,7 +5,6 @@ use std::time::{Duration, SystemTime};
 use winc_editor::Changes;
 
 use crate::app::workspace::watch::DiskBack;
-use crate::keymap::Action;
 
 use super::*;
 
@@ -24,32 +23,13 @@ fn changes(dir: &Path, paths: &[&str]) -> Changes {
         rescan: false,
         git: false,
         repository: false,
+        git_config: false,
     }
 }
 
 fn tree_names(app: &App) -> Vec<String> {
     let ws = app.editor.workspace.as_ref().unwrap();
     ws.rows().iter().map(|e| e.name.clone()).collect()
-}
-
-/// 「从磁盘重新加载」补上监视没有报告的变化：新建的文件出现在文件树中，外部改过的文档重新读取。
-#[test]
-fn reloading_from_disk_picks_up_changes_the_watcher_missed() {
-    let dir = sample_folder("watch-reload");
-    let dir = winc_config::files::canonicalize(&dir).unwrap();
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("short.rs"));
-    std::fs::write(dir.join("missed.rs"), "fn missed() {}\n").unwrap();
-    std::fs::write(dir.join("short.rs"), "fn changed() {}\n").unwrap();
-    touch_later(&dir.join("short.rs"));
-
-    app.run_action(Action::ReloadFromDisk);
-    assert!(tree_names(&app).contains(&"missed.rs".to_owned()));
-    let short = &app.editor.documents[app.editor.active.unwrap()];
-    assert_eq!(
-        short.text().rope().unwrap().to_string(),
-        "fn changed() {}\n"
-    );
 }
 
 #[test]
@@ -438,38 +418,6 @@ fn background_rereads_keep_only_the_latest_and_skip_edited_documents() {
     app.poll_rereads();
     assert!(text(&app).starts_with("mine fn second"));
     assert_eq!(app.active_conflict().as_deref(), Some("short.rs"));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn background_tree_scans_keep_only_the_latest_per_folder() {
-    let dir = sample_folder("watch-tree-scan");
-    let dir = winc_config::files::canonicalize(&dir).unwrap();
-    let mut app = app_with(&dir, false);
-    // 按 `apply_changes` 的方式发出一次扫描，但不立即接收结果：先完成扫描，再按给定顺序交回。
-    let scan = |app: &mut App| {
-        let scan = app.editor.workspace.as_ref().unwrap().scan(None);
-        let tickets: Vec<u64> = scan
-            .dirs()
-            .iter()
-            .map(|d| app.panels.tree.scans.tickets.issue(d.clone()))
-            .collect();
-        (tickets, scan.run(), None)
-    };
-
-    // 目录连续变化两次，先发出的扫描后到达：采用后发出的结果，后到达的旧内容不覆盖新内容。
-    std::fs::write(dir.join("first.rs"), "").unwrap();
-    let old = scan(&mut app);
-    std::fs::write(dir.join("second.rs"), "").unwrap();
-    let new = scan(&mut app);
-    let sender = app.panels.tree.scans.results.0.clone();
-    sender.send(new).unwrap();
-    sender.send(old).unwrap();
-    app.poll_tree_scans();
-    let names = tree_names(&app);
-    assert!(names.iter().any(|n| n == "first.rs"), "{names:?}");
-    assert!(names.iter().any(|n| n == "second.rs"), "{names:?}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -57,6 +57,20 @@ impl LinkChecks {
 }
 
 impl App {
+    /// 「已复制」提示到时收起；返回下次需要检查的时刻。
+    pub(crate) fn markdown_copied_tick(
+        &mut self,
+        now: std::time::Instant,
+    ) -> Option<std::time::Instant> {
+        let until = self.preview.markdown.copied.as_ref()?.1;
+        if now < until {
+            return Some(until);
+        }
+        self.preview.markdown.copied = None;
+        self.request_redraw();
+        None
+    }
+
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
         let doc = self.editor.active()?;
@@ -112,8 +126,19 @@ impl App {
             .position(|(rect, ..)| rect.contains(x, y))
     }
 
-    /// 第 `index` 个链接是否为预览自身的控件（代码块的折叠、复制、运行和语言按钮、图的全屏按钮、
-    /// 折叠块的标题、勾选框、自动生成的文档目录），而非正文中的链接。
+    /// 返回预览上 `(x, y)` 处带标题图片的序号（`hits.markdown_image_titles` 中的下标）。
+    pub(crate) fn markdown_image_title_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.preview.markdown.area.contains(x, y) {
+            return None;
+        }
+        self.hits
+            .markdown_image_titles
+            .iter()
+            .position(|(rect, _)| rect.contains(x, y))
+    }
+
+    /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
+    /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{
             CODE_FOLD, CODE_LANGUAGE, COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK,
@@ -121,7 +146,7 @@ impl App {
         self.hits
             .markdown_links
             .get(index)
-            .is_some_and(|(_, url, _)| {
+            .is_some_and(|(_, url, ..)| {
                 [
                     COPY,
                     DETAILS,
@@ -141,7 +166,7 @@ impl App {
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((rect, url, _)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((rect, url, ..)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
         if let Some(anchor) = url.strip_prefix(CONTENTS) {
@@ -167,7 +192,10 @@ impl App {
                 return;
             };
             self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
+            // 在代码块上就地提示，不占用状态栏；再点一次重新计时。
+            let until = std::time::Instant::now() + crate::theme::COPIED_PILL;
+            self.preview.markdown.copied = Some((code, until));
+            self.request_redraw();
             return;
         }
         if let Some(id) = url
@@ -215,9 +243,14 @@ impl App {
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
     /// 其余交给系统。
     pub(crate) fn open_link(&mut self, url: &str) {
+        self.open_link_from(url, None);
+    }
+
+    /// 打开链接，文件链接沿用提供说明的服务器。
+    pub(in crate::app) fn open_link_from(&mut self, url: &str, source: Option<LspSource>) {
         if let Some(name) = url.strip_prefix(WIKI) {
             match self.wiki_target(name) {
-                Some(path) => self.open_markdown_file(&path, name),
+                Some(path) => self.open_markdown_file(&path, name, None),
                 None => self.flash(t!("preview-markdown-link-file-not-found")),
             }
             return;
@@ -231,13 +264,23 @@ impl App {
             }
             return;
         }
+        // 插件的说明标签：相对地址只在插件目录之内解析，不经过符号链接。
+        if let Some(root) = self.plugin_doc_root()
+            && !system::openable_url(url)
+        {
+            match crate::app::plugins::confined_file(&root, url) {
+                Some(path) => self.open_markdown_file(&path, url, source),
+                None => self.flash(t!("preview-markdown-link-file-not-found")),
+            }
+            return;
+        }
         let local = self
             .editor
             .active()
             .and_then(|d| d.path.as_deref())
             .and_then(|path| local_target(path, url));
         match local {
-            Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url),
+            Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url, source),
             Some(_) => self.flash(t!("preview-markdown-link-file-not-found")),
             None => {
                 if let Err(e) = system::open_url(url) {

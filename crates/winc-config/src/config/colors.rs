@@ -37,7 +37,11 @@ pub fn format_theme_color(color: u32) -> String {
 }
 
 /// 读取主题与颜色键的两层对象；不限制主题名或变量名，以保留新版或外部提供的颜色。
-pub(super) fn read(value: &Json, name: &str, problems: &mut Vec<String>) -> ThemeColors {
+pub(super) fn read(
+    value: &Json,
+    name: &str,
+    problems: &mut crate::problem::Problems<'_>,
+) -> ThemeColors {
     let mut result = ThemeColors::new();
     let Some(themes) = value.as_object() else {
         problems.push(t!("config-not-object", name = name));

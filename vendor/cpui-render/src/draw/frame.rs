@@ -1054,16 +1054,29 @@ impl Frame<'_> {
             return;
         }
         let s = self.scale;
-        let clip = self.clip(clip);
-        self.settle(clip);
-        let shift = self.shift;
+        let (clip, shift) = (self.clip(clip), self.shift);
+        let scaled = &mut self.scratch.points;
+        scaled.clear();
+        scaled.extend(points.iter().map(|&(x, y)| (x * s, y * s)));
+        // Only glyphs under the polygon, not under all of the clip, are drawn before it.
+        let none = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        let (x0, y0, x1, y1) = scaled.iter().fold(none, |(x0, y0, x1, y1), &(x, y)| {
+            (x0.min(x), y0.min(y), x1.max(x), y1.max(y))
+        });
+        // Kept where moving it cannot overflow.
+        let px = |v: f32| v.clamp(-1e9, 1e9) as i32;
+        let area = IRect {
+            x0: px(x0.floor()),
+            y0: px(y0.floor()),
+            x1: px(x1.ceil()),
+            y1: px(y1.ceil()),
+        };
+        self.settle(area.translate(shift).intersect(clip));
         let Scratch {
             points: scaled,
             cover,
             ..
         } = &mut *self.scratch;
-        scaled.clear();
-        scaled.extend(points.iter().map(|&(x, y)| (x * s, y * s)));
         self.canvas
             .polygon(scaled, shift, color.argb(), clip, cover);
     }
@@ -1427,7 +1440,7 @@ impl Frame<'_> {
             let at = (pen + dx * size, baseline - dy * size);
             let found = (shaped.slot, glyph);
             self.draw_glyph_at_size(
-                (false, 0, 0),
+                (false, 0, 0, 0),
                 (size, optical_size),
                 at,
                 base,
@@ -1604,6 +1617,7 @@ impl Frame<'_> {
             oblique: self.slanted(style, resolved.slot),
             widen: resolved.widen,
             squeeze: 0,
+            fit: 0,
             dark: self.dark,
             raster: Raster::Grayscale,
             hinted: self.hinted(resolved.slot, quarters),
@@ -1652,7 +1666,7 @@ impl Frame<'_> {
         clip: Rect,
     ) {
         self.draw_glyph_at_size(
-            (oblique, widen, 0),
+            (oblique, widen, 0, 0),
             (size, size),
             (x, baseline),
             c,
@@ -1663,11 +1677,13 @@ impl Frame<'_> {
     }
 
     /// Allows fitting ink into a cell while retaining the glyph design selected during layout:
-    /// narrowed by `squeeze` sixteenths, scaled to `size` and designed for `optical_size`.
+    /// narrowed by `squeeze` sixteenths, or stretched until its advance is `fit` pixels, scaled to
+    /// `size` and designed for `optical_size`. A fitted glyph sits on a whole pixel, so that
+    /// neighbors meet exactly.
     #[allow(clippy::too_many_arguments)]
     fn draw_glyph_at_size(
         &mut self,
-        (oblique, widen, squeeze): (bool, u8, u8),
+        (oblique, widen, squeeze, fit): (bool, u8, u8, u16),
         (size, optical_size): (f32, f32),
         (x, baseline): (f32, f32),
         c: char,
@@ -1682,7 +1698,7 @@ impl Frame<'_> {
 
         let s = self.scale;
         // Quarter-pixel positions; full-width characters and emoji snap to whole pixels.
-        let quarters = if full_width(c) || self.glyphs.fonts.is_emoji_slot(slot) {
+        let quarters = if fit > 0 || full_width(c) || self.glyphs.fonts.is_emoji_slot(slot) {
             round_half_up(x * s) * 4.0
         } else {
             round_half_up(x * s * 4.0)
@@ -1704,6 +1720,7 @@ impl Frame<'_> {
             oblique,
             widen,
             squeeze,
+            fit,
             dark: self.dark,
             raster,
             hinted,

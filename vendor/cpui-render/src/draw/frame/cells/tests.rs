@@ -59,6 +59,8 @@ fn wide_mono_font() -> FontSpec {
                 // The same shape enclosed, which is scaled down: a narrowed circle is an oval.
                 ('①', 600, [20, 0, 580, 500]),
                 ('─', 500, [0, 300, 500, 400]),
+                // A dash as long as two cells, which a one-cell dash is scaled down from.
+                ('—', 1000, [0, 300, 1000, 400]),
                 ('中', 1000, [100, 0, 900, 750]),
                 // Two-cell advance with narrow ink that spills past cell 0 unless shifted.
                 ('±', 1000, [300, 100, 700, 600]),
@@ -103,22 +105,6 @@ fn assert_centered(image: &Snapshot, x0: usize, x1: usize, label: &str) {
 }
 
 #[test]
-fn a_wide_character_is_centered_in_its_cells() {
-    let white = Color::hex(0xffffff);
-    let cell = 20.0;
-    let columns = inked(&[], |frame| {
-        let all = frame.bounds();
-        frame.cell_char(Font::mono(16.0), (10.0, 30.0), cell, 3, 'i', white, all);
-    });
-    let (Some(&left), Some(&right)) = (columns.first(), columns.last()) else {
-        return;
-    };
-    // The ink sits around the middle of the 60 pixels from 10.
-    let middle = (left + right) as f32 / 2.0;
-    assert!((middle - 40.0).abs() < 4.0, "{left}..{right}");
-}
-
-#[test]
 fn ligatures_need_one_font_for_the_whole_run() {
     let mut renderer = Renderer::offscreen(60.0, 30.0, 1.0, Color::hex(0)).unwrap();
     renderer.draw(|frame| {
@@ -144,7 +130,9 @@ fn ligature_runs_stay_on_their_cells() {
         let all = frame.bounds();
         let cell = frame.metrics(Font::mono(16.0)).cell;
         let at = (10.0, 30.0);
-        drawn = frame.cell_ligatures(Font::mono(16.0), at, cell, "=>", white, all);
+        // The second is found as the first was shaped.
+        drawn = frame.cell_ligatures(Font::mono(16.0), at, cell, "=>", white, all)
+            && frame.cell_ligatures(Font::mono(16.0), at, cell, "=>", white, all);
         assert!(frame.metrics(Font::mono(16.0)).cell * 2.0 + 10.0 < 120.0);
     });
     assert!(drawn);
@@ -260,6 +248,55 @@ fn wide_symbol_wider_than_cell_is_scaled_around_its_center() {
     }
 }
 
+/// A repeated character looks the same in every cell, and with a cell of whole pixels a run of a
+/// line is as even as a drawn one: no column differs from the next and none is missing. A cell is
+/// a whole number of pixels wide only by chance, so neighbors would differ by a pixel in the room
+/// they have.
+#[test]
+fn a_repeated_character_is_drawn_alike_in_every_cell() {
+    let font = Font::mono(20.0);
+    // A dash wider than its cell, in cells of a fractional width, and a line as wide as its cell,
+    // in cells of whole pixels.
+    for (c, on_grid) in [('—', false), ('─', true)] {
+        for scale in [1.15, 1.35, 1.65, 3.5] {
+            let image = render(scale, &[wide_mono_font()], |frame| {
+                let all = frame.bounds();
+                let metrics = frame.metrics(font);
+                let cell = if on_grid {
+                    metrics.on_pixel_grid(scale).cell
+                } else {
+                    metrics.cell
+                };
+                for column in 0..6 {
+                    let at = (4.0 + column as f32 * cell, 30.0);
+                    frame.cell_char(font, at, cell, 1, c, Color::hex(0xffffff), all);
+                }
+            });
+            let (w, h) = (image.width as usize, image.height as usize);
+            let column =
+                |x: usize| -> Vec<u32> { (0..h).map(|y| image.pixels[y * w + x] & 0xff).collect() };
+            let cols = columns_of(&image);
+            let inside = &cols[2..cols.len() - 2];
+            assert_eq!(
+                inside.last().unwrap() - inside[0] + 1,
+                inside.len(),
+                "gap in {c:?}"
+            );
+            for &x in inside {
+                let (this, first) = (column(x), column(inside[0]));
+                // Cells a fraction apart put the ink at different phases, so only where it is
+                // compares; on whole pixels every column is the same.
+                let alike = if on_grid {
+                    this == first
+                } else {
+                    this.iter().map(|&v| v > 0).eq(first.iter().map(|&v| v > 0))
+                };
+                assert!(alike, "scale={scale} {c:?}: column {x}");
+            }
+        }
+    }
+}
+
 #[test]
 fn glyphs_that_fit_draw_same_pixels_as_plain_text() {
     let font_spec = [wide_mono_font()];
@@ -270,8 +307,6 @@ fn glyphs_that_fit_draw_same_pixels_as_plain_text() {
         (Font::mono(20.0).italic(), '[', 1, 0.0),
         (Font::mono(20.0).bold(), '[', 1, 0.0),
         (Font::mono(20.0).bold(), '_', 1, 0.0),
-        (Font::mono(20.0), '─', 1, 0.0),
-        (Font::mono(20.0).bold(), '─', 1, 0.0),
         (Font::mono(20.0), '中', 2, 0.0),
         (Font::mono(20.0).italic(), '中', 2, 0.0),
         (Font::mono(20.0).bold(), '中', 2, 0.0),

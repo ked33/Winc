@@ -496,9 +496,6 @@ impl App {
     }
 }
 
-#[cfg(test)]
-pub(in crate::app) mod tests;
-
 /// 状态栏键路径的缓存与扫描记录。
 #[derive(Default)]
 pub struct KeyPath {
@@ -507,3 +504,6 @@ pub struct KeyPath {
     /// 当前文档 JSON 键路径的扫描记录；切换文档后重新扫描。
     pub(in crate::app) scan: Option<(DocumentId, winc_editor::keypath::KeyPathScan)>,
 }
+
+#[cfg(test)]
+pub(in crate::app) mod tests;

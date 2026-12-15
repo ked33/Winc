@@ -28,11 +28,17 @@ impl App {
     ///
     /// 相对路径时不在已打开目录里的跳过，一个都不剩时不复制。
     pub(in crate::app) fn copy_paths(&mut self, paths: &[PathBuf], relative: bool) {
+        let separator = self.path_separator_of(if relative {
+            Setting::CopyRelativePathSeparator
+        } else {
+            Setting::CopyPathSeparator
+        });
         let lines: Vec<String> = if relative {
             paths.iter().filter_map(|p| self.relative_path(p)).collect()
         } else {
             paths.iter().map(|p| path_to_copy(p)).collect()
         };
+        let lines = lines.iter().map(|line| separator.apply(line)).collect();
         let notice = if relative {
             t!("menu-copied-relative-path")
         } else {
@@ -196,12 +202,7 @@ impl App {
     ) {
         match renamed {
             Ok(target) => {
-                if target != path
-                    && let Some(ws) = &mut self.editor.workspace
-                {
-                    ws.relocated(path, &target);
-                }
-                self.paths_moved(path, &target);
+                self.renamed_on_disk(path, &target);
                 if self.name_input_holds_focus() {
                     self.set_focus(Focus::Tree);
                 }
@@ -220,6 +221,16 @@ impl App {
 
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 磁盘上的 `path` 已改名为 `target`：文件树和已打开的文档换成新路径。
+    pub(in crate::app) fn renamed_on_disk(&mut self, path: &Path, target: &Path) {
+        if target != path
+            && let Some(ws) = &mut self.editor.workspace
+        {
+            ws.relocated(path, target);
+        }
+        self.paths_moved(path, target);
     }
 
     /// 删除前先确认（[`App::show_confirm`]），确认后移到废纸篓。
@@ -300,11 +311,11 @@ impl App {
         };
         let (trash, paths) = (self.trash, paths.to_vec());
         let delete = move || {
-            let remove = |path: &PathBuf| match permanent || winc_backend::is_remote(path) {
-                true => winc_backend::fs::remove_all(path),
-                false => trash(path),
-            };
-            let results: Vec<std::io::Result<()>> = paths.iter().map(remove).collect();
+            if !permanent {
+                return crate::system::trash_many(paths, trash).into_iter().unzip();
+            }
+            let results: Vec<std::io::Result<()>> =
+                paths.iter().map(winc_backend::fs::remove_all).collect();
             (paths, results)
         };
         self.file_work(&first, delete, move |app, (paths, results)| {
@@ -338,19 +349,25 @@ impl App {
             return;
         }
 
+        let in_deleted = |d: &winc_editor::Document| {
+            d.path
+                .as_ref()
+                .is_some_and(|p| deleted.iter().any(|q| p.starts_with(q)))
+        };
         let ids: Vec<DocumentId> = self
             .editor
             .documents
             .iter()
-            .filter(|d| {
-                !d.is_dirty()
-                    && d.path
-                        .as_ref()
-                        .is_some_and(|p| deleted.iter().any(|q| p.starts_with(q)))
-            })
+            .filter(|d| !d.is_dirty() && in_deleted(d))
             .map(|d| d.id)
             .collect();
         self.close_documents(&ids);
+        // 有未保存修改的已打开文件未随删除关闭：立刻标记磁盘已删除，标签栏显示删除线。
+        for doc in &mut self.editor.documents {
+            if in_deleted(doc) {
+                doc.set_deleted_on_disk(true);
+            }
+        }
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
         if let Some(ws) = &self.editor.workspace {

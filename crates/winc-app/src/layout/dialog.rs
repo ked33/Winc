@@ -66,6 +66,8 @@ pub enum DialogPart {
     NewWindow,
     /// 新建分支的「创建后签出」。
     Checkout,
+    /// 新建分支的「跟踪所选远程分支」。
+    Track,
 }
 
 /// 新建工作树对话框的整套几何；绘制、悬停和点击都从这里取位置。
@@ -443,6 +445,13 @@ impl DialogLayout {
             rect.h - 4.0,
         );
         layout.location = Some((rect, change));
+        layout
+    }
+
+    /// 计算从 Git 安装插件对话框的几何：只保留地址一行，样式与克隆仓库对话框一致。
+    pub fn plugin_git_form(window: Rect, confirm_w: f32) -> Self {
+        let mut layout = Self::question(window, 0, 0, 1, false);
+        layout.widen_confirm(confirm_w);
         layout
     }
 

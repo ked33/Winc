@@ -52,6 +52,9 @@ pub(crate) struct GlyphKey {
     pub(crate) widen: u8,
     /// Synthesized narrowing: this many sixteenths taken off the width, at most [`MAX_SQUEEZE`].
     pub(crate) squeeze: u8,
+    /// Stretched or narrowed horizontally until its advance is this many pixels; 0 leaves it.
+    /// Joined lines and blocks use it to fill their cell exactly.
+    pub(crate) fit: u16,
     /// Coverage mapped for a dark background (see [`GlyphCache::get`]).
     pub(crate) dark: bool,
     pub(crate) raster: Raster,
@@ -671,10 +674,10 @@ impl GlyphCache {
             Some(&known) => known,
             None => {
                 let optical = self.optical(slot, size);
-                let advance = self.fonts.face(slot).map_or(0.0, |face| {
-                    let advance = face.at(optical).glyph_metrics().h_advance(glyph.into());
-                    advance * size / face.units_per_em()
-                });
+                let advance = self
+                    .fonts
+                    .face(slot)
+                    .map_or(0.0, |face| face.advance(optical, glyph, size));
                 self.advances.insert(key, advance);
                 advance
             }
@@ -960,7 +963,13 @@ fn rasterize_mask(
         true => OBLIQUE_DEGREES.to_radians().tan(),
         false => 0.0,
     };
-    let squeeze = 1.0 - f32::from(key.squeeze) / 16.0;
+    let squeeze = match key.fit {
+        0 => 1.0 - f32::from(key.squeeze) / 16.0,
+        fit => match face.advance(optical, key.glyph, size_px) {
+            advance if advance > 0.0 => f32::from(fit) / advance,
+            _ => 1.0,
+        },
+    };
     if let Some(system) = &face.system {
         let mask = system.fill(key.glyph, size_px, dx, (slant, squeeze), widen)?;
         return Some(Glyph {

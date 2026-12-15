@@ -27,6 +27,8 @@ struct Anchor {
 /// 悬停说明的计时及可见结果。
 #[derive(Default)]
 pub(super) struct HoverState {
+    /// 提供当前说明的服务器唤醒标识。
+    pub(super) wake: u64,
     /// 最近一次在正文中的鼠标位置。
     point: Option<(f32, f32)>,
     /// 鼠标停稳后发起查询的时间。
@@ -271,7 +273,7 @@ impl App {
         if self.lsp_inlay_tip(x, y) {
             return None;
         }
-        let at = self.pos_at(x, y)?;
+        let at = self.pos_under(x, y)?;
         let range = name_range(self.editor.active()?, at)?;
         self.request_hover(range.start, Some((range.start, range.end)));
         None
@@ -293,7 +295,7 @@ impl App {
     /// 鼠标位置 `point` 是否落在名字 `word`（起点，终点）上；终点处也算在内。
     fn on_word(&self, point: Option<(f32, f32)>, (start, end): (usize, usize)) -> bool {
         point
-            .and_then(|(x, y)| self.pos_at(x, y))
+            .and_then(|(x, y)| self.pos_under(x, y))
             .is_some_and(|at| (start..=end).contains(&at))
     }
 
@@ -333,7 +335,12 @@ impl App {
     }
 
     /// 只展示当前查询对应的说明。
-    pub(super) fn lsp_hover_result(&mut self, encoding: PositionEncoding, hover: Option<Hover>) {
+    pub(super) fn lsp_hover_result(
+        &mut self,
+        wake: u64,
+        encoding: PositionEncoding,
+        hover: Option<Hover>,
+    ) {
         if !self.lsp.hover.anchor.is_some_and(|anchor| {
             anchor
                 .word
@@ -352,6 +359,7 @@ impl App {
                 encoding.offset(rope, range.start)
             })
             .unwrap_or(anchor.at);
+        self.lsp.hover.wake = wake;
         self.lsp.hover.cached = Some((anchor.doc, anchor.revision, anchor.at, display));
         self.lsp.hover.inlay = false;
         self.lsp.hover.lines = markup_lines(&hover.contents);
@@ -362,7 +370,7 @@ impl App {
 
     /// 在字符位置 `at` 处的内联提示上显示其说明 `tooltip`，使用与名字的说明相同的卡片；鼠标离开
     /// 该位置时随悬停计时收起。
-    pub(super) fn show_inlay_tip(&mut self, at: usize, tooltip: &Markup) {
+    pub(super) fn show_inlay_tip(&mut self, wake: u64, at: usize, tooltip: &Markup) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -376,6 +384,7 @@ impl App {
             return;
         }
         self.dismiss_lsp_hover();
+        self.lsp.hover.wake = wake;
         self.lsp.hover.cached = Some((anchor.doc, anchor.revision, at, at));
         self.lsp.hover.inlay = true;
         self.lsp.hover.lines = markup_lines(std::slice::from_ref(tooltip));

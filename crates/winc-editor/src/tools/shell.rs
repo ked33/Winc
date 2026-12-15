@@ -13,11 +13,15 @@ pub(crate) mod environment;
 mod lsp;
 pub(crate) mod process;
 
+pub(super) use lsp::project_has_tsserver;
 pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
     validate_lsp_command,
 };
-pub use process::Cancel;
+pub use process::{
+    BackgroundExit, BackgroundOutput, Cancel, Feed, Kept, LISTING_LIMIT, PLUGIN_TEXT_LIMIT,
+    capture_background, capture_listing,
+};
 
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -113,6 +117,12 @@ impl Shell {
         found
     }
 
+    /// 仅按给出的完整文件名查找 Windows 插件程序。
+    pub(crate) fn find_exact(&self, name: &str) -> Option<PathBuf> {
+        let path = path_value(self.vars(), true)?;
+        exact_in_dirs(name, std::env::split_paths(path), is_executable)
+    }
+
     /// 按 `PATH` 的清单找程序 `name`，不等待：尚未取到环境时返回 `None`。
     ///
     /// 清单已排除不存在的文件，只检查各目录中同名的文件是否可执行，耗时与 `PATH` 的目录数
@@ -183,6 +193,16 @@ fn find_in_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|candidate| is_executable(candidate))
+}
+
+fn exact_in_dirs(
+    name: &str,
+    dirs: impl Iterator<Item = PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    dirs.filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| exists(candidate))
 }
 
 /// `PATH` 中各个绝对路径的目录及其文件名的散列（升序），按 `PATH` 的顺序排列，重复的目录只保留
@@ -256,13 +276,13 @@ pub(crate) fn file_names(name: &str, pathext: Option<&OsStr>) -> Vec<String> {
     if cfg!(not(windows)) || Path::new(name).extension().is_some() {
         return vec![name.to_owned()];
     }
-    let pathext = pathext.map_or_else(|| ".COM;.EXE;.BAT;.CMD".into(), OsStr::to_string_lossy);
-    windows_names(name, &pathext)
+    windows_names(name, pathext.map(OsStr::to_string_lossy).as_deref())
 }
 
 /// 按以 `;` 分隔的 `pathext` 生成文件名：忽略不以 `.` 开头的项，扩展名转为小写。
-fn windows_names(name: &str, pathext: &str) -> Vec<String> {
+pub(super) fn windows_names(name: &str, pathext: Option<&str>) -> Vec<String> {
     pathext
+        .unwrap_or(".COM;.EXE;.BAT;.CMD")
         .split(';')
         .filter(|ext| ext.starts_with('.'))
         .map(|ext| format!("{name}{}", ext.to_ascii_lowercase()))
@@ -273,9 +293,7 @@ fn windows_names(name: &str, pathext: &str) -> Vec<String> {
 /// 远端主机上的路径按那台主机上的权限位判断，要等远端应答。
 pub(crate) fn is_executable(path: &Path) -> bool {
     if winc_backend::is_remote(path) {
-        return winc_backend::fs::metadata(path).is_ok_and(|metadata| {
-            metadata.kind.is_file() && metadata.unix.is_some_and(|unix| unix.mode & 0o111 != 0)
-        });
+        return winc_backend::fs::metadata(path).is_ok_and(|metadata| metadata.is_executable());
     }
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;

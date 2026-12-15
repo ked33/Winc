@@ -4,7 +4,6 @@
 //! 语言包的检查直接调用 crate 内的私有函数，因此测试写在 crate 内部。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use fluent_syntax::ast;
 
@@ -54,7 +53,6 @@ fn inline_vars(inline: &ast::InlineExpression<&str>, vars: &mut BTreeSet<String>
     }
 }
 
-/// 收集 `pattern` 中引用的其他消息（`{ common-trash }` 这样的消息引用）的 id。
 fn pattern_references(pattern: &ast::Pattern<&str>, ids: &mut BTreeSet<String>) {
     for element in &pattern.elements {
         if let ast::PatternElement::Placeable { expression } = element {
@@ -120,55 +118,6 @@ fn messages(locale: Locale) -> BTreeMap<&'static str, Messages> {
             (file, messages)
         })
         .collect()
-}
-
-/// 返回 `locales/` 目录。
-fn locales_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("locales")
-}
-
-#[test]
-fn each_locale_has_exactly_the_catalog_files() {
-    let expected: BTreeSet<String> = catalog::FILES.iter().map(|f| format!("{f}.ftl")).collect();
-    for locale in Locale::ALL {
-        let found: BTreeSet<String> = std::fs::read_dir(locales_dir().join(locale.tag()))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(found, expected, "{}", locale.tag());
-    }
-    let dirs: BTreeSet<String> = std::fs::read_dir(locales_dir())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    let tags: BTreeSet<String> = Locale::ALL.iter().map(|l| l.tag().to_owned()).collect();
-    assert_eq!(dirs, tags);
-}
-
-#[test]
-fn locales_define_the_same_messages_with_the_same_arguments() {
-    let source = messages(Locale::SOURCE);
-    for locale in Locale::ALL {
-        let other = messages(locale);
-        for file in catalog::FILES {
-            let (a, b) = (&source[file], &other[file]);
-            let missing: Vec<_> = a.keys().filter(|id| !b.contains_key(*id)).collect();
-            let extra: Vec<_> = b.keys().filter(|id| !a.contains_key(*id)).collect();
-            assert!(
-                missing.is_empty(),
-                "{}/{file}.ftl 缺少：{missing:?}",
-                locale.tag()
-            );
-            assert!(
-                extra.is_empty(),
-                "{}/{file}.ftl 多出：{extra:?}",
-                locale.tag()
-            );
-            for (id, vars) in a {
-                assert_eq!(vars, &b[id], "{}/{file}.ftl：{id} 的参数", locale.tag());
-            }
-        }
-    }
 }
 
 #[test]

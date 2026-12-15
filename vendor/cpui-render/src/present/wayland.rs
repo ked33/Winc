@@ -234,35 +234,28 @@ impl WaylandAlpha {
 
     /// Finds an idle slot matching `(width, height)`, allocating a new one up to [`MAX_SLOTS`].
     fn pick_slot(&mut self, width: u32, height: u32) -> Option<usize> {
-        if let Some(i) = self
-            .slots
-            .iter()
-            .position(|s| s.width == width && s.height == height && !s.busy.load(Ordering::Acquire))
-        {
-            return Some(i);
-        }
-        if self.slots.len() < MAX_SLOTS {
-            let slot = Slot::new(&self.shm, &self.queue.handle(), width, height)?;
-            self.slots.push(slot);
-            return Some(self.slots.len() - 1);
-        }
-        // All slots are still held by the compositor: flush and dispatch once to see if any
-        // `wl_buffer.release` has arrived, and reclaim any released old-size buffers.
-        let _ = self.queue.roundtrip(&mut State);
-        self.slots.retain(|slot| {
-            (slot.width == width && slot.height == height) || slot.busy.load(Ordering::Acquire)
-        });
-        if let Some(i) = self
-            .slots
-            .iter()
-            .position(|s| s.width == width && s.height == height && !s.busy.load(Ordering::Acquire))
-        {
-            return Some(i);
-        }
-        if self.slots.len() < MAX_SLOTS {
-            let slot = Slot::new(&self.shm, &self.queue.handle(), width, height)?;
-            self.slots.push(slot);
-            return Some(self.slots.len() - 1);
+        for again in [false, true] {
+            if again {
+                // All slots are still held by the compositor: flush and dispatch once to see
+                // if any `wl_buffer.release` has arrived, and reclaim any released old-size
+                // buffers.
+                let _ = self.queue.roundtrip(&mut State);
+                self.slots.retain(|slot| {
+                    (slot.width == width && slot.height == height)
+                        || slot.busy.load(Ordering::Acquire)
+                });
+            }
+            let idle = |s: &Slot| {
+                s.width == width && s.height == height && !s.busy.load(Ordering::Acquire)
+            };
+            if let Some(i) = self.slots.iter().position(idle) {
+                return Some(i);
+            }
+            if self.slots.len() < MAX_SLOTS {
+                let slot = Slot::new(&self.shm, &self.queue.handle(), width, height)?;
+                self.slots.push(slot);
+                return Some(self.slots.len() - 1);
+            }
         }
         None
     }

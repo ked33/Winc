@@ -34,13 +34,20 @@ impl App {
         // 差异中查找该侧的文字，不为此打开右侧的文件（见 `update_diff_find`）。只读的差异快照
         // 不能替换，按只查找打开。
         let snapshot = self.diff_active() || self.combined_active();
+        // 表格预览中查找单元格的文字；表格只读，不能替换。
+        let table = self.table_find_subject();
         let replace = replace && self.can_replace();
         let preview = self.markdown_focused();
-        if !snapshot && !preview && !self.editor.active().is_some_and(|d| d.edits_text()) {
+        if !snapshot && !preview && !table && !self.editor.active().is_some_and(|d| d.edits_text())
+        {
             return;
+        }
+        if table {
+            self.preview.table_layout.filter_popover = None;
         }
         self.finish_name_input();
         self.bars.find.anchor = None;
+        self.sync_search_history_fields();
 
         if !seed {
             self.bars.find.input.set_text("");
@@ -85,6 +92,9 @@ impl App {
     /// 范围达到 1024 个字符及以上时直接放弃。两个上限取自调参：更长的文字不适合显示在
     /// 单行输入框中，通常也不是要查找的内容。
     pub(in crate::app) fn search_seed(&self) -> Option<String> {
+        if self.table_find_subject() {
+            return self.table_search_seed();
+        }
         if self.markdown_focused() {
             let text = self.markdown_selected_text()?;
             return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
@@ -169,6 +179,15 @@ impl App {
         true
     }
 
+    /// 当前查找的命中总数：表格预览中查找单元格，其余情况查找文本。
+    pub(crate) fn find_total_matches(&self) -> usize {
+        if self.table_find_active() {
+            self.preview.table_search.total()
+        } else {
+            self.bars.search.total_matches()
+        }
+    }
+
     /// 执行编辑区中的「查找下一个」（`F3`、`⌘G`），`backwards` 为 `true` 时反向查找。
     ///
     /// 还没有查找内容时，先用光标所在的词（`search_seed`）作为查找内容。
@@ -186,6 +205,77 @@ impl App {
     fn remember_search(&mut self) {
         self.bars.find.input.remember();
         self.bars.find.replace_input.remember();
+        let query = self.bars.find.input.text().to_owned();
+        self.record_search_history(&query);
+    }
+
+    /// 将非空搜索词 `query` 持久化到状态文件，并同步给查找条、全局搜索和搜索对话框的历史。
+    pub(in crate::app) fn record_search_history(&mut self, query: &str) {
+        if query.is_empty() {
+            return;
+        }
+        let owned = query.to_owned();
+        self.update_state(move |state| state.remember_search(&owned));
+        self.sync_search_history_fields();
+    }
+
+    /// 用状态文件中的搜索历史同步各搜索输入框（最旧在前，供上下方向键翻阅）。
+    pub(in crate::app) fn sync_search_history_fields(&mut self) {
+        let oldest_first: Vec<String> = self.state.search_history.iter().rev().cloned().collect();
+        self.bars.find.input.set_history(oldest_first.clone());
+        self.panels.global.query.set_history(oldest_first.clone());
+        self.search_dialog.query.set_history(oldest_first);
+    }
+
+    /// 查找条（`global = false`）或全局搜索（`global = true`）的搜索历史下拉菜单是否正打开。
+    pub(crate) fn search_history_open(&self, global: bool) -> bool {
+        self.overlays.context_menu.as_ref().is_some_and(|m| {
+            m.target == crate::app::input::context_menu::MenuTarget::SearchHistory(global)
+        })
+    }
+
+    /// 展开查找条或全局搜索面板的搜索历史下拉菜单；已展开时再次点击收起。
+    pub(in crate::app) fn open_search_history(&mut self, global: bool) {
+        use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
+        let (x, y) = if global {
+            let query = self.panel_parts().query;
+            (query.x, menu_below(query).1)
+        } else {
+            let parts = self.layout.search_parts();
+            (parts.history.x, menu_below(self.layout.search).1)
+        };
+        self.open_button_menu(
+            MenuButton::SearchHistory(global),
+            MenuTarget::SearchHistory(global),
+            (x, y),
+        );
+    }
+
+    /// 从搜索历史菜单中选择第 `index` 条记录并立即重新搜索。
+    pub(in crate::app) fn pick_search_history(&mut self, global: bool, index: usize) {
+        let Some(query) = self.state.search_history.get(index).cloned() else {
+            return;
+        };
+        if global {
+            self.panels.global.query.set_text(&query);
+            self.panels.global.query.set_caret(query.len(), false);
+            self.set_focus(Focus::GlobalQuery);
+            self.global_changed(true);
+        } else {
+            self.bars.find.input.set_text(&query);
+            self.bars.find.input.set_caret(query.len(), false);
+            self.set_focus(Focus::Search);
+            self.search_changed();
+        }
+        self.record_search_history(&query);
+        self.request_redraw();
+    }
+
+    /// 清空全部搜索历史。
+    pub(in crate::app) fn clear_search_history(&mut self) {
+        self.update_state(|state| state.search_history.clear());
+        self.sync_search_history_fields();
+        self.request_redraw();
     }
 
     /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
@@ -199,6 +289,8 @@ impl App {
         self.bars.find.top_inset = None;
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
+        self.bars.find.pending_jump = None;
+        self.preview.table_search.clear();
         self.ime.field_preedit.clear();
         self.set_focus(Focus::Editor);
         self.relayout();
@@ -213,11 +305,12 @@ impl App {
     /// 关闭查找条或再次切换时恢复显示全部行。
     fn toggle_line_filter(&mut self) {
         // 差异两侧按改动对齐，只显示匹配的行没有意义；查找 Markdown 预览或在可编辑的预览中
-        // 查找原文时，同样没有可筛选的行。
+        // 查找原文时，同样没有可筛选的行；表格中查找的是单元格，也没有可筛选的文本行。
         if self.diff_active()
             || self.combined_active()
             || self.markdown_focused()
             || self.markdown_live()
+            || self.table_find_active()
         {
             return;
         }
@@ -332,6 +425,7 @@ impl App {
 
                 self.relayout();
             }
+            SearchButton::History => self.open_search_history(false),
             SearchButton::Case => {
                 self.bars.search.case_sensitive = !self.bars.search.case_sensitive
             }
@@ -359,6 +453,10 @@ impl App {
     ///
     /// 选区不是匹配时，只选中下一个匹配，再次执行才替换。
     pub(in crate::app) fn replace_current(&mut self) {
+        // 表格只读，不能替换。
+        if self.table_find_active() {
+            return;
+        }
         // 只读的差异快照不能替换。可编辑的差异替换右侧的文件，之后的匹配仍在差异中选中。
         if self.diff_active() || self.combined_active() {
             if self.editable_diff_active() && self.in_diff_replace(App::replace_current).is_some() {
@@ -391,6 +489,10 @@ impl App {
 
     /// 替换全部匹配，并在状态栏提示替换的处数。
     pub(in crate::app) fn replace_all(&mut self) {
+        // 表格只读，不能替换。
+        if self.table_find_active() {
+            return;
+        }
         if self.diff_active() || self.combined_active() {
             if self.editable_diff_active() {
                 self.in_diff_replace(App::replace_all);
@@ -432,6 +534,10 @@ impl App {
         if let Some((_, selection)) = self.update_diff_find() {
             self.find_from_anchor(selection.from());
             self.request_redraw();
+            return;
+        }
+        if self.table_find_subject() {
+            self.table_find_step(false);
             return;
         }
         if self.markdown_focused() {
@@ -750,10 +856,14 @@ impl App {
 
     fn find_next_inner(&mut self, backwards: bool) {
         self.bars.find.pending_markdown = None;
-        self.bars.find.input.remember();
+        self.remember_search();
 
         if self.bars.search.query.is_empty() {
             self.finish_find_trace("empty_query");
+            return;
+        }
+        if self.table_find_subject() {
+            self.table_find_step(backwards);
             return;
         }
         if let Some((_, selection)) = self.update_diff_find() {
@@ -944,6 +1054,7 @@ impl App {
         };
         let (start, end) = target.resolve(doc.text());
         let line = doc.text().line_of(start);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select(end, start);
         self.reveal_in_preview(start);
@@ -958,6 +1069,7 @@ impl App {
             return;
         };
         let start = doc.text().line_col_to_pos(line, col);
+        self.jumps.navigation.mark_jump();
         self.scroll_to_line(line, 1.0 / 3.0, false);
         self.select_target(start, start + len);
     }

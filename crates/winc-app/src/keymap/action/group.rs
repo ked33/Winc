@@ -27,10 +27,15 @@ impl Action {
             | GoToLine
             | GoToDefinition
             | GoToImplementation
+            | GoToSupertypes
+            | GoToDeclaration
+            | GoToTypeDefinition
+            | SwitchHeaderSource
             | OpenLink
             | FindReferences
             | GoBack
             | GoForward
+            | JumpHistory
             | Settings
             | ExportSettings
             | ImportSettings
@@ -38,6 +43,9 @@ impl Action {
             | RecentNotices
             | KeyboardShortcuts
             | RecordKeys
+            | NewPlugin
+            | EditSnippets
+            | EditProjectSnippets
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile
@@ -156,6 +164,7 @@ impl Action {
             | JoinLines
             | ExpandSelection
             | ShrinkSelection
+            | SelectLine
             | AddCursorAbove
             | AddCursorBelow
             | AddNextOccurrence
@@ -187,6 +196,7 @@ impl Action {
             | DetectIndentation
             | ChangeEndOfLine
             | ChangeLanguageMode
+            | InsertSnippet
             | Fold
             | Unfold
             | ToggleFold
@@ -301,6 +311,7 @@ impl Action {
             | GitStageFile
             | GitFileHistory
             | GitCompareWithBranch
+            | GitCompareWithPrevious
             | GitSelectionHistory
             | GitBlame
             | ShowCommit
@@ -403,6 +414,7 @@ impl Action {
             | Action::GitStageFile
             | Action::GitFileHistory
             | Action::GitCompareWithBranch
+            | Action::GitCompareWithPrevious
             | Action::GitSelectionHistory
             | Action::GitBlame
             | Action::ShowCommit
@@ -455,7 +467,15 @@ impl Action {
             Action::RemoteConnect | Action::RemoteDisconnect | Action::RemoteForwardPort => {
                 Some(Module::Remote)
             }
+            Action::InsertSnippet
+            | Action::NewPlugin
+            | Action::EditSnippets
+            | Action::EditProjectSnippets => Some(Module::Plugins),
             Action::GoToImplementation
+            | Action::GoToSupertypes
+            | Action::GoToDeclaration
+            | Action::GoToTypeDefinition
+            | Action::SwitchHeaderSource
             | Action::LspStart
             | Action::LspStop
             | Action::LspRestart

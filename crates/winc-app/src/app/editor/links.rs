@@ -17,6 +17,9 @@ const LINE_MAX: usize = 4096;
 
 /// 没有可转到定义的名字的语言：纯文本、文档、数据和配置格式。接入语言服务器时不受此限。
 const NAMELESS: &[&str] = &[
+    "apache",
+    "asciidoc",
+    "caddy",
     "codeowners",
     "csv",
     "diff",
@@ -26,6 +29,7 @@ const NAMELESS: &[&str] = &[
     "ignore",
     "ini",
     "json",
+    "kdl",
     "latex",
     "log",
     "markdown",
@@ -208,12 +212,10 @@ impl App {
         if !self.over_editor_text() {
             return None;
         }
-        // `pos_at` 取最近的光标位置；左移半格后得到鼠标所在的字符，用于排除链接之外的点。
-        let pos = self.pos_at(x, y)?;
-        let under = self.pos_at(x - self.metrics.cell / 2.0, y)?;
+        let pos = self.pos_under(x, y)?;
         (self.text_link_at(pos))
             .or_else(|| self.definition_name_at(pos))
-            .filter(|link| (link.from..link.to).contains(&under))
+            .filter(|link| (link.from..link.to).contains(&pos))
     }
 
     /// 在源代码中跳到锚点 `anchor` 对应的标题行，返回是否找到；锚点的算法同预览。

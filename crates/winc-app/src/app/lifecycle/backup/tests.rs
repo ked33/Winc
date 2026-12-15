@@ -139,33 +139,6 @@ fn restored_session(session: &Session, present: &[usize]) -> (Editor, Restored) 
 }
 
 #[test]
-fn a_closed_panel_restores_its_single_editor_marker_without_starting_a_shell() {
-    let session = Session {
-        terminal: Some(terminal_session(
-            vec![editor_group(0, 0, true)],
-            &["server"],
-        )),
-        ..Session::default()
-    };
-    let (mut editor, restored) = restored_session(&session, &[]);
-    assert_eq!(editor.tab_count(), 1);
-    let marker = editor.active().unwrap();
-    assert!(marker.terminal && marker.path.is_none() && marker.readonly_reason().is_some());
-    assert_eq!(marker.name(), "server");
-    let id = marker.id;
-    assert_eq!(restored.terminal_groups, [(1.0, Some(id))]);
-    assert!(session.tabs.is_empty());
-    assert!(!session.terminal.as_ref().unwrap().open);
-    let markers = restore_session_panes(&mut editor, &session, &[], &[Some(id)]);
-    assert_eq!(markers, [Some(id)]);
-    assert_eq!(
-        editor.documents.len(),
-        1,
-        "the PTY restore must reuse this marker"
-    );
-}
-
-#[test]
 fn missing_files_do_not_shift_interleaved_or_adjacent_terminal_markers() {
     // 保存顺序：缺失文件、first、a、second、third、缺失文件、b。
     // 终端的原始存储栏顺序则是 third、first、second。

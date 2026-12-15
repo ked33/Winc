@@ -58,6 +58,110 @@ pub(crate) fn font_with_kerning(family: &str, chars: &str, pairs: &[(char, char,
 /// Returns a font whose `A` is drawn in color from two layers, as `COLR` version 0 lists them: the
 /// rectangle of `B` in opaque red, then that of `C` over it in half transparent blue.
 pub(crate) fn color_font() -> Vec<u8> {
+    let mut colr = Vec::new();
+    for value in [0, 1] {
+        be16(&mut colr, value);
+    }
+    be32(&mut colr, 14);
+    be32(&mut colr, 20);
+    be16(&mut colr, 2);
+    for value in [1, 0, 2, 2, 0, 3, 1] {
+        be16(&mut colr, value);
+    }
+    color_tables(colr)
+}
+
+/// Returns a font whose `A` is `COLR` version 1: the rectangle of `B`, 600 units wide, painted with
+/// a linear gradient from opaque red at its left edge to half transparent blue at its right.
+pub(crate) fn gradient_font() -> Vec<u8> {
+    let mut graph = Vec::new();
+    // PaintGlyph of B, whose paint follows it.
+    graph.push(10);
+    be24(&mut graph, 6);
+    be16(&mut graph, 2);
+    // PaintLinearGradient from (0, 0) to (600, 0), its color line 16 bytes in.
+    graph.push(4);
+    be24(&mut graph, 16);
+    for value in [0, 0, 600, 0, 0, 600] {
+        be16(&mut graph, value);
+    }
+    // Pad, two stops: red at 0, blue at 1 (F2Dot14, 16384 is 1).
+    graph.push(0);
+    be16(&mut graph, 2);
+    for value in [0, 0, 16384, 16384, 1, 16384] {
+        be16(&mut graph, value);
+    }
+    color_tables(colr_v1(&graph))
+}
+
+/// Returns a font whose `A` is `COLR` version 1: the rectangle of `B` in opaque red, composited
+/// with `SrcIn` by that of `C` in half transparent blue, which leaves the blue where both are.
+pub(crate) fn composite_font() -> Vec<u8> {
+    let mut graph = Vec::new();
+    // PaintComposite: source 8 bytes in, mode SrcIn (5), backdrop 19 bytes in.
+    graph.push(32);
+    be24(&mut graph, 8);
+    graph.push(5);
+    be24(&mut graph, 19);
+    for (glyph, palette) in [(3, 1), (2, 0)] {
+        // PaintGlyph, then the PaintSolid it fills with.
+        graph.push(10);
+        be24(&mut graph, 6);
+        be16(&mut graph, glyph);
+        graph.push(2);
+        be16(&mut graph, palette);
+        be16(&mut graph, 16384);
+    }
+    color_tables(colr_v1(&graph))
+}
+
+/// Returns a font whose `A` is `COLR` version 1: the rectangle of `B` painted with a sweep
+/// gradient around its center, one full turn counterclockwise from the right, from opaque red to
+/// half transparent blue.
+pub(crate) fn sweep_font() -> Vec<u8> {
+    let mut graph = Vec::new();
+    // PaintGlyph of B, then PaintSweepGradient around (300, 300), its color line 12 bytes in. The
+    // angles are in half turns from the left (F2Dot14): -1 is the right-hand direction, 1 a full
+    // turn on.
+    graph.push(10);
+    be24(&mut graph, 6);
+    be16(&mut graph, 2);
+    graph.push(8);
+    be24(&mut graph, 12);
+    for value in [300, 300, (-16384i16) as u16, 16384] {
+        be16(&mut graph, value);
+    }
+    graph.push(0);
+    be16(&mut graph, 2);
+    for value in [0, 0, 16384, 16384, 1, 16384] {
+        be16(&mut graph, value);
+    }
+    color_tables(colr_v1(&graph))
+}
+
+/// A `COLR` version 1 table whose only base glyph, `A` (glyph 1), is painted by `graph`.
+fn colr_v1(graph: &[u8]) -> Vec<u8> {
+    let mut colr = Vec::new();
+    be16(&mut colr, 1);
+    // No version 0 records; the list of base glyphs follows the 34 bytes of header.
+    for value in [0, 0, 0, 0, 0, 0] {
+        be16(&mut colr, value);
+    }
+    be32(&mut colr, 34);
+    for _ in 0..4 {
+        be32(&mut colr, 0);
+    }
+    // One base glyph, A, painted by what follows the list.
+    be32(&mut colr, 1);
+    be16(&mut colr, 1);
+    be32(&mut colr, 10);
+    colr.extend_from_slice(graph);
+    colr
+}
+
+/// The tables of the fonts above around their `COLR`: `A`, drawn in color, and `B` and `C`, two
+/// rectangles; a palette of opaque red and half transparent blue.
+fn color_tables(colr: Vec<u8>) -> Vec<u8> {
     let names = Names {
         family: "CpuiColor",
         subfamily: "Regular",
@@ -71,16 +175,6 @@ pub(crate) fn color_font() -> Vec<u8> {
     ];
     let mut tables = font_tables(&names, 400, false, &glyphs, &[]);
     // Glyphs follow `.notdef` in character order: A is 1, B 2 and C 3.
-    let mut colr = Vec::new();
-    for value in [0, 1] {
-        be16(&mut colr, value);
-    }
-    be32(&mut colr, 14);
-    be32(&mut colr, 20);
-    be16(&mut colr, 2);
-    for value in [1, 0, 2, 2, 0, 3, 1] {
-        be16(&mut colr, value);
-    }
     let mut cpal = Vec::new();
     for value in [0, 2, 1, 2] {
         be16(&mut cpal, value);
@@ -393,6 +487,10 @@ fn checksum(data: &[u8]) -> u32 {
 
 fn be16(out: &mut Vec<u8>, value: u16) {
     out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn be24(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_be_bytes()[1..]);
 }
 
 fn be32(out: &mut Vec<u8>, value: u32) {

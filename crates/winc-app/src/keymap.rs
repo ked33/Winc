@@ -20,6 +20,7 @@ mod page;
 mod presets;
 mod spec;
 mod table;
+mod target;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +30,7 @@ pub use page::*;
 pub use presets::Preset;
 pub use spec::*;
 pub use table::*;
+pub use target::*;
 
 /// 操作系统，决定快捷键的默认键位和显示写法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,7 +57,7 @@ impl Os {
 /// 修饰键的位集合。
 ///
 /// `META` 在 macOS 上是 ⌘，在其他系统上是 Win / Super 键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Mods(u8);
 
 impl Mods {
@@ -400,7 +402,10 @@ impl Stroke {
 
 fn function_key(named: &NamedKey) -> Option<u8> {
     use NamedKey::*;
-    let keys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    let keys = [
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, F13, F14, F15, F16, F17, F18, F19, F20,
+        F21, F22, F23, F24,
+    ];
     keys.iter().position(|k| k == named).map(|i| i as u8 + 1)
 }
 
@@ -581,10 +586,12 @@ pub enum Group {
     Tree,
     /// 视图。
     View,
+    /// 已启用插件提供的命令、片段和对话框，排在内置命令的各组之后。
+    Plugins,
 }
 
 impl Group {
-    /// 全部分组，顺序与页面中从上到下一致。
+    /// 内置命令的全部分组，顺序与页面中从上到下一致。
     pub const ALL: [Group; 6] = [
         Group::General,
         Group::File,
@@ -610,6 +617,7 @@ impl Group {
             Group::Find => t!("cmd-group-find"),
             Group::Tree => t!("cmd-group-tree"),
             Group::View => t!("cmd-group-view"),
+            Group::Plugins => t!("cmd-group-plugins"),
         }
     }
 }

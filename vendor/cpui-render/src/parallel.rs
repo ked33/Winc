@@ -62,58 +62,43 @@ struct Pool {
     next: AtomicUsize,
     /// Held by the one submitter using the helpers.
     gate: Mutex<()>,
-    /// Number of helpers.
-    helpers: usize,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `None` with a single core or when no thread can be created.
-fn pool() -> Option<&'static Pool> {
-    static POOL: OnceLock<Option<&'static Pool>> = OnceLock::new();
+/// The pool and how many helpers it has; `None` with a single core or when no thread can be
+/// created.
+fn pool() -> Option<(&'static Pool, usize)> {
+    static POOL: OnceLock<Option<(&'static Pool, usize)>> = OnceLock::new();
     *POOL.get_or_init(|| {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let wanted = cores.min(MAX_THREADS).saturating_sub(1);
         if wanted == 0 {
             return None;
         }
-        let pool: &'static mut Pool = Box::leak(Box::new(Pool {
+        let pool: &'static Pool = Box::leak(Box::new(Pool {
             slot: Mutex::default(),
             wake: Condvar::new(),
             idle: Condvar::new(),
             next: AtomicUsize::new(0),
             gate: Mutex::new(()),
-            helpers: 0,
         }));
-        // Count the threads and set `pool` before sending it to them.
-        let handles: Vec<_> = (0..wanted)
-            .map(|_| std::sync::mpsc::sync_channel::<&'static Pool>(1))
-            .filter_map(|(send, receive)| {
-                let builder = std::thread::Builder::new()
-                    .name("cpui-paint".to_owned())
-                    .stack_size(STACK_SIZE);
-                let spawned = builder.spawn(move || {
-                    if let Ok(pool) = receive.recv() {
-                        work(pool);
-                    }
-                });
-                spawned.ok().map(|_| send)
-            })
-            .collect();
-        pool.helpers = handles.len();
-        let pool: &'static Pool = pool;
-        for send in handles {
-            let _ = send.send(pool);
-        }
-        (pool.helpers > 0).then_some(pool)
+        let spawned = |_: &usize| {
+            let builder = std::thread::Builder::new()
+                .name("cpui-paint".to_owned())
+                .stack_size(STACK_SIZE);
+            builder.spawn(move || work(pool)).is_ok()
+        };
+        let helpers = (0..wanted).filter(spawned).count();
+        (helpers > 0).then_some((pool, helpers))
     })
 }
 
 /// Returns the usable threads, creating helpers on first use.
 pub(crate) fn threads() -> usize {
-    pool().map_or(1, |pool| pool.helpers + 1)
+    pool().map_or(1, |(_, helpers)| helpers + 1)
 }
 
 fn claim(pool: &Pool, job: Job) {
@@ -175,7 +160,7 @@ fn run(count: usize, f: &(dyn Fn(usize) + Sync)) {
     }
 
     let serial = || (0..count).for_each(f);
-    let Some(pool) = pool().filter(|_| count > 1) else {
+    let Some((pool, _)) = pool().filter(|_| count > 1) else {
         return serial();
     };
     let Ok(_gate) = pool.gate.try_lock() else {

@@ -6,10 +6,15 @@ cmd-go-to-symbol = 转到文件中的符号…
 cmd-go-to-line = 转到行…
 cmd-go-to-definition = 转到定义
 cmd-go-to-implementation = 转到实现
+cmd-go-to-supertypes = 转到父级类型
+cmd-go-to-declaration = 转到声明
+cmd-switch-header-source = 切换头文件/源文件
+cmd-go-to-type-definition = 转到类型定义
 cmd-open-link = 打开链接
 cmd-find-references = 查找引用
 cmd-go-back = 后退
 cmd-go-forward = 前进
+cmd-jump-history = 显示跳转历史
 cmd-settings = 设置
 cmd-export-settings = 导出设置…
 cmd-import-settings = 导入设置…
@@ -162,6 +167,7 @@ cmd-copy-lines-down = 向下复制行
 cmd-join-lines = 合并行
 cmd-expand-selection = 扩大选区
 cmd-shrink-selection = 缩小选区
+cmd-select-line = 选取整行
 cmd-add-cursor-above = 在上方添加光标
 cmd-add-cursor-below = 在下方添加光标
 cmd-add-next-occurrence = 将选择添加到下一个匹配项
@@ -316,6 +322,7 @@ cmd-git-unstage-all = Git：取消暂存全部更改
 cmd-git-stage-file = Git：暂存当前文件
 cmd-git-file-history = Git：显示当前文件的历史
 cmd-git-compare-with-branch = Git：与分支比较…
+cmd-git-compare-with-previous = Git：与上一版本比较
 cmd-git-selection-history = Git：显示所选代码的历史
 cmd-git-blame = Git：逐行追溯
 cmd-show-commit = Git：提交…
@@ -397,6 +404,14 @@ cmd-cli-usage =
       winc ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       winc -                读取标准输入（例如 cargo build 2>&1 | winc -）
+      winc plugin new 插件标识 [-o 目录]
+                            创建含示例命令、插件栏按钮和翻译的插件目录（默认以标识命名）
+      winc plugin check [目录]
+                            检查插件目录（默认为当前目录）并列出问题
+      winc plugin pack [目录] [-o 文件.zip]
+                            检查插件目录并打包为 Winc 可以安装的压缩包（默认为「标识-版本.zip」）
+      winc plugin import-vscode 扩展目录 [-o 目录]
+                            将 VS Code 扩展的代码片段、语言和配色主题转换为新的插件目录（默认为「发布者.名称-winc」）
       -g, --goto 文件:行[:列]
                             与直接写「文件:行[:列]」相同，供以此写法调用编辑器的工具使用
       -d, --diff 文件1 文件2
@@ -428,6 +443,43 @@ cmd-cli-wait-folder = 「{ $path }」是目录，--wait 只能打开文件
 cmd-cli-open-failed = 无法打开「{ $path }」：{ $error }
 cmd-cli-no-such-folder = 目录不存在
 cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
+cmd-cli-plugin-needs-command = winc plugin 需要指定命令：new、check、pack 或 import-vscode
+cmd-cli-plugin-unknown-command = 无法识别的插件命令「{ $command }」，应为 new、check、pack 或 import-vscode
+cmd-cli-plugin-extra-argument = 多余的参数「{ $arg }」，只能指定一个插件目录
+cmd-cli-plugin-output-needs-file = -o 需要指定文件名
+cmd-cli-plugin-not-folder = 不是目录
+cmd-cli-plugin-unreadable = 无法读取插件目录「{ $path }」：{ $error }
+cmd-cli-plugin-error = 错误
+cmd-cli-plugin-warning = 警告
+cmd-cli-plugin-summary = { $errors } 个错误，{ $warnings } 个警告
+cmd-cli-plugin-pack-stopped = 插件存在错误，未打包
+cmd-cli-plugin-pack-several = 此目录包含多个插件，请分别打包每个插件目录
+cmd-cli-plugin-checking = 检查 { $path }
+cmd-cli-plugin-pack-unpackable = 无法打包「{ $file }」：以点号开头的文件、符号链接和插件目录之外的文件不会打包
+cmd-cli-plugin-pack-case = 「{ $file }」与「{ $other }」仅大小写不同，安装时会被拒绝
+cmd-cli-plugin-pack-too-large = 插件过大，无法打包为压缩包
+cmd-cli-plugin-overview-not-file = 不是普通文件
+cmd-cli-plugin-overview-too-large = 超过 64 KiB
+cmd-cli-plugin-overview-not-utf8 = 不是有效的 UTF-8 文本
+cmd-cli-plugin-write-failed = 无法写入「{ $path }」：{ $error }
+cmd-cli-plugin-packed = 已将 { $count } 个文件打包到 { $path }
+cmd-cli-plugin-new-needs-id = new 需要指定插件标识，例如 acme.tools
+cmd-cli-plugin-new-invalid-id = 插件标识「{ $id }」无效：只能使用小写字母、数字、「.」「-」和「_」，不能以「.」结尾，也不能以 con、aux、com1 等 Windows 设备名开头
+cmd-cli-plugin-new-extra-argument = 多余的参数「{ $arg }」，new 只接受一个插件标识
+cmd-cli-plugin-new-created = 已创建 { $path }。在 Winc 中选择「设置 → 插件 → 添加插件 → 加载开发插件」以加载它。
+cmd-cli-plugin-import-needs-folder = import-vscode 需要指定 VS Code 扩展目录
+cmd-cli-plugin-import-unreadable = 无法读取扩展目录「{ $path }」：{ $error }
+cmd-cli-plugin-import-no-manifest = package.json 不是 JSON 对象
+cmd-cli-plugin-import-outside = 不是扩展目录中的文件
+cmd-cli-plugin-import-too-large = 超过 { $limit } MiB
+cmd-cli-plugin-import-occupied = 输出目录「{ $path }」不为空
+cmd-cli-plugin-import-file-skipped = 已跳过 { $file }：{ $error }
+cmd-cli-plugin-import-snippet-syntax = 已跳过 { $file } 中的代码片段「{ $name }」：使用了 Winc 不支持的片段语法
+cmd-cli-plugin-import-snippet-fields = 已跳过 { $file } 中的代码片段「{ $name }」：前缀或正文缺失或无效
+cmd-cli-plugin-import-language = 已跳过 { $file }：语言「{ $language }」既不是内置语言，也不是扩展定义的语言
+cmd-cli-plugin-import-extension = 已跳过语言「{ $language }」的扩展名「{ $extension }」：Winc 只匹配单段扩展名
+cmd-cli-plugin-import-not-converted = 未转换：{ $items }
+cmd-cli-plugin-import-converted = 已写入 { $path }：{ $snippets } 个代码片段、{ $languages } 个语言条目、{ $themes } 个主题
 
 ## 「快捷键」页：命令的生效范围和分组
 
@@ -451,6 +503,7 @@ cmd-group-edit = 编辑
 cmd-group-find = 查找
 cmd-group-tree = 文件树
 cmd-group-view = 视图
+cmd-group-plugins = 插件
 
 cmd-close-tabs-left = 关闭左侧标签
 cmd-close-tabs-right = 关闭右侧标签
@@ -464,3 +517,9 @@ cmd-lsp-log = 语言服务器：查看日志
 cmd-lsp-problems = 语言服务器：显示问题
 cmd-close-other-terminals = 终端：关闭其他终端
 cmd-clear-recent = 清空最近列表
+
+cmd-insert-snippet = 插入代码片段…
+cmd-new-plugin = 插件：新建插件…
+cmd-edit-snippets = 编辑代码片段
+cmd-edit-project-snippets = 编辑项目代码片段
+completion-kind-snippet = 代码片段

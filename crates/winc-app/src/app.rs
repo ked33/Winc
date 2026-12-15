@@ -14,6 +14,7 @@ mod hover;
 mod input;
 mod lifecycle;
 pub(crate) mod lsp;
+pub(crate) mod plugins;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod remote;
@@ -49,12 +50,14 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub(crate) use git::branch::picker::{GitAnchor, PickerPart};
 pub(crate) use git::changes::{ChangeTarget, MARK_W, mark_x, ruler_rows};
 pub(crate) use git::commit::{
-    ActionStrip, COMMIT_ROW, CardState, CommitGroup, CommitLabels, CommitName, CommitOverflow,
-    CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget, DRAWER_TOP,
-    HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow, PeekView,
-    StashLine, SyncState, WorktreeLine,
+    ActionStrip, COMMIT_ROW, CardState, CommitDrawer, CommitGroup, CommitLabels, CommitName,
+    CommitOverflow, CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget,
+    DRAWER_TOP, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow,
+    PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
+#[cfg(test)]
+pub(crate) use input::context_menu::MenuLabel;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell, PopupLevel, PopupMenu,
     PopupRow, folder_level, grid_below, grid_from_below,
@@ -72,11 +75,12 @@ pub(crate) use lifecycle::backup::{
 };
 pub use lifecycle::closing::{CloseRequest, SaveChoice, SavePrompt};
 pub(crate) use lifecycle::notice::NoticeHit;
-pub use lifecycle::notice::{Notice, NoticeAction, NoticeKey, NoticeKind};
+pub use lifecycle::notice::{Notice, NoticeAction, NoticeButton, NoticeKey, NoticeKind};
 pub(crate) use lifecycle::title_bar::resize_cursor;
 pub use lifecycle::title_bar::{WindowControl, WindowControls};
 pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
+pub(crate) use plugins::rulers;
 pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
@@ -155,6 +159,8 @@ pub enum UserEvent {
     Lsp(u64),
     /// 后台完成服务器查找、项目估算或进程采样。
     LspTask(Box<lsp::Background>),
+    /// 终端安装结束后，在原主机重新检查语言服务器。
+    LspInstallChecked(lsp::Installed),
 
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
@@ -219,6 +225,50 @@ pub enum UserEvent {
     WindowControlsChanged(WindowControls),
     /// 后台读取主题目录的开始时刻、主题列表和读取中遇到的问题。
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
+    /// 后台已读取本机插件目录。
+    PluginsLoaded(Instant, Arc<plugins::PluginCatalog>),
+    /// 本机插件目录需要重新读取。
+    RefreshPlugins,
+    /// 后台插件命令已结束。
+    PluginCommandFinished(Box<plugins::background::PluginCommandFinished>),
+    /// 后台插件命令运行途中有了待写入输出记录的行。
+    PluginCommandOutput,
+    /// 凭据线程已完成插件机密设置的读写。
+    PluginSecrets(Box<plugins::secrets::SecretsDone>),
+    /// 项目根目录的名称表已读出。
+    PluginRootEntries(Box<plugins::RootEntries>),
+    /// 大文件的主选区已读出。
+    PluginLargeSelection(plugins::LargeSelection),
+    /// 插件按钮的图标已栅格化。
+    PluginIcons(plugins::IconResult),
+    /// 后台已读取当前项目中的插件设置。
+    ProjectPlugins(Box<plugins::ProjectPlugins>),
+    /// 后台已读出用户或项目的片段文件。
+    SnippetFiles(Box<plugins::SnippetFiles>),
+    /// 窗口中的插件词法状态已改变。
+    PluginSyntaxChanged,
+    /// 用户已确认插件的权限。
+    PluginApproved(Box<plugins::PluginApproval>),
+    /// 后台已检查选中的安装来源。
+    PluginPrepared(Box<Result<plugins::PluginFound, String>>),
+    /// 用户已确认替换已安装的插件。
+    PluginReplace(Box<plugins::InstallPlugin>),
+    /// 用户已确认移除插件。
+    PluginRemove(PathBuf),
+    /// 后台已完成插件目录中的操作。
+    PluginOperation(Box<Result<plugins::PluginOperation, String>>),
+    /// 后台已完成插件 Git 仓库克隆和校验。
+    PluginGitFinished(u64, Box<plugins::PluginGitOutcome>),
+    /// 用户已同意向 GitHub 请求社区插件列表。
+    CommunityPluginsAllowed,
+    /// 后台已完成社区插件列表的获取和解析。
+    CommunityPluginsLoaded(u64, Box<plugins::CommunityOutcome>),
+    /// 后台已完成从 Git 安装的插件的更新检查。
+    PluginUpdatesChecked(Box<plugins::PluginUpdateReport>),
+    /// 「全部更新」中的一个插件已结束，开始下一个。
+    PluginUpdateNext,
+    /// 社区插件仓库的说明已取回，或要在阅读标签中显示插件的更新日志。
+    PluginDoc(Box<plugins::PluginDocEvent>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
@@ -280,12 +330,22 @@ pub enum UserEvent {
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
     Overwrite(DocumentId, OverwriteChoice),
+    /// 插件命令准备保存时，用户已回应覆盖提示。
+    PluginCommandOverwrite(DocumentId, OverwriteChoice),
+    /// 用户已回答插件命令的运行确认，参数为是否运行。
+    PluginCommandConfirmed(bool),
+    /// 已在后台查找插件命令引用的最近目录。
+    PluginNearest(Box<plugins::nearest::NearestFound>),
+    /// 已在后台查找插件需要的程序。
+    PluginRequires(Box<plugins::requires::RequiresFound>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, winc_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。
     ShowHex(DocumentId),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
     ImageReady,
+    /// 后台已处理一帧 GIF，唤醒事件循环以检查显示时刻。
+    GifReady,
     /// 粘贴到文件树中的文件已在后台复制完成：复制好的新路径、失败的原因（没有失败时为 `None`），
     /// 以及这次复制。
     Pasted(Vec<PathBuf>, Option<String>, Arc<winc_editor::Copying>),
@@ -427,10 +487,12 @@ pub enum UserEvent {
     RunConfigsLoaded,
     /// 后台读好了远端目录的项目配置。
     ProjectConfigRead,
+    /// 后台检查完刚打开的配置文档。
+    ConfigChecked(DocumentId, Box<settings::diagnostics::Checked>),
     /// 后台读好了恢复标签要用的备份和文件信息。
     TabsPrepared,
-    /// 后台读写完了状态文件：第几次请求，和文件里现在的状态。
-    StateStored(u64, Box<State>),
+    /// 状态文件读写完毕：本窗口请求号、状态及成功时的共享许可序号。
+    StateStored(u64, Box<State>, Option<u64>),
     /// 后台已检查或重读被其他程序修改的文件。
     Reread,
     /// 后台已重读文件树中被其他程序修改的目录。
@@ -502,6 +564,8 @@ pub enum Focus {
     Settings,
     /// 设置中「快捷键」页的搜索框。
     KeySearch,
+    /// 设置中「插件」页的筛选框。
+    PluginSearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
     /// 侧栏提交视图的提交信息输入框。
@@ -518,6 +582,10 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
+    /// 插件运行时输入对话框。
+    PluginInput,
+    /// 文件标签页上的内联重命名输入框。
+    TabRename,
 }
 
 impl Focus {
@@ -657,6 +725,12 @@ enum Drag {
         start: f32,
         size: f32,
     },
+    /// 拖动提交视图中工作树或储藏区域的上沿分隔线：区域、按下时纵坐标、区域当时的高度（逻辑像素）。
+    CommitDrawerDivider {
+        drawer: git::commit::CommitDrawer,
+        start: f32,
+        size: f32,
+    },
     /// 拖动分栏预览中间的分隔线：按下时的坐标（左右分栏为横坐标，上下分栏为纵坐标）、在前的
     /// 一边（左边或上边）当时的宽度或高度（逻辑像素）。
     SplitDivider {
@@ -703,6 +777,11 @@ enum Drag {
     },
     /// 拖动日志列表里作者一列的左边缘：按下时的横坐标、作者一列当时的宽度。
     LogColumn {
+        start_x: f32,
+        start_width: f32,
+    },
+    /// 拖动日志列表里独立分支列的左边缘：按下时的横坐标、独立分支列当时的宽度。
+    LogRefsColumn {
         start_x: f32,
         start_width: f32,
     },
@@ -816,6 +895,7 @@ pub struct App {
     // 编辑器、配置和历史
     /// 打开的文档、工作区、光标和选区。
     pub editor: Editor,
+    pub(crate) snippet: Option<Box<editor::snippet::Session>>,
     /// 本窗口的语言服务器和文档同步状态。
     pub(crate) lsp: lsp::Manager,
     /// 终端面板（终端模块）。
@@ -826,6 +906,11 @@ pub struct App {
     pub(crate) remote_projects: workspace::exclude::RemoteProjects,
     /// 当前生效的配置。
     pub config: Config,
+    /// 本窗口的插件状态，模块关闭时为空。
+    pub(crate) plugins: Option<Box<plugins::Plugins>>,
+    pub(crate) plugin_command_runs: plugins::save_commands::SaveCommands,
+    /// 插件机密设置是否已保存的缓存。
+    pub(crate) plugin_secrets: plugins::secrets::SecretCache,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -1154,6 +1239,11 @@ impl App {
         }
     }
 
+    /// 是否按住了「临时在新窗口打开」的修饰键（`⌘`/`Ctrl` 或 `⌥`/`Alt`）。
+    pub(crate) fn new_window_held(&self) -> bool {
+        self.command_held() || self.pointer.modifiers.alt_key()
+    }
+
     /// 设置悬停目标。
     ///
     /// 目标是带提示的按钮时记录悬停开始的时刻，悬停足够久后才显示提示。
@@ -1203,8 +1293,10 @@ impl App {
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
         let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
         // 行尾追溯卡片只由鼠标移动开始计时（见 `App::restart_blame_hover`）：标注随光标移到静止的
-        // 指针下时不弹出。
-        let dismissed = dismissed || matches!(hover, Hover::InlineBlame(_));
+        // 指针下时不弹出，并记录起始坐标过滤点击后的微抖。
+        let inline_blame = matches!(hover, Hover::InlineBlame(_));
+        let dismissed = dismissed || inline_blame;
+        self.overlays.tooltip.blame_anchor = inline_blame.then_some(self.mouse());
         self.overlays.tooltip.since =
             ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
@@ -1228,6 +1320,7 @@ impl App {
         self.pointer.close_pressed = None;
         self.pointer.markdown_picture_pressed = None;
         self.pointer.control_pressed = None;
+        self.pointer.settings_plugin_pressed = None;
         self.pointer.expand_tab = None;
         self.end_pane_hold_after_press();
     }
@@ -1241,7 +1334,9 @@ impl App {
     /// 等待中的跳转已有结果时执行跳转，并按搜索结果过滤行。
     pub(in crate::app) fn advance_search(&mut self) {
         self.bars.search.begin_frame();
+        self.preview.table_search.begin_frame();
         self.search_frame();
+        self.preview.table_search.end_frame();
         self.bars.search.end_frame();
     }
 
@@ -1259,6 +1354,13 @@ impl App {
             self.advance_find_jump(selection.from());
             self.apply_line_filter();
             self.follow_find_viewport();
+            return;
+        }
+        // 表格中的查找按单元格推进，与文本查找互不干扰。
+        if self.table_find_subject()
+            && (self.bars.find.open || self.preview.table_search.has_pending())
+        {
+            self.advance_table_search();
             return;
         }
         // 焦点在预览上时查找预览的文字；未排版时不回退到另一套文本坐标。

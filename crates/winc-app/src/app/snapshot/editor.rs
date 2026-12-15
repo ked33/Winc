@@ -5,7 +5,6 @@ use super::*;
 
 mod autoscroll;
 mod compare;
-mod control_keys;
 pub(super) mod cursors;
 pub(super) mod editing;
 mod find_anchor;
@@ -15,7 +14,7 @@ mod line_insertion;
 mod links;
 mod menu;
 mod minimap_modes;
-mod scratch;
+mod snippet;
 mod text_drag;
 // 格式化的测试用 sh 脚本冒充格式化工具。
 #[cfg(unix)]

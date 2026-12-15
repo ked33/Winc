@@ -48,16 +48,6 @@ pub struct LeafRange {
     pub html: bool,
 }
 
-/// 段落和列表项中单个换行（软换行）的显示方式；标题、表格中总是按空格连接。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SoftBreaks {
-    /// 显示为换行，与原文的行对应。
-    #[default]
-    Lines,
-    /// 按空格连接，中日韩文字之间不加空格；行尾两个空格或反斜杠才换行（严格换行）。
-    Joined,
-}
-
 /// 解析完成的 Markdown 文档。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Markdown {
@@ -87,8 +77,8 @@ pub struct Markdown {
     has_link_defs: bool,
     /// 是否已通过 [`Markdown::with_blank_lines`] 插入块间空行段落。
     blank_lines: bool,
-    /// 解析时软换行的显示方式，局部重解析沿用。
-    soft_breaks: SoftBreaks,
+    /// 解析选项，局部重解析沿用。
+    options: Options,
 }
 
 /// 文字与原文的对照：文字中的字节偏移对应原文中的哪个字节偏移。
@@ -404,6 +394,9 @@ pub struct Inline {
     pub runs: Vec<Run>,
     /// 链接地址，[`Style::link`] 从 1 起指向这里。
     pub links: Vec<String>,
+    /// 链接标题（Markdown 的 `[text](url "title")` 或 HTML 的 `title` 属性），与 `links` 同序；
+    /// 全部链接均无标题时为空，不分配额外内存。
+    pub link_titles: Vec<Option<String>>,
     /// 图片，按在文字里出现的先后。
     pub images: Vec<Image>,
     /// 段落、标题的对齐：外面包着 `<p align="center">`、`<div align="center">` 这类 HTML 时
@@ -427,6 +420,7 @@ impl Hash for Inline {
         self.text.hash(state);
         self.runs.hash(state);
         self.links.hash(state);
+        self.link_titles.hash(state);
         self.images.hash(state);
         self.align.hash(state);
         self.map.hash(state);
@@ -493,6 +487,8 @@ pub struct Image {
     pub url: ImageUrl,
     /// 替代文字：图片无法显示时显示的文字。
     pub alt: String,
+    /// 图片标题（Markdown 的 `![alt](url "title")` 或 HTML 的 `title` 属性），悬停时提示。
+    pub title: Option<String>,
     /// 写明的宽度：HTML 的 `width`、`style="width: …"`，或替代文字末尾的 `|300`。
     pub width: Option<Length>,
     /// 写明的高度（像素）：HTML 的 `height`、`style="height: …"`，或替代文字末尾的 `|300x200`。
@@ -622,7 +618,12 @@ impl Markdown {
 
     /// 解析时采用的软换行模式，用于校验后台结果和跨标签缓存。
     pub fn soft_breaks(&self) -> SoftBreaks {
-        self.soft_breaks
+        self.options.soft_breaks
+    }
+
+    /// 返回解析时采用的全部选项，供预览缓存判断是否需要重新解析。
+    pub fn options(&self) -> Options {
+        self.options
     }
 }
 
@@ -631,11 +632,11 @@ pub fn parse(text: &str) -> Markdown {
     parse_with(text, SoftBreaks::Lines)
 }
 
-/// 解析 `text`，软换行按 `soft_breaks` 显示。
-pub fn parse_with(text: &str, soft_breaks: SoftBreaks) -> Markdown {
+/// 解析 `text`，按 `options` 显示；只给出软换行的显示方式时也可以直接传 [`SoftBreaks`]。
+pub fn parse_with(text: &str, options: impl Into<Options>) -> Markdown {
     let mut builder = Builder {
         source: text,
-        soft_breaks,
+        options: options.into(),
         ..Builder::default()
     };
     let input = emphasis::Input::new(text);
@@ -716,8 +717,8 @@ struct Builder<'s> {
     end: usize,
     /// 最近一个软换行在原文中的位置：换成的换行或空格对应这里。
     soft_at: usize,
-    /// 段落、列表项中软换行的显示方式。
-    soft_breaks: SoftBreaks,
+    /// 解析选项。
+    options: Options,
     /// 正在收集的代码块与原文的对照。
     code_map: SourceMap,
     root: Vec<Block>,
@@ -829,7 +830,7 @@ impl Builder<'_> {
         }
         let style = self.style();
         let soft_at = self.soft_at;
-        let lines = self.soft_breaks == SoftBreaks::Lines
+        let lines = self.options.soft_breaks == SoftBreaks::Lines
             && matches!(self.inline, Some((Leaf::Paragraph | Leaf::Loose, _)));
         let inline = self.inline();
         let joined =
@@ -1055,7 +1056,7 @@ impl Builder<'_> {
                 };
                 // 编号是跳到脚注的链接；脚注末尾的 ↩ 跳回来（见 [`Builder::finish`]）。
                 self.resolve_soft(Some('['));
-                self.start_link(format!("#fn-{n}"));
+                self.start_link(format!("#fn-{n}"), None);
                 self.text(&format!("[{n}]"), Style::NOTE);
                 self.styles.pop();
             }
@@ -1154,11 +1155,16 @@ impl Builder<'_> {
             Tag::Link {
                 link_type,
                 dest_url,
+                title,
                 ..
-            } => self.start_link(link_url(link_type, &dest_url)),
+            } => self.start_link(
+                link_url(link_type, &dest_url),
+                (!title.is_empty()).then(|| title.to_string()),
+            ),
             Tag::Image {
                 link_type,
                 dest_url,
+                title,
                 ..
             } => {
                 // pulldown-cmark 的折叠引用事件省略末尾 `[]` 的范围，但不会另发文字事件。
@@ -1174,6 +1180,7 @@ impl Builder<'_> {
                 let end = self.end + usize::from(collapsed) * 2;
                 self.image = Some(Image {
                     url: dest_url.to_string().into(),
+                    title: (!title.is_empty()).then(|| title.to_string()),
                     source_len: u32::try_from(end - self.start).unwrap_or(0),
                     ..Image::default()
                 });
@@ -1218,7 +1225,9 @@ impl Builder<'_> {
                         text.pop();
                     }
                     // front matter 是简单的「键: 值」时显示成一张表。
-                    let table = self.front.then(|| front::table(&text)).flatten();
+                    let table = std::mem::take(&mut self.front)
+                        .then(|| front::table(&text, self.options.front_vertical))
+                        .flatten();
                     if tag == TagEnd::CodeBlock && self.code_map.is_empty() && text.is_empty() {
                         // 空围栏也有可定位的代码区，位于开围栏后的行首。
                         let body = &self.source[self.start..self.end];
@@ -1314,9 +1323,14 @@ impl Builder<'_> {
         }
     }
 
-    fn start_link(&mut self, url: String) {
+    pub(super) fn start_link(&mut self, url: String, title: Option<String>) {
         let inline = self.inline();
         inline.links.push(url);
+        if let Some(title) = title.filter(|t| !t.is_empty()) {
+            let i = inline.links.len() - 1;
+            inline.link_titles.resize(i + 1, None);
+            inline.link_titles[i] = Some(title);
+        }
         let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
         self.push_style(0, Some(link));
     }
@@ -1416,7 +1430,7 @@ impl Builder<'_> {
             len: source.len(),
             has_link_defs: incremental::has_link_ref_defs(source),
             blank_lines: false,
-            soft_breaks: self.soft_breaks,
+            options: self.options,
         }
     }
 
@@ -1546,6 +1560,7 @@ mod incremental;
 mod item;
 mod list;
 mod mark;
+mod parse_options;
 mod shrink;
 pub mod syntax;
 mod table_math;
@@ -1560,9 +1575,8 @@ pub mod paragraph;
 pub mod resize;
 mod sections;
 pub use list::{ListItems, OrderedList, split_list_items};
+pub use parse_options::{Options, SoftBreaks};
 pub use sections::Section;
-#[cfg(test)]
-mod corpus;
 pub mod reveal;
 #[cfg(test)]
 mod tests;

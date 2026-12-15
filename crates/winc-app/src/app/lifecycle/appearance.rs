@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// 独立设置窗口在 100% 缩放下的最小尺寸（逻辑像素）。
+pub(super) fn settings_window_min(zoom: f32) -> (f64, f64) {
+    let zoom = f64::from(zoom);
+    ((660.0 * zoom).round(), (480.0 * zoom).round())
+}
+
 impl App {
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
     pub(crate) fn zoom(&self) -> f32 {
@@ -18,6 +24,7 @@ impl App {
         if let Some(lights) = &self.link.traffic_lights {
             lights.set_zoom(f64::from(zoom));
         }
+        self.measure_fonts();
         self.ime.last_area = None;
     }
 
@@ -27,15 +34,27 @@ impl App {
     /// 回有效范围。
     pub(in crate::app) fn apply_zoom(&mut self) {
         self.sync_zoom();
+        if self.is_settings_window()
+            && let Some(window) = &self.window.handle
+        {
+            let (min_w, min_h) = settings_window_min(self.zoom());
+            window.set_min_inner_size(Some(winit::dpi::LogicalSize::new(min_w, min_h)));
+        }
         self.place_traffic_lights();
         self.relayout();
         self.clamp_scroll();
         self.request_redraw();
     }
 
-    /// 按当前字号重新测量字体度量；字号或字体变化后调用。
+    /// 按当前字号与渲染缩放比例重新测量字体度量；字号、字体或缩放比例变化后调用。
     pub(in crate::app) fn measure_fonts(&mut self) {
-        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts);
+        let scale = self
+            .frame
+            .renderer
+            .as_ref()
+            .map_or(1.0, |renderer| renderer.scale());
+        self.metrics = TextMetrics::of(&self.frame.fonts, &self.fonts, scale);
+        self.editor.set_advance(self.metrics.advance);
     }
 
     /// 按配置应用新的字号（逻辑像素）。
@@ -160,6 +179,10 @@ impl App {
 
     /// 替换共享主题列表，清除指向旧列表的界面状态并更新当前配色。
     pub(crate) fn reload_themes(&mut self, themes: Arc<Themes>) {
+        self.apply_plugin_themes(themes);
+    }
+
+    pub(in crate::app) fn replace_themes(&mut self, themes: Arc<Themes>) {
         use crate::app::input::context_menu::MenuTarget;
 
         if self

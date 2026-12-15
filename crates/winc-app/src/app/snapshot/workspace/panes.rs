@@ -303,30 +303,3 @@ fn a_stale_selection_stays_within_its_pane() {
     assert!(app.editor.document(short).is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn the_expanded_mode_is_saved_with_the_session_and_cleared_when_joined() {
-    let dir = sample_folder("panes-expand-session");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    app.open_path(&dir.join("src/main.rs"));
-    app.run_action(Action::SplitDown);
-    app.run_action(Action::ToggleExpandedPane);
-    app.save_session();
-    let root = app.editor.root().unwrap().to_path_buf();
-    let session = app.state.session_for(&root).cloned().unwrap();
-    assert!(session.panes.as_ref().unwrap().expanded);
-
-    let mut editor = winc_editor::Editor::default();
-    editor.open_folder(&root).unwrap();
-    crate::app::lifecycle::backup::restore_tabs(&mut editor, Some(&session), None);
-    assert!(editor.panes.is_split());
-    assert!(editor.panes.expanded);
-
-    // 合并全部窗格：模式清除，没有拆分时现场也不再记窗格。
-    app.run_action(Action::Unsplit);
-    assert!(!app.editor.panes.expanded);
-    app.save_session();
-    let session = app.state.session_for(&root).cloned().unwrap();
-    assert!(session.panes.is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-}

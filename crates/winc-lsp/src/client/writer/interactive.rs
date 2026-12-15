@@ -21,6 +21,24 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::SemanticRange(_) => "textDocument/semanticTokens/range",
         Q::InlayHints(_) => "textDocument/inlayHint",
         Q::Diagnostics(_) => "textDocument/diagnostic",
+        Q::PrepareTypeHierarchy(_) => "textDocument/prepareTypeHierarchy",
+        Q::TypeHierarchySupertypes(item) => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"typeHierarchy/supertypes","params":{{"item":{}}}}}"#,
+                item.original
+            );
+            return;
+        }
+        Q::SwitchSourceHeader => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/switchSourceHeader","params":{{"uri":"#
+            );
+            json::string(out, uri);
+            out.push_str("}}");
+            return;
+        }
         Q::ResolveInlay(hint) => {
             if let Some(original) = &hint.original {
                 let _ = write!(
@@ -80,7 +98,9 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
                 range(out, span);
             }
         }
-        Q::PrepareRename(pos) | Q::Highlights(pos) => named_position(out, *pos),
+        Q::PrepareRename(pos) | Q::Highlights(pos) | Q::PrepareTypeHierarchy(pos) => {
+            named_position(out, *pos)
+        }
         Q::Rename {
             position: pos,
             name,

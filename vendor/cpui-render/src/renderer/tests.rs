@@ -64,6 +64,14 @@ fn lean(font: &str, italic: bool, c: char) -> (f32, f32) {
 }
 
 #[test]
+fn zooming_and_back_restores_the_scale_exactly() {
+    let mut renderer = Renderer::offscreen(20.0, 10.0, 1.5, Color::hex(0x000000)).unwrap();
+    renderer.set_zoom(0.9);
+    renderer.set_zoom(1.0);
+    assert_eq!(renderer.scale(), 1.5);
+}
+
+#[test]
 fn opacity_fades_everything_drawn_inside_it() {
     let mut renderer = Renderer::offscreen(20.0, 10.0, 1.0, Color::hex(0x000000)).unwrap();
     renderer.draw(|frame| {
@@ -586,8 +594,8 @@ fn hinting_sharpens_horizontal_stems_at_whole_pixel_sizes_and_keeps_advances() {
             black,
             &fonts(&[], std::slice::from_ref(&font)),
         )
-        .unwrap();
-        renderer.set_hinting(hinting);
+        .unwrap()
+        .with_hinting(hinting);
         let mut end = 0.0;
         renderer.draw(|frame| {
             let (all, white) = (frame.bounds(), Color::hex(0xffffff));

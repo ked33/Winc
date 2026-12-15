@@ -33,6 +33,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             _ => action.title(),
         },
 
+        MenuCommand::PluginContribution(_) | MenuCommand::PluginButton(_) => "",
+        MenuCommand::CustomizeSnippet(false) => t!("menu-customize-snippet"),
+        MenuCommand::CustomizeSnippet(true) => t!("menu-customize-snippet-project"),
         MenuCommand::GitAction(action) => {
             let title = action.title();
             let rest = title.split_once(['：', ':']).map(|(_, rest)| rest);
@@ -44,6 +47,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::RemoveFolder => t!("menu-remove-folder"),
         MenuCommand::RenameGroup => t!("menu-rename-group"),
         MenuCommand::RenameRecent => t!("menu-recent-rename"),
+        MenuCommand::PinRecent(true) => t!("menu-recent-pin"),
+        MenuCommand::PinRecent(false) => t!("menu-recent-unpin"),
         MenuCommand::OpenRecentEntry(false) => t!("common-open"),
         MenuCommand::OpenRecentEntry(true) => t!("menu-open-in-new-window"),
         MenuCommand::RemoveRecentEntry => t!("menu-remove-from-recent"),
@@ -70,6 +75,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::SaveAs => t!("cmd-save-as"),
         MenuCommand::Close => t!("common-close"),
         MenuCommand::CloseOthers => t!("cmd-close-other-tabs"),
+        MenuCommand::PinTab(true) => t!("menu-pin-tab"),
+        MenuCommand::PinTab(false) => t!("menu-unpin-tab"),
         MenuCommand::SplitRight => t!("cmd-split-right"),
         MenuCommand::SplitDown => t!("cmd-split-down"),
         MenuCommand::MoveToSplitRight => t!("cmd-move-to-split-right"),
@@ -92,6 +99,25 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
         MenuCommand::KeymapPreset(preset) => preset.title(),
         MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
+        MenuCommand::PluginGrant(..)
+        | MenuCommand::PluginChoice(_)
+        | MenuCommand::PluginPick(_) => "",
+        MenuCommand::PickPluginFolder => t!("settings-plugin-pick-folder"),
+        MenuCommand::PickPluginArchive => t!("settings-plugin-pick-archive"),
+        MenuCommand::InstallPluginGit => t!("settings-plugin-install-git"),
+        MenuCommand::PickDevelopmentPluginFolder => t!("settings-plugin-install-development"),
+        MenuCommand::NewPlugin => t!("settings-plugin-new"),
+        MenuCommand::OpenPluginsFolder => t!("settings-plugins-open-folder"),
+        MenuCommand::InstallCommunityPlugin => t!("settings-plugin-community-install"),
+        MenuCommand::OpenCommunityPluginUrl => t!("settings-plugin-community-open-url"),
+        MenuCommand::ViewCommunityReadme => t!("settings-plugin-community-readme"),
+        MenuCommand::ViewCommunityOverview => t!("settings-plugin-community-overview"),
+        MenuCommand::UpdatePluginFromGit => t!("settings-plugin-update-git"),
+        MenuCommand::ViewPluginOverview => crate::layout::PluginDoc::Overview.label(),
+        MenuCommand::ViewPluginReadme => crate::layout::PluginDoc::Readme.label(),
+        MenuCommand::ViewPluginChangelog => crate::layout::PluginDoc::Changelog.label(),
+        MenuCommand::OpenPluginFolder => t!("settings-plugin-open-folder"),
+        MenuCommand::RemovePlugin => t!("settings-plugin-remove"),
         MenuCommand::ImportThemeFile => t!("theme-import-file"),
         MenuCommand::ImportTheme(_) => "",
         MenuCommand::EditTheme => t!("menu-edit-theme"),
@@ -116,6 +142,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LspRename => t!("cmd-lsp-rename"),
         MenuCommand::LatexRunRc => t!("latex-rc-run"),
         MenuCommand::ClearRecent => t!("menu-clear-recent"),
+        MenuCommand::ImportKeymapFile => t!("settings-keys-import-file"),
         MenuCommand::RemoveRecentFolder(_)
         | MenuCommand::OpenRecent(_)
         | MenuCommand::ImportKeymap(_)
@@ -125,6 +152,8 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         | MenuCommand::RunSelect(_)
         | MenuCommand::NewTerminalShell(_)
         | MenuCommand::NewEditorTerminalShell(_)
+        | MenuCommand::OpenRecentFile(_)
+        | MenuCommand::PickSearchHistory(_)
         | MenuCommand::DefaultShell(Some(_))
         | MenuCommand::Zoom(_)
         | MenuCommand::TerminalDock
@@ -207,6 +236,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::LogCopyShortOid => t!("menu-log-copy-short-oid"),
         MenuCommand::LogGoTo => t!("menu-log-go-to"),
         MenuCommand::LogCompareRevision => t!("menu-log-compare-revision"),
+        MenuCommand::LogShowRefs => t!("menu-log-show-refs"),
         MenuCommand::LogShowInLog => t!("menu-log-show-in-log"),
         MenuCommand::LogCopyMessage => t!("menu-log-copy-message"),
         MenuCommand::LogCopyPatch => t!("menu-log-copy-patch"),
@@ -257,6 +287,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::TerminalMaximize => t!("menu-terminal-maximize"),
         MenuCommand::NewTerminal => t!("cmd-new-terminal"),
         MenuCommand::NewUntitled => t!("cmd-new-file"),
+        MenuCommand::OpenFile => t!("cmd-open-file"),
+        MenuCommand::ClearSearchHistory => t!("workspace-find-history-clear"),
+        MenuCommand::EmptySearchHistory => t!("workspace-find-history-empty"),
         MenuCommand::NewEditorTerminal => t!("cmd-new-terminal"),
         MenuCommand::SplitTerminal => t!("cmd-split-terminal"),
         MenuCommand::MoveTerminalRight => t!("menu-terminal-move-right"),
@@ -274,6 +307,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
         MenuCommand::ReplaceResult(false) => t!("cmd-replace"),
         MenuCommand::DismissResult => t!("menu-search-dismiss"),
+        MenuCommand::OpenSearchInEditor => t!("workspace-search-tool-open-in-editor"),
         MenuCommand::Table(op) => match op {
             "row-above" => t!("menu-table-insert-row-above"),
             "row" => t!("menu-table-insert-row-below"),
@@ -339,6 +373,9 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::AutoSave(i) => winc_config::AutoSave::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::auto_save_label(choice)),
+        MenuCommand::PathSeparator(i) => winc_config::PathSeparator::ALL
+            .get(i)
+            .map_or("", |&choice| crate::layout::path_separator_label(choice)),
         MenuCommand::CursorStyle(i) => winc_config::CursorStyle::ALL
             .get(i)
             .map_or("", |&choice| crate::layout::cursor_style_label(choice)),
@@ -398,7 +435,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::PortRetry(_) => t!("workspace-port-retry"),
         MenuCommand::PortForget(_) => t!("workspace-port-forget"),
         MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
-        MenuCommand::GoToImplementation => t!("cmd-go-to-implementation"),
+        MenuCommand::LspNavigate(kind) => navigation_action(kind).title(),
         MenuCommand::OpenLink => t!("cmd-open-link"),
         MenuCommand::FindReferences => t!("cmd-find-references"),
         MenuCommand::AddBookmark => t!("menu-add-bookmark"),
@@ -411,6 +448,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         }
         MenuCommand::CompareWithSaved => t!("menu-compare-with-saved"),
         MenuCommand::CompareWithBranch => t!("menu-compare-with-branch"),
+        MenuCommand::CompareWithPrevious => t!("menu-compare-with-previous"),
         MenuCommand::CompareWithActive => t!("menu-compare-with-active-tab"),
         MenuCommand::FormatSelection => t!("cmd-format-selection"),
         MenuCommand::Fix => t!("cmd-fix"),

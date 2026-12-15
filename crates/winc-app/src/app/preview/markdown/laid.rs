@@ -555,7 +555,14 @@ pub(crate) fn old_caret(
     if clicked == Some(source) && !app.scroll.keyed {
         return None;
     }
+    if !app.live_caret_shown() {
+        return None;
+    }
+    let (_, y, h) = old.caret_point(source)?;
     let md = &app.preview.markdown;
+    if y + h < md.scroll() || y > md.scroll() + md.area.h {
+        return None;
+    }
     if let Some(head) = old.sticky_header(md.area, md.scroll(), md.motion.as_ref())
         && old
             .caret_point(source)
@@ -1229,6 +1236,27 @@ impl Laid {
         let from = (text[..here].iter().rposition(|&c| c == '\n')).map_or(0, |p| p + 1);
         let to = (text[here..].iter().position(|&c| c == '\n')).map_or(text.len(), |p| here + p);
         Some((start + from, start + to))
+    }
+
+    /// 若字符范围 `from..to` 完全位于同一个代码块内，返回该代码块在整份文字中的字符范围。
+    pub(crate) fn code_range(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let i = self.starts.partition_point(|&s| s <= from).checked_sub(1)?;
+        let start = self.starts[i];
+        let block = &self.blocks.get(i)?.block;
+        if to > start + block.chars {
+            return None;
+        }
+        let (a, b) = (from - start, to - start);
+        block.items.iter().find_map(|item| match item {
+            Item::Code {
+                diagram: false,
+                chars,
+                ..
+            } if !chars.is_empty() && a >= chars.start && b <= chars.end => {
+                Some((start + chars.start, start + chars.end))
+            }
+            _ => None,
+        })
     }
 
     /// 返回整份文字里第 `from` 到 `to` 个字符。

@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-use winc_pty::protocol::Size;
+use winc_pty::protocol::{RAW_CMD_TAIL, Size};
 
 /// 进程号（Windows 上即进程 ID）。
 ///
@@ -67,6 +67,8 @@ pub struct Command<'a> {
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
     pub size: Size,
+    /// 启动前终端中已有预填内容（恢复的历史输出或横幅），发布版 ConPTY 需继承该光标位置。
+    pub inherit_cursor: bool,
 }
 
 /// 缓冲区里还没取走的字节的上限（字节，4 MiB）：到了上限读线程等事件循环取走再读。
@@ -149,6 +151,7 @@ impl Pty {
                 coord(command.size),
                 input_read.as_raw_handle() as HANDLE,
                 output_write.as_raw_handle() as HANDLE,
+                command.inherit_cursor,
             )
         };
         drop((input_read, output_write));
@@ -718,9 +721,17 @@ fn wide(text: &str) -> Vec<u16> {
 /// 返回以 NUL 结尾的命令行：程序和各参数按 `CommandLineToArgvW` 的规则加引号后用空格连起来。
 fn command_line(command: &Command<'_>) -> Vec<u16> {
     let mut line = quote(&String::from_utf8_lossy(command.program));
-    for arg in command.args {
+    let (args, raw) = match command.args {
+        [args @ .., marker, script] if marker == RAW_CMD_TAIL => (args, Some(script)),
+        args => (args, None),
+    };
+    for arg in args {
         line.push(' ');
         line.push_str(&quote(&String::from_utf8_lossy(arg)));
+    }
+    if let Some(script) = raw {
+        line.push(' ');
+        line.push_str(&String::from_utf8_lossy(script));
     }
     wide(&line)
 }

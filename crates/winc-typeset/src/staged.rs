@@ -1116,15 +1116,17 @@ mod tests {
                 Item::Link {
                     rect: ar,
                     url: au,
+                    title: atitle,
                     text: at,
                 },
                 Item::Link {
                     rect: br,
                     url: bu,
+                    title: btitle,
                     text: bt,
                 },
             ) => {
-                assert_eq!((ar, au, at), (br, bu, bt));
+                assert_eq!((ar, au, at, atitle), (br, bu, bt, btitle));
             }
             (
                 Item::Check {
@@ -1146,6 +1148,7 @@ mod tests {
                     command: ac,
                     source: ast,
                     fold: af,
+                    chars: achars,
                 },
                 Item::Code {
                     rect: br,
@@ -1154,8 +1157,12 @@ mod tests {
                     command: bc,
                     source: bst,
                     fold: bf,
+                    chars: bchars,
                 },
-            ) => assert_eq!((ar, at, ad, ac, ast, af), (br, bt, bd, bc, bst, bf)),
+            ) => assert_eq!(
+                (ar, at, ad, ac, ast, af, achars),
+                (br, bt, bd, bc, bst, bf, bchars)
+            ),
             (Item::Spot { rect: ar, at: aa }, Item::Spot { rect: br, at: ba }) => {
                 assert_eq!((ar, aa), (br, ba));
             }

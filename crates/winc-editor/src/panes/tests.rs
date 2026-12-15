@@ -439,3 +439,22 @@ fn removing_the_last_tab_of_the_other_pane_clears_the_expanded_mode() {
     assert!(!editor.panes.is_split());
     assert!(!editor.panes.expanded);
 }
+
+#[test]
+fn hex_scroll_survives_switching_between_split_panes() {
+    let dir = crate::test_util::scratch("hex-split-scroll");
+    let path = dir.join("data.bin");
+    std::fs::write(&path, vec![0u8; 16 * 100]).unwrap();
+    let mut editor = editor();
+    editor.active = Some(0);
+    let first = editor.panes.focused;
+    editor.documents[0].hex = Some(Box::new(crate::hex::HexView::open(&path)));
+    editor.documents[0].scroll_line = 50.0;
+    let second = editor.split(Axis::Row).unwrap();
+
+    editor.focus_pane(first);
+    assert_eq!(editor.active().unwrap().scroll_line, 50.0);
+    editor.focus_pane(second);
+    assert_eq!(editor.active().unwrap().scroll_line, 50.0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -191,12 +191,11 @@ impl App {
             .floor()
             .max(0.0) as usize;
         let row = row.min(doc.row_count().saturating_sub(1));
-        let scroll_x = if doc.is_wrapping() { 0.0 } else { doc.scroll_x };
-        let cell = ((f64::from(x) - f64::from(t.x + self.text_pad()) + f64::from(scroll_x))
-            / f64::from(self.metrics.cell))
-        .round()
-        .max(0.0) as usize;
-        Some((row, cell))
+        let units = self
+            .metrics
+            .text_x(t.x + self.text_pad() - if doc.is_wrapping() { 0.0 } else { doc.scroll_x })
+            .units(x);
+        Some((row, units))
     }
 
     /// 处理列选择的拖动：从按下处 `anchor`（显示行，横向显示列）选到鼠标所在处；拖出边缘时自动滚动。
@@ -210,7 +209,7 @@ impl App {
             y.clamp(t.y, (t.bottom() - 1.0).max(t.y)),
         ) && let Some(doc) = self.editor.active_mut()
         {
-            doc.select_visual_columns(anchor, head, tab_width);
+            doc.select_visual_columns_units(anchor, head, tab_width);
         }
         self.tell_cursors_capped();
         if scrolled {

@@ -220,13 +220,19 @@ fn a_cached_tab_is_reparsed_when_strict_breaks_changed_while_it_was_hidden() {
     app.switch_markdown_document(None);
     assert!(app.preview.markdown_cache.contains(id));
     app.config.markdown_strict_breaks = Some(true);
-    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    assert_eq!(
+        app.markdown_options().soft_breaks,
+        markdown::SoftBreaks::Joined
+    );
     app.switch_markdown_document(Some(id));
     let md = &app.preview.markdown;
     assert!(Arc::ptr_eq(md.parsed.as_ref().unwrap(), &before));
-    assert_eq!(md.soft_breaks, markdown::SoftBreaks::Lines);
+    assert_eq!(md.options.soft_breaks, markdown::SoftBreaks::Lines);
     assert_eq!(md.checked, Some(revision));
-    assert_eq!(app.markdown_soft_breaks(), markdown::SoftBreaks::Joined);
+    assert_eq!(
+        app.markdown_options().soft_breaks,
+        markdown::SoftBreaks::Joined
+    );
     assert_eq!(app.preview.markdown.checked, None);
     assert_eq!(app.preview.markdown.pending, None);
 }

@@ -114,6 +114,7 @@ impl Builder<'_> {
                         .unwrap_or_default()
                         .into(),
                     alt: attr("alt").unwrap_or_default(),
+                    title: attr("title").filter(|t| !t.is_empty()),
                     width: style.0.or_else(|| attr("width").and_then(|v| length(&v))),
                     height: style.1.or_else(|| attr("height").and_then(|v| pixels(&v))),
                     zoom: style.2,
@@ -128,7 +129,7 @@ impl Builder<'_> {
                     self.anchor_id(id.to_lowercase());
                 }
                 match attribute(tag, "href") {
-                    Some(href) => self.start_link(href),
+                    Some(href) => self.start_link(href, attribute(tag, "title")),
                     None if tag.trim_end().ends_with('/') => {}
                     None => self.push_style(0, None),
                 }

@@ -1,22 +1,14 @@
 //! 终端面板的测试：与编辑区分配空间、焦点、拖动改高度、终端里生效的快捷键、多个标签、翻回滚、
 //! 选字和复制、查找、绘制结果，以及（手动运行的）连上真实的辅助进程执行命令。
 
-mod blocks;
-mod docks;
 mod editor;
-mod find;
 mod groups;
-mod input;
 mod outputs;
-mod resize;
 mod run;
-mod shortcuts;
 mod tabs;
 
-use super::editor::navigation::press;
 use super::*;
 use crate::app::terminal::{self, TermTab};
-use crate::keymap::KeyCode::Char;
 use winc_pty::protocol::FromHelper;
 
 /// 本地仿真按开启 shell 集成处理时，集成脚本在 OSC 133 标记中带回的随机数。
@@ -41,34 +33,21 @@ pub(super) fn show_terminal(app: &mut App, bytes: &str) -> winc_pty::Terminal {
 pub(super) fn add_tab(app: &mut App, process: &str, bytes: &str) -> winc_pty::Terminal {
     let size = app.terminal_size();
     let mut term = winc_pty::Terminal::new(usize::from(size.cols), usize::from(size.rows), 1000);
+    term.resize(size);
     term.set_nonce(NONCE.into());
     term.feed(bytes.as_bytes());
     let id = app.terminal.tabs.len() as u16 + 1;
     let mut tab = TermTab::new(id, size);
+    for event in term.take_events() {
+        if let winc_pty::protocol::Event::Graphics(gfx) = event {
+            tab.images.apply(gfx);
+        }
+    }
     tab.apply(term.take_frame().unwrap());
     tab.process = process.into();
     app.terminal.tabs.push(tab);
     app.terminal.active = app.terminal.tabs.len() - 1;
     term
-}
-
-/// 测试里没有辅助进程：正在看的标签缺少历史行时，从本地仿真中取出补上，等同于收到辅助进程的
-/// 回答。
-pub(super) fn serve(app: &mut App, term: &winc_pty::Terminal) {
-    let tab = app.terminal.tab_mut().unwrap();
-    if let Some((start, end)) = tab.missing() {
-        let (start, lines) = term.history(start, end);
-        tab.store_history(start, lines);
-    }
-}
-
-/// 网格上第 `row` 行第 `col` 格的中心。
-pub(super) fn cell_center(app: &App, row: usize, col: usize) -> (f32, f32) {
-    let grid = app.terminal_grid();
-    (
-        grid.x + (col as f32 + 0.5) * app.metrics.terminal_cell,
-        grid.y + (row as f32 + 0.5) * app.fonts.terminal_line_height,
-    )
 }
 
 pub(super) use super::click;

@@ -4,10 +4,6 @@
 use super::*;
 use crate::app::editor::definition::PlacesKind;
 
-/// 创建一个小型 Python 项目并返回其目录。
-///
-/// `main.py` 使用 `helper`，而 `helper` 定义在 `lib/util.py` 中；`load` 在 `lib/util.py`
-/// 和 `lib/other.py` 中都有定义。
 pub(in crate::app::snapshot) fn navigation_folder(name: &str) -> PathBuf {
     let dir = winc_config::files::canonicalize(sample_folder(name)).unwrap();
     std::fs::create_dir_all(dir.join("lib")).unwrap();
@@ -36,12 +32,6 @@ fn caret_on(app: &mut App, word: &str, nth: usize) {
     let at = text.match_indices(word).nth(nth).unwrap().0;
     let pos = text[..at].chars().count() + 1;
     app.select(pos, pos);
-}
-
-fn selected_text(app: &App) -> String {
-    let doc = app.editor.active().unwrap();
-    let s = doc.selection;
-    doc.text_range(s.from(), s.to()).unwrap()
 }
 
 fn active_name(app: &App) -> String {

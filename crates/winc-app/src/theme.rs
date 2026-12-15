@@ -667,15 +667,11 @@ pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2
 pub const SIDEBAR_LIST_GAP: f32 = SIDEBAR_GAP / 2.0;
 /// 侧栏的默认宽度。
 pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
-/// 侧栏的最小宽度。
+/// 侧栏的基础最小宽度（逻辑像素）。
 ///
-/// macOS 上要恰好放下顶部的红绿灯（右端 80）、侧栏开关和靠右的视图切换（文件、搜索、提交三段
-/// 的分段控件，由 `layout::view_tabs` 计算）：开关右端 118，隔 `SEGMENT_GAP` 6，底槽
-/// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
-/// 合计 227；取 230 留出余量。
-///
-/// 应用在顶栏左端绘制窗口按钮的窗口按 [`crate::layout::min_panel_width`] 另行加宽。
-pub const MIN_PANEL_WIDTH: f32 = 230.0;
+/// 顶栏左端没有窗口按钮（如 Windows 与按钮在右侧的 Linux）时取此值；macOS 顶栏左端有红绿灯
+/// 或应用在顶栏左端绘制窗口按钮时，由 [`crate::layout::min_panel_width`] 按实际控件宽度另行加宽。
+pub const MIN_PANEL_WIDTH: f32 = 170.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。
@@ -703,6 +699,8 @@ pub const BAR_HEIGHT: f32 = 36.0;
 pub const BUTTON: f32 = 28.0;
 /// 工具栏、查找条、列表行上的图标按钮。
 pub const BUTTON_SMALL: f32 = 24.0;
+/// 插件工具栏高度，按钮上下各留一个逻辑像素。
+pub const PLUGIN_TOOLBAR_HEIGHT: f32 = BUTTON_SMALL + BUTTON_GAP;
 /// 查找选项开关（Aa、ab、.*）和「过滤」按钮的宽度；图标有两个字符宽，因此比 `BUTTON_SMALL` 宽，
 /// 高度与 `BUTTON_SMALL` 相同。
 pub const TOGGLE_W: f32 = 26.0;
@@ -754,11 +752,16 @@ pub const SPIN_SPEED: f32 = 1.25;
 ///
 /// 与 macOS 的悬停提示一致：指针停留约 0.5 s 后出现，扫过按钮时不弹出。
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// 行尾 Git Blame 悬停卡片的延迟（900 ms）：卡片较大、带 diff 预览，比普通按钮提示更克制，避免扫过或点行尾时误触。
+pub const BLAME_HOVER_DELAY: Duration = Duration::from_millis(900);
 /// 鼠标在 Markdown 预览的标题指示条上停留至标题列表展开的时长（毫秒）。
 ///
 /// 取自调参：短于 [`TOOLTIP_DELAY`]，展开前的等待几乎不可察觉；长于鼠标横向移过指示条（宽约 34
 /// 逻辑像素）所需的时间，移过时列表不展开。
 pub const TOC_HOVER_DELAY: Duration = Duration::from_millis(200);
+
+/// 复制代码块后，代码块右上角「已复制」提示显示的时间。
+pub const COPIED_PILL: Duration = Duration::from_millis(1500);
 /// 悬停提示的最大宽度（逻辑像素，含内边距）。
 ///
 /// 较长的路径和说明在此宽度内折行，提示保持易读的行长，也不会横跨整个窗口；窗口更窄时以窗口
@@ -778,12 +781,14 @@ pub const SETTINGS_MARGIN: f32 = 32.0;
 ///
 /// 取自调参：放得下图标、最长的分类名和搜索框的占位文字，其余宽度留给右侧的设置项。
 pub const SETTINGS_NAV_W: f32 = 200.0;
-/// 分类栏中每一项的高度。
-pub const SETTINGS_NAV_ROW: f32 = 32.0;
+/// 分类栏中每一项的高度（与顶部搜索框 [`SETTINGS_CONTROL_H`] 一致）。
+pub const SETTINGS_NAV_ROW: f32 = SETTINGS_CONTROL_H;
 /// 分类栏中相邻两项之间的间距。
-pub const SETTINGS_NAV_GAP: f32 = 4.0;
+pub const SETTINGS_NAV_GAP: f32 = 3.0;
 /// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 52.0;
+/// macOS 独立设置窗口顶部标题带的高度（与系统交通灯水平居中对齐）。
+pub const SETTINGS_STANDALONE_HEADER: f32 = 46.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 20.0;
 /// 行内名称和控件相对组边缘的内缩距离。
@@ -847,8 +852,8 @@ pub const DIALOG_W: f32 = 460.0;
 /// 输入框、分支菜单、位置的高度，与提交信息框、侧栏搜索框相同
 /// （一行文字 20，上下各留 2）。
 pub const DIALOG_FIELD_H: f32 = 24.0;
-/// 左边名称列的宽度：名称都是两个字（分支、基于、位置），右对齐。
-pub const DIALOG_LABEL_W: f32 = 40.0;
+/// 左边名称列的宽度，名称右对齐：容纳英文名称中最长的 `Based On`，名称左缘与标题对齐。
+pub const DIALOG_LABEL_W: f32 = 64.0;
 /// 名称列和框之间的距离。
 pub const DIALOG_LABEL_GAP: f32 = 12.0;
 /// 框内文字到框左右边缘的距离，与提交信息框相同。

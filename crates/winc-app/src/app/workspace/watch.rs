@@ -27,8 +27,9 @@ type ReadBack = (DocumentId, u64, DiskBack);
 
 /// 后台对一个文档完成的一步磁盘检查。
 pub(crate) enum DiskBack {
-    /// 读到的文件元数据（文件不存在或无法访问时为 `None`），交给 `Document::check_disk_with`。
-    Checked(Option<winc_backend::fs::Metadata>),
+    /// 读到的文件元数据：成功时交给 `Document::check_disk_with`，失败时 `Err(true)` 表示文件
+    /// 已不存在（`is_absent`），`Err(false)` 表示暂时无法访问。
+    Checked(Result<winc_backend::fs::Metadata, bool>),
     /// 读到的文件内容（末尾追加的部分或整个文件），交给 `Document::apply_reread`。
     Read(DiskRead),
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
@@ -154,6 +155,13 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
+        if self.plugins_enabled() {
+            if self.plugins.is_none() {
+                self.plugins_config_changed();
+            } else {
+                self.load_project_plugins();
+            }
+        }
         let root = self.editor.root().map(Path::to_path_buf);
         if self.disk.watch_recovery.root == root {
             return;
@@ -262,6 +270,9 @@ impl App {
             self.disk.watch_recovery.failures.remove(&folder);
             let watched = |w: &Watcher| w.root() == folder;
             if Some(folder.as_path()) == self.editor.root() {
+                if self.plugin_tracks_root() {
+                    watcher.track_root_entries(true);
+                }
                 self.disk.watcher = Some(watcher);
                 watching = true;
             } else if extra.contains(&folder) && !self.disk.extra_watchers.iter().any(watched) {
@@ -281,6 +292,7 @@ impl App {
             );
         }
         if watching {
+            self.plugin_root_changed(true, &[]);
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
         }
@@ -350,8 +362,13 @@ impl App {
                 winc_i18n::t!("workspace-watch-limit", name = name),
             );
         }
-        if let Some(changes) = self.disk.watcher.as_ref().map(Watcher::take) {
-            self.apply_changes(changes);
+        if let Some((changes, root_changed)) = self
+            .disk
+            .watcher
+            .as_ref()
+            .map(Watcher::take_with_root_entries)
+        {
+            self.apply_workspace_changes(changes, root_changed);
         }
         let limited: Vec<PathBuf> = (self.disk.extra_watchers.iter())
             .filter(|watcher| watcher.take_limit())
@@ -429,6 +446,15 @@ impl App {
     /// - 已打开的文档：从磁盘重新读取；有未保存修改的文档提示冲突。
     /// - 全局搜索结果：重新搜索变化涉及的文件。
     pub(in crate::app) fn apply_changes(&mut self, changes: Changes) {
+        self.apply_workspace_changes(changes, false);
+    }
+
+    fn apply_workspace_changes(&mut self, changes: Changes, root_changed: bool) {
+        let git_hosts = changes.git && self.plugin_tracks_git_hosts();
+        self.plugin_root_changed(
+            root_changed || changes.rescan || changes.repository || git_hosts,
+            &changes.paths,
+        );
         if changes.is_empty() {
             return;
         }
@@ -441,6 +467,20 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
+        if self.lsp_enabled() {
+            self.lsp_projects_changed(changes.rescan, &changes.paths);
+        }
+        if self.plugins_enabled()
+            && self.editor.root().is_some_and(|root| {
+                changes.rescan
+                    || changes
+                        .paths
+                        .contains(&winc_config::project_config_path(root))
+            })
+        {
+            self.load_project_plugins();
+        }
+        self.snippet_paths_changed(changes.rescan, &changes.paths);
         self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。
@@ -484,8 +524,11 @@ impl App {
             // 各文档的文件信息一次取回：远端路径由一次请求完成。
             let paths: Vec<&Path> = checks.iter().map(|(_, _, path)| path.as_path()).collect();
             let found = winc_backend::fs::metadata_many(&paths);
-            for ((id, ticket, _), metadata) in checks.iter().zip(found) {
-                let _ = sender.send((*id, *ticket, DiskBack::Checked(metadata.ok())));
+            for ((id, ticket, path), metadata) in checks.iter().zip(found) {
+                let checked = metadata.map_err(|error| {
+                    winc_backend::fs::is_absent(&error) && winc_editor::wsl::reachable(path)
+                });
+                let _ = sender.send((*id, *ticket, DiskBack::Checked(checked)));
             }
         });
     }
@@ -663,7 +706,21 @@ impl App {
                 continue;
             };
             let read = match back {
-                DiskBack::Checked(metadata) => {
+                DiskBack::Checked(checked) => {
+                    let metadata = match checked {
+                        Ok(metadata) => {
+                            if doc.set_deleted_on_disk(false) {
+                                report.marked = true;
+                            }
+                            Some(metadata)
+                        }
+                        Err(absent) => {
+                            if absent && doc.set_deleted_on_disk(true) {
+                                report.marked = true;
+                            }
+                            None
+                        }
+                    };
                     match doc.check_disk_with(metadata.as_ref()) {
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
                         DiskSync::Done(DiskChange::Reloaded) => {
@@ -702,6 +759,7 @@ impl App {
                 Ok(DiskChange::Reloaded) => {
                     report.reloaded.push(doc.name().into_owned());
                     reloaded.push(id);
+                    self.editor.refresh_file_association(id);
                 }
                 Ok(DiskChange::Appended) => {
                     report.changed = true;

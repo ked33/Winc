@@ -95,12 +95,54 @@ pub struct Metrics {
     /// The depth below the baseline, in logical pixels (positive).
     pub descent: f32,
     /// The advance of the character `0` in logical pixels: the cell width of a monospaced font,
-    /// and the width of a digit in most others.
+    /// and the width of a digit in most others. At a fractional scale it is not a whole number of
+    /// physical pixels, so the columns of a grid are not all the same distance apart; see
+    /// [`Metrics::on_pixel_grid`].
     pub cell: f32,
     /// The height of the lowercase `x` in logical pixels.
     pub x_height: f32,
     /// The height of capital letters in logical pixels.
     pub cap_height: f32,
+}
+
+impl Metrics {
+    /// Returns the metrics with [`cell`](Metrics::cell) rounded to a whole number of physical
+    /// pixels at `scale`, at least one.
+    ///
+    /// A grid of characters, as in a code editor or a terminal, puts column `n` at
+    /// `origin + n * cell`. With a cell of a fractional number of pixels, neighboring columns are
+    /// 13 and 14 pixels apart in turn, so dots are spaced unevenly and joined lines and blocks
+    /// show seams. A cell of whole pixels puts every column the same distance apart, as terminals
+    /// do; a line is then at most half a pixel per column longer or shorter than the font's
+    /// advances give.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui_render::{Color, Font};
+    /// # cpui_render::doctest::frame(|frame| {
+    /// let scale = 1.5;
+    /// let font = Font::mono(14.0);
+    /// let cell = frame.metrics(font).on_pixel_grid(scale).cell;
+    /// // Whole physical pixels: 8.4 logical pixels would be 12.6.
+    /// assert!((cell * scale - (cell * scale).round()).abs() < 1e-3);
+    /// let clip = frame.bounds();
+    /// for column in 0..8 {
+    ///     let x = 10.0 + column as f32 * cell;
+    ///     frame.cell_char(font, (x, 30.0), cell, 1, '-', Color::hex(0x18181b), clip);
+    /// }
+    /// # });
+    /// ```
+    #[must_use]
+    pub fn on_pixel_grid(self, scale: f32) -> Metrics {
+        if scale.is_nan() || scale <= 0.0 {
+            return self;
+        }
+        Metrics {
+            cell: (self.cell * scale).round().max(1.0) / scale,
+            ..self
+        }
+    }
 }
 
 /// Shear angle of synthesized italics, in degrees.

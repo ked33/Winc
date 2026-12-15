@@ -60,6 +60,11 @@ impl Face {
         f32::from(self.font.units_per_em())
     }
 
+    /// The advance of `glyph` at `size` pixels, with the optical size `optical`.
+    pub(crate) fn advance(&self, optical: i16, glyph: u16, size: f32) -> f32 {
+        self.at(optical).glyph_metrics().h_advance(glyph.into()) * size / self.units_per_em()
+    }
+
     /// Whether the face has an optical-size axis for [`Self::optical_size`] to set.
     pub(crate) fn has_optical_size(&self) -> bool {
         self.optical_axis.is_some()

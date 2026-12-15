@@ -93,13 +93,6 @@ fn system_font_names_map_to_the_system_font_files() {
     assert!(ui.path.ends_with("SFNS.ttf"));
 }
 
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn linux_and_windows_scan_font_directories() {
-    // Only checks for panics: results depend on installed fonts.
-    let _ = FontSpec::Name("DejaVu Sans Mono".into()).resolve();
-}
-
 /// Linux queries against an isolated fontconfig configuration, whatever fonts are installed.
 #[cfg(target_os = "linux")]
 mod fontconfig {

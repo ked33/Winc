@@ -263,6 +263,8 @@ pub(crate) struct TermTab {
     pub share: f32,
     /// 不在前台时保存的回滚缓冲滚动条状态（拆分时每个终端一份）。
     pub scrollbars: crate::app::Scrollbars,
+    /// 终端内联图片（Kitty 图形协议）的缓存与放置列表。
+    pub(crate) images: crate::app::terminal::images::TermImages,
 }
 
 /// 一个终端标签拆分出的其余终端。
@@ -372,6 +374,7 @@ impl TermTab {
             split: None,
             share: 1.0,
             scrollbars: Default::default(),
+            images: Default::default(),
         }
     }
 
@@ -443,6 +446,7 @@ impl TermTab {
         }
         self.clamp_scroll();
         self.prune();
+        self.images.prune_history(self.history.0);
         if !frame.full {
             self.keep_sticky(false);
         }
@@ -586,6 +590,11 @@ impl TermTab {
         if let Some(block) = self.blocks.last().filter(|b| b.running()) {
             let text = block.text.trim();
             return Some(if text.is_empty() { &self.process } else { text });
+        }
+        if self.remote_target.is_some() {
+            // 远端 SSH 会话的本机前台进程总是 `ssh`，停在远端提示符时不视为有程序运行；
+            // 仅在 shell 集成上报了运行中的命令块或任务终端时才需要确认。
+            return None;
         }
         let process = self.process.trim_start_matches('-');
         (!process.is_empty() && !SHELLS.contains(&process)).then_some(process)
@@ -897,12 +906,6 @@ impl TermTab {
     /// 显示行比网格还少时（刚开的终端折了一段）从第一行画起。
     pub fn view_top(&self) -> u64 {
         self.layout().top(self)
-    }
-
-    /// 网格上的各行，从上到下；下面没有内容的行不在里面。
-    #[cfg(test)]
-    pub fn view(&self) -> Vec<ViewRow> {
-        self.rows_from(self.view_top(), self.grid_rows() as u64)
     }
 
     /// 从第 `first` 个显示行起的 `count` 行；下面没有内容的行不在里面。

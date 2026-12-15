@@ -18,6 +18,7 @@ use std::time::Instant;
 use winit::event::{MouseButton, MouseScrollDelta, TouchPhase};
 use winit::window::CursorIcon;
 
+use winc_config::plugin::ButtonLocation::TabBar;
 use winc_core::{Lines, Selection, movement};
 
 use crate::app::{
@@ -34,6 +35,11 @@ use crate::theme::*;
 ///
 /// 取自调参，只影响触控板调整字号的灵敏度。
 pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
+
+/// 双指捏合调整字号时，每调整一档所需的相对缩放量。
+///
+/// 取自调参，只影响捏合调整字号的灵敏度。
+const FONT_PINCH_STEP: f32 = 0.1;
 
 impl App {
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
@@ -52,6 +58,17 @@ impl App {
         } else {
             None
         };
+        if button == MouseButton::Left {
+            self.release_button();
+        }
+        if button == MouseButton::Left && self.release_settings_plugin_button() {
+            self.finish_press(button);
+            return;
+        }
+        if button == MouseButton::Left && self.release_plugin_button() {
+            self.finish_press(button);
+            return;
+        }
         if button == MouseButton::Left && self.lsp_tip_mouse_up() {
             self.update_cursor_icon();
             return;
@@ -77,8 +94,15 @@ impl App {
             && let Some((index, _)) = self.tab_at(self.pointer.mouse.0, self.pointer.mouse.1)
             && self.editor.documents.get(index).is_some_and(|d| d.id == id)
         {
-            self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
-            self.close_tab(index);
+            // 固定的标签上左键点图钉是取消固定。
+            if button == MouseButton::Left && self.editor.documents[index].is_pinned() {
+                self.editor.pin_tab(index, false);
+                self.relayout();
+                self.request_redraw();
+            } else {
+                self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
+                self.close_tab(index);
+            }
         }
 
         if button == MouseButton::Left
@@ -123,6 +147,13 @@ impl App {
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::TerminalListEdge { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::CommitDrawerDivider { .. }
+        );
+        let persist_layout = matches!(
+            self.pointer.drag,
+            Drag::TerminalDivider { .. }
+                | Drag::TerminalListEdge { .. }
+                | Drag::OutlineDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
@@ -133,6 +164,9 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::OutlineDivider { .. }) {
             self.remember_outline_height();
+        }
+        if persist_layout {
+            self.remember_session();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
@@ -200,6 +234,19 @@ impl App {
             return;
         }
         self.dismiss_hover_card();
+        if self.git.log.refs_popover.is_some() && !self.covered_by_overlay(x, y) {
+            let dy = match delta {
+                MouseScrollDelta::LineDelta(_, lines) => lines * 3.0 * crate::app::PICKER_ROW,
+                MouseScrollDelta::PixelDelta(p) => {
+                    let scale =
+                        (self.frame.renderer.as_ref()).map_or(1.0, |renderer| renderer.scale());
+                    p.y as f32 / scale
+                }
+            };
+            if self.scroll_log_refs_popover(x, y, dy) {
+                return;
+            }
+        }
         // 在文件中查找的对话框（或辅助栏的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =
@@ -257,7 +304,8 @@ impl App {
     /// 松开修饰键后余下的滚动量丢弃。每个事件至多调整一档。`fresh` 表示触控板开始了新的手势。
     fn wheel_zoom(&mut self, delta: MouseScrollDelta, fresh: bool) -> bool {
         let keys = self.pointer.modifiers;
-        let held = self.command_held()
+        let held = self.config.wheel_zoom != Some(false)
+            && self.command_held()
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
@@ -279,6 +327,7 @@ impl App {
         let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
+            Target::MarkdownText(_) => Some(Zoomed::Markdown),
             Target::Editor | Target::Gutter => Some(Zoomed::Editor),
             Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
             _ => None,
@@ -328,24 +377,72 @@ impl App {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
             self.dismiss_hint();
-            // PDF 和图片缩放时鼠标处的内容保持在原位。
-            match zoomed {
-                Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
-                Zoomed::Editor | Zoomed::Terminal => {}
-            }
-            if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
-                return true;
-            }
-            // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
-            let top = self.editor.active().map(|doc| doc.scroll_line);
-            self.step_font_size_in(zoomed == Zoomed::Terminal, Some(up));
-            if let Some(top) = top {
-                self.set_active_scroll(top);
-                self.clamp_scroll();
-            }
+            self.zoom_target(zoomed, up);
         }
         true
+    }
+
+    /// 鼠标所在的编辑区、终端或 Markdown 预览，用于双指捏合调整字号；其他位置返回 `None`。
+    fn pinch_text_target(&self) -> Option<Zoomed> {
+        match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            Target::MarkdownText(_) => Some(Zoomed::Markdown),
+            Target::Editor if self.on_pdf_body() => None,
+            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
+            Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
+            _ => None,
+        }
+    }
+
+    /// 处理双指捏合 `delta`（放大为正，相对变化）：交给鼠标所在的图、PDF、图片，或调整编辑区、
+    /// 终端、Markdown 预览的字号。
+    pub(in crate::app) fn pinch(&mut self, delta: f32) {
+        if self.diagram_view_pinch(delta) {
+            return;
+        }
+        self.pdf_pinch(delta);
+        self.picture_pinch(delta);
+        self.pinch_text(delta);
+    }
+
+    /// 鼠标在编辑区、终端或 Markdown 预览上时，累计满 [`FONT_PINCH_STEP`] 调整一档字号；
+    /// 返回事件是否已处理。
+    fn pinch_text(&mut self, delta: f32) -> bool {
+        let Some(zoomed) = self.pinch_text_target() else {
+            self.scroll.wheel.pinch = 0.0;
+            return false;
+        };
+        self.scroll.wheel.pinch += delta;
+        if self.scroll.wheel.pinch.abs() >= FONT_PINCH_STEP {
+            let up = self.scroll.wheel.pinch > 0.0;
+            self.scroll.wheel.pinch = 0.0;
+            self.dismiss_hint();
+            self.zoom_target(zoomed, up);
+        }
+        true
+    }
+
+    /// 把 `zoomed` 放大（`up`）或缩小一档。
+    fn zoom_target(&mut self, zoomed: Zoomed, up: bool) {
+        // PDF 和图片缩放时鼠标处的内容保持在原位。
+        match zoomed {
+            Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
+            Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
+            Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
+        }
+        if zoomed == Zoomed::Markdown {
+            self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
+            return;
+        }
+        if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
+            return;
+        }
+        // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
+        let top = self.editor.active().map(|doc| doc.scroll_line);
+        self.step_font_size_in(zoomed == Zoomed::Terminal, Some(up));
+        if let Some(top) = top {
+            self.set_active_scroll(top);
+            self.clamp_scroll();
+        }
     }
 }
 
@@ -354,6 +451,7 @@ impl App {
 enum Zoomed {
     Editor,
     Terminal,
+    Markdown,
     Pdf,
     Picture,
 }

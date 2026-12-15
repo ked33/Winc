@@ -15,7 +15,12 @@ impl Frame<'_> {
     /// digit is first narrowed, by up to a third, so that it keeps its height; one that still does
     /// not fit, and any symbol, is scaled down. Shrunk letters and digits keep the baseline, while
     /// shrunk symbols keep the vertical center of their ink. Box drawing and block elements keep
-    /// their full size so lines join.
+    /// their full size so lines join; when one is as wide as its cell it is also stretched to the
+    /// whole pixels of the cell, so that neighbors meet with no seam.
+    ///
+    /// A character looks the same in every cell, wherever the cell falls. At a fractional scale
+    /// the cells of a row are not all the same distance apart; pass a `cell` from
+    /// [`Metrics::on_pixel_grid`](crate::Metrics::on_pixel_grid) to space them evenly.
     ///
     /// Cells suit monospaced fonts: a proportional font's widest letters are narrowed to fit, and
     /// its narrow ones float in their cells.
@@ -52,6 +57,23 @@ impl Frame<'_> {
         let resolved = self.glyphs.lookup_styled(kind, style, size, c);
         let synthesized = (self.slanted(style, resolved.slot), resolved.widen);
         let found = (resolved.slot, resolved.glyph);
+        // A line or block as wide as its cell is stretched to the pixels of the cell, so that
+        // neighbors meet with no seam; one wider, such as a two-cell block in one cell, keeps its
+        // size and reaches into the next cell.
+        if joins_neighbors(c) && (resolved.font_advance - width).abs() <= width / 10.0 {
+            let fit = (width * self.scale).round().clamp(1.0, f32::from(u16::MAX)) as u16;
+            let (oblique, widen) = synthesized;
+            self.draw_glyph_at_size(
+                (oblique, widen, 0, fit),
+                (size, size),
+                (x, baseline),
+                c,
+                found,
+                color,
+                clip,
+            );
+            return;
+        }
         // Synthesized bold widens the advance, so a glyph filling its cell is judged without it.
         if resolved.font_advance <= width {
             let offset = ((width - resolved.advance) / 2.0).max(0.0);
@@ -102,7 +124,10 @@ impl Frame<'_> {
         }
         let s = self.scale;
         let cell_x0 = pixel_round(x * s);
-        let room = pixel_round((x + width) * s) - cell_x0;
+        // The width of the cells in whole pixels, the same wherever they fall: measured between
+        // rounded edges it is a pixel apart from one cell to the next, and a repeated character
+        // would be fitted to different sizes and wobble.
+        let room = (width * s).round() as i32;
         if room <= 0 {
             return;
         }
@@ -116,6 +141,7 @@ impl Frame<'_> {
             oblique,
             widen,
             squeeze: 0,
+            fit: 0,
             dark: self.dark,
             // Ink is measured the same however text is antialiased.
             raster: Raster::Grayscale,
@@ -178,7 +204,7 @@ impl Frame<'_> {
             ((target - left) as f32 / s, draw_baseline)
         };
         self.draw_glyph_at_size(
-            (oblique, widen, key.squeeze),
+            (oblique, widen, key.squeeze, 0),
             (draw_size, size),
             at,
             c,
@@ -351,10 +377,10 @@ impl Frame<'_> {
         let Some(ligated) = self.glyphs.ligatures(kind, style.italic, size, run) else {
             return false;
         };
-        let chars: Vec<char> = run.chars().collect();
         for &(at, glyph, dx, dy) in &ligated.glyphs {
             let pen = (x + at as f32 * cell + dx * size, baseline - dy * size);
-            let base = chars.get(at).copied().unwrap_or(' ');
+            // A run is a few symbols long.
+            let base = run.chars().nth(at).unwrap_or(' ');
             let synthesized = (self.slanted(style, ligated.slot), 0);
             self.draw_glyph(
                 synthesized,
@@ -370,7 +396,6 @@ impl Frame<'_> {
     }
 }
 
-/// Whether `c` is drawn to reach the cell edges and join the next cell.
 /// Whether `c` is a letter or digit that stays itself when narrowed. East Asian wide characters
 /// and enclosed ones, whose circles would turn into ovals, are scaled down instead.
 fn narrowable(c: char) -> bool {

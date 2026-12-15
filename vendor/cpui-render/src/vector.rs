@@ -277,11 +277,13 @@ impl<'a> StrokeStyle<'a> {
         stroke.miter_limit(self.miter_limit);
         // Dashing walks the whole path however little of it shows: too many dashes stroke solid.
         let period: f32 = self.dashes.iter().sum();
-        let length: f32 = points
-            .windows(2)
-            .map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y))
-            .sum();
-        if !self.dashes.is_empty() && length / period <= MAX_DASHES {
+        let length = || -> f32 {
+            points
+                .windows(2)
+                .map(|p| (p[1].x - p[0].x).hypot(p[1].y - p[0].y))
+                .sum()
+        };
+        if !self.dashes.is_empty() && length() / period <= MAX_DASHES {
             scaled_dashes.clear();
             scaled_dashes.extend(self.dashes.iter().map(|&d| d * scale));
             stroke.dash(scaled_dashes.as_slice(), self.dash_offset * scale);

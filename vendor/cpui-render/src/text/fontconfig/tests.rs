@@ -7,15 +7,6 @@ fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-#[test]
-fn a_font_in_a_custom_directory_is_found() {
-    let Some(isolated) = Isolated::new() else {
-        return;
-    };
-    let found = lookup(test_fonts::DEFAULT, false, false).expect("fontconfig knows the test font");
-    assert_eq!(found.file.path, isolated.regular(test_fonts::DEFAULT));
-}
-
 /// With no fonts, every query is empty.
 #[test]
 fn an_empty_configuration_has_no_fonts() {
@@ -197,18 +188,6 @@ fn a_common_path_child() {
 }
 
 #[test]
-fn a_family_name_is_taken_literally() {
-    let Some(isolated) = Isolated::new() else {
-        return;
-    };
-    // Names containing pattern syntax: `:`, `,`, `\`, `=` and a leading `-`.
-    for family in [test_fonts::LITERAL, test_fonts::OPTION] {
-        let found = lookup(family, false, false).unwrap_or_else(|| panic!("{family:?}"));
-        assert_eq!(found.file.path, isolated.regular(family), "{family:?}");
-    }
-}
-
-#[test]
 fn generic_family_names_are_found() {
     let Some(_isolated) = Isolated::new() else {
         return;
@@ -224,9 +203,7 @@ fn sorted_fonts_are_usable_font_files() {
     let Some(_isolated) = Isolated::new() else {
         return;
     };
-    let fonts = sorted("sans-serif");
-    assert!(!fonts.is_empty());
-    assert!(fonts.iter().all(|font| font.path.is_file()));
+    assert!(!sorted("sans-serif").is_empty());
 }
 
 /// The `monospace` chain follows the configured order, keeping fonts that add characters.

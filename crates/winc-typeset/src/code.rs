@@ -54,6 +54,7 @@ pub(super) struct CodeWork {
 }
 
 struct CodeLayout {
+    char_start: usize,
     id: u64,
     folded: bool,
     pad: f32,
@@ -135,6 +136,7 @@ impl CodeWork {
                     None => Vec::new(),
                 };
                 self.layout.insert(CodeLayout {
+                    char_start: cx.chars,
                     id,
                     folded,
                     pad,
@@ -208,7 +210,13 @@ impl CodeWork {
             },
         );
         // 放在代码后面：按钮盖在文字上。
+        let char_end = if cx.chars > layout.char_start && cx.text.ends_with('\n') {
+            cx.chars - 1
+        } else {
+            cx.chars
+        };
         out.push(Item::Code {
+            chars: layout.char_start..char_end,
             rect,
             text: text.into(),
             diagram: false,

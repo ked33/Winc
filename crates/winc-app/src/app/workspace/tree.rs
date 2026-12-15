@@ -478,6 +478,7 @@ impl App {
     /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
         self.set_sidebar(!self.panels.sidebar.visible);
+        self.remember_session();
         if self.focus.in_terminal() {
             return;
         }

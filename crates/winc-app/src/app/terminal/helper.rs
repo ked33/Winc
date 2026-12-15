@@ -225,6 +225,7 @@ impl App {
         t.pointed = None;
         t.requests.clear();
         t.resize_due = None;
+        t.held_input = None;
         if self.focus == Focus::TerminalFind {
             self.set_focus(Focus::Terminal);
         }
@@ -726,6 +727,9 @@ impl App {
             self.move_terminal_tab_to_editor(id, drop);
         }
         self.retire_run_tabs(replaced);
+        if waiting {
+            self.note_active_terminal_tab();
+        }
         self.drop_other_tab_state();
         self.fetch_terminal_history();
     }
@@ -912,6 +916,11 @@ impl App {
                 Event::Link(link, uri) => {
                     if let Some(tab) = t.by_id(id) {
                         tab.set_link(link, uri);
+                    }
+                }
+                Event::Graphics(gfx) => {
+                    if let Some(tab) = t.by_id(id) {
+                        tab.images.apply(gfx);
                     }
                 }
                 Event::Cwd(path) => {
@@ -1220,15 +1229,16 @@ fn remote_launch(
     shell: Option<&str>,
     host: Option<winc_backend::remote::Host>,
 ) -> Launch {
-    use winc_backend::remote::Host;
-
     // 集成脚本已写到那台主机上（`ready`）时由其中的启动脚本启动 shell（见
     // `winc_pty::scripts`），否则直接启动登录 shell。`shell` 是那台主机上的路径，由调用方
     // 确认过在那台主机上存在。
     let start = match (integration, shell) {
-        (Integration::On { prompt, python }, _) if ready => {
-            winc_pty::scripts::remote_command(prompt, python, shell, host == Some(Host::Unix))
-        }
+        (Integration::On { prompt, python }, _) if ready => winc_pty::scripts::remote_command(
+            prompt,
+            python,
+            shell,
+            host.is_some_and(|host| !host.is_windows()),
+        ),
         (_, Some(shell)) => format!("exec {} -l", winc_pty::scripts::single_quoted(shell)),
         (_, None) => "exec $SHELL -l".to_owned(),
     };

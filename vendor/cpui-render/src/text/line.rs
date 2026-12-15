@@ -208,7 +208,7 @@ const LINE_ENTRIES: usize = 512;
 /// text is measured without frames being drawn.
 const LINE_HARD_LIMIT: usize = 4 * LINE_ENTRIES;
 
-/// Kind, style style, quarter-pixel size and forced direction (`None`: from content).
+/// Kind, style, quarter-pixel size and forced direction (`None`: from content).
 type LineParams = (FontKind, FontStyle, u32, Option<Direction>);
 
 type Generation = FastMap<Box<str>, Vec<(LineParams, Rc<ShapedLine>)>>;
@@ -592,7 +592,18 @@ impl GlyphCache {
             self.lines.rotate();
         }
         let line = match self.cached_line(1, params, text, (context, start)) {
-            Some(kept) => kept,
+            Some(kept) => {
+                // Moved with its text and what else was shaped from it, without an allocation.
+                let [new, old] = &mut self.lines.generations;
+                if !new.contains_key(text)
+                    && let Some((text, lines)) = old.remove_entry(text)
+                {
+                    self.lines.count += lines.len();
+                    new.insert(text, lines);
+                    return kept;
+                }
+                kept
+            }
             None => Rc::new(self.shape_line((kind, style, size), text, (context, start), dir)),
         };
         let entry = self.lines.generations[0].entry(text.into()).or_default();

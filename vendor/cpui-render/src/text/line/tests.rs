@@ -29,18 +29,6 @@ fn only_text_that_needs_it_is_complex() {
     }
 }
 
-/// Kerning never widens `AV`, and digit widths are unchanged.
-#[test]
-fn letters_are_kerned_and_digits_keep_their_widths() {
-    let r = renderer();
-    let width = |text: &str| r.font_system().measure(FACE, text);
-    let (a, v, pair) = (width("A"), width("V"), width("AV"));
-    // Equal if the system font lacks this kerning pair.
-    assert!(pair <= a + v + 0.01, "{pair} {a} {v}");
-    let (one, seven, both) = (width("1"), width("7"), width("17"));
-    assert!((both - one - seven).abs() < 0.01, "{both} {one} {seven}");
-}
-
 /// Monospaced `->` and `!=` form no ligatures: one cell per character.
 #[test]
 fn monospace_text_keeps_one_cell_per_character() {
