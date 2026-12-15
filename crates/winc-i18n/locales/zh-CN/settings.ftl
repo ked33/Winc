@@ -290,7 +290,6 @@ settings-markdown-fit-tables = 表格不超出正文宽度
 settings-markdown-strict-breaks = 严格换行
 
 settings-markdown-front-vertical = Front Matter 竖排
-settings-markdown-outline = 标题目录
 settings-markdown-number-headings = 标题编号
 settings-markdown-shortcuts = 写作快捷键
 settings-markdown-focus = 专注模式
@@ -527,7 +526,6 @@ settings-markdown-shortcuts-desc = 在源代码中也使用写作快捷键
 settings-markdown-fit-tables-desc = 宽表格在正文宽度内折行，仍放不下的列在表格内横向滚动，不占用两侧留白
 
 settings-markdown-front-vertical-desc = 预览中的 front matter 一键一行显示，键在左列
-settings-markdown-outline-desc = 在预览左侧显示标题导航，鼠标停留时展开，点击跳转
 settings-markdown-number-headings-desc = 在预览、标题目录和 [TOC] 目录中为标题显示 1、1.1、1.1.1 这样的编号，不改动原文
 settings-markdown-focus-desc = 编辑 Markdown 时淡化当前段落以外的文字
 settings-latex-focus-desc = 编辑 LaTeX 时淡化当前段落以外的文字

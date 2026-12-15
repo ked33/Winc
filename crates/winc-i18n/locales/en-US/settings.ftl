@@ -290,7 +290,6 @@ settings-markdown-fit-tables = Keep Tables Within Text Width
 settings-markdown-strict-breaks = Strict Line Breaks
 
 settings-markdown-front-vertical = Vertical Front Matter
-settings-markdown-outline = Outline
 settings-markdown-number-headings = Number Headings
 settings-markdown-shortcuts = Writing Shortcuts
 settings-markdown-focus = Focus Mode
@@ -526,7 +525,6 @@ settings-markdown-strict-breaks-desc = Join single line breaks in paragraphs and
 settings-markdown-fit-tables-desc = Wrap wide tables within the text width and scroll columns that still don’t fit, instead of using the side margins
 
 settings-markdown-front-vertical-desc = Show the front matter in the preview with one key per row and keys in the left column
-settings-markdown-outline-desc = Show heading navigation beside the preview; hover to expand, click to jump
 settings-markdown-number-headings-desc = Number headings as 1, 1.1, 1.1.1 in the preview, the outline and [TOC] contents without changing the source
 settings-markdown-shortcuts-desc = Use writing shortcuts in Markdown source too
 settings-markdown-focus-desc = Fade all but the current paragraph while editing Markdown
