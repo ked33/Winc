@@ -38,7 +38,7 @@ fn fold_hits(app: &App) -> Vec<Rect> {
     app.hits
         .markdown_links
         .iter()
-        .filter_map(|(rect, url, _)| url.starts_with(CODE_FOLD).then_some(*rect))
+        .filter_map(|(rect, url, ..)| url.starts_with(CODE_FOLD).then_some(*rect))
         .collect()
 }
 
@@ -46,7 +46,7 @@ fn copy_hits(app: &App) -> Vec<Rect> {
     app.hits
         .markdown_links
         .iter()
-        .filter_map(|(rect, url, _)| url.starts_with(COPY).then_some(*rect))
+        .filter_map(|(rect, url, ..)| url.starts_with(COPY).then_some(*rect))
         .collect()
 }
 
@@ -87,7 +87,7 @@ fn code_fold_keeps_the_top_toolbar_and_first_code_line() {
                 .hits
                 .markdown_links
                 .iter()
-                .find_map(|(rect, url, _)| url.starts_with(CODE_LANGUAGE).then_some(*rect))
+                .find_map(|(rect, url, ..)| url.starts_with(CODE_LANGUAGE).then_some(*rect))
                 .expect("可编辑预览代码块应常显语言按钮");
             assert!(chip.x >= fold.right() + 4.0 - 0.5);
         }

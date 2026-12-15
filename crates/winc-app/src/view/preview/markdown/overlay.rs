@@ -91,7 +91,7 @@ pub(super) fn draw_heading_folds(
         );
         let hit = Rect::new(column.x, cy - 10.0, column.w, 20.0).intersect(area);
         let url = format!("{FOLD}{}", section.key);
-        app.hits.markdown_links.push((hit, url, None));
+        app.hits.markdown_links.push((hit, url, None, None));
         if let Some(&line) = laid.lines.get(i) {
             lines.push(line);
         }
@@ -160,8 +160,6 @@ pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect, 
         frame.text(Font::mono(size), (x, baseline), &number, color, area);
     }
 }
-
-/// 标题折叠箭头的大小（逻辑像素）。
 
 /// 选区 `selection` 在排版结果 `laid` 中占据的显示行；一行原文可能折成几个显示行，几行原文也
 /// 可能排在同一显示行，因此按显示行判断，不按原文行号判断。

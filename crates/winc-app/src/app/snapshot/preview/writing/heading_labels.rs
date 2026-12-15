@@ -59,7 +59,7 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
                 .hits
                 .markdown_links
                 .iter()
-                .find(|(_, target, _)| *target == url)
+                .find(|(_, target, ..)| *target == url)
                 .unwrap()
                 .0;
             assert!((hit.right() - body.0).abs() < 0.1);
@@ -85,7 +85,7 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
                 !app.hits
                     .markdown_links
                     .iter()
-                    .any(|(_, target, _)| *target == url)
+                    .any(|(_, target, ..)| *target == url)
             );
             let hidden = pixels_in(&app, label);
             assert!(
@@ -111,7 +111,7 @@ fn heading_level_labels_share_the_fold_gutter_without_moving_titles() {
         .hits
         .markdown_links
         .iter()
-        .find(|(_, target, _)| *target == url)
+        .find(|(_, target, ..)| *target == url)
         .unwrap()
         .0;
     super::super::click(&mut app, (hit.right() - 3.0, hit.y + hit.h / 2.0));

@@ -672,7 +672,10 @@ fn project_configs_accept_format_and_file_settings_and_reject_editor_settings() 
     )
     .unwrap();
     let (config, problems) = Config::load_project(&dir).unwrap();
-    assert_eq!((config.format_on_save, problems.len()), (Some(false), 0));
+    assert_eq!(
+        (config.unwrap().format_on_save, problems.len()),
+        (Some(false), 0)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -895,7 +898,7 @@ fn round_trips_through_json() {
             "devbox".to_owned(),
             RemoteHost {
                 lsp_commands: BTreeMap::from([
-                    ("python".to_owned(), vec!["ty server".to_owned()]),
+                    ("python".to_owned(), vec!["ty server".to_owned().into()]),
                     ("javascript".to_owned(), Vec::new()),
                 ]),
                 format_commands: BTreeMap::from([(
@@ -949,9 +952,12 @@ fn round_trips_through_json() {
         lsp_commands: BTreeMap::from([
             (
                 "python".to_owned(),
-                vec!["ty server".to_owned(), "ruff server".to_owned()],
+                vec![
+                    "ty server".to_owned().into(),
+                    "ruff server".to_owned().into(),
+                ],
             ),
-            ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
+            ("rust".to_owned(), vec!["rust-analyzer".to_owned().into()]),
         ]),
         lsp_servers: BTreeMap::from([
             (
@@ -964,6 +970,7 @@ fn round_trips_through_json() {
             ),
             ("clangd".to_owned(), LspServer::default()),
         ]),
+        ..Config::default()
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -1056,9 +1063,39 @@ fn moved_settings_are_read_from_the_old_place_and_written_to_the_new_one() {
     assert_eq!(renamed.startup_view, Some(StartupView::NewFile));
     let both = r#"{"editor":{"newFileOnStartup":true,"startupView":"terminal"}}"#;
     assert_eq!(
-        (config.unwrap().format_on_save, problems.len()),
-        (Some(false), 0)
+        Config::parse(both).0.startup_view,
+        Some(StartupView::Terminal)
     );
+
+    let dir = std::env::temp_dir().join(format!("winc-config-moved-{}", std::process::id()));
+    let path = dir.join("config.json");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = r#"{"git":{"systemProxy":false,"enabled":true}}"#;
+    std::fs::write(&path, old).unwrap();
+    // 改了别的项：这一项搬到新的位置，值不变。
+    let edited = Config {
+        tab_width: Some(2),
+        ..config.clone()
+    };
+    edited.save_to(&path, &config).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        Json::parse_jsonc(&text).unwrap().0,
+        Json::parse_jsonc(
+            r#"{"editor":{"tabWidth":2},"git":{"enabled":true},"network":{"systemProxy":false}}"#
+        )
+        .unwrap()
+        .0
+    );
+    // 改了这一项本身。
+    let base = Config::load_from(&path).0;
+    let on = Config {
+        system_proxy: Some(true),
+        ..base.clone()
+    };
+    on.save_to(&path, &base).unwrap();
+    assert_eq!(Config::load_from(&path).0.system_proxy, Some(true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1375,12 +1412,12 @@ fn markdown_outline_migrates_to_toc_without_overriding_it() {
         assert!(!written.contains("outline"));
         let original = Json::parse_jsonc(&source).unwrap().0;
         let original = original.as_object().unwrap();
-        let saved = config.render(Some((original, &config)));
+        let saved = config.render(Some((original, &config)), None);
         assert!(!saved.contains("outline"));
         assert_eq!(Config::parse(&saved).0.markdown_toc, Some(enabled));
         let mut reset = config.clone();
         reset.unset("markdown.toc");
-        let saved = reset.render(Some((original, &config)));
+        let saved = reset.render(Some((original, &config)), None);
         assert!(!saved.contains("outline") && !saved.contains("toc"));
         let source = format!(
             r#"{{"markdown":{{"outline":{enabled},"toc":{}}}}}"#,

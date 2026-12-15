@@ -1153,6 +1153,7 @@ fn image_dependencies_include_loading_and_generated_images_after_shedding() {
             at: source.then_some((0, 0)),
             source_end: source.then_some(1),
             caret: (0.0, 16.0),
+            title: None,
         });
     }
     let block = LaidBlock::new(40.0, items, Vec::new(), "".into(), 0, Box::default());

@@ -5,6 +5,17 @@ use std::fs;
 
 use super::*;
 
+fn png(width: u32, height: u32, color: png::ColorType, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(color);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(data).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
 /// 把 `bytes` 写入临时目录并用 [`load`] 读取，读取后删除临时文件。
 fn decoded(name: &str, bytes: &[u8]) -> Result<Picture, String> {
     let dir =

@@ -772,6 +772,7 @@ impl Cx<'_, '_> {
                     at: None,
                     source_end: None,
                     caret: (baseline, st.font.size),
+                    title: None,
                 });
             }
             if st.flags & Style::CODE != 0 && end > start {

@@ -247,6 +247,7 @@ mod tests {
                 command: false,
                 source: None,
                 fold: None,
+                chars: 0..4,
             },
             Item::Table {
                 rect,

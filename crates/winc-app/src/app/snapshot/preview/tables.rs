@@ -726,7 +726,7 @@ fn the_table_toolbar_adds_aligns_and_deletes() {
             .hits
             .markdown_links
             .iter()
-            .find(|(_, u, _)| *u == url)
+            .find(|(_, u, ..)| *u == url)
             .cloned()
             .unwrap_or_else(|| panic!("工具栏上有 {op}"));
         super::click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
@@ -1081,7 +1081,7 @@ fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
         app.hits
             .markdown_links
             .iter()
-            .find(|(_, u, _)| *u == url)
+            .find(|(_, u, ..)| *u == url)
             .unwrap()
             .0
     };
@@ -1109,7 +1109,7 @@ fn wide_tables_scroll_within_the_body_and_anchor_the_toolbar_to_the_right() {
         app.hits
             .markdown_links
             .iter()
-            .all(|(_, url, _)| !url.starts_with(laid::TABLE)),
+            .all(|(_, url, ..)| !url.starts_with(laid::TABLE)),
         "表头吸顶时，已滚出视口的操作工具栏不能留下按钮命中区"
     );
 

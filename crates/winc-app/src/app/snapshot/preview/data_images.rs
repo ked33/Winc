@@ -77,7 +77,7 @@ fn external_image_and_link_definitions_survive_focusing_their_reference() {
         app.hits
             .markdown_links
             .iter()
-            .filter(|(_, url, _)| url == LINK)
+            .filter(|(_, url, ..)| url == LINK)
             .cloned()
             .collect::<Vec<_>>()
     };

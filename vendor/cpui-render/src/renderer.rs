@@ -1187,7 +1187,7 @@ impl Renderer {
             // The image shows through the background and the base layer.
             let tinted = |argb: u32| wall.map(|wall| wall.tinted(Color::hex(argb & 0x00ff_ffff)));
             // Draws the frame onto `canvas`, already cleared to what lies under it.
-            let mut draw = |canvas: Canvas<'_>| {
+            let mut draw = |canvas: Canvas<'_>, base_prefill_skipped_pixels| {
                 let mut frame = Frame {
                     pending: (canvas.threads > 1).then_some(&mut *pending),
                     canvas,
@@ -1197,6 +1197,7 @@ impl Renderer {
                     gamma,
                     dark,
                     antialias,
+                    base_prefill_skipped_pixels,
                     opaque: !transparent,
                     scale,
                     bounds,
@@ -1241,7 +1242,7 @@ impl Renderer {
                     for &(area, color) in based {
                         canvas.rect(area, color, rect, None, tinted(color));
                     }
-                    draw(canvas);
+                    draw(canvas, 0);
                 }
                 if let Some(profile) = &mut profile {
                     profile.end_paint();
@@ -1287,7 +1288,10 @@ impl Renderer {
                     canvas.fill_layered(background, based);
                 }
             }
-            draw(canvas);
+            draw(canvas, skipped);
+            if let Some(profile) = &mut profile {
+                profile.end_paint();
+            }
             None
         };
 

@@ -380,7 +380,7 @@ fn headings_fold_their_sections_in_the_preview() {
                 app.on_mouse_move(area.x + area.w / 2.0, top + 4.0);
                 paint(&mut app);
                 let (index, (arrow, ..)) = (app.hits.markdown_links.iter().enumerate())
-                    .find(|(_, (_, url, _))| url.ends_with("fold:甲"))
+                    .find(|(_, (_, url, ..))| url.ends_with("fold:甲"))
                     .unwrap();
                 let arrow = *arrow;
                 for (toc, _) in &app.hits.markdown_toc {
@@ -474,7 +474,7 @@ fn tall_diagrams_shrink_then_fold_until_expanded() {
     shoot(&mut app, "md-tall");
     let link = |app: &App| {
         (app.hits.markdown_links.iter())
-            .find(|(_, url, _)| url.starts_with(winc_typeset::DETAILS))
+            .find(|(_, url, ..)| url.starts_with(winc_typeset::DETAILS))
             .map(|(rect, ..)| *rect)
             .unwrap()
     };

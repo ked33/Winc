@@ -18,7 +18,7 @@ fn link(app: &App, url: &str) -> (usize, Rect) {
         .markdown_links
         .iter()
         .enumerate()
-        .find(|(_, (_, target, _))| target == url)
+        .find(|(_, (_, target, ..))| target == url)
         .map(|(index, (rect, ..))| (index, *rect))
         .expect("链接在当前视口内")
 }

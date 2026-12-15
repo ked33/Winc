@@ -142,6 +142,7 @@ fn a_skipped_dragged_block_still_registers_its_images() {
         at: None,
         source_end: None,
         caret: (0.0, 0.0),
+        title: None,
     }];
     let slots: HashMap<PathBuf, ImageSlot> = HashMap::new();
     let (mut shown, mut wanted) = (Vec::new(), Vec::new());

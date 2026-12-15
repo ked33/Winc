@@ -4,6 +4,7 @@
 //! 语言包的检查直接调用 crate 内的私有函数，因此测试写在 crate 内部。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use fluent_syntax::ast;
 

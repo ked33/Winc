@@ -71,8 +71,11 @@ fn an_unreadable_or_damaged_file_is_not_overwritten_with_an_empty_state() {
 
 fn sample() -> State {
     let mut state = State {
-        lsp_approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
-        lsp_ignored: vec![PathBuf::from("/a/项目")],
+        lsp: LspState {
+            approved: vec!["[\"file:///a/%E9%A1%B9%E7%9B%AE\",\"file:///bin/ls\"]".to_owned()],
+            ignored: vec![PathBuf::from("/a/项目")],
+            ..LspState::default()
+        },
         recent: vec![PathBuf::from("/a/项目"), PathBuf::from("/b")],
         recent_details: Default::default(),
         recent_files: vec![
@@ -89,6 +92,9 @@ fn sample() -> State {
         sessions: vec![
             Session {
                 folder: PathBuf::from("/a/项目"),
+                pinned: vec![],
+                outline_open: true,
+                outline_height: 220.0,
                 tabs: vec![
                     Tab::File(PathBuf::from("/a/项目/main.rs")),
                     Tab::Untitled("untitled-1f".into()),
@@ -200,6 +206,9 @@ fn sample() -> State {
             },
             Session {
                 folder: PathBuf::from("/b"),
+                pinned: vec![],
+                outline_open: false,
+                outline_height: 0.0,
                 tabs: vec![Tab::File(PathBuf::from("/b/x"))],
                 active: None,
                 bookmarks: Vec::new(),

@@ -21,7 +21,7 @@ fn link_position(app: &App, url: &str) -> (f32, f32) {
         app.hits
             .markdown_links
             .iter()
-            .find(|(_, target, _)| target == url)
+            .find(|(_, target, ..)| target == url)
             .unwrap()
             .0,
     )
@@ -99,7 +99,7 @@ fn preview_link_menu_copies_the_label_and_relative_url_in_both_modes() {
             app.hits
                 .markdown_links
                 .iter()
-                .rfind(|(_, target, _)| target == url)
+                .rfind(|(_, target, ..)| target == url)
                 .unwrap()
                 .0,
         );

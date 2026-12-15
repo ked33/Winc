@@ -32,7 +32,7 @@ fn code_rects(app: &App) -> Vec<Rect> {
 }
 
 fn language_hit(app: &App, code: Rect) -> Option<(Rect, usize)> {
-    app.hits.markdown_links.iter().find_map(|(rect, url, _)| {
+    app.hits.markdown_links.iter().find_map(|(rect, url, ..)| {
         let at = url.strip_prefix(CODE_LANGUAGE)?.parse().ok()?;
         let cx = rect.x + rect.w / 2.0;
         let cy = rect.y + rect.h / 2.0;
@@ -98,7 +98,7 @@ fn the_language_and_copy_buttons_share_a_top_toolbar_above_the_first_code_line()
     let links = &app.hits.markdown_links;
     let has_copy = links
         .iter()
-        .any(|(rect, url, _)| url.starts_with(COPY) && *rect == copy);
+        .any(|(rect, url, ..)| url.starts_with(COPY) && *rect == copy);
     assert!(has_copy);
     // 点击代码进入编辑状态后，原文绘制也须遵循同一顶部工具行。
     put_caret(&mut app, "value", true);
