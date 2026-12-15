@@ -266,7 +266,7 @@ impl App {
             } else if form {
                 Focus::Dialog
             } else {
-                Focus::Editor
+                origin.unwrap_or(Focus::Editor)
             });
         }
         if form {

@@ -229,7 +229,7 @@ impl App {
                 pending.retain(|(path, _)| path != file);
                 self.history.files.retain(|path| path != file);
             }
-            RecentChange::Folder(_) | RecentChange::Alias(..) => {}
+            RecentChange::Folder(_) | RecentChange::Alias(..) | RecentChange::Pin(..) => {}
         }
     }
 

@@ -920,6 +920,7 @@ impl App {
                 Module::Terminal => t!("cmd-unavailable-terminal-module"),
                 Module::Remote => t!("cmd-unavailable-remote-module"),
                 Module::Lsp => t!("cmd-unavailable-lsp-module"),
+                Module::Plugins => t!("cmd-unavailable-plugins-module"),
             });
         }
         if !self.sidebar_has_folder()

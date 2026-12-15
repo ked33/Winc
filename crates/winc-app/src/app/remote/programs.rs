@@ -196,7 +196,8 @@ fn fetch(listed: &Listed) -> Result<Vec<u8>, String> {
 /// 服务进程的目录（`name` 是放进去的文件名），即可离线连接。
 fn offline_hint(listed: &Listed, name: &str, reason: &str) -> String {
     let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
-    let Some(url) = server_url(channels, &listed.system) else {
+    let base = option_env!("WINC_REMOTE_SERVER_BASE").unwrap_or_default();
+    let Some(url) = server_url(base, channels, &listed.system) else {
         return reason.to_owned();
     };
     let dir = server_dirs().into_iter().next().unwrap_or_default();

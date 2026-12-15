@@ -237,7 +237,9 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, ImageLoadError> {
 }
 
 /// 读取独立标签页里的图片；下载缓存中的 SVG 与位图共用 .png 文件名。
-pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture, ImageLoadError> {
+pub(in crate::app::preview) fn load_picture_file(
+    path: &Path,
+) -> Result<(Picture, Option<image::Gif>), String> {
     // 标签路径已经过规范化。只有缓存使用的哈希文件名才需要比较目录。
     let cached_name = path
         .file_stem()
@@ -249,8 +251,10 @@ pub(in crate::app::preview) fn load_picture_file(path: &Path) -> Result<Picture,
         })
     {
         load_downloaded(path)
+            .map(|picture| (picture, None))
+            .map_err(String::from)
     } else {
-        image::load(path)
+        image::load_tab(path)
     }
 }
 

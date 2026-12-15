@@ -2,6 +2,12 @@
 //! 后退与前进、快捷键、编辑命令，以及粘滞滚动。
 
 use super::*;
+
+fn selected_text(app: &App) -> String {
+    let doc = app.editor.active().unwrap();
+    let s = doc.selection;
+    doc.text_range(s.from(), s.to()).unwrap()
+}
 use crate::app::editor::definition::PlacesKind;
 
 pub(in crate::app::snapshot) fn navigation_folder(name: &str) -> PathBuf {

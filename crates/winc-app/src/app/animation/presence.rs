@@ -123,7 +123,6 @@ impl ModuleFx {
             &mut self.remote,
             &mut self.other_terminal,
             &mut self.git_panel,
-            &mut self.notices,
             &mut self.git,
             &mut self.lsp,
             &mut self.branch,

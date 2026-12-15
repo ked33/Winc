@@ -841,7 +841,7 @@ impl App {
         let recorded = self.settings.keys_recorded;
         let query = keymap::RowQuery::new(query, Os::CURRENT, recorded);
         let keep = |row: &keymap::Row| query.matches(row);
-        let body = self.settings_layout().body;
+        let settings = self.settings_layout();
         let scroll = self.settings.scroll;
         let source = (keymap::current_rows(), self.plugin_key_rows().page);
         let layout = KeysLayout::compute(&settings, source.clone(), keep, rows, scroll);

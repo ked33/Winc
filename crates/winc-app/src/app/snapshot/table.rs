@@ -1,7 +1,7 @@
 //! 表格预览的测试：xlsx 以表格打开、切换工作表、滚动、磁盘上改动后重新读、损坏的文件，
 //! csv 的预览和分栏，以及 csv 按文本显示时是否按列对齐。
 
-use winc_editor::TableState;
+use winc_editor::{PreviewMode, TableState};
 
 use super::*;
 

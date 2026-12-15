@@ -2,7 +2,7 @@
 //! （去掉已有的键、加上新键、冲突说明、保存与放弃），恢复默认、右键菜单，以及采用导入的快捷键。
 
 use super::*;
-use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Os, Preset, Stroke};
+use crate::keymap::{Action, Context, Custom, KeyCode, Lookup, Mods, Os, Preset, RowId, Stroke};
 
 /// 主修饰键：macOS 上是 ⌘，其他系统上是 Ctrl。
 fn command() -> Mods {
@@ -28,10 +28,13 @@ fn runs(stroke: Stroke) -> Option<Action> {
 /// 把「快捷键」页中命令 `action` 的一行滚进列表中间，并把鼠标移到这一行上。
 pub(super) fn show_row(app: &mut App, action: Action) {
     let keys = app.keys_layout();
-    let (rect, _) = keys.rows().find(|(_, row)| row.action == action).unwrap();
+    let (rect, _) = keys
+        .rows()
+        .find(|(_, row)| row.action() == Some(action))
+        .unwrap();
     let to = app.settings.scroll + rect.y - keys.list.y - keys.list.h / 2.0;
     app.settings.scroll = to.clamp(0.0, keys.max_scroll());
-    let point = settings_point(app, SettingsPart::KeyRow(action));
+    let point = settings_point(app, SettingsPart::KeyRow(RowId::Action(action)));
     app.on_mouse_move(point.0, point.1);
     paint(app);
 }
@@ -78,7 +81,10 @@ fn shortcuts_are_edited_in_place() {
     let d = key(KeyCode::Char('d'), command());
     assert_eq!(runs(d), Some(Action::CopyLinesDown));
     show_row(&mut app, Action::AddNextOccurrence);
-    click_part(&mut app, SettingsPart::KeyRow(Action::AddNextOccurrence));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::AddNextOccurrence)),
+    );
     let before = app.current_keys(Action::AddNextOccurrence);
     assert_eq!(app.settings.key_edit.as_ref().unwrap().keys, before);
     app.key_edit_stroke(d);
@@ -96,20 +102,32 @@ fn shortcuts_are_edited_in_place() {
     // 都放弃修改。
     let format = app.current_keys(Action::Format);
     show_row(&mut app, Action::Format);
-    click_part(&mut app, SettingsPart::KeyEdit(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyEdit(RowId::Action(Action::Format)),
+    );
     paint(&mut app);
     click_part(&mut app, SettingsPart::KeyRemove(0));
     assert!(app.settings.key_edit.as_ref().unwrap().keys.is_empty());
     app.key_edit_stroke(key(KeyCode::Escape, Mods::NONE));
     assert_eq!(app.current_keys(Action::Format), format);
-    click_part(&mut app, SettingsPart::KeyRow(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::Format)),
+    );
     paint(&mut app);
     click_part(&mut app, SettingsPart::KeyCancel);
     assert!(app.settings.key_edit.is_none());
-    click_part(&mut app, SettingsPart::KeyRow(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::Format)),
+    );
     click_part(&mut app, SettingsPart::KeySearch);
     assert!(app.settings.key_edit.is_none());
-    click_part(&mut app, SettingsPart::KeyRow(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::Format)),
+    );
     paint(&mut app);
     click_part(&mut app, SettingsPart::KeyRemove(0));
     app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
@@ -117,7 +135,10 @@ fn shortcuts_are_edited_in_place() {
 
     // 两段组合键按两下记下。
     show_row(&mut app, Action::Format);
-    click_part(&mut app, SettingsPart::KeyRow(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::Format)),
+    );
     app.key_edit_stroke(key(KeyCode::Char('k'), command()));
     app.key_edit_stroke(key(KeyCode::Char('f'), command()));
     let recorded = app.settings.key_edit.as_ref().unwrap().recorded;
@@ -126,14 +147,20 @@ fn shortcuts_are_edited_in_place() {
 
     // 改过的行悬停时有「恢复默认」。
     show_row(&mut app, Action::Format);
-    click_part(&mut app, SettingsPart::KeyReset(Action::Format));
+    click_part(
+        &mut app,
+        SettingsPart::KeyReset(RowId::Action(Action::Format)),
+    );
     assert_eq!(app.current_keys(Action::Format), format);
 
     // 右键菜单：移除全部键；「键位方案」菜单中恢复全部默认。
-    let point = settings_point(&app, SettingsPart::KeyRow(Action::Format));
+    let point = settings_point(&app, SettingsPart::KeyRow(RowId::Action(Action::Format)));
     app.context_click(point.0, point.1);
     let menu = app.overlays.context_menu.as_ref().expect("右键菜单");
-    assert_eq!(menu.target, MenuTarget::Shortcut(Action::Format));
+    assert_eq!(
+        menu.target,
+        MenuTarget::Shortcut(RowId::Action(Action::Format))
+    );
     app.run_menu_command(MenuCommand::ShortcutRemove);
     assert!(app.current_keys(Action::Format).is_empty());
     click_part(&mut app, SettingsPart::Keymap);
@@ -148,7 +175,7 @@ fn shortcuts_are_edited_in_place() {
     let imported = crate::keymap::import::Imported {
         preset: Preset::VsCode,
         custom,
-        skipped: 0,
+        skipped: Vec::new(),
     };
     app.adopt_imported_keymap(&imported);
     assert_eq!(app.config.keymap.as_deref(), Some("vscode"));
@@ -177,7 +204,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
     let listed: Vec<_> = app
         .keys_layout()
         .rows()
-        .map(|(_, row)| row.action)
+        .filter_map(|(_, row)| row.action())
         .collect();
     assert_eq!(listed, actions.map(|(action, _)| action));
     let defaults = actions.map(|(action, _)| app.current_keys(action));
@@ -188,7 +215,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
             command() | Mods::ALT | Mods::SHIFT,
         );
         show_row(&mut app, action);
-        click_part(&mut app, SettingsPart::KeyRow(action));
+        click_part(&mut app, SettingsPart::KeyRow(RowId::Action(action)));
         for _ in &defaults[index] {
             paint(&mut app);
             click_part(&mut app, SettingsPart::KeyRemove(0));
@@ -236,7 +263,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
         );
 
         show_row(&mut app, action);
-        click_part(&mut app, SettingsPart::KeyRow(action));
+        click_part(&mut app, SettingsPart::KeyRow(RowId::Action(action)));
         paint(&mut app);
         click_part(&mut app, SettingsPart::KeyRemove(0));
         app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
@@ -248,7 +275,7 @@ fn markdown_table_shortcuts_are_editable_and_restorable() {
         );
 
         show_row(&mut app, action);
-        click_part(&mut app, SettingsPart::KeyReset(action));
+        click_part(&mut app, SettingsPart::KeyReset(RowId::Action(action)));
         assert!(!app.shortcut_customized(action));
         assert_eq!(app.current_keys(action), defaults[index]);
         assert_eq!(
@@ -276,8 +303,8 @@ fn unbound_table_shortcuts_preserve_other_scopes() {
         Action::MarkdownTableDelete,
     ] {
         // 同时覆盖没有默认键的命令，以及用户已经移除了默认键的命令。
-        app.remove_shortcuts(action);
-        app.start_key_edit(action, true);
+        app.remove_shortcuts(RowId::Action(action));
+        app.start_key_edit(RowId::Action(action), true);
         app.key_edit_stroke(stroke);
         assert!(app.key_edit_conflicts().is_empty());
         app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
@@ -299,7 +326,7 @@ fn unbound_table_shortcuts_preserve_other_scopes() {
             ),
             Lookup::Run(vec![action])
         );
-        app.remove_shortcuts(action);
+        app.remove_shortcuts(RowId::Action(action));
     }
 }
 
@@ -317,13 +344,13 @@ fn copy_as_prompt_shortcut_stays_in_the_file_tree() {
     let row = rows
         .iter()
         .flat_map(|(_, rows)| rows)
-        .find(|row| row.action == action)
+        .find(|row| row.action() == Some(action))
         .unwrap();
     assert!(row.keys.is_empty(), "Copy as Prompt is unbound by default");
     assert_eq!(row.when, crate::keymap::When::Tree);
 
     show_row(&mut app, action);
-    click_part(&mut app, SettingsPart::KeyRow(action));
+    click_part(&mut app, SettingsPart::KeyRow(RowId::Action(action)));
     app.key_edit_stroke(stroke);
     assert!(!app.key_edit_takes_typing());
     app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
@@ -374,7 +401,10 @@ fn saving_a_key_takes_it_from_changed_commands() {
     let j = key(KeyCode::Char('j'), command() | Mods::SHIFT);
     app.change_shortcuts(|custom| custom.set(Action::Format, vec![(j, None)]));
     show_row(&mut app, Action::GoToLine);
-    click_part(&mut app, SettingsPart::KeyRow(Action::GoToLine));
+    click_part(
+        &mut app,
+        SettingsPart::KeyRow(RowId::Action(Action::GoToLine)),
+    );
     app.key_edit_stroke(j);
     assert_eq!(app.key_edit_conflicts(), [Action::Format]);
     assert!(!app.key_edit_takes_typing());
@@ -382,7 +412,7 @@ fn saving_a_key_takes_it_from_changed_commands() {
     assert_eq!(app.config.shortcuts.get("format"), Some(&Vec::new()));
     assert_eq!(runs(j), Some(Action::GoToLine));
 
-    app.start_key_edit(Action::GoToLine, true);
+    app.start_key_edit(RowId::Action(Action::GoToLine), true);
     app.key_edit_stroke(key(KeyCode::Char('q'), Mods::NONE));
     assert!(app.key_edit_takes_typing());
     app.cancel_key_edit();
@@ -390,13 +420,13 @@ fn saving_a_key_takes_it_from_changed_commands() {
     // 列表底部的一行展开后整行可见。
     let keys = app.keys_layout();
     app.settings.scroll = keys.max_scroll();
-    let last = keys.rows().last().unwrap().1.action;
+    let last = keys.rows().last().unwrap().1.id;
     let keys = app.keys_layout();
-    let (rect, _) = keys.rows().find(|(_, row)| row.action == last).unwrap();
+    let (rect, _) = keys.rows().find(|(_, row)| row.id == last).unwrap();
     app.settings.scroll -= keys.list.bottom() - rect.bottom() + 1.0;
     app.start_key_edit(last, true);
     let keys = app.keys_layout();
-    let (rect, _) = keys.rows().find(|(_, row)| row.action == last).unwrap();
+    let (rect, _) = keys.rows().find(|(_, row)| row.id == last).unwrap();
     assert!(
         rect.bottom() <= keys.list.bottom() + 0.5,
         "{rect:?} {:?}",

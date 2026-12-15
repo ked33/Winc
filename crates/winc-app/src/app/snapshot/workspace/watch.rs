@@ -2,6 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use crate::keymap::Action;
 use winc_editor::Changes;
 
 use crate::app::workspace::watch::DiskBack;
@@ -157,6 +158,7 @@ fn search_results_follow_only_the_files_that_changed() {
         paths: Vec::new(),
         rescan: true,
         git: false,
+        git_config: false,
         repository: false,
     });
     finish_search(&mut app);
@@ -500,6 +502,7 @@ fn git_changed() -> Changes {
         paths: Vec::new(),
         rescan: false,
         git: true,
+        git_config: false,
         repository: true,
     }
 }

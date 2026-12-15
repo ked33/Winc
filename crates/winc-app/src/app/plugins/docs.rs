@@ -199,7 +199,7 @@ pub(crate) fn read_doc_image(root: &Path, path: &Path) -> Result<Picture, String
         let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
         return svg::load(&text, None, Some(system_glyphs()));
     }
-    image::load(path)
+    image::load(path).map_err(String::from)
 }
 
 /// 阅读标签中显示的说明的来源。

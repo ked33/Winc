@@ -1164,7 +1164,7 @@ impl Screen<'_> {
         let x = x + row.gaps.at(col) as f32 * self.cell;
         let width = self.char_width(row, part, col);
         let baseline = row.baseline + part as f32 * lh;
-        let under = (!at_end).then_some((row.chars, pos - row.line_start));
+        let under = (col < row.chars.len()).then_some((row.chars, col));
         draw_modal_caret(app, frame, (x, y, width), under, baseline, shape, clip);
     }
 }

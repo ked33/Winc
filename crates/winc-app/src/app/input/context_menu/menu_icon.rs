@@ -169,7 +169,7 @@ impl App {
     }
 
     /// 返回菜单项 `command` 的图标的逻辑尺寸（宽，高）；没有图标时为 [`MENU_ICON`]。
-    #[cfg(target_os = "macos")]
+    #[cfg(any(test, target_os = "macos"))]
     pub(in crate::app) fn menu_icon_size(&self, command: MenuCommand) -> (f32, f32) {
         (self.menu_icon_kind(command)).map_or(MENU_ICON, MenuIcon::size)
     }
@@ -184,13 +184,13 @@ impl App {
     }
 
     /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。
-    #[cfg(target_os = "macos")]
+    #[cfg(any(test, target_os = "macos"))]
     pub(in crate::app) fn menu_icon(&mut self, command: MenuCommand) -> Option<Snapshot> {
         self.menu_icon_image(self.menu_icon_kind(command)?)
     }
 
     /// 把图标 `icon` 画成图片，交给系统菜单，没有渲染器时为 `None`。
-    #[cfg(target_os = "macos")]
+    #[cfg(any(test, target_os = "macos"))]
     pub(in crate::app) fn menu_icon_image(&mut self, icon: MenuIcon) -> Option<Snapshot> {
         let (w, h) = icon.size();
         let clip = Rect::new(0.0, 0.0, w, h);

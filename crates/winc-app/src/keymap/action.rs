@@ -720,7 +720,20 @@ impl Action {
                 | Action::CompareSelectedFiles
         ) {
             When::Tree
-        } else if self == Action::CloseOtherTerminals {
+        } else if matches!(
+            self,
+            Action::CloseOtherTerminals
+                | Self::RenameTerminal
+                | Self::SplitTerminal
+                | Self::MoveTerminalToGroup
+                | Self::MoveTerminalToOtherDock
+                | Self::MoveTerminalToEditor
+                | Self::MoveTerminalToPanel
+                | Self::NextTerminalPane
+                | Self::PreviousTerminalPane
+                | Self::MaximizeTerminal
+                | Self::ToggleTerminalPosition
+        ) {
             When::Terminal
         } else if matches!(
             self,
@@ -729,7 +742,13 @@ impl Action {
                 | Action::LspCodeActions
                 | Action::ScrollToTop
                 | Action::ScrollToBottom
-        ) {
+                | Action::GoToSupertypes
+                | Action::GoToDeclaration
+                | Action::GoToTypeDefinition
+                | Action::SwitchHeaderSource
+                | Action::SendToTerminal
+        ) || self.group() == super::Group::Edit
+        {
             When::Editor
         } else {
             When::Global

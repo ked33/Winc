@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use winc_editor::encoding::CHOICES;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
 use cpui_render::Snapshot;
 use winc_core::{Indent, LineEnding};
 use winc_editor::format::{Auto, PRESETS, Task};

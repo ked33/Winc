@@ -34,7 +34,7 @@ impl Screen<'_> {
         self.app.metrics.text_x(row.x0).x(units)
     }
 
-    fn place_caret(&self, row: &Row<'_>, pos: usize) -> Option<(usize, f32)> {
+    pub(super) fn place_caret(&self, row: &Row<'_>, pos: usize) -> Option<(usize, f32)> {
         // 只有折行边界有两种显示位置；行内光标复用本帧的断点，避免为每个次光标重算整行。
         let col = pos - row.line_start;
         let boundary = col == row.chars.len()

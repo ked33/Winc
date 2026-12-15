@@ -888,7 +888,7 @@ fn custom_keys_replace_the_preset_and_take_the_key() {
     assert!(matches!(other, Lookup::Run(ref a) if a.len() == 1 && a[0] != found[0]));
     custom.reset(Action::Format);
     custom.reset(Action::AddNextOccurrence);
-    assert!(custom.is_empty());
+    assert_eq!(custom, Custom::default());
     for (i, action) in ACTIONS.iter().enumerate() {
         assert_eq!(Action::from_id(&action.id()), Some(*action));
         assert!(!ACTIONS[i + 1..].iter().any(|a| a.id() == action.id()));

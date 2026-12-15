@@ -489,13 +489,15 @@ fn draw_row(
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = if row.setting.control() == SettingControl::Color {
-                let name = ellipsize(frame, row.setting.label(), app.fonts.ui, room);
+                let name = ellipsize(frame, &label, app.fonts.ui, room);
                 let area = Rect::new(x, top.y, room, top.h).intersect(clip);
                 ui_text(frame, app, x, top, &name, p.text, area)
             } else {
-                ui_text(frame, app, x, top, row.setting.label(), p.text, clip)
+                ui_text(frame, app, x, top, &label, p.text, clip)
             };
-            draw_reset(app, frame, row.setting, (end, top), clip);
+            if show_reset {
+                draw_reset(app, frame, row.setting, (end, top), clip);
+            }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
                 Setting::ThemeColor(key) => {
@@ -574,8 +576,10 @@ fn draw_row(
             }
         }
         _ => {
-            let end = ui_text(frame, app, x, label_row, row.setting.label(), p.text, clip);
-            draw_reset(app, frame, row.setting, (end, label_row), clip);
+            let end = ui_text(frame, app, x, label_row, &label, p.text, clip);
+            if show_reset {
+                draw_reset(app, frame, row.setting, (end, label_row), clip);
+            }
             if let Some(error) = error {
                 let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);

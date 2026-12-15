@@ -1619,7 +1619,7 @@ fn place_split_rows(l: &mut Layout, preview_top: bool, first: f32) {
 }
 
 #[cfg(test)]
-mod tests {
+mod window_tests {
     use super::*;
 
     #[test]

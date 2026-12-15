@@ -122,6 +122,7 @@ fn images_open_as_previews_decoded_in_the_background() {
         paths: vec![root.join("red.jpg")],
         rescan: false,
         git: false,
+        git_config: false,
         repository: false,
     });
     app.wait_for_images();

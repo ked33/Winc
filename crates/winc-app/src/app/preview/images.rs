@@ -348,7 +348,7 @@ impl App {
                 let Some(path) = doc.path.clone() else {
                     return;
                 };
-                Box::new(move || image::load_tab(&path))
+                Box::new(move || super::markdown::load_picture_file(&path))
             };
         self.preview.images.pending.insert(key);
         let (sender, proxy) = (self.preview.images.sender.clone(), self.link.proxy.clone());

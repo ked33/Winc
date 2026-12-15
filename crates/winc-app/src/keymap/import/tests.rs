@@ -16,12 +16,7 @@ fn write(path: &Path, text: &str) {
 }
 
 fn keys(custom: &Custom, action: Action) -> Option<Vec<String>> {
-    let keys = custom.keys(action)?;
-    Some(
-        keys.iter()
-            .map(|&(a, b)| binding_spec(a, b, Os::Mac))
-            .collect(),
-    )
+    custom.to_config(Os::Mac).remove(action.id())
 }
 
 /// 自定方案沿继承链合入：下层改过的操作取代上层的，没有键的操作去掉全部键，认不出的操作跳过。
@@ -56,10 +51,10 @@ fn idea_keymaps_follow_their_parents() {
   </action>
 </keymap>"#,
     );
-    let imported = idea::read(&dir, Os::Mac).unwrap();
+    let imported = idea::read(&dir, None, Os::Mac).unwrap();
     assert_eq!(imported.preset, Preset::Idea);
     // 认不出的操作和左键的鼠标快捷键跳过；中键、侧键的鼠标快捷键导入（#1049）。
-    assert_eq!(imported.skipped, 2);
+    assert_eq!(imported.skipped.len(), 2);
     let custom = &imported.custom;
     assert_eq!(keys(custom, Action::QuickOpen).unwrap(), ["cmd+p"]);
     assert_eq!(keys(custom, Action::Format).unwrap(), ["ctrl+alt+f"]);
@@ -84,23 +79,23 @@ fn idea_keymaps_follow_their_parents() {
         &default.join("options/keymap.xml"),
         r#"<component name="KeymapManager"><active_keymap name="VSCode OSX"/></component>"#,
     );
-    let imported = idea::read(&default, Os::Mac).unwrap();
+    let imported = idea::read(&default, None, Os::Mac).unwrap();
     assert_eq!(imported.preset, Preset::VsCode);
-    assert!(imported.custom.is_empty());
+    assert!(imported.custom == Custom::default());
     // 改自 Eclipse 方案的也能导入（#1063）。
     write(
         &default.join("options/keymap.xml"),
         r#"<component name="KeymapManager"><active_keymap name="Eclipse (Mac OS X)"/></component>"#,
     );
     assert_eq!(
-        idea::read(&default, Os::Mac).unwrap().preset,
+        idea::read(&default, None, Os::Mac).unwrap().preset,
         Preset::Eclipse
     );
     write(
         &default.join("options/keymap.xml"),
         r#"<component name="KeymapManager"><active_keymap name="Emacs"/></component>"#,
     );
-    assert!(idea::read(&default, Os::Mac).is_err());
+    assert!(idea::read(&default, None, Os::Mac).is_err());
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&default);
 }
@@ -127,7 +122,7 @@ fn vscode_keybindings_add_and_remove_keys() {
     );
     let imported = vscode::read(&dir, Os::Mac).unwrap();
     assert_eq!(imported.preset, Preset::VsCode);
-    assert_eq!(imported.skipped, 2);
+    assert_eq!(imported.skipped.len(), 2);
     let custom = &imported.custom;
     assert_eq!(keys(custom, Action::QuickOpen).unwrap(), ["cmd+e"]);
     assert_eq!(keys(custom, Action::Format).unwrap(), Vec::<String>::new());
@@ -151,7 +146,7 @@ fn vscode_keybindings_add_and_remove_keys() {
     // 没有 `keybindings.json`：只换用 VS Code 方案；格式不对时说明原因。
     let empty = scratch("vscode-empty");
     let imported = vscode::read(&empty, Os::Mac).unwrap();
-    assert!(imported.preset == Preset::VsCode && imported.custom.is_empty());
+    assert!(imported.preset == Preset::VsCode && imported.custom == Custom::default());
     write(&empty.join("keybindings.json"), "{ \"key\": 1 }");
     assert!(vscode::read(&empty, Os::Mac).is_err());
     let _ = std::fs::remove_dir_all(&dir);
@@ -200,7 +195,7 @@ fn insert_line_command_ids_are_recognized() {
             "editor.action.insertLineBefore",
         ),
     ] {
-        assert_eq!(ids::from_idea(idea), Some(action));
-        assert_eq!(ids::from_vscode(vscode), Some(action));
+        assert_eq!(ids::from_idea(idea), [action]);
+        assert_eq!(ids::from_vscode(vscode), [action]);
     }
 }

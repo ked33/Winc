@@ -5,6 +5,12 @@ use winc_editor::PreviewMode;
 
 use super::*;
 
+fn with_caret(app: &App) -> String {
+    let mut text = doc_text(app);
+    text.insert(app.live_caret_source().unwrap(), '|');
+    text
+}
+
 mod anchor_checks;
 mod appearance;
 mod background;

@@ -205,6 +205,7 @@ impl App {
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(pos);
         let units = view.row_x_units(side, line, col, tab_width);
+        let before = doc.scroll_line;
         set_scroll_line(doc, (doc.scroll_line + lines).max(0.0));
         self.diff_scroll_to(index, side, (line, col), units);
         self.glide_scroll(before);
