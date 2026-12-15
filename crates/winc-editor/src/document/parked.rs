@@ -232,6 +232,10 @@ impl Document {
                 selection: self.selection,
                 goal_cell: self.goal_cell,
                 scroll: self.scroll_anchor(),
+                mapped: self
+                    .hex
+                    .as_ref()
+                    .map(|_| (self.revision, self.folds.generation(), self.scroll_line)),
                 scroll_x: self.scroll_x,
                 ..View::default()
             },

@@ -177,10 +177,7 @@ fn unsaved_changes_are_compared_with_the_saved_version() {
     app.new_file();
     app.run(Command::Insert("草稿".into()));
     app.run_action(Action::CompareWithSaved);
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some("「untitled」尚未保存过")
-    );
+    assert_eq!(app.status.message.as_deref(), Some("「草稿」尚未保存过"));
     app.clipboard.copied = Some("定稿".into());
     app.run_action(Action::CompareWithClipboard);
     assert_eq!(active_view(&app).new.path, None);

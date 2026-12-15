@@ -563,8 +563,8 @@ fn shoot_search_no_results() {
 fn right_clicking_a_search_result_offers_its_menu() {
     crate::app::snapshot::use_vscode_keys();
     use MenuCommand::{
-        Copy, CopyFileName, CopyPath, CopyRelativePath, DismissResult, OpenFiles, ReplaceResult,
-        RevealInTree,
+        Copy, CopyFileName, CopyPath, CopyRelativePath, DismissResult, OpenFiles,
+        OpenSearchInEditor, ReplaceResult, RevealInTree,
     };
 
     let dir = search_folder("result-menu");
@@ -603,7 +603,8 @@ fn right_clicking_a_search_result_offers_its_menu() {
             CopyRelativePath,
             CopyFileName,
             RevealInTree,
-            DismissResult
+            DismissResult,
+            OpenSearchInEditor
         ]
     );
     app.run_menu_command(CopyRelativePath);
@@ -632,7 +633,10 @@ fn right_clicking_a_search_result_offers_its_menu() {
     // 匹配行：复制的是原来的整行（预览去掉了行首空白），不带行尾。
     let found = row_of(&app, ResultRow::Match(2, 0)).unwrap();
     click_row(&mut app, found);
-    assert_eq!(commands(&app), [OpenFiles, Copy, DismissResult]);
+    assert_eq!(
+        commands(&app),
+        [OpenFiles, Copy, DismissResult, OpenSearchInEditor]
+    );
     app.run_menu_command(Copy);
     assert_eq!(
         app.clipboard.copied.as_deref(),
@@ -670,7 +674,13 @@ fn right_clicking_a_search_result_offers_its_menu() {
     click_row(&mut app, found);
     assert_eq!(
         commands(&app),
-        [OpenFiles, Copy, ReplaceResult(false), DismissResult]
+        [
+            OpenFiles,
+            Copy,
+            ReplaceResult(false),
+            DismissResult,
+            OpenSearchInEditor
+        ]
     );
     let file = row_of(&app, ResultRow::File(1)).unwrap();
     click_row(&mut app, file);
@@ -683,7 +693,8 @@ fn right_clicking_a_search_result_offers_its_menu() {
             CopyFileName,
             RevealInTree,
             ReplaceResult(true),
-            DismissResult
+            DismissResult,
+            OpenSearchInEditor
         ]
     );
     let cargo = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();

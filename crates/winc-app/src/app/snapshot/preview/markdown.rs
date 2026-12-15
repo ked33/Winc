@@ -36,18 +36,14 @@ fn markdown_files_get_the_three_way_switch() {
     assert!(!doc.readonly && !doc.shows_text() && doc.edits_text());
     assert!(app.markdown_live());
     assert_eq!(app.preview.markdown.area, app.layout.editor);
-    // 预览复用同一个可点击的锁菜单；锁定后仍能从这里解锁，不因编辑被禁用而消失。
+    // 只看预览时点击直接切换临时锁，不能改动文档本身的只读状态。
     for locked in [true, false] {
         let rect = lock_button(&app);
         super::click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
-        let menu = app.overlays.context_menu.as_ref().expect("只读菜单");
-        assert!(
-            menu.entries
-                .contains(&MenuEntry::Item(MenuCommand::ReadOnly(locked), true))
-        );
-        app.run_menu_command(MenuCommand::ReadOnly(locked));
         settle(&mut app);
-        assert_eq!(app.editor.active().unwrap().is_locked(), locked);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.is_preview_locked(), locked);
+        assert!(!doc.is_locked());
         assert_eq!(app.markdown_live(), !locked);
         lock_button(&app);
     }
@@ -55,7 +51,17 @@ fn markdown_files_get_the_three_way_switch() {
     paint(&mut app);
     assert!(!app.editor.active().unwrap().readonly);
     assert_eq!(app.preview.markdown.area, Rect::default());
-    lock_button(&app);
+    // 源码模式仍由菜单锁定整份文档。
+    for locked in [true, false] {
+        let rect = lock_button(&app);
+        super::click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        let menu = app.overlays.context_menu.as_ref().expect("只读菜单");
+        let command = MenuCommand::ReadOnly(locked);
+        assert!(menu.entries.contains(&MenuEntry::Item(command, true)));
+        app.run_menu_command(command);
+        paint(&mut app);
+        assert_eq!(app.editor.active().unwrap().is_locked(), locked);
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -576,7 +582,18 @@ fn split_markdown_clips_the_heading_above_the_body() {
             .iter()
             .any(|&pixel| pixel != background)
     };
-    assert!(!(top..body).any(ink));
+    if let Some(y) = (top..body).find(|&y| ink(y)) {
+        let first = x
+            .clone()
+            .find(|&x| image.pixels[y * width + x] != background);
+        let last = x
+            .clone()
+            .rfind(|&x| image.pixels[y * width + x] != background);
+        panic!(
+            "unexpected ink at {first:?}..{last:?}, y={y} in {x:?} x {top}..{body}, scroll={}",
+            app.preview.markdown.scroll()
+        );
+    }
     assert!((body..body + (100.0 * SCALE) as usize).any(ink));
 }
 

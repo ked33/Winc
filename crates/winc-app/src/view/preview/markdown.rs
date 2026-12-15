@@ -577,7 +577,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
     // 分栏时将正文裁剪到上边距以下，保留整个预览区域用于定位和绘制滚动条。
-    let body = if area == app.layout.editor {
+    let body = if area == app.layout.markdown_content() {
         area
     } else {
         Rect::new(area.x, area.y + pad, area.w, (area.h - pad).max(0.0))
@@ -1418,14 +1418,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 cut.w <= 0.0 || cut.h <= 0.0
             })
     }) {
-        frame.rect_clipped(bar, 1.0, p.accent.alpha(0.7), area);
+        frame.rect_clipped(bar, 1.0, p.accent.alpha(0.7), body);
     }
     // 分栏时在预览的文字中同一位置画出编辑区的光标，与编辑区的光标一同闪烁。
     if let Some(point) = mirrored.filter(|_| app.blink.visible) {
         let (x, y, h) = displayed(point);
         let pinned = y != point.1;
         let bar = Rect::new(left + x - 1.0, area.y - scroll + y + 1.0, 2.0, h - 2.0);
-        let clip = table::caret_clip(area, sticky.as_ref(), left + x, pinned);
+        let clip = table::caret_clip(body, sticky.as_ref(), left + x, pinned);
         crate::view::editor::caret_stroke(frame, bar, ColorKey::MarkdownCaret.get(p), clip);
     }
     if let Some(trace) = &mut trace {

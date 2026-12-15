@@ -601,12 +601,15 @@ impl App {
         }
     }
 
-    /// 源代码行按绘制时的精度记录，避免像素取整触发反向同步。
+    /// 保留原始行内偏移；只有判断源码是否移动时才对齐到绘制像素。
     pub(super) fn markdown_sync_position(&self) -> Option<(DocumentId, f64, f32)> {
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        let row = drawn_scroll_line(doc.scroll_line, self.fonts.line_height);
-        Some((doc.id, row, md.layout.as_ref()?.height() - md.area.h))
+        Some((
+            doc.id,
+            doc.scroll_line,
+            md.layout.as_ref()?.height() - md.area.h,
+        ))
     }
 
     fn markdown_scroll_map(&self) -> Option<SplitScroll<'_>> {
@@ -641,13 +644,22 @@ impl App {
             self.preview.markdown.synced = Some(now);
             return;
         }
-        if self.preview.markdown.synced == Some(now) {
+        // 目录补排后多个条目可能都对应同一行源码，不能因绘制时的舍入丢掉预览锚点。
+        let drawn = |line| drawn_scroll_line(line, self.fonts.line_height);
+        if self
+            .preview
+            .markdown
+            .synced
+            .is_some_and(|(id, old, bottom)| {
+                id == now.0 && bottom == now.2 && drawn(old) == drawn(row)
+            })
+        {
             return;
         }
         let Some(map) = self.markdown_scroll_map() else {
             return;
         };
-        let y = if map.max > 0.0 && row >= drawn_scroll_line(map.max, self.fonts.line_height) {
+        let y = if map.max > 0.0 && drawn(row) >= drawn(map.max) {
             self.preview.markdown.max_scroll()
         } else {
             map.y_at(row)

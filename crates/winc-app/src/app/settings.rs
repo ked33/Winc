@@ -325,6 +325,7 @@ impl App {
             crate::winc::SettingsTarget::Setting(setting) => {
                 self.settings_show_page(setting.page());
                 self.settings.selected = setting;
+                self.reveal_selected_color_group();
                 self.settings.keyboard = true;
                 self.settings_scroll_into_view();
             }
@@ -729,15 +730,8 @@ impl App {
         {
             self.settings.selected = before;
         }
-        if !self.settings_searching()
-            && let Setting::ThemeColor(key) = self.settings.selected
-        {
-            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
-                .iter()
-                .position(|group| *group == key.group())
-                .unwrap_or(0);
-        }
         if !self.settings_searching() {
+            self.reveal_selected_color_group();
             if let Some(index) = self.settings.listed.plugin_page {
                 if self.settings.selected.page() != SettingsPage::Plugins {
                     self.settings.selected = Setting::PluginHeader(index);
@@ -776,6 +770,15 @@ impl App {
         self.request_redraw();
     }
 
+    fn reveal_selected_color_group(&mut self) {
+        if let Setting::ThemeColor(key) = self.settings.selected {
+            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
+                .iter()
+                .position(|group| *group == key.group())
+                .unwrap_or(0);
+        }
+    }
+
     /// 切换到 `page`，并选中该页的第一项。
     ///
     /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
@@ -789,12 +792,7 @@ impl App {
         self.close_plugin_settings();
         self.settings.plugin_list_scroll = None;
         self.settings.before_search = None;
-        if let Setting::ThemeColor(key) = self.settings.selected {
-            self.settings.listed.color_group = crate::theme::colors::ColorGroup::ALL
-                .iter()
-                .position(|group| *group == key.group())
-                .unwrap_or(0);
-        }
+        self.reveal_selected_color_group();
         self.settings.key_spot = None;
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {

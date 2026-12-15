@@ -18,7 +18,7 @@ fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
 }
 
 #[test]
-fn preview_mode_keys_are_listed_in_both_presets() {
+fn preview_mode_keys_are_listed_in_all_presets() {
     for os in ALL_OS {
         let mods = Mods::ALT
             | if os == Os::Mac {
@@ -44,10 +44,16 @@ fn preview_mode_keys_are_listed_in_both_presets() {
                     "{os:?} {preset:?}"
                 );
                 assert!(action.in_palette());
+                let mut expected = vec![stroke.label(os)];
+                if preset == Preset::VsCode && action == Action::ShowPreviewSplit {
+                    let chord = if os == Os::Mac { "cmd+k v" } else { "ctrl+k v" };
+                    expected.push(binding_label(parse_spec(chord).unwrap(), os));
+                }
                 assert!(
-                    settings.iter().flat_map(|(_, rows)| rows).any(|row| {
-                        row.action() == Some(action) && row.keys == [stroke.label(os)]
-                    })
+                    settings
+                        .iter()
+                        .flat_map(|(_, rows)| rows)
+                        .any(|row| { row.action() == Some(action) && row.keys == expected })
                 );
             }
         }
@@ -709,6 +715,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
         JoinLines,
         ExpandSelection,
         ShrinkSelection,
+        SelectLine,
         AddCursorAbove,
         AddCursorBelow,
         AddNextOccurrence,

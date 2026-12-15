@@ -469,7 +469,7 @@ fn an_install_notice_does_not_follow_a_renamed_document() {
             id,
             path: path.clone(),
             language: "go",
-            folder: None,
+            folder: app.editor.root().map(Path::to_path_buf),
             configured: None,
             plugin: false,
             platform: None,

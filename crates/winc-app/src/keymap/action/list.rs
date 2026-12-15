@@ -353,7 +353,6 @@ pub const ACTIONS: &[Action] = {
         RenameTerminal,
         CloseTerminal,
         CloseOtherTerminals,
-        NewEditorTerminal,
         NextTerminal,
         PreviousTerminal,
         SplitTerminal,

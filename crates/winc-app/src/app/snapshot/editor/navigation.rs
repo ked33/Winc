@@ -491,7 +491,9 @@ fn back_and_forward_retrace_jumps() {
     app.track_navigation();
     app.goto_line("150");
     app.track_navigation();
-    app.goto_line("153");
+    // 明确转到行号会强制新增历史项；这里模拟普通的近距离光标移动。
+    let nearby = app.editor.active().unwrap().text().line_start(152);
+    app.select(nearby, nearby);
     app.track_navigation();
 
     app.navigate(false);

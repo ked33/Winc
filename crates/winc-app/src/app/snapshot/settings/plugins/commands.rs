@@ -187,6 +187,11 @@ fn nearest_markers_are_looked_up_above_the_file_before_the_command_runs() {
     let file = nested.join("a.ts");
     winc_backend::fs::write(&file, "x").unwrap();
     let mut app = app_with(&dir, false);
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&file);
     enable(
         &mut app,

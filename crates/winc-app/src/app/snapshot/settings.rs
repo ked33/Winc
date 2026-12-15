@@ -581,8 +581,9 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
         click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
         paint(app);
     };
-    // 语言、外观三段、主题、四个模块的开关和「继续」，没有开始操作。
-    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 4 + 1);
+    // 语言、外观三段、主题、五个模块的开关和「继续」，没有开始操作。
+    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 5 + 1);
+    assert!(has(&app, StartAction::Module(Module::Plugins)));
     assert!(!has(&app, StartAction::Settings));
     // 各控件的右端对齐在同一条线上。
     let right = |app: &App, wanted: StartAction| {

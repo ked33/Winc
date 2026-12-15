@@ -92,6 +92,11 @@ fn setup_cpp_app(dir: &Path, dark: bool) -> App {
     winc_backend::fs::write(&note_txt, b"notes\n").unwrap();
 
     let mut app = app_with(dir, dark);
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_project(Some(dir.join("project.winc")));
     app.open_path(&main_cpp);
     app.config.plugins_enabled = Some(true);
     app.config.terminal_enabled = Some(true);
