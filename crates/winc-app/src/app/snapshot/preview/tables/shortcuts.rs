@@ -71,9 +71,9 @@ fn save_binding(app: &mut App, action: Action, key: Option<Stroke>) {
     assert!(
         app.keys_layout()
             .rows()
-            .any(|(_, row)| row.action == action)
+            .any(|(_, row)| row.action() == Some(action))
     );
-    app.click_keys_part(SettingsPart::KeyRow(action));
+    app.click_keys_part(SettingsPart::KeyRow(crate::keymap::RowId::Action(action)));
     while !app.settings.key_edit.as_ref().unwrap().keys.is_empty() {
         app.click_keys_part(SettingsPart::KeyRemove(0));
     }
@@ -404,7 +404,7 @@ fn table_and_text_insertions_share_a_saved_key_in_either_order_and_after_reload(
         for action in order {
             app.open_settings();
             app.settings_show_page(SettingsPage::Keys);
-            app.click_keys_part(SettingsPart::KeyRow(action));
+            app.click_keys_part(SettingsPart::KeyRow(crate::keymap::RowId::Action(action)));
             app.key_edit_stroke(key);
             assert!(app.key_edit_conflicts().is_empty());
             app.click_keys_part(SettingsPart::KeySave);

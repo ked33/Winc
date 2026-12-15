@@ -16,7 +16,7 @@ fn write(path: &Path, text: &str) {
 }
 
 fn keys(custom: &Custom, action: Action) -> Option<Vec<String>> {
-    custom.to_config(Os::Mac).remove(action.id())
+    custom.to_config(Os::Mac).remove(&action.id())
 }
 
 /// 自定方案沿继承链合入：下层改过的操作取代上层的，没有键的操作去掉全部键，认不出的操作跳过。

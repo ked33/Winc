@@ -1874,13 +1874,21 @@ impl App {
             && let Some(laid) = md.layout.as_ref()
         {
             md.deferred_selection = None;
-            md.selection = Some((0, laid.chars()));
+            let next = md
+                .selection
+                .and_then(|(a, b)| {
+                    let (from, to) = (a.min(b), a.max(b));
+                    let range = laid.code_range(from, to)?;
+                    ((from, to) != range).then_some(range)
+                })
+                .unwrap_or((0, laid.chars()));
+            md.selection = Some(next);
         } else {
             self.finish_deferred_markdown_selection();
         }
     }
 
-    /// 选中预览中的全部文字（⌘A）；首次排版尚未完成时等到全文可用。
+    /// 在代码块内先选中代码，再选中全文；首次排版尚未完成时等到全文可用。
     pub(crate) fn markdown_select_all(&mut self) {
         self.preview.markdown.deferred_selection = None;
         self.preview.markdown.pending_select_all = true;

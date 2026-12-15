@@ -272,7 +272,7 @@ impl App {
         let groups = self.plugin_input_groups();
         let installed = self.settings.listed.plugins;
         if !commands.is_empty() || !dialogs.is_empty() || !groups.is_empty() || installed != 0 {
-            let query = needle(&query);
+            let query = needle(query);
             let context = self.plugin_command_context();
             let mut added: Vec<_> = commands
                 .iter()

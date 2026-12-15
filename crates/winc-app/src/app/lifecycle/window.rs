@@ -1180,10 +1180,18 @@ impl App {
     /// 立即同步绘制一帧，不等待下一轮事件循环，画法与平常的一帧相同（见 `App::prepare_frame`）。
     pub(in crate::app) fn paint_now(&mut self) {
         self.prepare_frame();
+        if let Some(diagnostics) = &mut self.frame.window_diagnostics {
+            diagnostics.mark_synchronous();
+        }
         if let Some(mut renderer) = self.frame.renderer.take() {
             self.declare_base(&mut renderer);
-            self.draw_scrolled(&mut renderer);
+            let drawn = self.draw_scrolled(&mut renderer);
             self.frame.renderer = Some(renderer);
+            if drawn {
+                self.finish_window_diagnostic_activity();
+            }
+        } else {
+            self.end_markdown_diagnostic_frame(None);
         }
     }
 
@@ -1298,8 +1306,12 @@ impl App {
             let searching = self.bars.find.open
                 || self.bars.find.pending_jump.is_some()
                 || self.vim_highlights();
-            self.frame.dirty |=
-                self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
+            // 表格中的查找不推进文本结果：此时不按文本搜索的完成状态要求下一帧。
+            let table = self.table_find_subject()
+                && (self.bars.find.open || self.preview.table_search.has_pending());
+            self.frame.dirty |= self.caches.highlight_pending
+                || (searching && !table && !self.bars.search.is_complete())
+                || self.table_find_scanning();
             // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
             self.frame.dirty |= self.terminal_find_tick();
         }
