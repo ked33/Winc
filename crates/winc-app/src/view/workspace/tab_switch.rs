@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::top_bar::file_name_color;
+use super::top_bar::{MODIFIED_DOT_SIZE, draw_modified_dot, file_name_color};
 use super::*;
 use crate::app::{PICKER_ICON_X, PICKER_TEXT_X};
 
@@ -42,9 +42,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let name = doc.name();
         let right = row.right() - 12.0;
         let name_x = row.x + PICKER_TEXT_X;
-        let shown_name = ellipsize(frame, &name, app.fonts.ui, (right - name_x).max(0.0));
+        // 先给未保存标记留出间距和直径，长文件名截短后也能看见标记。
+        let dirty = doc.is_dirty();
+        let dot_room = if dirty { 6.0 + MODIFIED_DOT_SIZE } else { 0.0 };
+        let name_room = (right - name_x - dot_room).max(0.0);
+        let shown_name = ellipsize(frame, &name, app.fonts.ui, name_room);
         let color = file_name_color(app, doc, p.text);
-        ui_text(frame, app, name_x, row, &shown_name, color, card);
+        let name_end = ui_text(frame, app, name_x, row, &shown_name, color, card);
+        let label_end = name_end + dot_room;
+        if dirty && label_end <= right {
+            let x = label_end - MODIFIED_DOT_SIZE / 2.0;
+            draw_modified_dot(frame, p, (x, cy), card);
+        }
 
         // 所在目录：工作区内的写相对路径，工作区外的写完整路径。
         let parent = doc.path.as_deref().and_then(Path::parent);
@@ -52,8 +61,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             Some(root) => dir.strip_prefix(root).unwrap_or(dir).display().to_string(),
             None => dir.display().to_string(),
         });
-        let name_w = frame.measure(Font::ui(app.fonts.ui), &shown_name);
-        let dir_x = name_x + name_w + 8.0;
+        let dir_x = label_end + 8.0;
         if let Some(folder) = folder.filter(|f: &String| !f.is_empty())
             && right - dir_x > 20.0
         {

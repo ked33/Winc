@@ -20,6 +20,51 @@ fn tab_point(app: &App, index: usize) -> (f32, f32) {
 }
 
 #[test]
+fn recent_tabs_show_unsaved_dots_after_names_until_saved_or_undone() {
+    let dir = sample_folder("tabs-switch-modified");
+    let long = dir.join("src").join(format!("{}.txt", "W".repeat(80)));
+    std::fs::write(&long, "text").unwrap();
+    let mut app = app_with(&dir.join("a.txt"), true);
+    // 用独立的主题色区分标记、文件名和目录文字。
+    let dot = Color::hex(0xef17ac);
+    Arc::make_mut(&mut app.palette).modified_dot = dot;
+    let short = app.editor.active().unwrap().id;
+    app.run(Command::Insert("draft".into()));
+    app.open_path(&long);
+    app.run(Command::Insert("edit".into()));
+    app.switch_tab(true);
+    let layout = app.tab_switch_layout().unwrap();
+    let (hovered, _) = layout.rows().next().unwrap();
+    let (selected, _) = layout.rows().nth(1).unwrap();
+    app.on_mouse_move(hovered.x + 24.0, hovered.y + hovered.h / 2.0);
+    paint(&mut app);
+
+    let width = app.fonts().measure(Font::ui(app.fonts.ui), "a.txt");
+    let short_dot = (
+        selected.x + PICKER_TEXT_X + width + 9.0,
+        selected.y + selected.h / 2.0,
+    );
+    // 截短后的名字仍给圆点留出位置，不越过右侧内边距。
+    let long_dot = |app: &App| {
+        (13..40).any(|offset| {
+            let point = (hovered.right() - offset as f32, hovered.y + hovered.h / 2.0);
+            near(pixel(app, point), dot)
+        })
+    };
+    assert!(near(pixel(&app, short_dot), dot));
+    assert!(long_dot(&app));
+
+    app.close_tab_switch();
+    app.run(Command::Undo);
+    app.save_tab(short, true);
+    app.switch_tab(true);
+    paint(&mut app);
+    assert!(!near(pixel(&app, short_dot), dot));
+    assert!(!long_dot(&app));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn recent_tab_hover_and_middle_close_preserve_keyboard_selection() {
     let dir = sample_folder("tabs-switch-hover");
     let mut app = app_with(&dir.join("a.txt"), false);

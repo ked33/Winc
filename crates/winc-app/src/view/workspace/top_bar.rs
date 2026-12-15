@@ -723,8 +723,7 @@ fn draw_tab(
         }
     }
     if doc.is_dirty() && !hovered {
-        let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
-        frame.rect_clipped(dot, 3.0, p.modified_dot, view);
+        draw_modified_dot(frame, p, center(close), view);
     } else if doc.is_pinned() {
         // 固定的标签在关闭按钮的位置显示图钉，点击取消固定。
         let on = app.pointer.hover == Hover::Tab(index, true);
@@ -749,6 +748,20 @@ fn draw_tab(
         close,
         elided: label.elided,
     }
+}
+
+/// 标签栏和标签页切换列表中未保存标记的直径（逻辑像素）。
+pub(super) const MODIFIED_DOT_SIZE: f32 = 6.0;
+
+pub(super) fn draw_modified_dot(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    (x, y): (f32, f32),
+    clip: Rect,
+) {
+    let radius = MODIFIED_DOT_SIZE / 2.0;
+    let dot = Rect::new(x - radius, y - radius, MODIFIED_DOT_SIZE, MODIFIED_DOT_SIZE);
+    frame.rect_clipped(dot, radius, p.modified_dot, clip);
 }
 
 /// 标签和标签页切换列表中文件名的颜色：文件有 Git 状态时用该状态的颜色（与文件树相同），否则
