@@ -362,6 +362,7 @@ impl App {
             MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
             LatexFocusMode => self.settings_toggle(crate::layout::Setting::LatexFocus),
             MarkdownPastePlain => self.paste_plain(),
+            MarkdownCopyPlain => return self.copy_markdown_plain(),
             MarkdownTypewriterMode => {
                 self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
             }
@@ -1120,6 +1121,9 @@ impl App {
                 if !self.markdown_writing() {
                     return Some(t!("cmd-unavailable-markdown"));
                 }
+            }
+            Action::MarkdownCopyPlain if !(self.markdown_live() || self.markdown_focused()) => {
+                return Some(t!("cmd-unavailable-markdown-preview"));
             }
             Action::LatexFocusMode if !self.writes_source(winc_editor::PreviewKind::Latex) => {
                 return Some(t!("cmd-unavailable-latex-source"));

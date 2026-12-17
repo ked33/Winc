@@ -165,6 +165,7 @@ pub const ACTIONS: &[Action] = {
         LatexFocusMode,
         MarkdownTypewriterMode,
         MarkdownPastePlain,
+        MarkdownCopyPlain,
         InsertLineBelow,
         InsertLineAbove,
         DeleteLine,

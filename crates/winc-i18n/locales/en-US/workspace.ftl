@@ -696,6 +696,7 @@ cmd-unavailable-git-log-list = Select a commit in the Git log
 cmd-unavailable-non-repository = Open a folder without a Git repository
 cmd-unavailable-running-config = No run configuration is running
 cmd-unavailable-markdown = Open a Markdown document
+cmd-unavailable-markdown-preview = Switch to the Markdown preview first
 cmd-unavailable-markdown-table-insert = Use the table row insertion commands here
 cmd-unavailable-markdown-table = Place the caret in an editable Markdown table
 cmd-unavailable-markdown-keys = Requires a Markdown editing context with shortcuts enabled

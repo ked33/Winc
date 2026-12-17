@@ -155,6 +155,7 @@ impl Action {
             LatexFocusMode => t!("cmd-latex-focus-mode"),
             MarkdownTypewriterMode => t!("cmd-markdown-typewriter-mode"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
+            MarkdownCopyPlain => t!("cmd-markdown-copy-plain"),
             DeleteLine => t!("cmd-delete-line"),
             DeleteAllLeft => t!("cmd-delete-all-left"),
             CursorLeft => t!("cmd-cursor-left"),

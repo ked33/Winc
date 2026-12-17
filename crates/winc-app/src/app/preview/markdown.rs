@@ -56,6 +56,7 @@ pub(crate) mod minimap;
 mod numbers;
 mod paste;
 mod places;
+mod plain;
 pub(crate) mod resize;
 mod rule;
 mod scroll;

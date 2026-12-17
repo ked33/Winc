@@ -133,6 +133,7 @@ cmd-markdown-focus-mode = Markdown：切换专注模式
 cmd-latex-focus-mode = LaTeX：切换专注模式
 cmd-markdown-typewriter-mode = Markdown：切换打字机模式
 cmd-markdown-paste-plain = Markdown：粘贴为纯文本
+cmd-markdown-copy-plain = Markdown：复制纯文本
 cmd-insert-line-below = 在下方插入行
 cmd-insert-line-above = 在上方插入行
 cmd-delete-line = 删除行

@@ -132,6 +132,7 @@ impl Action {
             | LatexFocusMode
             | MarkdownTypewriterMode
             | MarkdownPastePlain
+            | MarkdownCopyPlain
             | DeleteLine
             | DeleteAllLeft
             | CursorLeft

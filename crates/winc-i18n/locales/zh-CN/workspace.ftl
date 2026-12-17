@@ -593,6 +593,7 @@ cmd-unavailable-git-log-list = 请先在 Git 日志中选择提交
 cmd-unavailable-non-repository = 请先打开尚未初始化 Git 的目录
 cmd-unavailable-running-config = 当前没有正在运行的配置
 cmd-unavailable-markdown = 请先打开 Markdown 文档
+cmd-unavailable-markdown-preview = 请先切换到 Markdown 预览
 cmd-unavailable-markdown-table-insert = 表格内请使用插入行命令
 cmd-unavailable-markdown-table = 请将光标放入可编辑的 Markdown 表格
 cmd-unavailable-markdown-keys = 需要 Markdown 编辑上下文及快捷键支持

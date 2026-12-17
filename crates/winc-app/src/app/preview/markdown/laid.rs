@@ -1278,6 +1278,65 @@ impl Laid {
         out
     }
 
+    /// 返回源码选区在排版结果中对应的可见纯文本：不含预览隐藏的 Markdown 标记，保留选中
+    /// 文字之间的换行。选区内没有可见文字（例如只选了图片或格式标记），或相关块没有完整的
+    /// 绘制项（已释放、仅排了目录视口或尚未精排）而无法准确映射时返回 `None`。
+    ///
+    /// 选区端点是源码中的字符下标；各段文字按 [`Span`] 映射回当前顶层块的范围。
+    pub(crate) fn plain_text(
+        &self,
+        rope: &ropey::Rope,
+        selection: winc_core::Selection,
+    ) -> Option<String> {
+        let len = rope.len_chars();
+        let (from, to) = (selection.from().min(len), selection.to().min(len));
+        if from >= to {
+            return None;
+        }
+        let (from_byte, to_byte) = (rope.char_to_byte(from), rope.char_to_byte(to));
+        let (mut first, mut last) = (usize::MAX, 0usize);
+        for (block, entry) in self.blocks.iter().enumerate() {
+            let Some(source_range) = self.ranges.get(block) else {
+                continue;
+            };
+            if source_range.end <= from_byte || to_byte <= source_range.start {
+                continue;
+            }
+            if !self.resolved(block) || entry.block.is_shed() || entry.block.virtualized {
+                return None;
+            }
+            let Some(&start) = self.starts.get(block) else {
+                continue;
+            };
+            for item in &entry.block.items {
+                let Item::Text {
+                    text,
+                    span: Some(span),
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                if span.source.is_none() {
+                    continue;
+                }
+                for (k, _) in text.char_indices().take(span.advances.len()).enumerate() {
+                    let Some(local) = span.source_of(text, k) else {
+                        continue;
+                    };
+                    let at = source_range.start + local;
+                    if at < from_byte || to_byte <= at {
+                        continue;
+                    }
+                    let index = start + span.start + k;
+                    first = first.min(index);
+                    last = last.max(index + 1);
+                }
+            }
+        }
+        (first < last).then(|| self.text(first, last))
+    }
+
     /// 返回整份文字的字符数。
     pub(crate) fn chars(&self) -> usize {
         self.chars

@@ -133,6 +133,7 @@ cmd-markdown-focus-mode = Markdown: Toggle Focus Mode
 cmd-latex-focus-mode = LaTeX: Toggle Focus Mode
 cmd-markdown-typewriter-mode = Markdown: Toggle Typewriter Mode
 cmd-markdown-paste-plain = Markdown: Paste as Plain Text
+cmd-markdown-copy-plain = Markdown: Copy as Plain Text
 cmd-insert-line-below = Insert Line Below
 cmd-insert-line-above = Insert Line Above
 cmd-delete-line = Delete Line

@@ -40,7 +40,9 @@ controls in the left margin, using the same color without shifting heading text.
 unchanged directories are reused, and explicit projects and folder groups keep their roots.
 Markdown formatting commands are available in the context menu’s Format submenu, without a floating
 selection toolbar. Editable preview keeps inline formatting markers hidden and omits the source-line
-gutter; code-block line numbers remain configurable. Settings → General controls quitting after the
+gutter; code-block line numbers remain configurable. In the Markdown preview, Ctrl+C (⌘C on macOS)
+copies rendered plain text without Markdown markup; the normal Copy command remains bound to the same
+key and still handles source editing and fallback. Settings → General controls quitting after the
 last tab closes (enabled by default). Settings → Appearance provides separate layout/list, popup, and
 preview animation switches under the master animation switch. Settings → Editor → Cursor also provides
 an independent smooth cursor switch and Snappy/Gliding styles, shared by plain text, Markdown source,

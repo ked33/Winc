@@ -147,6 +147,7 @@ impl Action {
             LatexFocusMode => "LaTeX: Toggle Focus Mode",
             MarkdownTypewriterMode => "Markdown: Toggle Typewriter Mode",
             MarkdownPastePlain => "Markdown: Paste as Plain Text",
+            MarkdownCopyPlain => "Markdown: Copy as Plain Text",
             InsertLineBelow => "Insert Line Below",
             InsertLineAbove => "Insert Line Above",
             DeleteLine => "Delete Line",

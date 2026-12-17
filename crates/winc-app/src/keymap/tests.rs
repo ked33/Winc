@@ -401,6 +401,45 @@ fn markdown_insert_commands_are_configurable_without_global_bindings() {
     }
 }
 
+/// Markdown 预览的纯文本复制默认与普通复制共用 Ctrl+C（macOS 为 ⌘C）：预览中先执行前者，
+/// 普通复制仍保留在同一按键的回退列表里，在其他上下文照常生效。
+#[test]
+fn markdown_preview_plain_copy_shares_the_default_copy_shortcut() {
+    let action = Action::MarkdownCopyPlain;
+    assert!(action.markdown_only());
+    assert!(!action.edits_in_diff());
+    assert_eq!(Action::from_id("markdownCopyPlain"), Some(action));
+    assert_eq!(action.unbound_scope(), When::Markdown);
+    for os in ALL_OS {
+        let stroke = parse_spec(if os == Os::Mac { "cmd+c" } else { "ctrl+c" })
+            .unwrap()
+            .0;
+        for preset in Preset::ALL {
+            let table = preset.bindings(os);
+            let rows = page::rows(&table, os);
+            let own: Vec<_> = rows
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .filter(|row| row.action() == Some(action))
+                .collect();
+            assert_eq!(own.len(), 1, "{os:?} {preset:?}");
+            assert_eq!(own[0].when, When::Markdown);
+            assert_eq!(own[0].keys, vec![stroke.label(os)]);
+            for context in [Context::Markdown, Context::MarkdownTable] {
+                assert_eq!(
+                    lookup(&table, stroke, None, context),
+                    Lookup::Run(vec![action, Action::Copy]),
+                    "{os:?} {preset:?} {context:?}"
+                );
+            }
+            assert_eq!(
+                lookup(&table, stroke, None, Context::Editor),
+                Lookup::Run(vec![Action::Copy])
+            );
+        }
+    }
+}
+
 /// 已有表格的结构操作，以及对应的工具标识。
 const TABLE_ACTIONS: [(Action, &str); 7] = [
     (Action::MarkdownTableInsertRowAbove, "row-above"),

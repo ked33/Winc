@@ -209,6 +209,8 @@ pub enum Action {
     MarkdownTypewriterMode,
     /// Markdown 中粘贴为纯文本。
     MarkdownPastePlain,
+    /// Markdown 预览中复制选区显示的文字（纯文本，不含 Markdown 标记）。
+    MarkdownCopyPlain,
     /// 在光标所在行下方插入一行，不拆开原行。
     InsertLineBelow,
     /// 在光标所在行上方插入一行，不拆开原行。
@@ -681,6 +683,7 @@ impl Action {
                 | MarkdownFocusMode
                 | MarkdownTypewriterMode
                 | MarkdownPastePlain
+                | MarkdownCopyPlain
         )
     }
 
@@ -704,7 +707,10 @@ impl Action {
             When::MarkdownTable
         } else if matches!(
             self,
-            Action::MarkdownTaskList | Action::MarkdownContents | Action::MarkdownDivider
+            Action::MarkdownTaskList
+                | Action::MarkdownContents
+                | Action::MarkdownDivider
+                | Action::MarkdownCopyPlain
         ) {
             When::Markdown
         } else if matches!(self, Action::InsertLineBelow | Action::InsertLineAbove) {
@@ -836,7 +842,8 @@ impl Action {
             | MarkdownFocusMode
             | LatexFocusMode
             | MarkdownTypewriterMode
-            | MarkdownPastePlain => false,
+            | MarkdownPastePlain
+            | MarkdownCopyPlain => false,
             _ => self.group() == Group::Edit,
         }
     }

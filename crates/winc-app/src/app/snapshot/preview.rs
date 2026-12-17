@@ -20,6 +20,7 @@ mod block_menu;
 mod cache;
 mod code_fold;
 mod code_language;
+mod copy_plain;
 mod data_images;
 mod drag;
 mod drag_drop;
