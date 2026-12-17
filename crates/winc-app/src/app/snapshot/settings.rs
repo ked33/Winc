@@ -25,6 +25,7 @@ fn settings_is_a_modal_over_the_whole_window() {
 
     app.open_settings();
     assert!(app.settings.open);
+    assert_eq!(app.focus, Focus::SettingsSearch);
     // 设置不是标签：标签数量不变，当前文档仍是原来的文档。
     assert_eq!(app.editor.documents.len(), tabs);
     assert_eq!(app.editor.active().unwrap().name(), "a.txt");

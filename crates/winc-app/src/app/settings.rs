@@ -318,7 +318,7 @@ impl App {
     pub(crate) fn open_settings_local(&mut self, target: crate::winc::SettingsTarget) {
         self.open_settings_now();
         match target {
-            crate::winc::SettingsTarget::Default => {}
+            crate::winc::SettingsTarget::Default => self.focus_settings_search(),
             crate::winc::SettingsTarget::Page(page) => {
                 self.settings_show_page(page);
             }
