@@ -12,6 +12,9 @@ use crate::icons::Direction;
 
 mod crumbs;
 
+#[cfg(test)]
+mod tests;
+
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
 const CRUMB_GAP: f32 = 22.0;
 
@@ -402,6 +405,41 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     Some(tip)
 }
 
+fn word_label(total: usize, selected: usize) -> String {
+    match selected {
+        0 => t!("workspace-status-words", count = total),
+        selected => t!(
+            "workspace-status-words-selected",
+            selected = selected,
+            count = total
+        ),
+    }
+}
+
+/// 只看 Markdown 预览时保留文档类型和字数，隐藏不适用于预览画面的源码位置与编码信息。
+fn markdown_preview_items(
+    doc: &winc_editor::Document,
+    combined: bool,
+    count: Option<(usize, usize)>,
+) -> Option<Vec<(StatusKey, String, Option<StatusItem>)>> {
+    if combined
+        || doc.preview_kind() != Some(winc_editor::PreviewKind::Markdown)
+        || doc.preview_mode() != winc_editor::PreviewMode::Preview
+    {
+        return None;
+    }
+    let mut items = Vec::with_capacity(2);
+    if let Some((total, selected)) = count {
+        items.push((StatusKey::Words, word_label(total, selected), None));
+    }
+    items.push((
+        StatusKey::Language,
+        doc.highlighter.language().name.to_owned(),
+        doc.title.is_none().then_some(StatusItem::Language),
+    ));
+    Some(items)
+}
+
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
 /// `StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
@@ -706,15 +744,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
         items = vec![(StatusKey::Position, position, Some(StatusItem::Position))];
         if let Some((total, selected)) = app.word_count() {
-            let words = match selected {
-                0 => t!("workspace-status-words", count = total),
-                n => t!(
-                    "workspace-status-words-selected",
-                    selected = n,
-                    count = total
-                ),
-            };
-            items.insert(0, (StatusKey::Words, words, None));
+            items.insert(0, (StatusKey::Words, word_label(total, selected), None));
         }
         items.extend([
             (
@@ -734,6 +764,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 clickable(StatusItem::Language),
             ),
         ]);
+    } else if let Some(doc) = doc
+        && let Some(preview_items) = markdown_preview_items(doc, combined, app.word_count())
+    {
+        items = preview_items;
     } else if let Some(view) = doc.and_then(|d| d.hex.as_deref()) {
         // 十六进制视图：光标所在的偏移和选中的字节数；编码一项可以切回文本。
         let range = view.selection();
