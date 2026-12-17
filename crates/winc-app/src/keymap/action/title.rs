@@ -75,6 +75,7 @@ impl Action {
             SaveAs => t!("cmd-save-as"),
             SaveAll => t!("cmd-save-all"),
             CloseTab => t!("cmd-close-tab"),
+            TogglePinTab => t!("cmd-toggle-pin-tab"),
             CloseOtherTabs => t!("cmd-close-other-tabs"),
             CloseAllTabs => t!("cmd-close-all-tabs"),
             ReopenClosed => t!("cmd-reopen-closed"),

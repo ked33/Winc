@@ -1215,6 +1215,7 @@ fn additional_commands_are_unbound_and_keep_their_custom_scope() {
                 (Action::CloseTabsLeft, Context::Editor),
                 (Action::CloseTabsRight, Context::Editor),
                 (Action::CloseSavedTabs, Context::Editor),
+                (Action::TogglePinTab, Context::Editor),
                 (Action::NewFolder, Context::Tree),
                 (Action::RefreshTree, Context::Tree),
                 (Action::CollapseTree, Context::Tree),

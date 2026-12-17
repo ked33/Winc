@@ -63,6 +63,7 @@ impl Action {
             SaveAs => "Save As",
             SaveAll => "Save All",
             CloseTab => "Close Editor",
+            TogglePinTab => "Pin or Unpin Tab",
             CloseOtherTabs => "Close Other Editors",
             CloseAllTabs => "Close All Editors",
             ReopenClosed => "Reopen Closed Editor",

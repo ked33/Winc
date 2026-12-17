@@ -189,6 +189,7 @@ impl App {
                 let all = (self.editor.tabs().iter()).filter(|d| !d.is_pinned());
                 self.close_tabs(all.map(|d| d.id).collect());
             }
+            TogglePinTab => self.toggle_pin_tab(),
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),
             SplitDown => self.split_editor(Axis::Column),
@@ -949,7 +950,10 @@ impl App {
             Action::OpenWithDefaultApp if self.shortcut_target().is_none() => {
                 return Some(t!("cmd-unavailable-file"));
             }
-            Action::CloseTabsLeft | Action::CloseTabsRight | Action::CloseSavedTabs
+            Action::CloseTabsLeft
+            | Action::CloseTabsRight
+            | Action::CloseSavedTabs
+            | Action::TogglePinTab
                 if self.editor.active.is_none() =>
             {
                 return Some(t!("cmd-unavailable-tab"));

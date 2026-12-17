@@ -62,6 +62,7 @@ impl Action {
             | SaveAs
             | SaveAll
             | CloseTab
+            | TogglePinTab
             | CloseOtherTabs
             | CloseAllTabs
             | ReopenClosed

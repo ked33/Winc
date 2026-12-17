@@ -42,6 +42,7 @@ cmd-save-without-formatting = Save Without Formatting
 cmd-save-as = Save As…
 cmd-save-all = Save All
 cmd-close-tab = Close Tab
+cmd-toggle-pin-tab = Pin or Unpin Tab
 cmd-close-other-tabs = Close Other Tabs
 cmd-close-all-tabs = Close All Tabs
 cmd-reopen-closed = Reopen Closed Tab

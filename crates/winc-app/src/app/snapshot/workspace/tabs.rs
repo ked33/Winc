@@ -13,6 +13,46 @@ fn names(app: &App) -> Vec<String> {
         .collect()
 }
 
+#[test]
+fn pin_tab_command_toggles_the_active_tab_and_keeps_it_active() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::keymap::Action;
+
+    // 标签菜单的「固定」和「取消固定」都对应同一个切换命令。
+    assert_eq!(
+        MenuCommand::PinTab(true).action(),
+        Some(Action::TogglePinTab)
+    );
+    assert_eq!(
+        MenuCommand::PinTab(false).action(),
+        Some(Action::TogglePinTab)
+    );
+    let dir = sample_folder("tabs-toggle-pin");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.open_path(&dir.join("b.txt"));
+    app.open_path(&dir.join("c.txt"));
+    let active = app.editor.active().unwrap().id;
+    assert_eq!(names(&app), ["a.txt", "b.txt", "c.txt"]);
+    assert!(!app.editor.active().unwrap().is_pinned());
+    assert!(app.action_available(Action::TogglePinTab));
+
+    // 固定后移到固定标签的末尾，当前标签跟随同一个文档。
+    assert!(app.run_action(Action::TogglePinTab));
+    assert_eq!(names(&app), ["c.txt", "a.txt", "b.txt"]);
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert!(app.editor.active().unwrap().is_pinned());
+
+    // 再次执行会取消固定，文档仍然保持活动。
+    assert!(app.run_action(Action::TogglePinTab));
+    assert!(!app.editor.active().unwrap().is_pinned());
+    assert_eq!(app.editor.active().unwrap().id, active);
+    assert_eq!(names(&app), ["c.txt", "a.txt", "b.txt"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 返回第 `index` 个标签（从 0 起）内的一点：距标签左边缘 20 逻辑像素，垂直居中。
 fn tab_point(app: &App, index: usize) -> (f32, f32) {
     let rect = app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab;

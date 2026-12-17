@@ -29,7 +29,9 @@
 This is [ked33/Winc](https://github.com/ked33/Winc), a Windows x64 portable fork of
 [DEEIX-AI/Winc](https://github.com/DEEIX-AI/Winc). Markdown preview tables adapt their column widths
 and wrap cell text within the body column; tables with too many columns scroll internally without
-extending into the document margins.
+extending into the document margins. A tab's Pin Tab / Unpin Tab action can be assigned a custom
+shortcut through the `Pin or Unpin Tab` command in Settings → Keyboard Shortcuts; it toggles the
+active tab's pinned state.
 On Windows, missing characters fall back to installed system fonts through DirectWrite after the
 selected fonts have been tried. This adds glyph coverage; it does not replace the text shaping engine.
 

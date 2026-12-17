@@ -1160,6 +1160,15 @@ impl App {
         }
     }
 
+    /// 切换当前活动标签的固定状态：未固定时固定并移到固定标签末尾，固定时取消固定并移到
+    /// 剩余固定标签之后。
+    pub(in crate::app) fn toggle_pin_tab(&mut self) {
+        let Some((id, pinned)) = self.editor.active().map(|doc| (doc.id, doc.is_pinned())) else {
+            return;
+        };
+        self.pin_tabs(&[id], !pinned);
+    }
+
     /// 固定（`pinned` 为真）或取消固定 `ids` 里的标签，它们之间保持原有的先后。
     fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
         let mut indices: Vec<usize> = ids

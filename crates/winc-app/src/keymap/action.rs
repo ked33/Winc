@@ -79,6 +79,8 @@ pub enum Action {
     /// 依次保存所有有未保存修改的文档，未命名的逐个选择保存位置。
     SaveAll,
     CloseTab,
+    /// 切换当前标签的固定状态：未固定时固定并移到固定标签末尾，固定时取消固定并移到其右侧。
+    TogglePinTab,
     CloseOtherTabs,
     CloseTabsLeft,
     CloseTabsRight,
