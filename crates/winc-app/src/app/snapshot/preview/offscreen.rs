@@ -1,9 +1,10 @@
-//! 低负载离屏排版：交互时暂停，空闲定时准备安全文字，导航与全文操作仍可完成。
+//! 双档离屏排版：交互时低速预排，空闲时正常预排，导航与全文操作仍可完成。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::app::preview::markdown::idle::{Batch, IDLE, INTERACTIVE};
 use crate::app::preview::markdown::laid;
 use winit::keyboard::{Key, NamedKey};
 
@@ -357,12 +358,59 @@ fn idle_layout_prepares_distant_text_without_a_continuous_redraw_loop() {
 }
 
 #[test]
+fn continuous_input_advances_offscreen_text_only_on_granted_frames() {
+    let (mut app, dir) = open_idle_text("md-interactive-progress", &document());
+    let mut clock = Instant::now();
+    app.preview.markdown.idle.interrupt(clock);
+    for _ in 0..3 {
+        let before = layout(&app).remaining();
+        grant_idle(&mut app, &mut clock);
+        // 到期后又有输入，已排队的小批次仍应随这次绘制完成。
+        app.preview.markdown.idle.interrupt(clock);
+        draw_once(&mut app);
+        app.preview
+            .markdown
+            .idle
+            .finish_frame(clock, Duration::from_millis(1));
+        let after = layout(&app).remaining();
+        assert!((1..=INTERACTIVE.limit).contains(&(before - after)));
+        assert!(!app.preview.markdown.catch_up.pending);
+        draw_once(&mut app);
+        assert_eq!(layout(&app).remaining(), after);
+    }
+    grant_idle(&mut app, &mut clock);
+    app.ime.preedit = "组字".into();
+    let laid = app.preview.markdown.layout.take().unwrap();
+    assert!(app.take_markdown_idle(&laid).is_none());
+    assert!(!app.preview.markdown.idle.ready());
+    app.preview.markdown.layout = Some(laid);
+    app.ime.preedit.clear();
+    app.scroll
+        .pane_glides
+        .push(crate::app::scroll::PaneGlide::frozen_curve(
+            crate::app::ScrollTarget::Markdown,
+            0.0,
+            200.0,
+            crate::app::scroll::curve::CurveStyle::jump(),
+            crate::app::animation::SCROLL_GLIDE,
+            Duration::ZERO,
+        ));
+    assert!(app.markdown_idle_tick(clock).is_none());
+    assert!(!app.preview.markdown.idle.ready());
+    app.scroll.pane_glides.clear();
+    let remaining = layout(&app).remaining();
+    idle_once(&mut app, &mut clock);
+    assert!(layout(&app).remaining() < remaining);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn interaction_and_hidden_windows_cancel_scheduled_idle_work() {
     let (mut app, dir) = open_idle_text("md-idle-pause", &document());
     let mut clock = Instant::now();
     let remaining = layout(&app).remaining();
     grant_idle(&mut app, &mut clock);
-    app.pause_markdown_idle();
+    app.note_markdown_interaction();
     draw_once(&mut app);
     assert_eq!(
         layout(&app).remaining(),
@@ -644,12 +692,34 @@ fn full_preview_jumps_keep_visible_text_still_while_the_window_finishes() {
 fn idle_batches_share_the_budget_and_stop_after_bounded_work() {
     let (mut app, dir) = open_idle_text("md-idle-batch", &document());
     let parsed = Arc::clone(app.preview.markdown.parsed.as_ref().unwrap());
-    for (budget, expected) in [(Duration::from_secs(60), 64), (Duration::ZERO, 1)] {
+    for (batch, expected) in [
+        (
+            Batch {
+                budget: Duration::from_secs(60),
+                ..IDLE
+            },
+            64,
+        ),
+        (
+            Batch {
+                budget: Duration::from_secs(60),
+                ..INTERACTIVE
+            },
+            8,
+        ),
+        (
+            Batch {
+                budget: Duration::ZERO,
+                ..IDLE
+            },
+            1,
+        ),
+    ] {
         let before = layout(&app).remaining();
         let mut laid = app.preview.markdown.layout.take().unwrap();
         let mut renderer = app.frame.renderer.take().unwrap();
         assert!(renderer.draw(|frame| {
-            assert!(laid.resume_idle(&mut app, frame, &parsed, None, budget, false));
+            assert!(laid.resume_idle(&mut app, frame, &parsed, None, batch, false));
         }));
         app.frame.renderer = Some(renderer);
         app.preview.markdown.layout = Some(laid);

@@ -409,7 +409,7 @@ fn markdown_preview_cache_is_listed_persisted_and_enabled_by_default() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 停止离屏精排默认关闭；设置页可持久化，重载和恢复默认立即更新开关。
+/// 双档离屏预排默认关闭。设置页可持久化，重载和恢复默认立即更新开关。
 #[test]
 fn markdown_stop_offscreen_layout_is_listed_persisted_and_resettable() {
     let dir = sample_folder("settings-markdown-stop-offscreen-layout");

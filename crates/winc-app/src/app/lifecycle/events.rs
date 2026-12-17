@@ -365,7 +365,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, _event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        // 闲时预排不抢用户操作；到期后、真正绘制前收到输入也撤销许可。
+        // 在处理输入前切到低速预排，撤销已到期但还没绘制的空闲许可。
         let interacting = matches!(
             &event,
             WindowEvent::KeyboardInput { .. }
@@ -383,7 +383,7 @@ impl ApplicationHandler<UserEvent> for App {
         ) || (matches!(&event, WindowEvent::CursorMoved { .. })
             && !matches!(self.pointer.drag, Drag::None));
         if interacting {
-            self.pause_markdown_idle();
+            self.note_markdown_interaction();
         }
         self.handle_window_event(_event_loop, event);
         self.settle_focus();

@@ -13,9 +13,7 @@ use super::{BlockEntry, Laid, Near, SHED_BLOCKS};
 use crate::app::App;
 use crate::app::preview::markdown::LiveLeaf;
 use crate::app::preview::markdown::diagnostics::phases::{Counter, Phase, Trace};
-
-/// 空闲批次同时受时间和工作量限制，短块共享上下文、索引和缩略图更新。
-const IDLE_BATCH: usize = 64;
+use crate::app::preview::markdown::idle::{Batch, INTERACTIVE};
 
 /// 当前块槽位的稳定元数据；重新解析或排版条件变化时随整篇排版替换。
 #[derive(Default)]
@@ -135,24 +133,29 @@ impl Laid {
                 || !self.progress.idle_deferred.is_empty())
     }
 
-    /// 消费一次空闲许可，在预算内推进有界批次，未完成的容器片段立即让出。
+    /// 代码和公式留到空闲时处理。
+    pub(in crate::app::preview::markdown) fn has_interactive_work(&self) -> bool {
+        !self.progress.idle_candidates.is_empty()
+    }
+
+    /// 消费一次预排许可，在预算内推进有界批次，未完成的容器片段立即让出。
     pub(crate) fn resume_idle(
         &mut self,
         app: &mut App,
         frame: &mut Frame<'_>,
         parsed: &Markdown,
         live: Option<&LiveLeaf>,
-        budget: std::time::Duration,
+        batch: Batch,
         backwards: bool,
     ) -> bool {
-        if !self.has_idle_work() {
+        if !self.has_idle_work() || (batch == INTERACTIVE && !self.has_interactive_work()) {
             return false;
         }
         let Some(near) = self.near.clone() else {
             return false;
         };
         let edge = self.blocks_in(near.rows.0, near.rows.1);
-        let deferred = self.progress.idle_candidates.is_empty();
+        let deferred = !self.has_interactive_work();
         let candidates = if deferred {
             &self.progress.idle_deferred
         } else {
@@ -167,9 +170,9 @@ impl Laid {
         let after = candidates.range(edge.end..).copied();
         let wanted =
             |i: &usize| Some(*i) != resumed && !near.blocks.iter().any(|range| range.contains(i));
-        let mut selected = Vec::with_capacity(IDLE_BATCH);
+        let limit = if deferred { 1 } else { batch.limit };
+        let mut selected = Vec::with_capacity(limit);
         selected.extend(resumed);
-        let limit = if deferred { 1 } else { IDLE_BATCH };
         let room = limit - selected.len();
         if backwards {
             selected.extend(before.chain(after).filter(wanted).take(room));
@@ -187,7 +190,7 @@ impl Laid {
             live,
             near,
             &[],
-            Some((&selected, budget)),
+            Some((&selected, batch.budget)),
         )
     }
 
@@ -425,7 +428,7 @@ impl Laid {
             let top = md.scroll() - self.pad;
             (top, top + md.area.h)
         };
-        // 前台补排与空闲预排使用同一内容锚点；大块本身变高时不能只按整块比例定位。
+        // 前台补排与离屏预排使用同一内容锚点；大块本身变高时不能只按整块比例定位。
         let scroll = app.preview.markdown.scroll();
         let anchor = self
             .stop_offscreen
@@ -466,11 +469,11 @@ impl Laid {
                 // 包含 with_cx 构造上下文与 prepare，块排版阶段从此处开始。
                 trace.mark(Phase::ResumeSetup);
             }
-            // 空闲工作片从上下文准备完成后计时；整帧准备成本仍由调度器的降频计入。
+            // 离屏工作片从上下文准备完成后计时；整帧准备成本仍由调度器的降频计入。
             // 前台续排继续沿用进入上下文之前取得的截止时刻。
             let deadline = idle.map_or(deadline, |(_, budget)| std::time::Instant::now() + budget);
             while !self.progress.todo.is_empty() {
-                // 空闲许可至少推进一个已经限制成本的单元；准备上下文也计入外层退避，
+                // 预排许可至少推进一个已经限制成本的单元；准备上下文也计入外层退避，
                 // 不能因准备阶段用完预算而永远定时唤醒却没有进度。
                 let selected = if idle.is_some() {
                     idle_indices.next()

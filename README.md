@@ -72,6 +72,14 @@ search for “Markdown Table” to customize inserting rows or columns and delet
 Pasted clipboard images default to the Markdown file’s `images/` folder and use relative links,
 with numbered names to avoid overwriting existing images.
 
+Settings → Markdown → Preview → Slow Offscreen Layout While Interacting, Normal When Idle is off
+by default. When enabled, the preview prioritizes visible content while scrolling or typing and
+lays out up to 8 offscreen blocks per batch at least 100 ms apart. After a second of inactivity,
+each batch gets 4 ms and up to 64 blocks, up from 0.5 ms and 8 blocks. Slow frames increase the
+interval in both modes. Individual measurements can exceed the budget. Layout pauses during drags,
+IME composition and loss of focus. Images and complex content load on demand. Finding or selecting text
+can trigger a full layout. Turning the option off restores the default progressive layout.
+
 Settings → Markdown → Preview → Preview Performance Diagnostics is off by default. When enabled,
 it records layout, painting, presentation, UI/background CPU, and image loading/processing timings.
 Portable builds write to `data/logs/markdown-preview.log`; turn the switch off after reproducing an issue.

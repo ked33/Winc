@@ -363,9 +363,13 @@ pub(super) fn resolve_layout(
     };
     // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
     changed |= laid.refresh_tocs(app, frame, parsed, pad);
-    // 空闲许可独立于逐帧续排队列。视口优先完成后，在预算内推进有界的离屏批次。
-    if let Some((budget, backwards)) = app.take_markdown_idle(&laid) {
-        let advanced = laid.resume_idle(app, frame, parsed, live, budget, backwards);
+    // 视口补排、重建和目录更新优先，避免同一帧再叠加一次离屏批次。
+    if !resumed_layout
+        && !rebuilt
+        && !changed
+        && let Some((batch, backwards)) = app.take_markdown_idle(&laid)
+    {
+        let advanced = laid.resume_idle(app, frame, parsed, live, batch, backwards);
         changed |= advanced;
         resumed_layout = true;
     }

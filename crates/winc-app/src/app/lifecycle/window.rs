@@ -1239,7 +1239,7 @@ impl App {
             self.frame.dirty = false;
             return;
         }
-        // 空闲许可存在时计入准备、绘制和提交的总成本，避免排版预算掩盖额外整帧开销。
+        // 预排许可存在时计入准备、绘制和提交的总成本，避免排版预算掩盖额外整帧开销。
         let idle_started = self.preview.markdown.idle.ready().then(Instant::now);
         self.prepare_frame();
 

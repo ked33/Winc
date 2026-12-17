@@ -1,17 +1,33 @@
-//! 离屏预排的低频许可：操作后冷却，定时只安排一帧，不加入持续重绘待办。
+//! 离屏预排的双档许可：交互时低速推进，空闲时恢复正常预算。
 
 use std::time::{Duration, Instant};
 
 use winc_editor::DocumentId;
 
-use crate::app::{App, Drag};
+use crate::app::{App, Drag, ScrollTarget};
 
-use super::laid::{Key, Laid};
+use super::laid::{Key, LAYOUT_BUDGET, Laid};
 
 const QUIET: Duration = Duration::from_secs(1);
-const INTERVAL: Duration = Duration::from_millis(100);
+const INTERACTIVE_INTERVAL: Duration = Duration::from_millis(100);
+const IDLE_INTERVAL: Duration = Duration::from_millis(32);
 const MAX_INTERVAL: Duration = Duration::from_secs(2);
-const BUDGET: Duration = Duration::from_millis(2);
+
+/// 同时约束排版工作片与批后索引、缩略图更新涉及的块数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Batch {
+    pub(crate) budget: Duration,
+    pub(crate) limit: usize,
+}
+
+pub(crate) const INTERACTIVE: Batch = Batch {
+    budget: Duration::from_micros(500),
+    limit: 8,
+};
+pub(crate) const IDLE: Batch = Batch {
+    budget: LAYOUT_BUDGET,
+    limit: 64,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Context {
@@ -24,12 +40,13 @@ struct Context {
 pub(crate) struct IdleLayout {
     context: Option<Context>,
     due: Option<Instant>,
-    granted: Option<Context>,
-    in_frame: bool,
+    granted: Option<(Context, Batch)>,
+    in_frame: Option<Batch>,
     interval: Duration,
     scroll: Option<f32>,
     backwards: bool,
     track_direction: bool,
+    interactive_until: Option<Instant>,
 }
 
 impl Default for IdleLayout {
@@ -38,11 +55,12 @@ impl Default for IdleLayout {
             context: None,
             due: None,
             granted: None,
-            in_frame: false,
-            interval: INTERVAL,
+            in_frame: None,
+            interval: IDLE_INTERVAL,
             scroll: None,
             backwards: false,
             track_direction: false,
+            interactive_until: None,
         }
     }
 }
@@ -52,18 +70,32 @@ impl IdleLayout {
         self.granted.is_some()
     }
 
-    /// 输入优先；已经请求但还没绘制的空闲帧同样失去许可。
+    /// 新交互撤销空闲许可。连续事件只延长低速状态，不推迟唤醒或撤销低速许可。
     pub(crate) fn interrupt(&mut self, now: Instant) {
-        self.suspend(now);
+        if !self.interactive(now) {
+            self.granted = None;
+            self.due = Some(now + INTERACTIVE_INTERVAL);
+        }
+        self.interactive_until = Some(now + QUIET);
         self.track_direction = true;
     }
 
     fn suspend(&mut self, now: Instant) {
-        self.due = Some(now + QUIET);
         self.granted = None;
+        // 打字会短暂失去解析结果，也会反复更换排版版本。只保留到期时间，不沿用旧许可。
+        if !self.interactive(now) {
+            self.due = Some(now + QUIET);
+        }
+    }
+
+    fn interactive(&self, now: Instant) -> bool {
+        self.interactive_until.is_some_and(|until| now < until)
     }
 
     fn observe(&mut self, context: Context, scroll: f32, moving: bool, now: Instant) {
+        if moving {
+            self.interrupt(now);
+        }
         if self.context != Some(context) {
             self.context = Some(context);
             self.suspend(now);
@@ -73,7 +105,7 @@ impl IdleLayout {
             return;
         }
         // 只把用户事件和滚动动画引起的位移用于方向；闲时高度校正不改变阅读方向。
-        if (self.track_direction || moving)
+        if self.track_direction
             && let Some(before) = self.scroll
             && (scroll - before).abs() >= 1.0
         {
@@ -87,60 +119,73 @@ impl IdleLayout {
         let Some(context) = self.context else {
             return (false, None);
         };
-        if self.granted.is_some() || self.in_frame {
+        if self.granted.is_some() || self.in_frame.is_some() {
             return (false, None);
         }
         let due = *self.due.get_or_insert(now + QUIET);
         if now < due {
             return (false, Some(due));
         }
-        self.granted = Some(context);
-        self.due = None;
+        let batch = if self.interactive(now) {
+            INTERACTIVE
+        } else {
+            IDLE
+        };
+        self.granted = Some((context, batch));
         (true, None)
     }
 
-    fn take(&mut self, context: Context, now: Instant) -> Option<(Duration, bool)> {
-        let granted = self.granted.take()?;
+    fn take(&mut self, context: Context, now: Instant) -> Option<(Batch, bool)> {
+        let (granted, batch) = self.granted.take()?;
         if granted != context {
             self.suspend(now);
             return None;
         }
-        self.in_frame = true;
-        Some((BUDGET, self.backwards))
+        self.in_frame = Some(batch);
+        Some((batch, self.backwards))
     }
 
-    /// 按包含准备、绘制和提交的整帧壁钟耗时退避，冷却取整帧耗时的十二倍。
-    /// 正常工作约占唤醒周期的 1/13；这不是 CPU 百分比或单帧耗时的硬上限。
-    /// 间隔限制在 100 毫秒至两秒，慢帧立即降频，恢复时逐次缩短间隔。
+    /// 两档都按准备、绘制和提交的整帧耗时退避。交互期间至少间隔 100 毫秒。
     pub(crate) fn finish_frame(&mut self, now: Instant, elapsed: Duration) {
-        let used = std::mem::take(&mut self.in_frame);
-        let granted = self.granted.take().is_some();
-        if !used && !granted {
+        let Some(batch) = self.in_frame.take() else {
+            // 到期帧让给了前台排版或未能绘制，稍后重试，不能持续请求重绘。
+            if self.granted.take().is_some() {
+                self.due = Some(now + IDLE_INTERVAL);
+            }
             return;
-        }
-        if used {
-            let desired = elapsed.saturating_mul(12).clamp(INTERVAL, MAX_INTERVAL);
-            self.interval = if desired > self.interval {
-                desired
-            } else {
-                // 恢复速度渐进，单次便宜的帧不会立刻回到高频。
-                (self.interval + desired) / 2
-            };
-        }
-        self.due = Some(now + self.interval);
+        };
+        let desired = elapsed
+            .saturating_mul(12)
+            .clamp(IDLE_INTERVAL, MAX_INTERVAL);
+        // 慢帧立即降频，恢复时逐次缩短间隔。
+        self.interval = if desired > self.interval {
+            desired
+        } else {
+            (self.interval + desired) / 2
+        };
+        let interval = if batch == INTERACTIVE {
+            self.interval.max(INTERACTIVE_INTERVAL)
+        } else {
+            self.interval
+        };
+        self.due = Some(now + interval);
     }
 }
 
 impl App {
-    pub(crate) fn pause_markdown_idle(&mut self) {
-        self.preview.markdown.idle.interrupt(Instant::now());
+    pub(crate) fn note_markdown_interaction(&mut self) {
+        if self.config.markdown_stop_offscreen_layout == Some(true) {
+            self.preview.markdown.idle.interrupt(Instant::now());
+        }
     }
 
     fn markdown_idle_moving(&self) -> bool {
         self.scroll.glide.is_some()
+            || self.scroll.wheel.glide.is_some()
             || !self.scroll.pane_glides.is_empty()
             || self.scroll.fling.is_some()
-            || self.scroll.middle.is_some()
+            || self.middle_scroll_running()
+            || self.scroll_input_live()
     }
 
     fn markdown_idle_available(&self) -> bool {
@@ -153,7 +198,9 @@ impl App {
             && !self.panes.drawing_background
             && matches!(self.pointer.drag, Drag::None)
             && self.ime.preedit.is_empty()
-            && !self.markdown_idle_moving()
+            && self.ime.field_preedit.is_empty()
+            // 跳转动画绘制时临时换入插值位置。此时校正高度会使 end_scroll_frame 丢弃目标。
+            && !self.scroll.pane_glides.iter().any(|glide| glide.target == ScrollTarget::Markdown)
             && super::shown_area(self).is_some()
     }
 
@@ -170,38 +217,65 @@ impl App {
             })
     }
 
-    /// 返回下一次低频唤醒时刻；许可到期仅请求一次绘制，不设置排版续帧标记。
+    /// 返回下一次唤醒时刻。预排复用滚动帧，不设置排版续帧标记。
     pub(crate) fn markdown_idle_tick(&mut self, now: Instant) -> Option<Instant> {
-        let context = self.preview.markdown.layout.as_ref().and_then(|laid| {
-            laid.has_idle_work()
-                .then(|| self.markdown_idle_context(laid))
-                .flatten()
-        });
+        let Some(laid) = self
+            .preview
+            .markdown
+            .layout
+            .as_ref()
+            .filter(|laid| laid.has_idle_work())
+        else {
+            self.preview.markdown.idle.suspend(now);
+            return None;
+        };
+        let Some(context) = self.markdown_idle_context(laid) else {
+            self.preview.markdown.idle.suspend(now);
+            return None;
+        };
         let moving = self.markdown_idle_moving();
         let scroll = self.preview.markdown.scroll();
-        if let Some(context) = context {
-            self.preview
-                .markdown
-                .idle
-                .observe(context, scroll, moving, now);
-        }
-        if context.is_none() || !self.markdown_idle_available() {
+        self.preview
+            .markdown
+            .idle
+            .observe(context, scroll, moving, now);
+        if !self.markdown_idle_available() {
             self.preview.markdown.idle.suspend(now);
             return None;
         }
+        // 只剩代码或公式时，等到空闲再唤醒，避免交互中反复绘制空批次。
+        if !laid.has_interactive_work()
+            && let Some(until) = self.preview.markdown.idle.interactive_until
+            && now < until
+        {
+            return Some(
+                self.preview
+                    .markdown
+                    .idle
+                    .due
+                    .map_or(until, |due| due.max(until)),
+            );
+        }
         let (redraw, next) = self.preview.markdown.idle.poll(now);
-        if redraw {
-            self.request_redraw();
+        if redraw && !self.frame.dirty {
+            if !moving {
+                self.request_redraw();
+            } else if self.frame.next_frame.is_none() {
+                self.retry_frame(now);
+            }
         }
         next
     }
 
-    /// 绘制时再次校验许可的文档和排版条件；定时到期后的输入、重排或切标签不能沿用旧许可。
-    pub(crate) fn take_markdown_idle(&mut self, laid: &Laid) -> Option<(Duration, bool)> {
-        if !self.preview.markdown.idle.ready() {
+    /// 绘制时再次校验文档和排版条件，重排或切标签不能沿用旧许可。
+    pub(crate) fn take_markdown_idle(&mut self, laid: &Laid) -> Option<(Batch, bool)> {
+        let (_, batch) = self.preview.markdown.idle.granted?;
+        let now = Instant::now();
+        // 许可到期与绘制之间也可能开始滚动，此时不能再消费空闲批次。
+        if batch == IDLE && self.markdown_idle_moving() {
+            self.preview.markdown.idle.interrupt(now);
             return None;
         }
-        let now = Instant::now();
         if !self.markdown_idle_available() || !laid.has_idle_work() {
             self.preview.markdown.idle.suspend(now);
             return None;
@@ -246,12 +320,12 @@ mod tests {
         assert_eq!(idle.poll(now + QUIET), (true, None));
         assert_eq!(idle.poll(now + QUIET), (false, None));
         let taken = idle.take(context, now + QUIET).unwrap();
-        assert_eq!(taken.0, BUDGET);
+        assert_eq!(taken.0, IDLE);
         assert!(idle.take(context, now + QUIET).is_none());
         idle.finish_frame(now + QUIET, Duration::from_millis(2));
         assert_eq!(
             idle.poll(now + QUIET),
-            (false, Some(now + QUIET + INTERVAL))
+            (false, Some(now + QUIET + IDLE_INTERVAL))
         );
     }
 
@@ -268,7 +342,13 @@ mod tests {
         assert!(idle.backwards);
         idle.observe(context, 1500.0, false, now + QUIET);
         assert!(idle.backwards, "纯高度校正不覆盖用户的阅读方向");
-        assert_eq!(idle.poll(now + QUIET), (false, Some(now + QUIET * 2)));
+        assert_eq!(
+            idle.poll(now + QUIET),
+            (false, Some(now + QUIET + INTERACTIVE_INTERVAL))
+        );
+        let due = now + QUIET + INTERACTIVE_INTERVAL;
+        assert_eq!(idle.poll(due), (true, None));
+        assert_eq!(idle.take(context, due), Some((INTERACTIVE, true)));
     }
 
     #[test]
@@ -302,20 +382,96 @@ mod tests {
         idle.observe(context, 0.0, false, now);
         for (elapsed, expected) in [
             (Duration::from_millis(250), Duration::from_secs(2)),
-            (Duration::from_millis(2), Duration::from_millis(1050)),
-            (Duration::from_millis(2), Duration::from_millis(575)),
+            (Duration::from_millis(2), Duration::from_millis(1016)),
+            (Duration::from_millis(2), Duration::from_millis(524)),
             (Duration::from_millis(100), Duration::from_millis(1200)),
         ] {
             now = idle.poll(now).1.unwrap();
             assert_eq!(idle.poll(now), (true, None));
-            assert_eq!(idle.take(context, now).unwrap().0, BUDGET);
+            assert_eq!(idle.take(context, now).unwrap().0, IDLE);
             idle.finish_frame(now, elapsed);
             assert_eq!(idle.interval, expected);
             assert_eq!(idle.poll(now), (false, Some(now + expected)));
         }
-        // 交互冷却从最新事件起算，不受空闲调度先前的下一次唤醒时间影响。
+        // 首次交互从当前事件起算，使用较小的工作片。
         idle.interrupt(now);
-        assert_eq!(idle.poll(now), (false, Some(now + QUIET)));
+        assert_eq!(idle.poll(now), (false, Some(now + INTERACTIVE_INTERVAL)));
         assert!(!idle.ready());
+    }
+
+    #[test]
+    fn continuous_input_keeps_the_deadline_and_the_queued_small_batch() {
+        let now = Instant::now();
+        let context = context();
+        let mut idle = IdleLayout::default();
+        idle.observe(context, 0.0, false, now);
+        idle.interrupt(now);
+        let due = now + INTERACTIVE_INTERVAL;
+        for offset in [10, 30, 70, 99] {
+            let at = now + Duration::from_millis(offset);
+            idle.interrupt(at);
+            assert_eq!(idle.poll(at), (false, Some(due)));
+        }
+        assert_eq!(idle.poll(due), (true, None));
+        idle.interrupt(due);
+        assert_eq!(idle.poll(due), (false, None));
+        assert_eq!(idle.take(context, due), Some((INTERACTIVE, false)));
+        idle.finish_frame(due, Duration::from_millis(8));
+        let next = due + INTERACTIVE_INTERVAL;
+        let input = due + Duration::from_millis(10);
+        idle.interrupt(input);
+        assert_eq!(idle.poll(input), (false, Some(next)));
+        assert_eq!(idle.poll(next), (true, None));
+        assert_eq!(idle.take(context, next).unwrap().0, INTERACTIVE);
+        idle.finish_frame(next, Duration::from_millis(30));
+        idle.interrupt(next + INTERACTIVE_INTERVAL);
+        assert_eq!(
+            idle.poll(next + INTERACTIVE_INTERVAL),
+            (false, Some(next + Duration::from_millis(360)))
+        );
+    }
+
+    #[test]
+    fn reparsing_keeps_the_deadline_but_requires_a_fresh_permit() {
+        let now = Instant::now();
+        let old = context();
+        let new = Context { source: 2, ..old };
+        let mut idle = IdleLayout::default();
+        idle.interrupt(now);
+        idle.observe(old, 0.0, false, now);
+        let due = now + INTERACTIVE_INTERVAL;
+        idle.suspend(now + INTERACTIVE_INTERVAL / 2);
+        assert_eq!(idle.poll(due), (true, None));
+        idle.observe(new, 0.0, false, due);
+        assert!(idle.take(new, due).is_none());
+        assert_eq!(idle.poll(due), (true, None));
+        idle.finish_frame(due, Duration::from_millis(5));
+        assert!(!idle.ready());
+        let retry = due + IDLE_INTERVAL;
+        assert_eq!(idle.poll(due), (false, Some(retry)));
+        assert_eq!(idle.poll(retry), (true, None));
+        assert_eq!(idle.take(new, retry).unwrap().0, INTERACTIVE);
+    }
+
+    #[test]
+    fn long_glide_stays_interactive_until_one_quiet_second_after_motion() {
+        let mut now = Instant::now();
+        let context = context();
+        let mut idle = IdleLayout::default();
+        idle.observe(context, 0.0, true, now);
+        for step in 1..=20 {
+            now += INTERACTIVE_INTERVAL;
+            idle.observe(context, step as f32, true, now);
+            assert_eq!(idle.poll(now), (true, None));
+            assert_eq!(idle.take(context, now).unwrap().0, INTERACTIVE);
+            idle.finish_frame(now, Duration::from_millis(1));
+        }
+        idle.observe(context, 20.0, false, now);
+        let before = now + QUIET - INTERACTIVE_INTERVAL;
+        assert_eq!(idle.poll(before), (true, None));
+        assert_eq!(idle.take(context, before).unwrap().0, INTERACTIVE);
+        idle.finish_frame(before, Duration::from_millis(1));
+        assert_eq!(idle.poll(now + QUIET), (true, None));
+        assert_eq!(idle.take(context, now + QUIET).unwrap().0, IDLE);
     }
 }

@@ -335,7 +335,7 @@ pub(crate) struct MarkdownPreview {
     pub toc_list: scroll::TocList,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
-    /// 离屏预排的低频许可与交互冷却。
+    /// 离屏预排的交互和空闲两档调度。
     pub(crate) idle: idle::IdleLayout,
     /// 仅在启用预览性能诊断时创建；关闭后立即释放日志与统计状态。
     pub(crate) diagnostics: Option<diagnostics::Diagnostics>,

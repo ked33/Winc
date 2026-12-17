@@ -195,7 +195,7 @@ fn idle_markdown_and_html_tables_fill_the_minimap_without_scrolling_near_them() 
     let initial_scroll = app.preview.markdown.scroll();
     let mut clock = Instant::now();
     let mut checked = [false; 2];
-    // 每个许可只承诺推进有界工作，不要求两毫秒内完成整张表格或整个批次。
+    // 每个许可只承诺推进有界工作，不要求一个工作片内完成整张表格或整个批次。
     // 上限覆盖逐段/逐格让出的慢执行环境；正常批量推进会提前退出。
     for _ in 0..1024 {
         if checked.iter().all(|&done| done) {

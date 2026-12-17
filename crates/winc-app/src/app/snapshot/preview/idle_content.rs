@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::app::preview::markdown::idle::{Batch, IDLE};
 use crate::app::preview::markdown::laid::Laid;
 use crate::app::preview::markdown::minimap::Kind;
 use winc_config::MinimapMode;
@@ -97,9 +98,10 @@ fn ordinary_frames_do_not_advance(app: &mut App) {
 }
 
 fn cancel_granted_idle(app: &mut App, clock: &mut Instant) {
+    // 跨过上次输入的低速期，明确检查尚未绘制的空闲许可。
+    *clock += Duration::from_secs(2);
     grant_idle(app, clock);
-    // 用户交互事件的统一入口必须撤销已经授予、还没绘制的许可。
-    app.pause_markdown_idle();
+    app.preview.markdown.idle.interrupt(*clock);
     assert!(!app.preview.markdown.idle.ready());
     ordinary_frames_do_not_advance(app);
 }
@@ -179,7 +181,7 @@ fn idle_mixed_content_fills_the_minimap_and_keeps_closed_bodies_unloaded() {
     let initial_scroll = app.preview.markdown.scroll();
     let mut clock = Instant::now();
     cancel_granted_idle(&mut app, &mut clock);
-    // 许可只保证推进一个有界单元；容器或代码可跨任意多个两毫秒工作片完成。
+    // 许可只保证推进一个有界单元；容器或代码可跨多个工作片完成。
     for _ in 0..512 {
         if targets.iter().all(|&(i, _)| layout(&app).resolved(i)) {
             break;
@@ -254,11 +256,18 @@ fn ordinary_idle_work_finishes_before_one_code_or_math_block_per_permit() {
         }
         let ordinary_waiting = ordinary.iter().any(|&i| !layout(&app).resolved(i));
         if !ordinary_waiting && !cancelled_heavy {
+            // 低速档不唤醒绘制只剩代码与公式的队列，直接等到安静期结束。
+            app.preview.markdown.idle.interrupt(clock);
+            assert_eq!(
+                app.markdown_idle_tick(clock),
+                Some(clock + Duration::from_secs(1))
+            );
+            assert!(!app.preview.markdown.idle.ready());
             cancel_granted_idle(&mut app, &mut clock);
             cancelled_heavy = true;
         }
         if !ordinary_waiting && !bounded_heavy {
-            // 给足预算仍只能选择一个低优先块，不能只因两毫秒恰好用尽而通过测试。
+            // 给足预算仍只能选择一个低优先块，不能只因预算恰好用尽而通过测试。
             let parsed = app.preview.markdown.parsed.clone().unwrap();
             let mut laid = app.preview.markdown.layout.take().unwrap();
             let mut renderer = app.frame.renderer.take().unwrap();
@@ -268,7 +277,10 @@ fn ordinary_idle_work_finishes_before_one_code_or_math_block_per_permit() {
                     frame,
                     &parsed,
                     None,
-                    Duration::from_secs(60),
+                    Batch {
+                        budget: Duration::from_secs(60),
+                        ..IDLE
+                    },
                     false
                 ));
             }));

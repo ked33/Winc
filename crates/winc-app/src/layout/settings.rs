@@ -261,7 +261,7 @@ pub enum Setting {
     MarkdownImageBrightness,
     /// 切换标签时保留 Markdown 预览缓存（`markdown.keepPreviewCache`），默认开启。
     MarkdownKeepPreviewCache,
-    /// Markdown 预览交互时暂停、空闲时低速预排（`markdown.stopOffscreenLayout`），默认关闭。
+    /// Markdown 预览交互时低速预排、空闲时正常预排（`markdown.stopOffscreenLayout`），默认关闭。
     MarkdownStopOffscreenLayout,
     /// Markdown 预览性能诊断日志（`markdown.diagnostics`），默认关闭。
     MarkdownDiagnostics,
