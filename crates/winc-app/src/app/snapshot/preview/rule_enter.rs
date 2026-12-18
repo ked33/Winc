@@ -953,3 +953,143 @@ fn setext_underlines_and_nested_or_fenced_rules_keep_their_existing_enter_behavi
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+fn distinct_rule_outline(app: &mut App) {
+    let mut config = app.config.clone();
+    config.theme = Some(winc_config::ThemeChoice::Light);
+    config.light_theme = Some("winc-day".into());
+    config
+        .theme_colors
+        .entry("winc-day".into())
+        .or_default()
+        .insert("markdown_caret".into(), 0xe31fb3ff);
+    app.adopt_config(config);
+    settle(app);
+}
+
+fn rule_drag_point(app: &App, needle: &str) -> (f32, f32) {
+    let shown = crate::app::preview::markdown::laid::full_text(app).unwrap();
+    point_of(app, shown[..shown.find(needle).unwrap()].chars().count())
+}
+
+#[test]
+fn dragging_across_a_rule_marks_it_without_changing_the_source_or_layout() {
+    for (ending_index, ending) in ["\n", "\r\n"].into_iter().enumerate() {
+        for (direction, reverse) in [false, true].into_iter().enumerate() {
+            let source = format!("前文 中文🙂{ending}{ending}---{ending}{ending}后文 中文🙂");
+            let name = format!("md-rule-cross-drag-{ending_index}-{direction}");
+            let (mut app, dir) = live_doc(&name, &source);
+            distinct_rule_outline(&mut app);
+            let before = layout_geometry(&app);
+            let revision = app.editor.active().unwrap().revision;
+            let (hit, at) = rendered_rule(&app).unwrap();
+            let line = rendered_rule_line(&app).unwrap();
+            assert!(!rule_outline_pixels(&app, line, hit).0);
+            let from = rule_drag_point(&app, if reverse { "后文" } else { "前文" });
+            let to = rule_drag_point(&app, if reverse { "前文" } else { "后文" });
+            app.on_mouse_move(from.0, from.1);
+            app.on_mouse_down(MouseButton::Left);
+            app.on_mouse_move(to.0, to.1);
+            paint(&mut app);
+            assert!(
+                rule_outline_pixels(&app, line, hit).0,
+                "跨行选区必须标出分隔线"
+            );
+            assert!(!rule_outline_pixels(&app, line, hit).1);
+            assert!(app.selected_markdown_rule().is_none(), "仍保留跨行文字选区");
+            assert_eq!(layout_geometry(&app), before);
+            app.on_mouse_up(MouseButton::Left);
+            settle(&mut app);
+            assert_eq!(rendered_rule(&app), Some((hit, at)));
+            assert!(rule_outline_pixels(&app, line, hit).0);
+            let selected = app.editor.active().unwrap().selection;
+            assert_eq!(selected.anchor > selected.head, reverse);
+            assert!(app.run_action(crate::keymap::Action::Copy));
+            assert_eq!(
+                app.clipboard.copied.as_deref(),
+                Some(&source[..source.find("后文").unwrap()])
+            );
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().revision, revision);
+            assert_eq!(layout_geometry(&app), before);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[test]
+fn dragging_to_a_rules_exclusive_start_does_not_mark_the_rule() {
+    let source = "前文\n\n---\n\n后文";
+    let (mut app, dir) = live_doc("md-rule-drag-exclusive-start", source);
+    distinct_rule_outline(&mut app);
+    let before = layout_geometry(&app);
+    let from = rule_drag_point(&app, "前文");
+    let (hit, at) = rendered_rule(&app).unwrap();
+    let line = rendered_rule_line(&app).unwrap();
+    app.on_mouse_move(from.0, from.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(hit.x + hit.w / 2.0, hit.y + hit.h / 2.0);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        doc.text().rope().unwrap().char_to_byte(doc.selection.to()),
+        at
+    );
+    assert!(
+        !rule_outline_pixels(&app, line, hit).0,
+        "排他终点不包含分隔线"
+    );
+    let to = rule_drag_point(&app, "后文");
+    app.on_mouse_move(to.0, to.1);
+    paint(&mut app);
+    assert!(rule_outline_pixels(&app, line, hit).0);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert_eq!(layout_geometry(&app), before);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn dragging_from_a_rule_keeps_the_whole_rule_and_can_return_to_its_selection() {
+    for (direction, reverse) in [false, true].into_iter().enumerate() {
+        let source = "前文\n\n---\n\n后文";
+        let (mut app, dir) = live_doc(&format!("md-rule-start-drag-{direction}"), source);
+        distinct_rule_outline(&mut app);
+        let before = layout_geometry(&app);
+        let revision = app.editor.active().unwrap().revision;
+        let (hit, at) = rendered_rule(&app).unwrap();
+        let line = rendered_rule_line(&app).unwrap();
+        let from = (hit.x + hit.w / 2.0, hit.y + hit.h / 2.0);
+        let to = rule_drag_point(&app, if reverse { "前文" } else { "后文" });
+        app.on_mouse_move(from.0, from.1);
+        app.on_mouse_down(MouseButton::Left);
+        paint(&mut app);
+        assert_rule_selected(&app, at, "---");
+        app.on_mouse_move(to.0, to.1);
+        paint(&mut app);
+        assert!(app.selected_markdown_rule().is_none());
+        let selected = app.editor.active().unwrap().selection;
+        assert_eq!(selected.anchor > selected.head, reverse);
+        let doc = app.editor.active().unwrap();
+        assert!(
+            doc.text_range(selected.from(), selected.to())
+                .unwrap()
+                .contains("---")
+        );
+        assert!(rule_outline_pixels(&app, line, hit).0);
+        assert_eq!(layout_geometry(&app), before);
+        app.on_mouse_move(from.0, from.1);
+        paint(&mut app);
+        assert_rule_selected(&app, at, "---");
+        app.on_mouse_move(to.0, to.1);
+        app.on_mouse_up(MouseButton::Left);
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().selection, selected);
+        assert!(rule_outline_pixels(&app, line, hit).0);
+        assert_eq!(layout_geometry(&app), before);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().revision, revision);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

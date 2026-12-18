@@ -160,14 +160,18 @@ impl App {
                 None => self.markdown_html_paste(&text),
             };
             match markdown {
-                Some(markdown) => self.run(Command::Insert(markdown)),
+                Some(markdown) => self.paste_with_markdown_preview(markdown, |app, text| {
+                    app.run(Command::Insert(text));
+                }),
                 None => self.paste_text(text),
             }
         } else if let Some(png) = self.clipboard_png() {
             self.paste_image(png);
         } else if let Some(markdown) = self.markdown_html_paste("") {
             // 没有位图、只有 HTML 的内容仍可转换（其纯文本替代项可能为空）。
-            self.run(Command::Insert(markdown));
+            self.paste_with_markdown_preview(markdown, |app, text| {
+                app.run(Command::Insert(text));
+            });
         }
     }
 

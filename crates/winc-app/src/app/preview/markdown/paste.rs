@@ -31,6 +31,68 @@ impl Spot {
 }
 
 impl App {
+    /// 完整表格粘贴完成后按预览显示，保留源码和真实光标；下一次输入或移动再进入编辑。
+    /// 只检查粘贴内容的表头和分隔行，不为粘贴强制解析全文。
+    pub(in crate::app) fn paste_with_markdown_preview(
+        &mut self,
+        text: String,
+        paste: impl FnOnce(&mut Self, String),
+    ) {
+        let before = (self.markdown_live() && starts_table(&text) && self.table_paste_spot())
+            .then(|| self.editor.active().map(|doc| (doc.id, doc.revision)))
+            .flatten();
+        paste(self, text);
+        let Some((id, revision)) = before else {
+            return;
+        };
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|doc| doc.id == id && doc.revision != revision)
+        else {
+            return;
+        };
+        let Some(source) = self.live_caret_source() else {
+            return;
+        };
+        let md = &mut self.preview.markdown;
+        md.editing = None;
+        md.goal = None;
+        md.line_end = None;
+        if md.align == Some((id, ModeAlignment::Caret)) {
+            md.align = None;
+        }
+        // 同步版本和位置，避免下一帧把粘贴命令的变化误认为用户正在键入。
+        md.followed = Some((id, source, doc.revision));
+    }
+
+    /// 正文粘贴或完整替换已有表格；格内输入、代码和多光标继续使用编辑态。
+    fn table_paste_spot(&self) -> bool {
+        if self.prose_spot().is_some() {
+            return true;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if doc.selection.is_empty()
+            || !doc.extra_selections().is_empty()
+            || self.preview.markdown.checked != Some(doc.revision)
+        {
+            return false;
+        }
+        let (Some(rope), Some(parsed)) = (doc.text().rope(), self.preview.markdown.parsed.as_ref())
+        else {
+            return false;
+        };
+        let from = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
+        let to = rope.char_to_byte(doc.selection.to().min(rope.len_chars()));
+        let i = parsed.leaves.partition_point(|leaf| leaf.range.end <= from);
+        parsed
+            .leaves
+            .get(i)
+            .is_some_and(|leaf| leaf.table && from <= leaf.range.start && leaf.range.end <= to)
+    }
+
     /// 返回 Markdown 中粘贴 `content` 时改写成的文字；按普通方式粘贴时为 `None`。
     ///
     /// - 选中一行之内的文字后粘贴网址：`[文字](网址)`；选中的文字本身是网址时不改写。
@@ -139,6 +201,33 @@ impl App {
             blank_above,
         })
     }
+}
+
+/// GFM 表格至少有匹配列数的表头与分隔行；单列也必须有管道才能区别于 Setext 标题。
+fn starts_table(text: &str) -> bool {
+    use winc_preview::markdown::cells;
+
+    let mut lines = text.lines().skip_while(|line| line.trim().is_empty());
+    let (Some(header), Some(delimiter)) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    let (Some(header), Some(delimiter)) = (table_paste_row(header), table_paste_row(delimiter))
+    else {
+        return false;
+    };
+    let headers = cells::cells(header);
+    let piped = headers.len() > 1
+        || header.starts_with('|')
+        || headers
+            .last()
+            .is_some_and(|cell| cell.segment.end < header.trim_end().len());
+    piped && cells::is_delimiter(delimiter) && headers.len() == cells::cells(delimiter).len()
+}
+
+/// 引用可包含表格，但每层的四空格或制表符缩进仍是代码，不能先 trim 掉。
+fn table_paste_row(line: &str) -> Option<&str> {
+    let (quote, indent) = winc_preview::markdown::enter::margins(line);
+    (indent < 4 && !line[quote..quote + indent].contains('\t')).then_some(&line[quote + indent..])
 }
 
 /// HTML 中的文字 `html`（已去掉空白）是否只是纯文本 `text` 的开头一段。

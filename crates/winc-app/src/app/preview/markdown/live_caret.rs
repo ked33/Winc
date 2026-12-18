@@ -1059,6 +1059,15 @@ impl App {
         let count = self.click_count(x, y);
         let shift = self.pointer.modifiers.shift_key();
         if !shift && self.select_markdown_rule_at(source) {
+            if let Some(doc) = self.editor.active() {
+                self.preview.markdown.live_drag = Some(LiveDrag {
+                    origin: (doc.selection.anchor, doc.selection.head),
+                    mode: LiveDragMode::Character,
+                    before,
+                    layout_before,
+                });
+                self.pointer.drag = crate::app::Drag::MarkdownText;
+            }
             return;
         }
         let upstream = count == 1 && self.live_row_affinity(source, y);
@@ -1137,7 +1146,9 @@ impl App {
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
         doc.selection = match drag.mode {
-            LiveDragMode::Character => winc_core::Selection::new(origin.0, pos),
+            // 从结构选区开始拖动时保留整条分隔线，普通点光标的两端相同。
+            LiveDragMode::Character if pos < origin.0 => winc_core::Selection::new(origin.1, pos),
+            LiveDragMode::Character => winc_core::Selection::new(origin.0, pos.max(origin.1)),
             LiveDragMode::Word if pos < origin.0 => {
                 winc_core::Selection::new(origin.1, winc_core::movement::word_at(doc.text(), pos).0)
             }

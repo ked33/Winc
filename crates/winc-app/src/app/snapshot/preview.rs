@@ -42,6 +42,7 @@ mod navigation;
 mod offscreen;
 mod offscreen_minimap;
 mod options;
+mod paste;
 mod pdf;
 #[cfg(any(target_os = "macos", windows))]
 mod pixel_position;

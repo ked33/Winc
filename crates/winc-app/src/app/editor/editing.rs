@@ -867,7 +867,9 @@ impl App {
             .is_some_and(|d| d.selections().0.iter().all(|s| s.is_empty()));
         let whole_line = empty_selection && self.clipboard.holds_line(&content);
         if whole_line {
-            self.run(Command::InsertLinesAbove(content));
+            self.paste_with_markdown_preview(content, |app, text| {
+                app.run(Command::InsertLinesAbove(text));
+            });
         } else {
             self.paste_in_live_gaps(content, |app, text| app.run(Command::Paste(text)));
         }
@@ -876,17 +878,19 @@ impl App {
     /// 可编辑预览中光标停在块间空行上粘贴非空白文字时，先补齐与相邻块的分隔空行再执行 `paste`，
     /// 避免粘贴内容与下一块粘连；补行与粘贴合并为同一个撤销单元。
     fn paste_in_live_gaps(&mut self, text: String, paste: impl FnOnce(&mut Self, String)) {
-        if !text.trim().is_empty()
-            && let Some(mut gaps) = self.live_blank_gaps()
-        {
-            gaps.leading &= !text.starts_with(['\n', '\r']);
-            gaps.trailing &= !text.ends_with(['\n', '\r']);
-            if gaps.leading || gaps.trailing {
-                self.with_live_gaps(gaps, |app| paste(app, text));
-                return;
+        self.paste_with_markdown_preview(text, |app, text| {
+            if !text.trim().is_empty()
+                && let Some(mut gaps) = app.live_blank_gaps()
+            {
+                gaps.leading &= !text.starts_with(['\n', '\r']);
+                gaps.trailing &= !text.ends_with(['\n', '\r']);
+                if gaps.leading || gaps.trailing {
+                    app.with_live_gaps(gaps, |app| paste(app, text));
+                    return;
+                }
             }
-        }
-        paste(self, text);
+            paste(app, text);
+        });
     }
 
     /// 对当前文档执行编辑命令 `command`，并更新布局、滚动位置和光标闪烁状态。

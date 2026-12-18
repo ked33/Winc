@@ -1034,14 +1034,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rect,
                         at: (_, source),
                     } => {
-                        if selected_rule.as_ref().is_some_and(|rule| {
-                            rule.start == laid.ranges[i].start + *source as usize
-                        }) && let Some(Item::Fill { rect: line, .. }) =
-                            k.checked_sub(1).and_then(|k| block.items.get(k))
+                        let source = laid.ranges[i].start + *source as usize;
+                        let selected = selected_rule
+                            .as_ref()
+                            .is_some_and(|rule| rule.start == source)
+                            || live_selection.is_some_and(|(a, b)| a <= source && source < b);
+                        if selected
+                            && let Some(Item::Fill { rect: line, .. }) =
+                                k.checked_sub(1).and_then(|k| block.items.get(k))
                             && line.w == rect.w
                             && line.h < rect.h
                         {
-                            // 点击区域包含上下留白，轮廓只包住实际分隔线。
+                            // 跨行文字选区也标出分隔线；点击区域的上下留白不参与轮廓。
                             let outline = at(line).inset(0.5, 0.5);
                             if outline.w > 0.0 && outline.h > 0.0 {
                                 let strokes = Stroke::rounded_rect(outline, 0.0);
