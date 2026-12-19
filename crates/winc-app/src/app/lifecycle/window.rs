@@ -619,6 +619,10 @@ impl App {
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
         }
         self.place_editor_parts();
+        // 其他窗格同样在绘制前确定自己的标签行数和正文高度。
+        for pane in self.background_panes() {
+            self.with_pane(pane, |_| {});
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -645,11 +649,13 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        let tab_area = self.layout.tabs;
         self.place_terminal_return();
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
         self.place_plugin_buttons();
+        self.place_wrapped_tabs(tab_area);
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
@@ -703,7 +709,7 @@ impl App {
         let bar = l.tabs;
         l.terminal_return = Rect::new(
             bar.right() - BUTTON,
-            bar.y + (bar.h - BUTTON) / 2.0,
+            bar.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             BUTTON,
             BUTTON,
         );
@@ -727,7 +733,7 @@ impl App {
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         );
@@ -761,7 +767,7 @@ impl App {
         l.tabs.w -= (BUTTON + TAB_GAP) * share;
         Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         )

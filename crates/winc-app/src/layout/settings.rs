@@ -197,6 +197,8 @@ pub enum Setting {
     StatusBar,
     /// 编辑器的标签按文件名加宽，不截短文件名。
     FullTabNames,
+    /// 编辑器的标签超过可用宽度时自动换行（`editor.wrapTabs`）。
+    WrapTabs,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 双击标签栏的空白处新建未命名文件（`editor.newFileOnDoubleClick`）。

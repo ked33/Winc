@@ -4,6 +4,8 @@
 use super::*;
 
 mod close_last_tab;
+mod wrap;
+mod wrap_interactions;
 
 fn names(app: &App) -> Vec<String> {
     app.editor

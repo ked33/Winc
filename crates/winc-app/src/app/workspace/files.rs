@@ -76,6 +76,8 @@ pub struct TabBar {
     pub content: f32,
     /// 每个标签的宽度（逻辑像素），顺序与标签一致。
     pub widths: Vec<f32>,
+    /// 标签的最终排布；多行时用于命中、跨行排序和禁用横向滚动。
+    pub(crate) layout: crate::layout::TabLayout,
     /// 用鼠标关闭标签时锁定的宽度：关掉的标签的下标和宽度。
     ///
     /// 标签宽度贴合文件名，关掉一个以后右边的标签移过来，它的关闭按钮一般不在鼠标下面。锁定期间
@@ -141,7 +143,11 @@ pub struct TabGhost {
 impl TabBar {
     /// 返回最大横向滚动位置（逻辑像素）：全部标签的总宽度超出可见范围的部分。
     pub fn max_scroll(&self) -> f32 {
-        (self.content - self.view.w).max(0.0)
+        if self.layout.wrapped {
+            0.0
+        } else {
+            (self.content - self.view.w).max(0.0)
+        }
     }
 }
 

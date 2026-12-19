@@ -2,6 +2,59 @@
 
 use super::*;
 
+/// 多行标签默认开启；显式开关可往返保存，恢复默认只清除这一项。
+#[test]
+fn wrap_tabs_defaults_on_round_trips_and_resets() {
+    let key = "editor.wrapTabs";
+    let (defaults, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(defaults.wrap_tabs, None);
+    assert!(defaults.wrap_tabs.unwrap_or(true));
+    assert!(!defaults.is_set(key));
+    assert!(!defaults.to_json().contains("wrapTabs"));
+    for enabled in [false, true] {
+        let text = format!(r#"{{"editor":{{"wrapTabs":{enabled},"fullTabNames":false}}}}"#);
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.wrap_tabs, Some(enabled));
+        assert!(config.is_set(key));
+        assert_eq!(Config::parse(&config.to_json()), (config.clone(), vec![]));
+        config.unset(key);
+        assert_eq!(config.wrap_tabs, None);
+        assert_eq!(config.full_tab_names, Some(false));
+        assert!(!config.is_set(key));
+        assert!(!config.to_json().contains("wrapTabs"));
+    }
+    for value in ["null", "1", r#""true""#, "[]", "{}"] {
+        let text = format!(r#"{{"editor":{{"wrapTabs":{value}}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert_eq!(config.wrap_tabs, None, "{value}");
+        assert_eq!(problems.len(), 1, "{value}");
+        assert!(problems[0].contains(key), "{value}");
+    }
+}
+
+/// 配置文件补全给出多行标签的键及布尔取值。
+#[test]
+fn wrap_tabs_is_completed_as_a_boolean_user_setting() {
+    let text = r#"{"editor":{ }}"#;
+    let completion = ConfigFile::User
+        .complete(text, text.find(' ').unwrap(), std::iter::empty())
+        .unwrap();
+    assert!(completion.items.iter().any(|item| item.label == "wrapTabs"));
+
+    let text = r#"{"editor":{"wrapTabs": }}"#;
+    let completion = ConfigFile::User
+        .complete(text, text.find(' ').unwrap(), std::iter::empty())
+        .unwrap();
+    let values: Vec<_> = completion
+        .items
+        .iter()
+        .map(|item| item.label.as_str())
+        .collect();
+    assert_eq!(values, ["true", "false"]);
+}
+
 /// 旧选区工具栏开关不影响格式菜单，也不在读取旧配置时报告未知设置。
 #[test]
 fn the_retired_markdown_selection_toolbar_setting_is_ignored() {
@@ -773,6 +826,7 @@ fn round_trips_through_json() {
         line_numbers: Some(false),
         status_bar: Some(false),
         full_tab_names: Some(false),
+        wrap_tabs: Some(false),
         close_tab_on_double_click: Some(true),
         new_file_on_double_click: Some(true),
         restore_window: Some(false),

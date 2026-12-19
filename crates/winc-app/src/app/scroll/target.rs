@@ -190,7 +190,11 @@ impl App {
         if on_picker {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
-            ScrollTarget::Tabs
+            if self.tabs.layout.wrapped {
+                ScrollTarget::Blocked
+            } else {
+                ScrollTarget::Tabs
+            }
         } else if self.commit_shown() && self.commit_parts().message.contains(x, y) {
             ScrollTarget::CommitMessage
         } else if self.commit_shown() && in_list(self) {
@@ -303,7 +307,8 @@ impl App {
                 }
             }
             ScrollTarget::Picker if self.overlays.picker.places.is_some() => self.step_places(dy),
-            ScrollTarget::Tabs => self.scroll_pane_by(target, along),
+            ScrollTarget::Tabs if !self.tabs.layout.wrapped => self.scroll_pane_by(target, along),
+            ScrollTarget::Tabs => return,
             ScrollTarget::CommitMessage => {
                 // 上限在绘制时按文字的行数收紧。
                 let view = &mut self.git.commit.message.view;
@@ -461,7 +466,13 @@ impl App {
     pub(crate) fn set_pane_raw(&mut self, target: ScrollTarget, scroll: f32) {
         match target {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
-            ScrollTarget::Tabs => self.tabs.scroll = scroll,
+            ScrollTarget::Tabs => {
+                self.tabs.scroll = if self.tabs.layout.wrapped {
+                    0.0
+                } else {
+                    scroll
+                };
+            }
             ScrollTarget::Commit => self.git.commit.scroll = scroll,
             ScrollTarget::CommitHistory => self.git.commit.history.scroll = scroll,
             ScrollTarget::CommitWorktrees => self.git.commit.worktrees.scroll = scroll,

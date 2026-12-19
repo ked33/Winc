@@ -17,6 +17,46 @@ use super::*;
 #[cfg(unix)]
 use winc_editor::format::{PRESETS, Task};
 
+/// 多行标签列在标签设置中，默认开启，切换可持久化且重置恢复开启。
+#[test]
+fn wrap_tabs_is_listed_persisted_and_enabled_by_default() {
+    let dir = sample_folder("settings-wrap-tabs");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::WrapTabs;
+    assert_eq!(setting.page(), SettingsPage::Files);
+    assert_eq!(setting.key(), Some("editor.wrapTabs"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(app.switch_on(setting));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    assert!(app.settings_layout().row(setting).is_some());
+
+    for enabled in [false, true] {
+        app.settings_toggle(setting);
+        assert_eq!(app.config.wrap_tabs, Some(enabled));
+        assert_eq!(app.switch_on(setting), enabled);
+        let (saved, problems) = Config::load_from(&config_path);
+        assert!(problems.is_empty());
+        assert_eq!(saved.wrap_tabs, Some(enabled));
+    }
+
+    let mut config = app.config.clone();
+    config.wrap_tabs = Some(false);
+    app.adopt_config(config);
+    assert!(!app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.wrap_tabs, None);
+    assert!(app.switch_on(setting));
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.wrap_tabs, None);
+
+    drop(app);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn settings_is_a_modal_over_the_whole_window() {
     let dir = search_folder("settings-modal");

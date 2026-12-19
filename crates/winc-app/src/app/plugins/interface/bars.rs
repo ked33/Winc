@@ -330,7 +330,7 @@ impl App {
             if area.w < button.width + reserve {
                 break;
             }
-            let y = area.y + (area.h - BUTTON) / 2.0;
+            let y = area.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0;
             let rect = Rect::new(area.right() - button.width, y, button.width, BUTTON);
             area.w -= button.width + TAB_GAP;
             ui.tab_rects.push((rect, button.index));
@@ -345,6 +345,21 @@ impl App {
         ui.toolbar_folded = placement.folded;
         if folded_changed {
             self.close_plugin_overflow_menu();
+        }
+    }
+
+    /// 标签换行后把插件工具按钮移到最后一行，并同步正文工具栏的位置。
+    pub(in crate::app) fn shift_tab_plugin_buttons(&mut self, delta: f32) {
+        if self.showing_background_pane() {
+            return;
+        }
+        if let Some(plugins) = &mut self.plugins {
+            for (rect, _) in &mut plugins.interface.tab_rects {
+                rect.y += delta;
+            }
+            for (rect, _) in &mut plugins.interface.toolbar_rects {
+                rect.y += delta;
+            }
         }
     }
 

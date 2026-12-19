@@ -256,6 +256,8 @@ pub struct Config {
     /// 编辑器的标签按文件名加宽、显示完整的文件名，默认为是；关闭后标签有最大宽度，过长的文件名
     /// 截短。
     pub full_tab_names: Option<bool>,
+    /// 编辑器的标签超过可用宽度时自动换行显示，默认为是；关闭后保持单行并横向滚动。
+    pub wrap_tabs: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 双击标签栏的空白处时新建未命名文件，默认为否；为否时与标题栏的其余空白处一样，按系统

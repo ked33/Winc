@@ -56,6 +56,7 @@ use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
+pub(crate) use workspace::top_bar::measure_tab_widths;
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
 /// 为当前查找匹配描边：透明内部保留选区和语法颜色，2 逻辑像素的边框使用当前场景的配色。

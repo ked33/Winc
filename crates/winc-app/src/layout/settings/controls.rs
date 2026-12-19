@@ -191,6 +191,7 @@ impl Setting {
             | Setting::DiffIndentHeuristic
             | Setting::StatusBar
             | Setting::FullTabNames
+            | Setting::WrapTabs
             | Setting::CloseTabOnDoubleClick
             | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow

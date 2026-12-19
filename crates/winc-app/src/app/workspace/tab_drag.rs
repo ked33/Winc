@@ -3,7 +3,7 @@
 //!
 //! 按在多选的标签上拖动时，选中的各个标签先靠拢到它两边，再作为一块一起移动。
 //!
-//! 标签栏放不下全部标签时，拖到两端会自动滚动。
+//! 多行标签按鼠标所在行和标签中点调整顺序；单行标签放不下时，拖到两端会自动滚动。
 //!
 //! 拖出标签栏后标签回到原位，一张卡片跟随鼠标；松开后放进鼠标下的窗格或拆出新窗格（见
 //! [`App::tab_drop_at`]），按着 `⌥` 松开时原窗格保留这些标签。未命名文档的标签拖到文件树中的
@@ -32,6 +32,8 @@ pub struct TabDrag {
     id: DocumentId,
     /// 按下点到标签左边的距离（逻辑像素）。
     grab: f32,
+    /// 按下点到标签上边的距离（逻辑像素），多行拖动时保持抓取位置。
+    grab_y: f32,
     /// 按下时鼠标的位置（逻辑像素）。
     start: (f32, f32),
     /// 移动是否已超过 [`THRESHOLD`]，即是否已算作拖动。
@@ -72,6 +74,29 @@ fn close_shifts(widths: &[f32], index: usize, lock: Option<(usize, f32)>) -> Vec
         .collect()
 }
 
+/// 行槽中的实际标签矩形，排除上下留白。
+fn wrapped_tab_rect(slot: Rect) -> Rect {
+    Rect::new(
+        slot.x,
+        slot.y + (TOP_BAR - TAB_HEIGHT) / 2.0,
+        slot.w,
+        TAB_HEIGHT,
+    )
+}
+
+/// 命中标签时按左右半区插入；空白和新建按钮与 VS Code 一样追加到全部标签末尾。
+fn wrapped_insert_at(slots: &[Rect], (x, y): (f32, f32)) -> Option<usize> {
+    if slots.is_empty() {
+        return None;
+    }
+    for (index, slot) in slots.iter().enumerate() {
+        if wrapped_tab_rect(*slot).contains(x, y) {
+            return Some(index + usize::from(x >= slot.x + slot.w / 2.0));
+        }
+    }
+    Some(slots.len())
+}
+
 impl App {
     /// 处理在第 `index` 个标签上的按下（不含关闭按钮），`x` 为鼠标的横坐标。
     ///
@@ -104,6 +129,7 @@ impl App {
         self.tabs.drag = Some(TabDrag {
             id,
             grab: x - hit.tab.x,
+            grab_y: y - hit.tab.y,
             start: (x, y),
             moving: false,
             outside: false,
@@ -262,7 +288,9 @@ impl App {
             self.request_redraw();
             return;
         }
-        if let Some(index) = self.tab_index(drag.id) {
+        if self.tabs.layout.wrapped {
+            self.relayout();
+        } else if let Some(index) = self.tab_index(drag.id) {
             let left = self.dragged_tab_left(index, drag.grab);
             let from = left - self.tab_slot(index);
             self.slide_tab(drag.id, from);
@@ -279,8 +307,25 @@ impl App {
         Some((drag.id, self.dragged_tab_left(index, drag.grab)))
     }
 
+    /// 返回多行拖动标签的上边相对可见范围的偏移（逻辑像素），包含行内的垂直留白。
+    ///
+    /// 单行模式或没有在标签栏内拖动时返回 `None`。
+    pub(crate) fn dragged_tab_top(&self) -> Option<f32> {
+        if !self.tabs.layout.wrapped {
+            return None;
+        }
+        let drag = self.tabs.drag.filter(|d| d.moving && !d.outside)?;
+        Some(
+            (self.pointer.mouse.1 - drag.grab_y - self.tabs.view.y)
+                .clamp(0.0, (self.tabs.view.h - TAB_HEIGHT).max(0.0)),
+        )
+    }
+
     /// 返回标签 `id` 当前相对目标位置的横向偏移（逻辑像素）；没有在滑动时为 0。
     pub(crate) fn tab_slide(&self, id: DocumentId) -> f32 {
+        if self.tabs.layout.wrapped {
+            return 0.0;
+        }
         self.tabs
             .slides
             .iter()
@@ -292,6 +337,9 @@ impl App {
     ///
     /// 没有在拖动，或无需继续滚动时返回 `None`。
     pub(in crate::app) fn tab_drag_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.tabs.layout.wrapped {
+            return None;
+        }
         self.tabs.drag.filter(|d| d.moving && !d.outside)?;
         let view = self.tabs.view;
         let x = self.pointer.mouse.0;
@@ -321,6 +369,9 @@ impl App {
 
     /// 返回第 `index` 个标签左边在内容中的横坐标（逻辑像素）。
     fn tab_slot(&self, index: usize) -> f32 {
+        if self.tabs.layout.wrapped {
+            return self.tabs.layout.slots.get(index).map_or(0.0, |slot| slot.x);
+        }
         self.tabs.widths[..index].iter().map(|w| w + TAB_GAP).sum()
     }
 
@@ -331,6 +382,9 @@ impl App {
         let tabs = &self.tabs;
         let width = tabs.widths.get(index).copied().unwrap_or(0.0);
         let left = self.pointer.mouse.0 - grab - tabs.view.x + tabs.scroll;
+        if tabs.layout.wrapped {
+            return left.clamp(0.0, (tabs.view.w - width).max(0.0));
+        }
         let low = tabs.scroll;
         let high = (tabs.content - TAB_GAP - width).min(tabs.scroll + tabs.view.w - width);
         left.min(high).max(low)
@@ -367,6 +421,12 @@ impl App {
             return;
         };
         order.splice(at..=at, group.iter().copied());
+        if self.tabs.layout.wrapped {
+            if self.apply_wrapped_tab_order(&order) {
+                self.relayout();
+            }
+            return;
+        }
 
         for (target, want) in order.iter().enumerate() {
             let Some(current) = self.tab_index(*want) else {
@@ -398,6 +458,10 @@ impl App {
     /// 另一边，一次调用可以连续换多个。换过之后需要反向越过新相邻标签的中线才会换回，因此在
     /// 中线附近不会来回跳动。
     fn reorder_dragged_tab(&mut self) {
+        if self.tabs.layout.wrapped {
+            self.reorder_wrapped_tab();
+            return;
+        }
         let Some(drag) = self.tabs.drag else {
             return;
         };
@@ -451,6 +515,75 @@ impl App {
         }
     }
 
+    /// 多行标签按鼠标所在行插入，保持多选标签的内部顺序及固定标签的边界。
+    fn reorder_wrapped_tab(&mut self) {
+        let Some(drag) = self.tabs.drag else {
+            return;
+        };
+        let count = self.editor.tab_count();
+        if self.tabs.layout.slots.len() != count || self.tabs.widths.len() != count {
+            return;
+        }
+        let ids: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        if !ids.contains(&drag.id) {
+            self.tabs.drag = None;
+            return;
+        }
+        let group = self.dragged_block(drag);
+        let point = (
+            self.pointer.mouse.0 - self.tabs.view.x,
+            self.pointer.mouse.1 - self.tabs.view.y,
+        );
+        // 指针仍在本组选中标签上时保持原位，避免重排后的中点变化导致来回交换。
+        if self.tabs.layout.slots.iter().zip(&ids).any(|(slot, id)| {
+            group.contains(id) && wrapped_tab_rect(*slot).contains(point.0, point.1)
+        }) {
+            return;
+        }
+        let Some(at) = wrapped_insert_at(&self.tabs.layout.slots, point) else {
+            return;
+        };
+        let target = ids[..at].iter().filter(|id| !group.contains(id)).count();
+        let mut order: Vec<DocumentId> = ids.into_iter().filter(|id| !group.contains(id)).collect();
+        order.splice(target..target, group);
+        if self.apply_wrapped_tab_order(&order) {
+            self.relayout();
+        }
+    }
+
+    /// 应用多行排序，并按编辑器实际接受的顺序同步宽度；编辑器负责限制固定标签的移动范围。
+    fn apply_wrapped_tab_order(&mut self, order: &[DocumentId]) -> bool {
+        let before: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        let widths = self.tabs.widths.clone();
+        // 先稳定分区，再逐个移动，避免编辑器钳制跨越固定边界的目标时改动无关标签的顺序。
+        let mut order = order.to_vec();
+        order.sort_by_key(|id| self.editor.document(*id).is_none_or(|doc| !doc.is_pinned()));
+        for (target, want) in order.iter().enumerate() {
+            if let Some(current) = self.tab_index(*want)
+                && current != target
+            {
+                self.editor.move_document(current, target);
+            }
+        }
+        let after: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        if before == after {
+            return false;
+        }
+        self.tabs.widths = after
+            .iter()
+            .map(|id| {
+                before
+                    .iter()
+                    .position(|old| old == id)
+                    .and_then(|at| widths.get(at))
+                    .copied()
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        self.tabs.slides.clear();
+        true
+    }
+
     fn tab_center(&self, index: usize) -> f32 {
         self.tab_slot(index) + self.tabs.widths[index] / 2.0
     }
@@ -471,6 +604,12 @@ impl App {
     /// 同 [`App::animate_tab_close`]，内容淡出按给定的时钟 `fade` 计时，宽度收起与右侧标签的滑动
     /// 在 `fade` 结束后开始。测试中使用固定时刻的时钟。
     pub(in crate::app) fn animate_tab_close_with(&mut self, index: usize, fade: Clock) {
+        if self.tabs.layout.wrapped {
+            self.tabs.closing.clear();
+            self.tabs.slides.clear();
+            self.tabs.width_lock = None;
+            return;
+        }
         let clock = fade.then(TAB_SLIDE);
         let widths = self.tabs.widths.clone();
         if index >= widths.len() || widths.len() != self.editor.tab_count() {
@@ -520,6 +659,14 @@ impl App {
     /// 一次多出多个标签（启动时恢复现场、切换目录）、第一次画、动态效果关闭时不做，直接到位。
     pub(crate) fn note_opened_tabs(&mut self) {
         let ids: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        if self.tabs.layout.wrapped {
+            self.tabs.opening.clear();
+            self.tabs.slides.clear();
+            self.tabs.closing.clear();
+            self.tabs.width_lock = None;
+            self.tabs.known = Some(ids);
+            return;
+        }
         if let Some(known) = &self.tabs.known {
             let new: Vec<DocumentId> = ids
                 .iter()
@@ -556,5 +703,36 @@ impl App {
         if let Some(clock) = self.motion_clock(crate::app::animation::Kind::Layout, TAB_SLIDE) {
             self.tabs.slides.push(TabSlide { id, from, clock });
         }
+    }
+}
+
+#[cfg(test)]
+mod wrapped_drag_tests {
+    use super::*;
+
+    fn slots() -> [Rect; 3] {
+        [
+            Rect::new(0.0, 0.0, 100.0, TOP_BAR),
+            Rect::new(106.0, 0.0, 120.0, TOP_BAR),
+            Rect::new(0.0, TOP_BAR, 80.0, TOP_BAR),
+        ]
+    }
+
+    #[test]
+    fn targets_real_tabs_by_row_and_half() {
+        let slots = slots();
+        assert_eq!(wrapped_insert_at(&slots, (49.0, TOP_BAR / 2.0)), Some(0));
+        assert_eq!(wrapped_insert_at(&slots, (51.0, TOP_BAR / 2.0)), Some(1));
+        assert_eq!(wrapped_insert_at(&slots, (110.0, TOP_BAR / 2.0)), Some(1));
+        assert_eq!(wrapped_insert_at(&slots, (41.0, 1.5 * TOP_BAR)), Some(3));
+    }
+
+    #[test]
+    fn gaps_and_row_padding_append_to_all_tabs() {
+        let slots = slots();
+        for point in [(250.0, TOP_BAR / 2.0), (103.0, TOP_BAR / 2.0), (30.0, 0.0)] {
+            assert_eq!(wrapped_insert_at(&slots, point), Some(slots.len()));
+        }
+        assert_eq!(wrapped_insert_at(&[], (0.0, 0.0)), None);
     }
 }

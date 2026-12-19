@@ -163,6 +163,13 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
                 .width_lock
                 .filter(|&(locked, _)| locked == index)
                 .map(|(_, width)| width);
+            let widest = app
+                .tabs
+                .layout
+                .slots
+                .get(index)
+                .filter(|_| app.tabs.layout.wrapped)
+                .map_or(widest, |slot| slot.w);
             let (width, fits) =
                 tab_label_width(name_width, folder.as_ref().map(|&(_, w)| w), widest, locked);
             if fits {
@@ -214,11 +221,76 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 总能整个看见，文件名比这还长才截短；标签栏比 [`TAB_WIDTH_MAX`] 还窄时按它。不显示完整文件名
 /// 时就是 [`TAB_WIDTH_MAX`]。
 fn tab_width_limit(app: &App) -> f32 {
+    let width = if app.tabs.layout.wrapped {
+        app.tabs.layout.width
+    } else {
+        app.layout.tabs.w
+    };
+    tab_width_limit_for(app, width)
+}
+
+fn tab_width_limit_for(app: &App, width: f32) -> f32 {
     if app.config.full_tab_names == Some(false) {
         return TAB_WIDTH_MAX;
     }
-    let view = app.layout.tabs.w - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
+    let view = width - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
     view.floor().max(TAB_WIDTH_MAX)
+}
+
+/// 布局阶段按绘制使用的同一字体与标签规则测量，避免第一帧仍按单行放置正文。
+pub(crate) fn measure_tab_widths(
+    app: &App,
+    fonts: &cpui_render::FontSystem,
+    width: f32,
+    tools: f32,
+) -> Vec<f32> {
+    let docs = app.editor.tabs();
+    let names = tab_display_names(docs);
+    let mut counts = std::collections::HashMap::new();
+    for name in &names {
+        *counts.entry(name.as_ref()).or_insert(0_usize) += 1;
+    }
+    let widest = if app.config.wrap_tabs != Some(false) {
+        let available = width.floor().max(TAB_WIDTH_MIN);
+        if app.config.full_tab_names == Some(false) {
+            available.min(TAB_WIDTH_MAX)
+        } else {
+            available
+        }
+    } else {
+        tab_width_limit_for(app, width)
+    };
+    docs.iter()
+        .enumerate()
+        .map(|(index, doc)| {
+            let mut name = fonts.measure(Font::ui(app.fonts.ui), &names[index]);
+            if let Some((_, field)) = app.tabs.rename.as_ref().filter(|(id, _)| *id == doc.id) {
+                name = name
+                    .max(fonts.measure(Font::ui(app.fonts.ui), field.text()) + 16.0)
+                    .max(96.0);
+            }
+            let folder = (counts[names[index].as_ref()] > 1)
+                .then(|| tab_folder(docs, index))
+                .flatten();
+            let folder = folder.map(|text| fonts.measure(Font::ui(app.fonts.ui_small), &text));
+            let locked = app
+                .tabs
+                .width_lock
+                .filter(|&(locked, _)| locked == index)
+                .map(|(_, w)| w);
+            // Modern UI 的最终标签预留 Add Tab、工具栏和间距；长名字先截短再尝试换行。
+            let widest = if app.config.wrap_tabs != Some(false) && index + 1 == docs.len() {
+                widest.min(
+                    (width - tools - BUTTON - 2.0 * TAB_GAP)
+                        .floor()
+                        .max(TAB_WIDTH_MIN),
+                )
+            } else {
+                widest
+            };
+            tab_label_width(name, folder, widest, locked).0
+        })
+        .collect()
 }
 
 /// 绘制标签栏：当前标签是实心胶囊，相邻两个未选中标签之间绘制一条竖线；有未保存修改的标签
@@ -227,7 +299,11 @@ fn tab_width_limit(app: &App) -> f32 {
 /// 放不下时可以横向滚动，被裁掉的一端渐隐，新建按钮和列出全部标签的「⌄」固定在右端。
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
-    let area = app.layout.tabs;
+    let wrapped = app.tabs.layout.wrapped;
+    let mut area = app.layout.tabs;
+    if wrapped {
+        area.w = app.tabs.layout.width;
+    }
     // 终端面板铺满编辑区一栏时标签栏没有宽度：不留下新建按钮和「⌄」的位置，否则它们落在面板的
     // 标签栏上，接走面板的点击。
     if area.w <= 0.0 {
@@ -235,19 +311,24 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         (tabs.view, tabs.new_tab, tabs.list) = (Rect::default(), Rect::default(), None);
         return;
     }
-    let top = area.y + (area.h - TAB_HEIGHT) / 2.0;
-    let button_y = area.y + (area.h - BUTTON) / 2.0;
+    let top = area.y + (TOP_BAR - TAB_HEIGHT) / 2.0;
+    let button_y = area.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0;
 
     app.note_opened_tabs();
     let p = &*app.palette;
     let mut labels = tab_labels(app, frame);
+    if wrapped {
+        for (label, slot) in labels.iter_mut().zip(&app.tabs.layout.slots) {
+            label.width = slot.w;
+        }
+    }
     // 刚打开的标签按长出来的程度算宽度：右边的标签、新建按钮跟着逐步让开
     // （`App::note_opened_tabs`）。
     let grow: Vec<f32> = app
         .editor
         .tabs()
         .iter()
-        .map(|d| app.tab_grow(d.id))
+        .map(|d| if wrapped { 1.0 } else { app.tab_grow(d.id) })
         .collect();
     for (label, &g) in labels.iter_mut().zip(&grow) {
         if g < 1.0 {
@@ -262,7 +343,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }))
         .collect();
     let content = offsets[labels.len()];
-    let overflow = content + BUTTON > area.w;
+    let overflow = !wrapped && content + BUTTON > area.w;
     // 放不下时最右端显示「⌄」，点击后列出全部标签，使滚出可见范围的标签也能直接切换；
     // 新建按钮位于其左侧。
     let list = overflow.then(|| Rect::new(area.right() - BUTTON, button_y, BUTTON, BUTTON));
@@ -289,7 +370,10 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         });
         ghosts.fold(last, f32::max).max(0.0)
     };
-    let new_tab = if overflow {
+    let new_tab = if wrapped {
+        let button = app.tabs.layout.new_tab;
+        Rect::new(area.x + button.x, area.y + button.y, button.w, button.h)
+    } else if overflow {
         Rect::new(view.right() + 6.0, button_y, BUTTON, BUTTON)
     } else {
         Rect::new(area.x + content + trailing, button_y, BUTTON, BUTTON)
@@ -299,12 +383,12 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     tabs.view = view;
     tabs.new_tab = new_tab;
     tabs.list = list;
-    tabs.content = content;
+    tabs.content = if wrapped { view.w } else { content };
 
     // 当前标签或可见宽度改变后（右端按钮展开、收起，窗口缩放），将该标签滚动到可见范围内，
     // 并在两侧留出渐隐区域的宽度。刚打开的标签在展开期间逐帧跟随其右边缘，展开完成后才记为
     // 已滚入，否则只有展开之初的窄条位于可见范围内。
-    if let Some(active) = app.editor.active {
+    if let Some(active) = app.editor.active.filter(|_| !wrapped) {
         let id = app.editor.documents[active].id;
 
         if tabs.revealed != Some((id, view.w)) {
@@ -386,7 +470,9 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let mut rename_rect = None;
     let mut rename_caret = None;
     for (index, (doc, label)) in app.editor.tabs().iter().zip(&labels).enumerate() {
-        let slot = x;
+        let row = app.tabs.layout.slots.get(index).filter(|_| wrapped);
+        let slot = row.map_or(x, |r| view.x + r.x);
+        let top = top + row.map_or(0.0, |r| r.y);
         x += label.width + TAB_GAP;
 
         // 被拖动的标签跟随鼠标，最后绘制，压在其他标签之上；其他标签刚让位时仍在滑动动画中。
@@ -403,7 +489,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 竖线跟随右侧标签绘制在其左边的间距正中，让位动画中随标签一起滑动。
-        if index > 0 && plain(index) && plain(index - 1) {
+        if index > 0 && row.is_none_or(|r| r.x > 0.0) && plain(index) && plain(index - 1) {
             let line = Rect::new(
                 left - TAB_GAP / 2.0 - 0.5,
                 top + (TAB_HEIGHT - TAB_DIVIDER) / 2.0,
@@ -446,6 +532,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     if let Some((index, left)) = lifted {
+        let top = app.dragged_tab_top().map_or(top, |y| view.y + y);
         let tab = Rect::new(left, top, labels[index].width, TAB_HEIGHT);
         hits.push(draw_tab(
             app,
@@ -513,9 +600,15 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         app,
         frame,
         winc_config::plugin::ButtonLocation::TabBar,
-        app.layout.top_bar,
+        tab_toolbar_clip(app),
     );
     draw_terminal_return(app, frame);
+}
+
+/// 文档工具按钮的裁剪范围，覆盖当前窗格的全部标签行。
+fn tab_toolbar_clip(app: &App) -> Rect {
+    let tabs = app.layout.tabs;
+    Rect::new(tabs.x, tabs.y, app.tabs.layout.width.max(tabs.w), tabs.h)
 }
 
 /// 当前标签是终端或日志时，绘制标签栏右端的「移至面板」按钮（`Layout::terminal_return`）。
@@ -528,22 +621,22 @@ fn draw_terminal_return(app: &App, frame: &mut Frame<'_>) {
     if app.editor.active().is_some_and(|doc| doc.log.is_some()) {
         let hit = crate::app::git::panel::PanelHit::ToPanel;
         let hover = app.pointer.hover == Hover::GitPanel(hit);
-        draw_button(frame, p, button, app.layout.top_bar, hover, false);
+        draw_button(frame, p, button, tab_toolbar_clip(app), hover, false);
         let color = if hover { p.text } else { p.text_muted };
-        icons::panel(frame, center(button), false, color, app.layout.top_bar);
+        icons::panel(frame, center(button), false, color, tab_toolbar_clip(app));
         return;
     }
     if !app.editor.active().is_some_and(|doc| doc.terminal) {
         return;
     }
     let hover = app.pointer.hover == Hover::TerminalHeader(crate::app::terminal::HeaderHit::Panel);
-    draw_button(frame, p, button, app.layout.top_bar, hover, false);
+    draw_button(frame, p, button, tab_toolbar_clip(app), hover, false);
     icons::panel(
         frame,
         center(button),
         app.terminal_right(),
         p.text_muted,
-        app.layout.top_bar,
+        tab_toolbar_clip(app),
     );
 }
 
@@ -589,8 +682,8 @@ fn draw_tab_button(
     let p = &*app.palette;
     // 底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, false);
-        let clip = button.intersect(app.layout.top_bar);
+        draw_button(frame, p, button, tab_toolbar_clip(app), hovered, false);
+        let clip = button.intersect(tab_toolbar_clip(app));
         icon(frame, center(button), 0.6 + 0.4 * share, color, clip);
     });
 }
@@ -622,10 +715,10 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
         for (mode, button) in [Source, Split, Preview].into_iter().zip(segments) {
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
-            draw_button(frame, p, button, app.layout.top_bar, hovered, on);
+            draw_button(frame, p, button, tab_toolbar_clip(app), hovered, on);
             let color = if on || hovered { p.text } else { p.text_muted };
             let k = 0.6 + 0.4 * share;
-            let clip = button.intersect(app.layout.top_bar);
+            let clip = button.intersect(tab_toolbar_clip(app));
             match mode {
                 Source => icons::code_scaled(frame, center(button), k, color, clip),
                 Split => icons::split_scaled(frame, center(button), k, rows, color, clip),

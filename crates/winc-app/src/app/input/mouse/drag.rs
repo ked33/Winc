@@ -115,8 +115,10 @@ impl App {
             return;
         }
 
-        // 鼠标离开顶栏时解除关闭标签期间锁定的宽度，标签重新排布。
-        if y >= TOP_BAR_END && self.tabs.width_lock.take().is_some() {
+        // 鼠标离开当前窗格的标签栏时解除关闭期间锁定的宽度。多行标签始终按名称自然排布。
+        if (self.tabs.layout.wrapped || !self.layout.tabs.contains(x, y))
+            && self.tabs.width_lock.take().is_some()
+        {
             self.request_redraw();
         }
 

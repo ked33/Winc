@@ -32,6 +32,7 @@ pub(crate) mod search_dialog;
 pub(super) mod session;
 mod startup_view;
 pub(super) mod tab_drag;
+mod tab_layout;
 pub(crate) mod tab_names;
 pub(crate) mod tab_switch;
 pub(super) mod tab_windows;

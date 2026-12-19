@@ -18,6 +18,7 @@ mod dialog;
 mod overlays;
 mod plugin_input;
 mod settings;
+mod tabs;
 mod workspace;
 mod wrap;
 
@@ -25,6 +26,7 @@ pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
 pub use settings::*;
+pub(crate) use tabs::TabLayout;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
 pub use wrap::wrap_text;

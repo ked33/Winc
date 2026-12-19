@@ -1,0 +1,98 @@
+//! 多行标签的实际绘制、空间回退和各窗格独立布局。
+
+use super::*;
+
+fn open_tabs(app: &mut App, prefix: &str, count: usize) {
+    for i in 0..count {
+        let index = app.editor.new_untitled();
+        app.editor.documents[index].title = Some(format!("{prefix}-document-{i}.txt"));
+    }
+}
+
+fn resize(app: &mut App, size: (f32, f32)) {
+    app.frame.renderer = Some(offscreen(app, size, SCALE));
+    paint(app);
+}
+
+#[test]
+fn wraps_by_default_and_every_row_is_visible_and_clickable() {
+    let mut app = blank_app(false);
+    open_tabs(&mut app, "wrap", 8);
+    resize(&mut app, (620.0, 640.0));
+    assert!(app.tabs.layout.wrapped);
+    assert_eq!(app.hits.tabs.len(), app.editor.tab_count());
+    assert_eq!(app.tabs.max_scroll(), 0.0);
+    assert_eq!(app.tabs.scroll, 0.0);
+    assert!(app.tabs.list.is_none());
+    assert!(app.layout.editor.y >= app.layout.tabs.bottom());
+    for hit in &app.hits.tabs {
+        let point = (hit.tab.x + 20.0, hit.tab.y + hit.tab.h / 2.0);
+        assert_eq!(app.tab_at(point.0, point.1), Some((hit.index, false)));
+        assert!(hit.tab.right() <= app.tabs.view.right() + 1.0);
+        assert!(hit.tab.bottom() <= app.tabs.view.bottom());
+    }
+    let last = app.hits.tabs.last().unwrap().tab;
+    assert!(last.y > app.hits.tabs[0].tab.y);
+    assert!(app.tabs.new_tab.y + app.tabs.new_tab.h / 2.0 >= last.y + last.h / 2.0);
+    let first_position = app.hits.tabs[0].tab;
+    app.activate_tab(0);
+    paint(&mut app);
+    assert_eq!(app.hits.tabs[0].tab, first_position);
+}
+
+#[test]
+fn falls_back_for_short_windows_and_recovers_without_stale_scroll() {
+    let mut app = blank_app(false);
+    open_tabs(&mut app, "wrap", 8);
+    resize(&mut app, (620.0, 640.0));
+    assert!(app.tabs.layout.wrapped);
+    resize(&mut app, (620.0, 150.0));
+    assert!(!app.tabs.layout.wrapped);
+    assert_eq!(app.layout.tabs.h, TOP_BAR);
+    assert!(app.tabs.list.is_some());
+    resize(&mut app, (620.0, 640.0));
+    assert!(app.tabs.layout.wrapped);
+    assert_eq!(app.tabs.scroll, 0.0);
+    app.config.wrap_tabs = Some(false);
+    paint(&mut app);
+    assert!(!app.tabs.layout.wrapped);
+    assert_eq!(app.layout.tabs.h, TOP_BAR);
+    app.config.wrap_tabs = None;
+    paint(&mut app);
+    assert!(app.tabs.layout.wrapped);
+}
+
+#[test]
+fn split_panes_have_independent_row_counts_and_paint_without_font_reentry() {
+    let mut app = blank_app(false);
+    open_tabs(&mut app, "left", 5);
+    app.run_action(crate::keymap::Action::SplitRight);
+    open_tabs(&mut app, "right", 5);
+    resize(&mut app, (1080.0, 720.0));
+    let focused = app.editor.panes.focused;
+    assert_eq!(app.panes.rects.len(), 2);
+    for rects in app.panes.rects.clone() {
+        assert!(rects.tabs.h > TOP_BAR);
+        assert!(rects.editor.y >= rects.tabs.bottom());
+        app.with_pane(rects.id, |app| {
+            assert!(app.tabs.layout.wrapped);
+            assert_eq!(app.layout.tabs.h, app.tabs.layout.height);
+            assert_eq!(app.tabs.max_scroll(), 0.0);
+        });
+    }
+    paint(&mut app);
+    assert_eq!(app.editor.panes.focused, focused);
+}
+
+#[test]
+fn long_names_are_elided_before_wrapping_and_leave_room_for_new_tab() {
+    let mut app = blank_app(false);
+    open_tabs(&mut app, &"long-name-".repeat(30), 4);
+    resize(&mut app, (620.0, 640.0));
+    assert!(app.tabs.layout.wrapped);
+    assert_eq!(app.hits.tabs.len(), 4);
+    assert!(app.hits.tabs.iter().all(|hit| hit.elided));
+    assert!(app.tabs.new_tab.right() <= app.tabs.view.right() + 1.0);
+    let last = app.hits.tabs.last().unwrap().tab;
+    assert!(last.right() + TAB_GAP <= app.tabs.new_tab.x + 1.0);
+}

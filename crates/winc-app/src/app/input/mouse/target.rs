@@ -686,6 +686,12 @@ impl App {
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
         }
+        // 多行标签栏的空隙和其他窗格的控件不能把点击穿透到编辑区。
+        if (self.tabs.layout.wrapped && l.tabs.contains(x, y))
+            || self.background_tab_controls().any(|r| r.contains(x, y))
+        {
+            return Target::Blocked;
+        }
         // 概览标尺上的 Git 改动标记位于滑块左侧，先于滚动条判断。滚动条叠在文件树最下一行和
         // 编辑区右侧文字之上，在这些区域内按下时拖动的是滚动条。
         if let Some((hunk, _)) = self.ruler_change_at(x, y) {
@@ -745,10 +751,6 @@ impl App {
             return Target::TerminalListEdge(group);
         }
         if y < TOP_BAR_END {
-            // 前台以外窗格的标签栏控件：按下时先切换到该窗格（见 `on_mouse_down`）。
-            if self.background_tab_controls().any(|r| r.contains(x, y)) {
-                return Target::Blocked;
-            }
             return Target::TitleBar;
         }
         if let Some(part) = self.docked_part_at(x, y) {

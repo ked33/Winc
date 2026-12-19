@@ -314,6 +314,7 @@ impl SettingsPage {
                         S::CloseTabOnDoubleClick,
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
+                        S::WrapTabs,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -708,9 +709,11 @@ impl Setting {
             S::HoverAbove => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick | S::MaxTabs => {
-                SettingsPage::Files
-            }
+            S::FullTabNames
+            | S::WrapTabs
+            | S::CloseTabOnDoubleClick
+            | S::NewFileOnDoubleClick
+            | S::MaxTabs => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }

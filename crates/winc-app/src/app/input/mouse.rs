@@ -100,7 +100,9 @@ impl App {
                 self.relayout();
                 self.request_redraw();
             } else {
-                self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
+                self.tabs.width_lock = (!self.tabs.layout.wrapped)
+                    .then(|| self.tabs.widths.get(index).map(|&w| (index, w)))
+                    .flatten();
                 self.close_tab(index);
             }
         }
