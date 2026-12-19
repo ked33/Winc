@@ -27,6 +27,8 @@ pub(crate) struct TabSwitch {
 
 /// 打开中的标签页列表。
 pub(crate) struct SwitchList {
+    /// 打开时的顶部；连续关闭标签导致标签栏收起时，列表仍留在鼠标下面。
+    top: f32,
     /// 列出的文档，按最近使用的先后排列。
     pub(crate) rows: Vec<DocumentId>,
     /// 选中项在 `rows` 中的序号。
@@ -70,8 +72,12 @@ impl App {
         }
         let h = shown as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
         let x = (window.x + (window.w - w) / 2.0).round();
+        let top = list.top.clamp(
+            window.y + 8.0,
+            (window.bottom() - h - 8.0).max(window.y + 8.0),
+        );
         Some(SwitchLayout {
-            card: Rect::new(x, self.layout.editor.y + 8.0, w, h),
+            card: Rect::new(x, top, w, h),
             first: (list.selected + 1).saturating_sub(shown),
             shown,
         })
@@ -161,6 +167,7 @@ impl App {
         };
         let held = self.pointer.modifiers - ModifiersState::SHIFT;
         self.tab_switch.list = Some(SwitchList {
+            top: self.layout.editor.y + 8.0,
             rows,
             selected,
             held,

@@ -196,6 +196,7 @@ fn recent_tab_middle_close_tracks_scrolled_rows_until_empty() {
     let layout = app.tab_switch_layout().unwrap();
     let (row, at) = layout.rows().next().unwrap();
     assert_eq!(at, 2);
+    let top = layout.card.y;
     let target = app.tab_switch.list.as_ref().unwrap().rows[at];
     app.on_mouse_move(row.x + 20.0, row.y + row.h / 2.0);
     // 两次按下之间不重绘，仍按滚动后的行命中。
@@ -205,6 +206,9 @@ fn recent_tab_middle_close_tracks_scrolled_rows_until_empty() {
         assert!(app.editor.document(target).is_none());
         assert_eq!(app.editor.tab_count(), left);
         assert_eq!(app.tab_switch.list.is_some(), left > 0);
+        if let Some(layout) = app.tab_switch_layout() {
+            assert_eq!(layout.card.y, top, "连续关闭时列表保持在鼠标下面");
+        }
     }
 }
 
