@@ -96,3 +96,17 @@ fn long_names_are_elided_before_wrapping_and_leave_room_for_new_tab() {
     let last = app.hits.tabs.last().unwrap().tab;
     assert!(last.right() + TAB_GAP <= app.tabs.new_tab.x + 1.0);
 }
+
+#[test]
+fn a_tab_switcher_clamped_into_a_small_window_stays_anchored_when_it_shrinks() {
+    let mut app = blank_app(false);
+    open_tabs(&mut app, "wrap", PICKER_MAX_ROWS + 2);
+    resize(&mut app, (640.0, 360.0));
+    app.switch_tab(false);
+    let top = app.tab_switch_layout().unwrap().card.y;
+    assert!(top < app.layout.editor.y + 8.0);
+    for _ in 0..3 {
+        app.close_tab(app.editor.tab_count() - 1);
+        assert_eq!(app.tab_switch_layout().unwrap().card.y, top);
+    }
+}

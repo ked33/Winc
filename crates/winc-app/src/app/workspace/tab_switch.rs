@@ -172,6 +172,12 @@ impl App {
             selected,
             held,
         });
+        // 小窗口打开时可能已经向上避让；锁定实际位置，关闭后列表变短也不下移。
+        if let Some(top) = self.tab_switch_layout().map(|layout| layout.card.y)
+            && let Some(list) = &mut self.tab_switch.list
+        {
+            list.top = top;
+        }
         self.request_redraw();
     }
 
