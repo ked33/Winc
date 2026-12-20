@@ -757,26 +757,56 @@ fn preview_find_padding_follows_the_current_result_and_toolbar_height() {
 fn preview_find_does_not_inset_a_wrapped_later_row_of_the_first_heading() {
     let text = format!("# needle {}lateword\n", "filler ".repeat(150));
     let late = text.find("lateword").unwrap();
-    let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1000.0, &text);
-    app.config.word_wrap = Some(true);
-    settle(&mut app);
-    app.open_find(false, false);
-    set_padding_find_query(&mut app, "needle");
-    assert_eq!(app.bars.search.current_match(), Some((2, 8)));
-    assert!(app.find_top_inset_active());
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let (_, first_y, first_height) = laid.caret_point(2).unwrap();
-    let first_top = first_y - laid.pad;
+    for locked in [false, true] {
+        let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1000.0, &text);
+        app.config.word_wrap = Some(true);
+        if locked {
+            app.toggle_read_only();
+        }
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().is_preview_locked(), locked);
+        app.open_find(false, false);
+        set_padding_find_query(&mut app, "needle");
+        let first_range = app.bars.search.current_match().unwrap();
+        if locked {
+            let doc = app.preview.markdown.find_doc.as_ref().unwrap();
+            assert_eq!(app.bars.search.document(), Some(doc.id));
+            assert_eq!(app.preview.markdown.selection, Some(first_range));
+            assert_eq!(
+                doc.text_range(first_range.0, first_range.1).as_deref(),
+                Some("needle")
+            );
+        } else {
+            assert_eq!(first_range, (2, 8));
+        }
+        assert!(app.find_top_inset_active());
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        // 两种查找坐标系都用真实原文偏移检查首行和后续行的排版位置。
+        let (_, first_y, first_height) = laid.caret_point(2).unwrap();
+        let first_top = first_y - laid.pad;
 
-    set_padding_find_query(&mut app, "lateword");
-    assert_eq!(app.bars.search.current_match(), Some((late, late + 8)));
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text().line_of(late), 0);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let (_, later_y, _) = laid.caret_point(late).unwrap();
-    assert!(later_y - laid.pad >= first_top + first_height);
-    assert!(!app.find_top_inset_active());
-    assert_eq!(laid.pad, 0.0);
+        set_padding_find_query(&mut app, "lateword");
+        let later_range = app.bars.search.current_match().unwrap();
+        if locked {
+            let doc = app.preview.markdown.find_doc.as_ref().unwrap();
+            assert_eq!(app.bars.search.document(), Some(doc.id));
+            assert_eq!(app.preview.markdown.selection, Some(later_range));
+            assert_eq!(
+                doc.text_range(later_range.0, later_range.1).as_deref(),
+                Some("lateword")
+            );
+            assert!(later_range.0 > first_range.0);
+        } else {
+            assert_eq!(later_range, (late, late + 8));
+        }
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.text().line_of(late), 0);
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let (_, later_y, _) = laid.caret_point(late).unwrap();
+        assert!(later_y - laid.pad >= first_top + first_height);
+        assert!(!app.find_top_inset_active());
+        assert_eq!(laid.pad, 0.0);
+    }
 }
 
 #[test]

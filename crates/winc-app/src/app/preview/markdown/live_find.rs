@@ -54,24 +54,34 @@ fn first_display_row(laid: &Laid, (y, h): (f32, f32)) -> bool {
     if !laid.resolved(0) {
         return false;
     }
-    let mut spans = laid
-        .spans(0..1)
-        .filter(|(.., span, _, _)| span.source.is_some());
-    let bounds = if let Some((top, _, _, baseline, size, ..)) = spans.next() {
-        let (mut top, height) = line_box(top + baseline, size);
+    // 绘制顺序不保证纵向有序，使用最早的逻辑文字作为固定首行锚点。
+    let first = laid.spans(0..1).min_by_key(|(_, start, ..)| *start);
+    let bounds = if let Some((offset, _, _, baseline, size, ..)) = first {
+        let baseline = offset + baseline;
+        // SUP/SUB 同排最多相差 0.5 倍正文大小，字号至少为正文的 0.75 倍。
+        let tolerance = |other: f32| size.max(other) * (2.0 / 3.0) + 0.5;
+        let natural_y = y - laid.pad;
+        if h > 0.0 {
+            // line_box 的基线偏移/高度为 1.05/1.4，用基线区分相互重叠的相邻行框。
+            let current_baseline = natural_y + h * 0.75;
+            return (current_baseline - baseline).abs() <= tolerance(h / 1.4);
+        }
+        let (mut top, height) = line_box(baseline, size);
         let mut bottom = top + height;
-        // 只读取首显示行；行内不同字号可以共享基线，按相交的行框合并其范围。
-        for (offset, _, _, baseline, size, ..) in spans {
-            let (next, height) = line_box(offset + baseline, size);
-            if next >= bottom - 0.5 {
-                break;
-            }
-            if next + height > top + 0.5 {
+        let mut next_row = f32::INFINITY;
+        // 始终与首行基线比较，不能按相交行框逐次扩大，否则短行距会合并后续所有折行。
+        for (offset, _, _, next_baseline, next_size, ..) in laid.spans(0..1) {
+            let next_baseline = offset + next_baseline;
+            let (next, height) = line_box(next_baseline, next_size);
+            if (next_baseline - baseline).abs() <= tolerance(next_size) {
                 top = top.min(next);
                 bottom = bottom.max(next + height);
+            } else if next_baseline > baseline {
+                next_row = next_row.min(next);
             }
         }
-        Some((top, bottom))
+        // 只读预览只有行顶坐标，相邻字形框即使重叠，也不能把下一行顶部算作首行。
+        Some((top, bottom.min(next_row)))
     } else {
         // 分隔线、图片和生成目录可能没有文字 span，沿用其明确的首原文锚点。
         laid.ranges.first().and_then(|range| {
