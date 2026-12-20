@@ -110,3 +110,95 @@ fn a_tab_switcher_clamped_into_a_small_window_stays_anchored_when_it_shrinks() {
         assert_eq!(app.tab_switch_layout().unwrap().card.y, top);
     }
 }
+
+#[test]
+fn every_wrapped_row_matches_the_first_rows_background_height_and_label_rendering() {
+    for dark in [false, true] {
+        let mut app = blank_app(dark);
+        app.config.ui_animations = Some(false);
+        let palette = Arc::make_mut(&mut app.palette);
+        palette.frame_bg = Color::hex(0x902010);
+        palette.editor_bg = Color::hex(0x204060);
+        for _ in 0..12 {
+            let index = app.editor.new_untitled();
+            app.editor.documents[index].title = Some("row-style.txt".to_owned());
+        }
+        app.activate_tab(1);
+        resize(&mut app, (620.0, 640.0));
+        assert!(app.tabs.layout.wrapped);
+        let rows = (app.layout.tabs.h / TOP_BAR) as usize;
+        assert!(rows >= 3);
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let at = |x: f32, y: f32| {
+            image.pixels[(y * SCALE) as usize * image.width as usize + (x * SCALE) as usize]
+        };
+        let crop = |rect: Rect| {
+            let x = (rect.x * SCALE).round() as usize;
+            let y = (rect.y * SCALE).round() as usize;
+            let w = (rect.w * SCALE).round() as usize;
+            let h = (rect.h * SCALE).round() as usize;
+            let mut pixels = Vec::with_capacity(w * h);
+            for row in y..y + h {
+                let start = row * image.width as usize + x;
+                pixels.extend_from_slice(&image.pixels[start..start + w]);
+            }
+            pixels
+        };
+        let first = app.hits.tabs[0].tab;
+        assert_eq!(app.hits.tabs[1].tab.y, first.y);
+        let first_pixels = crop(first);
+        for row in 0..rows {
+            let top = app.layout.tabs.y + row as f32 * TOP_BAR;
+            assert!(near(
+                at(app.tabs.view.x + 2.0, top + 1.0),
+                app.palette.editor_bg
+            ));
+            let hit = app
+                .hits
+                .tabs
+                .iter()
+                .find(|hit| hit.tab.y >= top && hit.tab.y < top + TOP_BAR)
+                .unwrap();
+            assert_eq!(hit.tab.h, TAB_HEIGHT);
+            assert_eq!(hit.tab.y - first.y, row as f32 * TOP_BAR);
+            // 相同名称、相同非活动状态的标签应得到相同的文字、图标和内边距像素。
+            assert_ne!(Some(hit.index), app.editor.active);
+            assert_eq!(hit.tab.w, first.w);
+            assert_eq!(
+                crop(hit.tab),
+                first_pixels,
+                "第 {} 行样式与首行不同",
+                row + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn wrapped_background_keeps_full_width_when_svg_preview_narrows_the_editor() {
+    let dir = sample_folder("wrapped-svg-row-background");
+    let path = dir.join("row.svg");
+    std::fs::write(
+        &path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>"#,
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    let palette = Arc::make_mut(&mut app.palette);
+    palette.frame_bg = Color::hex(0x902010);
+    palette.editor_bg = Color::hex(0x204060);
+    open_tabs(&mut app, "svg-row", 8);
+    app.activate_tab(0);
+    app.set_preview_mode(winc_editor::PreviewMode::Split);
+    resize(&mut app, (1000.0, 780.0));
+    assert!(app.tabs.layout.wrapped);
+    assert!(app.layout.split.w > 0.0);
+    let x = app.layout.top_bar.right() - 4.0;
+    assert!(x > app.layout.editor.right());
+    for row in 0..(app.layout.tabs.h / TOP_BAR) as usize {
+        let y = app.layout.tabs.y + row as f32 * TOP_BAR + 1.0;
+        assert!(near(pixel(&app, (x, y)), app.palette.editor_bg));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

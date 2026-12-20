@@ -80,6 +80,12 @@ const STALE_ALPHA: f32 = 0.45;
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
+    let mut top_bar = l.top_bar;
+    if app.panes.card.is_none() {
+        // 单窗格正文随标签换行下移，整段标签栏仍使用首行的底色；分屏由完整卡片铺底。
+        // 保留顶栏的完整宽度，避免分栏预览或合并审阅缩窄正文后漏铺右侧的标签。
+        top_bar.h = top_bar.h.max(l.tabs.bottom() - top_bar.y);
+    }
     let content = app.panes.card.unwrap_or_else(|| {
         let editor = l.editor;
         let h = l.plugin_toolbar.h;
@@ -87,7 +93,7 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     });
     [
         (l.sidebar, p.sidebar_bg),
-        (l.top_bar, p.editor_bg),
+        (top_bar, p.editor_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
         (content, p.editor_bg),
     ]
