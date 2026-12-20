@@ -1,7 +1,8 @@
 //! 状态栏绘制。
 //!
 //! 左侧是当前文档的路径和临时消息；右侧依次是光标位置、行尾、编码、缩进和语言。行尾、编码、
-//! 缩进可点击，点击后弹出菜单修改；语言可点击，点击后列出所有语言。
+//! 缩进可点击，点击后弹出菜单修改；语言可点击，点击后列出所有语言。Markdown 的三个模式按钮
+//! 紧随语言项，尺寸与状态栏的其他图标按钮一致。
 
 use winc_core::Lines;
 use winc_i18n::t;
@@ -149,6 +150,23 @@ fn draw_group(
 
     let p = &*app.palette;
     for row in motion.sync(group, entries, animate).into_iter().rev() {
+        if row.key == StatusKey::Language {
+            draw_markdown_modes(
+                frame,
+                app,
+                bar,
+                right,
+                hits,
+                (
+                    row.width,
+                    row.alpha * opacity,
+                    row.item == Some(StatusItem::Language)
+                        && row.share >= 1.0
+                        && row.alpha >= 1.0
+                        && opacity >= 1.0,
+                ),
+            );
+        }
         let w = row.width;
         *right -= w;
         let pill = Rect::new(
@@ -443,6 +461,8 @@ fn markdown_preview_items(
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
 /// `StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
+    // 状态栏隐藏或被 Vim 命令行占用时，旧帧中的模式按钮也不能继续响应点击。
+    app.hits.status.clear();
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let bar = app.layout.status;
@@ -1009,6 +1029,63 @@ fn icon_slot(bar: Rect, right: &mut f32, ink: f32, share: f32) -> (Rect, (f32, f
     let w = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
     let pill = Rect::new(cx - w / 2.0, bar.y + 4.0, w, bar.h - 8.0);
     (pill, (cx, bar.y + bar.h / 2.0))
+}
+
+/// Markdown 的三个模式排在语言项右侧，复用锁和设置按钮的几何；窄窗口中整组显示或隐藏。
+fn draw_markdown_modes(
+    frame: &mut Frame<'_>,
+    app: &App,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+    (language_width, opacity, interactive): (f32, f32, bool),
+) {
+    use winc_editor::PreviewMode::{Preview, Source, Split};
+
+    let Some(doc) = app.editor.active().filter(|doc| {
+        doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown) && doc.can_preview()
+    }) else {
+        return;
+    };
+    let width = 3.0 * (GEAR_INK + ICON_GAP);
+    // 先确保语言项和三个按钮均在状态栏内；不挤出残缺的按钮或屏外命中区域。
+    if bar.h <= 8.0 || *right - width - language_width - CRUMB_PAD < bar.x + 14.0 {
+        return;
+    }
+    let current = doc.preview_mode();
+    let rows = app.split_position().vertical();
+    let p = &*app.palette;
+    for mode in [Preview, Split, Source] {
+        let (pill, center) = icon_slot(bar, right, GEAR_INK, 1.0);
+        let item = StatusItem::Preview(mode);
+        let hovered = interactive && app.pointer.hover == Hover::Status(item);
+        let selected = current == mode;
+        let color = if hovered || selected {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let clip = pill.intersect(bar);
+        frame.with_opacity(opacity, |frame| {
+            draw_button(frame, p, pill, bar, hovered, selected);
+            match mode {
+                Source => icons::code(frame, center, color, clip),
+                // 分栏框的原始尺寸为 SIDEBAR_WIDTH - 1.5，缩到与齿轮相同的 14px 墨迹。
+                Split => icons::split_scaled(
+                    frame,
+                    center,
+                    GEAR_INK / (icons::SIDEBAR_WIDTH - 1.5),
+                    rows,
+                    color,
+                    clip,
+                ),
+                Preview => icons::eye(frame, center, GEAR_INK / 15.0, color, clip),
+            }
+        });
+        if interactive {
+            hits.push((clip, item));
+        }
+    }
 }
 
 /// 绘制最近的提示的按钮：始终排在终端、Git 面板和远程按钮的左边，点击打开本窗口的提示历史。

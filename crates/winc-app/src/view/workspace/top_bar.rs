@@ -782,23 +782,8 @@ fn draw_tab_button(
 /// （`Layout::preview`），图标随之淡入淡出并缩放，只绘制在按钮内；收窄途中按下状态沿用
 /// 最后一帧的模式，且不响应点击。
 fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
-    if app.markdown_preview_controls() {
-        return;
-    }
-    let clip = tab_toolbar_clip(app);
-    draw_preview_segments(app, frame, clip, false);
-}
-
-/// Markdown 模式按钮最后绘制，避免被源码、预览或缩略图覆盖。
-pub(in crate::view) fn draw_markdown_preview_button(app: &mut App, frame: &mut Frame<'_>) {
-    if app.markdown_preview_controls() {
-        let clip = app.preview_controls_clip();
-        draw_preview_segments(app, frame, clip, true);
-    }
-}
-
-fn draw_preview_segments(app: &mut App, frame: &mut Frame<'_>, clip: Rect, floating: bool) {
     use winc_editor::PreviewMode::*;
+    let clip = tab_toolbar_clip(app);
     let group = app.layout.preview;
     let present = app.editor.active().is_some_and(|d| d.can_preview());
     if present {
@@ -816,9 +801,6 @@ fn draw_preview_segments(app: &mut App, frame: &mut Frame<'_>, clip: Rect, float
     let hover = app.pointer.hover;
     // 按下底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
     frame.with_opacity(opacity, |frame| {
-        if floating {
-            frame.rect_clipped(group, RADIUS_ROW, p.editor_bg.alpha(1.0), clip);
-        }
         for (mode, button) in [Source, Split, Preview].into_iter().zip(segments) {
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;

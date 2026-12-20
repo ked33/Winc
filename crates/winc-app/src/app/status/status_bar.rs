@@ -26,6 +26,8 @@ pub enum StatusItem {
     Encoding,
     /// 文档的语言：手动改用别的语言（没保存过的文件选了语言才能格式化），或按文件名重新识别。
     Language,
+    /// Markdown 的代码、分栏和预览模式，位于语言选择右侧。
+    Preview(PreviewMode),
     /// 当前文档的语言服务器状态及菜单。
     Lsp,
     /// 当前的仓库或工作树（有多个位置时才有）：点击弹出系统菜单切换。
@@ -67,6 +69,14 @@ impl App {
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
+        if let StatusItem::Preview(mode) = item {
+            if self.editor.active().is_some_and(|doc| {
+                doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown) && doc.can_preview()
+            }) {
+                self.choose_preview_mode(mode);
+            }
+            return;
+        }
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
         }
@@ -127,6 +137,7 @@ impl App {
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
                 StatusItem::Position
+                | StatusItem::Preview(_)
                 | StatusItem::Branch
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal

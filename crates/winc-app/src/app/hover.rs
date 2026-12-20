@@ -182,6 +182,7 @@ impl Hover {
                 )
                 | Hover::Status(
                     StatusItem::Position
+                        | StatusItem::Preview(_)
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel

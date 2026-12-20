@@ -18,7 +18,7 @@ fn markdown_files_get_the_three_way_switch() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.preview_mode(), PreviewMode::Split);
     assert!(doc.shows_text() && !doc.readonly);
-    assert!(app.layout.preview.w > 0.0);
+    assert_eq!(app.layout.preview, Rect::default());
     // 右边是预览：绘制在分栏的右半边，已完成排版并记录链接。
     assert_eq!(app.preview.markdown.area, app.layout.split);
     assert!(app.preview.markdown.height > app.preview.markdown.area.h);

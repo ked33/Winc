@@ -46,6 +46,7 @@ impl App {
                 | Target::SidebarButton
                 | Target::NewTab
                 | Target::Preview(_)
+                | Target::Status(crate::app::StatusItem::Preview(_))
                 | Target::Browser
                 | Target::RunFile
                 | Target::LatexStatus

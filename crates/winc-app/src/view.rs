@@ -165,7 +165,6 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     editor::draw_split(app, frame);
     preview::markdown::draw_diagram_view(app, frame);
     git::merge::draw_side_panes(app, frame);
-    workspace::top_bar::draw_markdown_preview_button(app, frame);
 }
 
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
