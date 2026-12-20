@@ -315,6 +315,7 @@ impl SettingsPage {
                         S::NewFileOnDoubleClick,
                         S::FullTabNames,
                         S::WrapTabs,
+                        S::TabMaxWidth,
                         S::MaxTabs,
                         S::HttpResponseBeside,
                     ],
@@ -711,6 +712,7 @@ impl Setting {
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
             S::FullTabNames
             | S::WrapTabs
+            | S::TabMaxWidth
             | S::CloseTabOnDoubleClick
             | S::NewFileOnDoubleClick
             | S::MaxTabs => SettingsPage::Files,

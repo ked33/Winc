@@ -29,6 +29,9 @@ const LINE_HEIGHT_DIVISIONS: f32 = 10.0;
 /// 设置页中等待模型响应的时间每次调整的量（秒）：取自调参，逐秒调整过细。
 const AI_TIMEOUT_STEP: u64 = 10;
 
+/// 标签最大宽度每次调整的量（逻辑像素）。
+const TAB_MAX_WIDTH_STEP: usize = 10;
+
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
 pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
     let next = if up { value + 1.0 } else { value - 1.0 };
@@ -139,6 +142,10 @@ impl App {
                 self.config.tab_width.unwrap_or(self.editor.tab_width) as f32,
                 Config::TAB_WIDTH_RANGE,
             ),
+            Setting::TabMaxWidth => (
+                self.config.tab_max_width.unwrap_or(0) as f32,
+                Config::TAB_MAX_WIDTH_RANGE,
+            ),
             Setting::MaxTabs => (
                 self.config.max_tabs.unwrap_or(0) as f32,
                 Config::MAX_TABS_RANGE,
@@ -162,6 +169,10 @@ impl App {
                 format!("{value:.0}%")
             }
             Setting::EditorLineHeight => line_height_text(value),
+            Setting::TabMaxWidth if value == 0.0 => {
+                t!("settings-tab-max-width-unlimited").to_owned()
+            }
+            Setting::TabMaxWidth => format!("{value:.0} px"),
             Setting::MaxTabs if value == 0.0 => t!("settings-max-tabs-unlimited").to_owned(),
             _ => format!("{value:.0}"),
         };
@@ -273,6 +284,24 @@ impl App {
                 self.config.tab_width = Some(next);
                 self.editor.tab_width = next;
                 self.ensure_caret_visible();
+            }
+            Setting::TabMaxWidth => {
+                let min = Config::TAB_MAX_WIDTH_MIN;
+                let max = *Config::TAB_MAX_WIDTH_RANGE.end() as usize;
+                let current = self.config.tab_max_width.unwrap_or(0);
+                let next = if up {
+                    if current == 0 {
+                        min
+                    } else {
+                        current.saturating_add(TAB_MAX_WIDTH_STEP).clamp(min, max)
+                    }
+                } else if current <= min {
+                    0
+                } else {
+                    current.saturating_sub(TAB_MAX_WIDTH_STEP).clamp(min, max)
+                };
+                self.config.tab_max_width = (next != 0).then_some(next);
+                self.relayout();
             }
             Setting::MaxTabs => {
                 let current = self.config.max_tabs.unwrap_or(0) as f32;

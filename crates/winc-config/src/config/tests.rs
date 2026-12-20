@@ -2,6 +2,68 @@
 
 use super::*;
 
+/// 标签最大宽度默认不限制；0 和合法正值可往返保存，恢复默认只移除此项。
+#[test]
+fn tab_max_width_defaults_unlimited_round_trips_and_resets() {
+    let key = "editor.tabMaxWidth";
+    let (defaults, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(defaults.tab_max_width, None);
+    assert!(!defaults.is_set(key));
+    assert!(!defaults.to_json().contains("tabMaxWidth"));
+    for width in [0, 80, 180, 4096] {
+        let text = format!(r#"{{"editor":{{"tabMaxWidth":{width},"fullTabNames":false}}}}"#);
+        let (mut config, problems) = Config::parse(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.tab_max_width, Some(width));
+        assert!(config.is_set(key));
+        assert_eq!(Config::parse(&config.to_json()), (config.clone(), vec![]));
+        config.unset(key);
+        assert_eq!(config.tab_max_width, None);
+        assert_eq!(config.full_tab_names, Some(false));
+        assert!(!config.is_set(key));
+    }
+}
+
+/// 宽度必须为不限制的 0 或 80–4096 的整数，不能偷偷舍入或钳制非法值。
+#[test]
+fn tab_max_width_rejects_invalid_type_fraction_and_range() {
+    for value in [
+        "-1", "1", "79", "4097", "120.5", "true", "null", r#""180""#, "[]", "{}",
+    ] {
+        let text = format!(r#"{{"editor":{{"tabMaxWidth":{value}}}}}"#);
+        let (config, problems) = Config::parse(&text);
+        assert_eq!(config.tab_max_width, None, "{value}");
+        assert_eq!(problems.len(), 1, "{value}: {problems:?}");
+        assert!(problems[0].contains("editor.tabMaxWidth"), "{value}");
+    }
+}
+
+/// 用户配置补全给出最大宽度键和表示不限制的数值 0。
+#[test]
+fn tab_max_width_is_completed_as_a_numeric_user_setting() {
+    let text = r#"{"editor":{ }}"#;
+    let completion = ConfigFile::User
+        .complete(text, text.find(' ').unwrap(), std::iter::empty())
+        .unwrap();
+    assert!(
+        completion
+            .items
+            .iter()
+            .any(|item| item.label == "tabMaxWidth")
+    );
+    let text = r#"{"editor":{"tabMaxWidth": }}"#;
+    let completion = ConfigFile::User
+        .complete(text, text.find(' ').unwrap(), std::iter::empty())
+        .unwrap();
+    let values: Vec<_> = completion
+        .items
+        .iter()
+        .map(|item| item.label.as_str())
+        .collect();
+    assert_eq!(values, ["0"]);
+}
+
 /// 多行标签默认开启；显式开关可往返保存，恢复默认只清除这一项。
 #[test]
 fn wrap_tabs_defaults_on_round_trips_and_resets() {
@@ -827,6 +889,7 @@ fn round_trips_through_json() {
         status_bar: Some(false),
         full_tab_names: Some(false),
         wrap_tabs: Some(false),
+        tab_max_width: Some(180),
         close_tab_on_double_click: Some(true),
         new_file_on_double_click: Some(true),
         restore_window: Some(false),

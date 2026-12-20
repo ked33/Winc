@@ -104,6 +104,7 @@ config-label-vim-timeout-len = milliseconds a mapping waits for more keys
 config-label-vim-yank-highlight = milliseconds a yank stays highlighted
 config-label-repository-scan-depth = repository scan depth
 config-label-max-tabs = tab limit
+config-label-tab-max-width = maximum tab width in logical pixels
 config-label-ai-timeout = model response timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast

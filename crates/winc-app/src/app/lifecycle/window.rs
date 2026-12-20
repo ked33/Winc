@@ -659,6 +659,7 @@ impl App {
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
+        self.place_markdown_preview_search();
         self.place_find_inset();
     }
 
@@ -716,14 +717,18 @@ impl App {
         l.tabs.w -= BUTTON + TAB_GAP;
     }
 
-    /// 当前文件能预览（SVG）时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
-    /// 让出这一块。
+    /// 放置「源代码 / 分栏 / 预览」三个按钮：Markdown 浮在右上角，其余预览在标签栏右端
+    /// 留出按钮的位置。
     ///
     /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
     /// 收回空间。
     fn place_preview_button(&mut self) {
         let present = self.editor.active().is_some_and(|d| d.can_preview());
         let share = self.motion.module_fx.preview.share(present);
+        if self.markdown_preview_controls() {
+            self.place_markdown_preview_button(share);
+            return;
+        }
         let l = &mut self.layout;
         l.preview = Rect::default();
         let full = crate::layout::PREVIEW_GROUP_W;
@@ -738,6 +743,107 @@ impl App {
             BUTTON,
         );
         l.tabs.w -= (full + TAB_GAP) * share;
+    }
+
+    /// Markdown 的模式切换浮在右上角，默认与上方三个窗口按钮逐列对齐。
+    pub(crate) fn markdown_preview_controls(&self) -> bool {
+        self.editor.active().and_then(|doc| doc.preview_kind())
+            == Some(winc_editor::PreviewKind::Markdown)
+    }
+
+    /// 模式按钮所属窗格的完整区域；正文分栏后也不使用缩窄的源码宽度。
+    pub(crate) fn preview_controls_clip(&self) -> Rect {
+        self.panes
+            .rects
+            .iter()
+            .find(|rects| rects.id == self.editor.panes.focused)
+            .map(|rects| rects.whole)
+            .unwrap_or_else(|| {
+                Rect::new(
+                    self.layout.top_bar.x,
+                    self.layout.top_bar.y,
+                    self.layout.top_bar.w,
+                    (self.layout.editor.bottom() - self.layout.top_bar.y).max(0.0),
+                )
+            })
+    }
+
+    fn markdown_preview_aligns_with_window(&self, area: Rect) -> bool {
+        let controls = self.layout.controls;
+        let full = BUTTON * 3.0 + BUTTON_GAP * 2.0;
+        controls.w > 0.0
+            && (controls.w - full).abs() < 0.5
+            && controls.x >= area.x
+            && controls.right() <= area.right()
+            && controls.y >= area.y
+            && controls.y < area.y + TOP_BAR
+    }
+
+    fn place_markdown_preview_button(&mut self, share: f32) {
+        self.layout.preview = Rect::default();
+        let area = self.preview_controls_clip();
+        let full = BUTTON * 3.0 + BUTTON_GAP * 2.0;
+        if share <= 0.0 || area.w < full + 16.0 || self.layout.tabs.w <= 0.0 {
+            return;
+        }
+        let aligned = self.markdown_preview_aligns_with_window(area);
+        let tabs = self.layout.tabs;
+        if !aligned && tabs.w < full + TAB_GAP + TAB_WIDTH_MIN {
+            return;
+        }
+        // 浮动工具组只淡入淡出，列宽保持固定，避免动画期间错开上方窗口按钮。
+        let w = full;
+        let (x, y) = if aligned {
+            let controls = self.layout.controls;
+            (controls.x, controls.bottom() + TAB_ROW_PADDING)
+        } else {
+            // 原生标题栏、左侧窗格或右侧终端时，在当前窗格右边留出安全的一列。
+            let at = tabs.right() - w;
+            self.layout.tabs.w = (tabs.w - full - TAB_GAP).max(0.0);
+            (at, area.y + TOP_BAR + (TOP_BAR - BUTTON) / 2.0)
+        };
+        let group = Rect::new(x, y, w, BUTTON);
+        if group.bottom() <= area.bottom() {
+            self.layout.preview = group;
+        } else if !aligned {
+            self.layout.tabs.w = tabs.w;
+        }
+    }
+
+    /// 无窗口按钮可对齐时，为浮动模式按钮保留的列；标签每一行都避开它。
+    pub(in crate::app) fn markdown_preview_column_width(&self) -> f32 {
+        if self.markdown_preview_controls()
+            && self.layout.preview.w > 0.0
+            && !self.markdown_preview_aligns_with_window(self.preview_controls_clip())
+        {
+            let full = BUTTON * 3.0 + BUTTON_GAP * 2.0;
+            self.layout.preview.w * (full + TAB_GAP) / full
+        } else {
+            0.0
+        }
+    }
+
+    /// 同一份模式按钮几何用于绘制、命中和提示；Markdown 与窗口按钮共用 2px 间隔。
+    pub(crate) fn preview_segments(&self) -> [Rect; 3] {
+        if !self.markdown_preview_controls() {
+            return crate::layout::preview_segments(self.layout.preview);
+        }
+        let group = self.layout.preview;
+        let full = BUTTON * 3.0 + BUTTON_GAP * 2.0;
+        let k = group.w / full;
+        let (w, gap) = (BUTTON * k, BUTTON_GAP * k);
+        [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + (w + gap) * i, group.y, w, group.h))
+    }
+
+    fn place_markdown_preview_search(&mut self) {
+        let l = &self.layout;
+        if self.markdown_preview_controls()
+            && l.preview.w > 0.0
+            && l.search.h > 0.0
+            && l.search.intersect(l.preview).w > 0.0
+        {
+            self.layout.search.y = self.layout.search.y.max(self.layout.preview.bottom() + 4.0);
+        }
     }
 
     /// 当前文件是网页（`App::browser_page`）时，在标签栏右端留出「在浏览器中打开」按钮，标签栏

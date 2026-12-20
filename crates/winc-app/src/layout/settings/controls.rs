@@ -124,6 +124,7 @@ impl Setting {
             | Setting::MarkdownSize
             | Setting::TabWidth
             | Setting::MaxTabs
+            | Setting::TabMaxWidth
             | Setting::GitScanDepth
             | Setting::AiTimeout => SettingControl::Stepper,
             Setting::Theme => SettingControl::Themes,

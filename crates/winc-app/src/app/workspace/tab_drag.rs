@@ -76,12 +76,7 @@ fn close_shifts(widths: &[f32], index: usize, lock: Option<(usize, f32)>) -> Vec
 
 /// 行槽中的实际标签矩形，排除上下留白。
 fn wrapped_tab_rect(slot: Rect) -> Rect {
-    Rect::new(
-        slot.x,
-        slot.y + (TOP_BAR - TAB_HEIGHT) / 2.0,
-        slot.w,
-        TAB_HEIGHT,
-    )
+    Rect::new(slot.x, slot.y + TAB_ROW_PADDING, slot.w, TAB_HEIGHT)
 }
 
 /// 命中标签时按左右半区插入；空白和新建按钮与 VS Code 一样追加到全部标签末尾。
@@ -734,5 +729,17 @@ mod wrapped_drag_tests {
             assert_eq!(wrapped_insert_at(&slots, point), Some(slots.len()));
         }
         assert_eq!(wrapped_insert_at(&[], (0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn compact_rows_keep_the_two_pixel_padding_outside_tab_drop_targets() {
+        let slots = slots();
+        let top = TOP_BAR + TAB_ROW_PADDING;
+        assert_eq!(wrapped_insert_at(&slots, (20.0, top - 1.0)), Some(3));
+        assert_eq!(wrapped_insert_at(&slots, (20.0, top + 1.0)), Some(2));
+        assert_eq!(
+            wrapped_insert_at(&slots, (20.0, top + TAB_HEIGHT + 1.0)),
+            Some(3)
+        );
     }
 }

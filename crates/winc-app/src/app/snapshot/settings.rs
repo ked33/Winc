@@ -17,6 +17,51 @@ use super::*;
 #[cfg(unix)]
 use winc_editor::format::{PRESETS, Task};
 
+/// 最大标签宽度在设置中默认不限制，步进跨过非法区间且可持久化和重置。
+#[test]
+fn tab_max_width_is_listed_persisted_and_defaults_to_unlimited() {
+    let dir = sample_folder("settings-tab-max-width");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::TabMaxWidth;
+    assert_eq!(setting.page(), SettingsPage::Files);
+    assert_eq!(setting.key(), Some("editor.tabMaxWidth"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Stepper);
+    let (text, down, up) = app.setting_value(setting);
+    assert_eq!(text, winc_i18n::t!("settings-tab-max-width-unlimited"));
+    assert!(down && !up);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Files);
+    assert!(app.settings_layout().row(setting).is_some());
+    for (up, expected) in [
+        (true, Some(80)),
+        (true, Some(90)),
+        (false, Some(80)),
+        (false, None),
+    ] {
+        app.settings_adjust(setting, up);
+        assert_eq!(app.config.tab_max_width, expected);
+        let (saved, problems) = Config::load_from(&config_path);
+        assert!(problems.is_empty());
+        assert_eq!(saved.tab_max_width, expected);
+    }
+    app.config.tab_max_width = Some(4096);
+    assert!(app.setting_value(setting).2);
+    app.settings_adjust(setting, true);
+    assert_eq!(app.config.tab_max_width, Some(4096));
+    app.config.tab_max_width = Some(85);
+    app.settings_adjust(setting, false);
+    assert_eq!(app.config.tab_max_width, Some(80));
+    app.settings_reset(setting);
+    assert_eq!(app.config.tab_max_width, None);
+    let (saved, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.tab_max_width, None);
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 多行标签列在标签设置中，默认开启，切换可持久化且重置恢复开启。
 #[test]
 fn wrap_tabs_is_listed_persisted_and_enabled_by_default() {

@@ -323,6 +323,42 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("statusBar", status_bar),
     bool_field!("fullTabNames", full_tab_names),
     bool_field!("wrapTabs", wrap_tabs),
+    Field {
+        key: "tabMaxWidth",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            config.tab_max_width = None;
+            let Some(width) = value.as_number() else {
+                problems.push(t!("config-not-number", name = name));
+                return;
+            };
+            if width.fract() != 0.0 {
+                let value = width.to_string();
+                problems.with_value(t!("config-not-integer", name = name, value = value));
+                return;
+            }
+            let min = Config::TAB_MAX_WIDTH_MIN;
+            let max = *Config::TAB_MAX_WIDTH_RANGE.end();
+            if !width.is_finite()
+                || width < 0.0
+                || width > f64::from(max)
+                || (width > 0.0 && width < min as f64)
+            {
+                let setting = format!("{name} {width}");
+                let label = t!("config-label-tab-max-width");
+                let range = format!("0 / {min}–{max}");
+                problems.push(t!(
+                    "config-out-of-range",
+                    setting = setting,
+                    label = label,
+                    range = range
+                ));
+                return;
+            }
+            config.tab_max_width = Some(width as usize);
+        },
+        write: |config| config.tab_max_width.map(|width| Json::Number(width as f64)),
+    },
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("newFileOnDoubleClick", new_file_on_double_click),
     bool_field!("restoreWindow", restore_window),

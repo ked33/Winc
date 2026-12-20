@@ -3,6 +3,7 @@
 use super::sidebar::git_color;
 use super::*;
 use crate::app::TabHit;
+use winc_core::text::Lines;
 
 /// 绘制顶栏：底色与编辑区相同，与下方的代码区之间不绘制分隔线。
 ///
@@ -72,6 +73,30 @@ const TAB_FOLDER_SHARE: f32 = 0.4;
 /// 上级目录名截短后的最小宽度（逻辑像素）；文件名之后剩下的不够该宽度时不显示目录名。
 const TAB_FOLDER_MIN: f32 = 24.0;
 
+/// 只保留放得下的完整字素，不添加省略号；文档中的原始标题仍完整保留。
+fn clip_tab_text<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -> &'a str {
+    let font = Font::ui(size);
+    let max = max.max(0.0);
+    if text.is_empty() || frame.measure(font, text) <= max {
+        return text;
+    }
+    let ends: Vec<usize> = text
+        .grapheme_indices(true)
+        .map(|(i, _)| i)
+        .chain([text.len()])
+        .collect();
+    let fit = ends.partition_point(|&end| frame.measure(font, &text[..end]) <= max);
+    &text[..ends[fit.saturating_sub(1)]]
+}
+
+/// 用户显式设置的最大宽度；零和未设置均表示不限制。
+fn tab_max_width(app: &App) -> Option<f32> {
+    app.config
+        .tab_max_width
+        .filter(|&width| width > 0)
+        .map(|width| (width as f32).max(TAB_WIDTH_MIN))
+}
+
 /// 标签栏两端内容被裁掉时，渐隐区域的宽度（逻辑像素）。
 pub(in crate::view) const TAB_FADE: f32 = 24.0;
 
@@ -102,9 +127,55 @@ fn tab_label_width(
     )
 }
 
+/// 只为标签提取未命名文档首个有效行；避免 `Document::name` 的精简名称预先加入省略号。
+fn automatic_tab_name(doc: &winc_editor::Document) -> Option<String> {
+    for i in 0..doc.text().line_count().min(16) {
+        let line = doc.text().line_prefix(i, 256);
+        // Rope 的 line_prefix 可以返回整行，只复制有界前缀，不为压缩 JSON 等超长行分配整行字符串。
+        let mut raw = String::new();
+        let mut truncated = false;
+        for ch in line.slice().chars() {
+            if raw.len() + ch.len_utf8() > 256 {
+                truncated = true;
+                break;
+            }
+            raw.push(ch);
+        }
+        // 超长行的读取有界；保守舍去边界上的最后一个字素，避免前缀恰好切在 emoji 簇内。
+        let raw = if truncated || raw.len() >= 256 {
+            let end = raw.grapheme_indices(true).next_back().map_or(0, |(i, _)| i);
+            &raw[..end]
+        } else {
+            &raw
+        };
+        let mut cleaned = String::new();
+        let mut space = false;
+        let mut has_alnum = false;
+        for ch in raw.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            if ch.is_whitespace() {
+                space |= !cleaned.is_empty();
+                continue;
+            }
+            if space {
+                cleaned.push(' ');
+                space = false;
+            }
+            has_alnum |= ch.is_alphanumeric();
+            cleaned.push(ch);
+        }
+        if has_alnum {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
 /// 返回各标签页的显示名称；多个无有效内容的未命名标签依次编号为 `untitled-1`、`untitled-2`。
 fn tab_display_names(docs: &[winc_editor::Document]) -> Vec<std::borrow::Cow<'_, str>> {
-    let mut names: Vec<_> = docs.iter().map(|d| d.name()).collect();
+    let mut names: Vec<_> = docs.iter().map(tab_name).collect();
     let plain: Vec<usize> = docs
         .iter()
         .enumerate()
@@ -122,6 +193,17 @@ fn tab_display_names(docs: &[winc_editor::Document]) -> Vec<std::borrow::Cow<'_,
         }
     }
     names
+}
+
+/// 标签和悬停提示共用的完整名称，不带自动生成的省略标记。
+pub(super) fn tab_name(doc: &winc_editor::Document) -> std::borrow::Cow<'_, str> {
+    if doc.title.is_none() && doc.path.is_none() && doc.untitled_name.is_none() {
+        automatic_tab_name(doc)
+            .map(std::borrow::Cow::Owned)
+            .unwrap_or(std::borrow::Cow::Borrowed("untitled"))
+    } else {
+        doc.name()
+    }
 }
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
@@ -162,7 +244,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
                 .tabs
                 .width_lock
                 .filter(|&(locked, _)| locked == index)
-                .map(|(_, width)| width);
+                .map(|(_, width)| tab_max_width(app).map_or(width, |max| width.min(max)));
             let widest = app
                 .tabs
                 .layout
@@ -183,7 +265,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             let room = width - TAB_CHROME;
 
             let Some((folder, full)) = folder else {
-                let shown = ellipsize(frame, name, app.fonts.ui, room).into_owned();
+                let shown = clip_tab_text(frame, name, app.fonts.ui, room).to_owned();
                 return TabLabel {
                     width,
                     elided: shown != name,
@@ -195,18 +277,18 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             // 目录名最多占文本区的 `TAB_FOLDER_SHARE`，剩下的给文件名；文件名截短后若有余量，
             // 目录名用满余量。
             let folder_w = full.min(room * TAB_FOLDER_SHARE);
-            let shown =
-                ellipsize(frame, name, app.fonts.ui, room - TAB_FOLDER_GAP - folder_w).into_owned();
+            let shown = clip_tab_text(frame, name, app.fonts.ui, room - TAB_FOLDER_GAP - folder_w)
+                .to_owned();
             let left = room - TAB_FOLDER_GAP - frame.measure(Font::ui(app.fonts.ui), &shown);
             // 放得下完整目录名时直接显示（`src`、`api` 等短名比 `TAB_FOLDER_MIN` 还窄）；
             // 须截短时至少保留 `TAB_FOLDER_MIN`。
-            let folder = (left >= full.min(TAB_FOLDER_MIN))
-                .then(|| ellipsize(frame, &folder, app.fonts.ui_small, left).into_owned());
+            let shown_folder = (left >= full.min(TAB_FOLDER_MIN))
+                .then(|| clip_tab_text(frame, &folder, app.fonts.ui_small, left).to_owned());
             TabLabel {
                 width,
-                elided: shown != name,
+                elided: shown != name || shown_folder.as_deref() != Some(folder.as_str()),
                 name: shown,
-                folder,
+                folder: shown_folder,
             }
         })
         .collect()
@@ -230,6 +312,10 @@ fn tab_width_limit(app: &App) -> f32 {
 }
 
 fn tab_width_limit_for(app: &App, width: f32) -> f32 {
+    if let Some(max) = tab_max_width(app) {
+        let view = width - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
+        return max.min(view.floor().max(TAB_WIDTH_MIN));
+    }
     if app.config.full_tab_names == Some(false) {
         return TAB_WIDTH_MAX;
     }
@@ -252,7 +338,9 @@ pub(crate) fn measure_tab_widths(
     }
     let widest = if app.config.wrap_tabs != Some(false) {
         let available = width.floor().max(TAB_WIDTH_MIN);
-        if app.config.full_tab_names == Some(false) {
+        if let Some(max) = tab_max_width(app) {
+            available.min(max)
+        } else if app.config.full_tab_names == Some(false) {
             available.min(TAB_WIDTH_MAX)
         } else {
             available
@@ -277,7 +365,7 @@ pub(crate) fn measure_tab_widths(
                 .tabs
                 .width_lock
                 .filter(|&(locked, _)| locked == index)
-                .map(|(_, w)| w);
+                .map(|(_, w)| tab_max_width(app).map_or(w, |max| w.min(max)));
             // Modern UI 的最终标签预留 Add Tab、工具栏和间距；长名字先截短再尝试换行。
             let widest = if app.config.wrap_tabs != Some(false) && index + 1 == docs.len() {
                 widest.min(
@@ -311,7 +399,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         (tabs.view, tabs.new_tab, tabs.list) = (Rect::default(), Rect::default(), None);
         return;
     }
-    let top = area.y + (TOP_BAR - TAB_HEIGHT) / 2.0;
+    let top = area.y + TAB_ROW_PADDING;
     let button_y = area.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0;
 
     app.note_opened_tabs();
@@ -694,6 +782,22 @@ fn draw_tab_button(
 /// （`Layout::preview`），图标随之淡入淡出并缩放，只绘制在按钮内；收窄途中按下状态沿用
 /// 最后一帧的模式，且不响应点击。
 fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
+    if app.markdown_preview_controls() {
+        return;
+    }
+    let clip = tab_toolbar_clip(app);
+    draw_preview_segments(app, frame, clip, false);
+}
+
+/// Markdown 模式按钮最后绘制，避免被源码、预览或缩略图覆盖。
+pub(in crate::view) fn draw_markdown_preview_button(app: &mut App, frame: &mut Frame<'_>) {
+    if app.markdown_preview_controls() {
+        let clip = app.preview_controls_clip();
+        draw_preview_segments(app, frame, clip, true);
+    }
+}
+
+fn draw_preview_segments(app: &mut App, frame: &mut Frame<'_>, clip: Rect, floating: bool) {
     use winc_editor::PreviewMode::*;
     let group = app.layout.preview;
     let present = app.editor.active().is_some_and(|d| d.can_preview());
@@ -706,19 +810,22 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
-    let segments = crate::layout::preview_segments(group);
+    let segments = app.preview_segments();
     // 分栏按钮的图标随分栏的方向画成左右或上下两半。
     let rows = app.split_position().vertical();
     let hover = app.pointer.hover;
     // 按下底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
     frame.with_opacity(opacity, |frame| {
+        if floating {
+            frame.rect_clipped(group, RADIUS_ROW, p.editor_bg.alpha(1.0), clip);
+        }
         for (mode, button) in [Source, Split, Preview].into_iter().zip(segments) {
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
-            draw_button(frame, p, button, tab_toolbar_clip(app), hovered, on);
+            draw_button(frame, p, button, clip, hovered, on);
             let color = if on || hovered { p.text } else { p.text_muted };
             let k = 0.6 + 0.4 * share;
-            let clip = button.intersect(tab_toolbar_clip(app));
+            let clip = button.intersect(clip);
             match mode {
                 Source => icons::code_scaled(frame, center(button), k, color, clip),
                 Split => icons::split_scaled(frame, center(button), k, rows, color, clip),
@@ -916,6 +1023,62 @@ mod tests {
     use winc_editor::{Command, Document, DocumentId};
 
     #[test]
+    fn clipped_tab_text_keeps_complete_graphemes_and_adds_no_marker() {
+        let mut renderer =
+            cpui_render::Renderer::offscreen(10.0, 10.0, 2.0, Color::hex(0)).unwrap();
+        renderer.draw(|frame| {
+            let text = "A👍🏽e\u{301}🇨🇳文件-long-name.txt";
+            let ends: Vec<_> = text
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .chain([text.len()])
+                .collect();
+            let full = frame.measure(Font::ui(13.0), text);
+            for step in 0..=20 {
+                let max = full * step as f32 / 20.0;
+                let shown = clip_tab_text(frame, text, 13.0, max);
+                assert!(text.starts_with(shown));
+                assert!(ends.contains(&shown.len()));
+                assert!(!shown.contains('…'));
+                assert!(frame.measure(Font::ui(13.0), shown) <= max);
+            }
+            assert_eq!(clip_tab_text(frame, text, 13.0, full), text);
+        });
+    }
+
+    #[test]
+    fn configured_tab_max_width_overrides_the_legacy_limit_and_zero_is_unlimited() {
+        let mut app = App::for_test(winc_editor::Editor::default(), Default::default());
+        assert!(tab_width_limit_for(&app, 1000.0) > TAB_WIDTH_MAX);
+        app.config.tab_max_width = Some(0);
+        assert!(tab_width_limit_for(&app, 1000.0) > TAB_WIDTH_MAX);
+        app.config.full_tab_names = Some(false);
+        assert_eq!(tab_width_limit_for(&app, 1000.0), TAB_WIDTH_MAX);
+        app.config.tab_max_width = Some(120);
+        assert_eq!(tab_width_limit_for(&app, 1000.0), 120.0);
+        app.config.tab_max_width = Some(320);
+        assert_eq!(tab_width_limit_for(&app, 1000.0), 320.0);
+        assert_eq!(tab_width_limit_for(&app, 50.0), TAB_WIDTH_MIN);
+    }
+
+    #[test]
+    fn automatic_tab_names_remain_bounded_without_cutting_the_last_emoji_cluster() {
+        let mut long = Document::empty(DocumentId(20));
+        long.execute(Command::Insert("W".repeat(10_000)), 10, 4);
+        let name = tab_name(&long);
+        assert!(name.len() <= 256);
+        assert!(!name.contains('…'));
+        assert_eq!(long.text().end_pos(), 10_000);
+        let mut emoji = Document::empty(DocumentId(21));
+        let prefix = "A".repeat(252);
+        emoji.execute(Command::Insert(format!("{prefix}👍🏽")), 10, 4);
+        assert_eq!(tab_name(&emoji).as_ref(), prefix.as_str());
+        let mut literal = Document::empty(DocumentId(22));
+        literal.title = Some("合法标题…".to_owned());
+        assert_eq!(tab_name(&literal), "合法标题…");
+    }
+
+    #[test]
     fn untitled_tabs_extract_first_valid_line_and_number_empty_tabs() {
         let mut d_content = Document::empty(DocumentId(1));
         d_content.execute(
@@ -932,6 +1095,10 @@ mod tests {
             4,
         );
         assert_eq!(d_long.name(), "abcdefghijklmnopqrstuvw…");
+        assert_eq!(
+            tab_display_names(&[d_long]),
+            ["abcdefghijklmnopqrstuvwxyz123456"]
+        );
 
         let mut d_symbols = Document::empty(DocumentId(3));
         d_symbols.execute(Command::Insert("   --- *** ===\n".into()), 10, 4);

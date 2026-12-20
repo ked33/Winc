@@ -643,8 +643,8 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
-pub const TOP_BAR: f32 = 40.0;
+/// 顶栏高度：标签上下各留 [`TAB_ROW_PADDING`]，窗口按钮与侧栏开关同样在行内居中。
+pub const TOP_BAR: f32 = TAB_HEIGHT + 2.0 * TAB_ROW_PADDING;
 /// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
 pub const ISLAND_MARGIN: f32 = 6.0;
 /// 侧栏卡片与编辑区卡片之间的间距，拖动调整侧栏宽度的分隔条就在这里。
@@ -681,10 +681,12 @@ pub const TREE_INDENT: f32 = 16.0;
 /// 标签的高度（编辑区和终端面板的标签同高），与侧栏「文件 / 搜索 / 提交」分段控件的底槽
 /// 同高（每段 22，上下各留 2）。
 pub const TAB_HEIGHT: f32 = 26.0;
+/// 每一行文档标签上下的留白（逻辑像素），首行和后续行相同。
+pub const TAB_ROW_PADDING: f32 = 2.0;
 /// 标签之间的间距。
 pub const TAB_GAP: f32 = 4.0;
-/// 第一个文件标签离标签栏左边的距离（逻辑像素），与标签上下的留白相同。
-pub const TAB_INSET: f32 = (TOP_BAR - TAB_HEIGHT) / 2.0;
+/// 第一个文件标签离标签栏左边的水平距离（逻辑像素），独立于标签行的垂直留白。
+pub const TAB_INSET: f32 = 7.0;
 /// 关掉「完整显示文件名」（`editor.fullTabNames`）时标签的最大宽度。
 ///
 /// 标签宽度贴合文件名，文件名更长时截短；开着这一项时不设这个上限。所有标签放不下时横向滚动。

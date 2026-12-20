@@ -1321,7 +1321,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
                 ));
             }
-            let title = doc.name();
+            let title = super::top_bar::tab_name(doc);
             let path = (doc.path.as_deref()).or_else(|| {
                 doc.diff
                     .as_deref()

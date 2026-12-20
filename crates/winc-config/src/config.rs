@@ -258,6 +258,10 @@ pub struct Config {
     pub full_tab_names: Option<bool>,
     /// 编辑器的标签超过可用宽度时自动换行显示，默认为是；关闭后保持单行并横向滚动。
     pub wrap_tabs: Option<bool>,
+    /// 标签的最大宽度（逻辑像素）；未设置或 0 为不限制，正值范围为 80–4096。
+    ///
+    /// 显式限制优先于「完整显示文件名」；过长的标题直接截断，不添加省略号。
+    pub tab_max_width: Option<usize>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
     /// 双击标签栏的空白处时新建未命名文件，默认为否；为否时与标题栏的其余空白处一样，按系统
@@ -1118,6 +1122,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，足够多又不会让标签栏无法使用。
     pub const MAX_TABS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=99.0;
+    /// 标签最大宽度的最小正值（逻辑像素），给图标、标题和关闭按钮留出点击空间。
+    pub const TAB_MAX_WIDTH_MIN: usize = 80;
+    /// 标签最大宽度的整体范围（逻辑像素）；0 为不限制，正值不小于 [`Self::TAB_MAX_WIDTH_MIN`]。
+    pub const TAB_MAX_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4096.0;
     /// Vim 模式下光标与窗口上下边缘之间保留行数的可用范围（行）。
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，超过窗口高度一半的值效果相同。

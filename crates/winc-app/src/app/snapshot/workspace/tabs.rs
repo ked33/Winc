@@ -4,6 +4,9 @@
 use super::*;
 
 mod close_last_tab;
+mod compact_rows;
+mod markdown_controls;
+mod max_width;
 mod wrap;
 mod wrap_interactions;
 

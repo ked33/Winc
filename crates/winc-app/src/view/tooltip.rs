@@ -245,7 +245,7 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
         },
         Hover::Preview(mode) => {
             use winc_editor::PreviewMode::*;
-            let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
+            let [source, split, preview] = app.preview_segments();
             // 「预览」对应 ⇧⌘V（在源代码与预览之间切换）。
             match mode {
                 Source => (source, t!("preview-mode-source").to_owned()),

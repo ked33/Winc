@@ -11,12 +11,13 @@ impl App {
             return;
         };
         let fonts = renderer.font_system();
-        let tools = (area.w - self.layout.tabs.w).max(0.0);
-        let widths = crate::view::measure_tab_widths(self, fonts, area.w, tools);
+        let width = (area.w - self.markdown_preview_column_width()).max(0.0);
+        let tools = (width - self.layout.tabs.w).max(0.0);
+        let widths = crate::view::measure_tab_widths(self, fonts, width, tools);
         let height = self.layout.editor.bottom() - area.y - self.layout.plugin_toolbar.h;
         let layout = crate::layout::TabLayout::compute(
             &widths,
-            area.w,
+            width,
             tools,
             height,
             self.config.wrap_tabs != Some(false),
@@ -45,9 +46,12 @@ impl App {
         if self.layout.plugin_toolbar.h > 0.0 {
             self.layout.plugin_toolbar.y += delta;
         }
-        // 文档工具栏固定在最后一行；窗口按钮仍留在系统标题栏那一行。
+        // Markdown 模式按钮固定在窗口按钮下方，不随标签行数移动。
+        if !self.markdown_preview_controls() && self.layout.preview.w > 0.0 {
+            self.layout.preview.y += delta;
+        }
+        // 其余文档工具栏固定在最后一行；窗口按钮仍留在系统标题栏那一行。
         for rect in [
-            &mut self.layout.preview,
             &mut self.layout.browser,
             &mut self.layout.run_file,
             &mut self.layout.terminal_return,
