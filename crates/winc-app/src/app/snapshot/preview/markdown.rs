@@ -577,12 +577,7 @@ fn split_markdown_clips_the_heading_above_the_body() {
     let body = ((area.y + pad) * SCALE) as usize;
     let width = image.width as usize;
     let background = image.pixels[top * width + x.start];
-    // 模式按钮现在浮在右上角的正文留白内；这里只检查按钮之外的 Markdown 内容裁剪。
-    let controls = app.layout.preview.inset(-1.0, -1.0);
-    let is_ink = |x: usize, y: usize| {
-        !controls.contains(x as f32 / SCALE, y as f32 / SCALE)
-            && image.pixels[y * width + x] != background
-    };
+    let is_ink = |x: usize, y: usize| image.pixels[y * width + x] != background;
     let ink = |y: usize| x.clone().any(|x| is_ink(x, y));
     if let Some(y) = (top..body).find(|&y| ink(y)) {
         let first = x.clone().find(|&x| is_ink(x, y));

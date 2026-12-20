@@ -78,6 +78,8 @@ pub struct TabBar {
     pub widths: Vec<f32>,
     /// 标签的最终排布；多行时用于命中、跨行排序和禁用横向滚动。
     pub(crate) layout: crate::layout::TabLayout,
+    /// Markdown 模式按钮是否移到窗口按钮下方；仅实际多行布局时启用。
+    pub(crate) markdown_controls_docked: bool,
     /// 用鼠标关闭标签时锁定的宽度：关掉的标签的下标和宽度。
     ///
     /// 标签宽度贴合文件名，关掉一个以后右边的标签移过来，它的关闭按钮一般不在鼠标下面。锁定期间

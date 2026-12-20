@@ -64,8 +64,8 @@ pub struct Layout {
     pub tabs: Rect,
     /// 前台窗格标签栏下方的插件工具栏，没有可见按钮时高度为 0。
     pub plugin_toolbar: Rect,
-    /// 切换「代码 / 分栏 / 预览」的三个按钮：Markdown 位于窗口按钮下方，其他可预览文件位于
-    /// 标签栏右端（见 [`preview_segments`]）；没有时为空矩形，由 `App::relayout` 放置。
+    /// 切换「代码 / 分栏 / 预览」的三个按钮：多行 Markdown 位于窗口按钮下方，单行与其他
+    /// 可预览文件位于标签栏右端（见 [`preview_segments`]）；没有时为空，由 `App::relayout` 放置。
     pub preview: Rect,
     /// 标签栏右端「在浏览器中打开」按钮（仅当前文件是网页时有）；没有时为空矩形，由
     /// `App::relayout` 放置。

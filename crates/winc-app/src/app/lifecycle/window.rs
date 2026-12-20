@@ -650,17 +650,26 @@ impl App {
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
         let tab_area = self.layout.tabs;
-        self.place_terminal_return();
-        self.place_preview_button();
-        self.place_browser_button();
-        self.place_run_button();
-        self.place_plugin_buttons();
-        self.place_wrapped_tabs(tab_area);
+        let base = self.layout;
+        self.tabs.markdown_controls_docked = self.markdown_preview_document()
+            && self.config.wrap_tabs != Some(false)
+            && (self.frame.renderer.is_some() || self.tabs.layout.wrapped);
+        self.place_tab_buttons();
+        self.place_wrapped_tabs(tab_area, base);
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
         self.place_markdown_preview_insets();
         self.place_find_inset();
+    }
+
+    /// 放置标签栏的工具按钮；单行与多行切换时从原始矩形重新计算宽度预留。
+    pub(in crate::app) fn place_tab_buttons(&mut self) {
+        self.place_terminal_return();
+        self.place_preview_button();
+        self.place_browser_button();
+        self.place_run_button();
+        self.place_plugin_buttons();
     }
 
     /// 顶部匹配无法向上滚动避开查找条时，为当前文档的正文留出空间。
@@ -717,8 +726,8 @@ impl App {
         l.tabs.w -= BUTTON + TAB_GAP;
     }
 
-    /// 放置「源代码 / 分栏 / 预览」三个按钮：Markdown 浮在右上角，其余预览在标签栏右端
-    /// 留出按钮的位置。
+    /// 放置「源代码 / 分栏 / 预览」三个按钮：多行 Markdown 浮在窗口按钮下方，单行与其他
+    /// 可预览文件在标签栏右端留出按钮的位置。
     ///
     /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
     /// 收回空间。
@@ -745,10 +754,15 @@ impl App {
         l.tabs.w -= (full + TAB_GAP) * share;
     }
 
-    /// Markdown 的模式切换浮在右上角，默认与上方三个窗口按钮逐列对齐。
-    pub(crate) fn markdown_preview_controls(&self) -> bool {
+    /// 当前文档是否为 Markdown。
+    pub(in crate::app) fn markdown_preview_document(&self) -> bool {
         self.editor.active().and_then(|doc| doc.preview_kind())
             == Some(winc_editor::PreviewKind::Markdown)
+    }
+
+    /// Markdown 实际多行时，模式切换与上方三个窗口按钮逐列对齐。
+    pub(crate) fn markdown_preview_controls(&self) -> bool {
+        self.tabs.markdown_controls_docked && self.markdown_preview_document()
     }
 
     /// 模式按钮所属窗格的完整区域；正文分栏后也不使用缩窄的源码宽度。
