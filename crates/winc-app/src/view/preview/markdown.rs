@@ -1456,7 +1456,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     {
         trace.add_count(Counter::TocEnabled, 1);
     }
-    draw_toc(app, frame, area, body, pad);
+    draw_toc(app, frame, area, body, horizontal_pad.max(pad));
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewToc);
     }
@@ -1587,7 +1587,7 @@ fn toc_dash(p: &Palette, i: usize, current: Option<usize>) -> (Color, f32) {
 /// 鼠标停留满 `TOC_HOVER_DELAY` 后标题列表在指示条处展开，点击一项滚动到该标题；
 /// 图钉使列表在正文左侧保持展开，放不下时仍显示为指示条（见 [`draw`]）。标题少于两个时不绘制。
 /// 可点击的区域写入 `app.hits.markdown_toc`。
-fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f32) {
+fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, indicator_pad: f32) {
     app.preview.markdown.toc_current = None;
     if !app.markdown_toc_on() {
         return;
@@ -1665,7 +1665,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
     let depth = |level: u8| f32::from(level.saturating_sub(top_level).min(3));
 
     // 标题很多时缩小间距，放不下的部分不画。
-    let room = (area.h - vertical_padding).max(0.0);
+    let room = (area.h - indicator_pad - laid.bottom_pad).max(0.0);
     let step = (room / headings.len() as f32).clamp(TOC_BAR + 2.0, TOC_STEP);
     let shown = ((room / step).floor() as usize).min(headings.len());
     // 把手向左偏出预留槽位，指示条再向左让出把手左偏距离的 2 倍，窄窗口中不与把手、折叠箭头
@@ -1676,7 +1676,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
         0.0
     };
     let x0 = (laid.left - TOC_GAP - TOC_CURRENT - handle_room).max(area.x + TOC_X);
-    let y0 = area.y + pad;
+    // 指示条保留独立间距，让展开的目录卡片在预览边界内仍与原横线对齐。
+    let y0 = area.y + indicator_pad;
     let left = laid.left;
     let width = laid.key.width;
 
@@ -1686,7 +1687,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
         && let Some(&(_, _, top, height, _)) = headings.get(i)
     {
         let alpha = 0.14 * (1.0 - clock.linear());
-        let band = Rect::new(left, y0 - scroll + top, width, height);
+        let band = Rect::new(left, area.y + laid.pad - scroll + top, width, height);
         frame.rect_clipped(
             band,
             TOC_FLASH_RADIUS,
