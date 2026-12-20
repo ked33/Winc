@@ -133,3 +133,57 @@ fn markdown_controls_keep_search_below_them_and_stay_inside_split_panes() {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn markdown_controls_leave_both_minimap_tops_clickable_without_shifting_the_document() {
+    use winc_editor::PreviewMode::{Preview, Source};
+
+    let (mut app, dir) = markdown_app("markdown-controls-minimap-insets", true);
+    app.config.minimap = Some(true);
+    app.config.markdown_minimap = Some(true);
+    app.config.minimap_mode = Some(winc_config::MinimapMode::Fit);
+    app.run_action(crate::keymap::Action::SelectAll);
+    let text: String = (0..180)
+        .map(|i| {
+            format!("Paragraph {i}: minimap navigation stays separate from mode controls.\n\n")
+        })
+        .collect();
+    app.run(winc_editor::Command::Insert(text));
+    app.select(0, 0);
+    paint(&mut app);
+    let document = app.layout.editor;
+    for mode in [Source, Preview] {
+        app.set_preview_mode(mode);
+        for _ in 0..4 {
+            app.wait_for_markdown();
+            paint(&mut app);
+        }
+        let minimap = if mode == Source {
+            app.layout.minimap
+        } else {
+            app.layout.markdown_minimap
+        };
+        assert!(minimap.w > 0.0 && minimap.h > 0.0);
+        assert!(minimap.y >= app.layout.preview.bottom() + 4.0);
+        assert_eq!(minimap.bottom(), app.layout.editor.bottom());
+        assert_eq!(app.layout.editor, document);
+        assert_eq!(minimap.intersect(app.layout.preview).h, 0.0);
+        let before = minimap;
+        paint(&mut app);
+        let after = if mode == Source {
+            app.layout.minimap
+        } else {
+            app.layout.markdown_minimap
+        };
+        assert_eq!(before, after, "重绘不能累计缩略图避让距离");
+        if mode == Preview {
+            let point = (minimap.x + minimap.w / 2.0, minimap.y + 1.0);
+            app.on_mouse_move(point.0, point.1);
+            assert_eq!(app.pointer.hover, Hover::MarkdownMinimap);
+            click(&mut app, point);
+            assert_eq!(app.editor.active().unwrap().preview_mode(), Preview);
+            assert_eq!(app.preview.markdown.scroll(), 0.0);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

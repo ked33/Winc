@@ -659,7 +659,7 @@ impl App {
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
-        self.place_markdown_preview_search();
+        self.place_markdown_preview_insets();
         self.place_find_inset();
     }
 
@@ -835,14 +835,25 @@ impl App {
         [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + (w + gap) * i, group.y, w, group.h))
     }
 
-    fn place_markdown_preview_search(&mut self) {
-        let l = &self.layout;
-        if self.markdown_preview_controls()
-            && l.preview.w > 0.0
-            && l.search.h > 0.0
-            && l.search.intersect(l.preview).w > 0.0
-        {
-            self.layout.search.y = self.layout.search.y.max(self.layout.preview.bottom() + 4.0);
+    /// 浮动模式按钮与查找条、缩略图共用右上角；只下移真实相交的区域。
+    fn place_markdown_preview_insets(&mut self) {
+        if !self.markdown_preview_controls() || self.layout.preview.w <= 0.0 {
+            return;
+        }
+        let l = &mut self.layout;
+        let preview = l.preview;
+        if l.search.h > 0.0 && l.search.intersect(preview).w > 0.0 {
+            l.search.y = l.search.y.max(preview.bottom() + 4.0);
+        }
+        // place_minimap 每次从正文矩形重建这两块，避让不会随重绘或窗格切换累计。
+        // 保持横向宽度、正文和原来的底边，只缩短被模式按钮遮住的上部。
+        for minimap in [&mut l.minimap, &mut l.markdown_minimap] {
+            let overlap = minimap.intersect(preview);
+            if overlap.w > 0.0 && overlap.h > 0.0 {
+                let bottom = minimap.bottom();
+                minimap.y = (preview.bottom() + 4.0).min(bottom);
+                minimap.h = (bottom - minimap.y).max(0.0);
+            }
         }
     }
 
