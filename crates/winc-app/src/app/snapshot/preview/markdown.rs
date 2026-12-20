@@ -561,33 +561,145 @@ fn split_markdown() -> (App, tempfile::TempDir) {
     (app, dir)
 }
 
+fn top_padding_markdown(mode: PreviewMode, width: f32) -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("top-padding.md");
+    std::fs::write(
+        &path,
+        format!(
+            "# Heading\n\n{}",
+            "Paragraph for preview padding.\n\n".repeat(60)
+        ),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.config.ui_animations = Some(false);
+    app.config.markdown_text_width = Some(winc_config::TextWidth::Full);
+    app.config.markdown_source_line_numbers = Some(false);
+    app.config.markdown_drag = Some(false);
+    app.config.markdown_toc = Some(false);
+    app.config.markdown_minimap = Some(true);
+    app.config.minimap = Some(true);
+    app.panels.sidebar.visible = false;
+    app.frame.renderer = Some(offscreen(&app, (width, 720.0), SCALE));
+    app.set_preview_mode(mode);
+    settle(&mut app);
+    (app, dir)
+}
+
+#[test]
+fn preview_starts_at_the_minimap_top_and_preserves_side_and_bottom_padding() {
+    for (mode, width, side) in [
+        (PreviewMode::Preview, 1000.0, 32.0),
+        (PreviewMode::Preview, 690.0, 20.0),
+        (PreviewMode::Split, 1600.0, 32.0),
+        (PreviewMode::Split, 1000.0, 20.0),
+    ] {
+        let (app, _dir) = top_padding_markdown(mode, width);
+        let area = app.preview.markdown.area;
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert_eq!(area.w >= 600.0, side == 32.0);
+        assert_eq!(laid.pad, 0.0);
+        assert_eq!(laid.bottom_pad, side);
+        assert_eq!(laid.tops[0], 0.0);
+        assert_eq!(area.y, app.layout.tabs.bottom());
+        assert_eq!(area.y, app.layout.editor.y);
+        let minimap = if mode == PreviewMode::Preview {
+            app.layout.markdown_minimap
+        } else {
+            app.layout.minimap
+        };
+        assert!(minimap.w > 0.0 && minimap.h > 0.0);
+        assert_eq!(area.y + laid.pad, minimap.y);
+        let expected_width = (area.w - 2.0 * side).floor();
+        assert_eq!(laid.key.width, expected_width);
+        assert_eq!(
+            laid.left,
+            (area.x + (area.w - expected_width) / 2.0).round()
+        );
+
+        // 首标题仍实际绘制在正文顶部，横向留白中的背景不能被当成标题像素。
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let width = image.width as usize;
+        let top = (area.y * SCALE) as usize;
+        let bottom = top + (laid.blocks[0].block.height * SCALE) as usize;
+        let x = (laid.left * SCALE) as usize
+            ..((laid.left + 150.0).min(area.right() - side) * SCALE) as usize;
+        let background = image.pixels[top * width + ((area.x + 2.0) * SCALE) as usize];
+        assert!(
+            (top..bottom).any(|y| { x.clone().any(|x| image.pixels[y * width + x] != background) })
+        );
+    }
+}
+
+#[test]
+fn find_only_insets_the_preview_top_and_closing_it_restores_zero_padding() {
+    for (width, side) in [(1000.0, 32.0), (690.0, 20.0)] {
+        let (mut app, _dir) = top_padding_markdown(PreviewMode::Preview, width);
+        let area = app.preview.markdown.area;
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let (left, text_width, height) = (laid.left, laid.key.width, laid.height());
+        for _ in 0..3 {
+            assert!(app.run_action(crate::keymap::Action::Find));
+            settle(&mut app);
+            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let inset = (app.layout.search.bottom() - area.y + 8.0).max(0.0);
+            assert!(inset > 0.0);
+            assert_eq!(app.preview.markdown.area, area);
+            assert_eq!(laid.pad, inset);
+            assert_eq!(laid.bottom_pad, side);
+            assert_eq!((laid.left, laid.key.width), (left, text_width));
+            assert!((laid.height() - height - inset).abs() < 0.1);
+            app.close_search();
+            settle(&mut app);
+            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            assert_eq!(laid.pad, 0.0);
+            assert_eq!(laid.bottom_pad, side);
+            assert_eq!((laid.left, laid.key.width), (left, text_width));
+            assert_eq!(laid.height(), height);
+        }
+    }
+}
+
 #[test]
 fn split_markdown_clips_the_heading_above_the_body() {
     let (mut app, _dir) = split_markdown();
+    app.config.ui_animations = Some(false);
+    settle(&mut app);
     let area = app.preview.markdown.area;
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let (left, pad) = (laid.left, laid.pad);
-    // 将第一个标题的下边缘移至正文上方的留白中。
-    app.scroll_markdown_to(laid.blocks[0].block.height + pad / 2.0);
+    assert_eq!(laid.pad, 0.0);
+    let (left, height) = (laid.left, laid.blocks[0].block.height);
+    let top = (area.y * SCALE) as usize;
+    let x = (area.x * SCALE) as usize..(area.right() * SCALE) as usize;
+    let above = top.saturating_sub((16.0 * SCALE) as usize)..top;
+    let header_pixels = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let width = image.width as usize;
+        above
+            .clone()
+            .flat_map(|y| {
+                image.pixels[y * width + x.start..y * width + x.end]
+                    .iter()
+                    .copied()
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = header_pixels(&app);
+    // 将首标题的一部分滚到正文上方；此时必须裁剪，不能把文字绘制到标签栏中。
+    app.scroll_markdown_to(height / 2.0);
     paint_once(&mut app);
+    assert!(app.preview.markdown.scroll() > 0.0 && app.preview.markdown.scroll() < height);
+    assert_eq!(header_pixels(&app), before);
 
     let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
-    let x = (left * SCALE) as usize..((area.right() - pad) * SCALE) as usize;
-    let top = (area.y * SCALE) as usize;
-    let body = ((area.y + pad) * SCALE) as usize;
+    let x = (left * SCALE) as usize..((left + 150.0).min(area.right()) * SCALE) as usize;
     let width = image.width as usize;
-    let background = image.pixels[top * width + x.start];
-    let is_ink = |x: usize, y: usize| image.pixels[y * width + x] != background;
-    let ink = |y: usize| x.clone().any(|x| is_ink(x, y));
-    if let Some(y) = (top..body).find(|&y| ink(y)) {
-        let first = x.clone().find(|&x| is_ink(x, y));
-        let last = x.clone().rfind(|&x| is_ink(x, y));
-        panic!(
-            "unexpected ink at {first:?}..{last:?}, y={y} in {x:?} x {top}..{body}, scroll={}",
-            app.preview.markdown.scroll()
-        );
-    }
-    assert!((body..body + (100.0 * SCALE) as usize).any(ink));
+    let background = image.pixels[top * width + ((area.x + 2.0) * SCALE) as usize];
+    assert!(
+        (top..top + (height * SCALE) as usize)
+            .any(|y| { x.clone().any(|x| image.pixels[y * width + x] != background) })
+    );
 }
 
 #[test]

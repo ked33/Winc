@@ -26,8 +26,10 @@ pub(super) struct LayoutInput<'a> {
     pub(super) near: Near,
     /// 预览区域。
     pub(super) area: Rect,
-    /// 内容四周的留白（逻辑像素）。
+    /// 内容顶部的留白（逻辑像素）；Markdown 默认为 0，查找条可增加避让。
     pub(super) pad: f32,
+    /// 内容底部的留白（逻辑像素），不随顶部查找条避让变化。
+    pub(super) bottom_pad: f32,
     /// 刚读好的图片。
     pub(super) loaded: Vec<std::path::PathBuf>,
     /// 刚开合的折叠块的链接地址。
@@ -70,6 +72,7 @@ pub(super) fn resolve_layout(
         near,
         area,
         pad,
+        bottom_pad,
         loaded,
         toggled,
         refold,
@@ -361,6 +364,12 @@ pub(super) fn resolve_layout(
             laid
         }
     };
+    // 旧的顶部留白已用于计算重排锚点；更新几何后再刷新目录和离屏内容。
+    if laid.pad != pad {
+        laid.caret.set(None);
+    }
+    laid.pad = pad;
+    laid.bottom_pad = bottom_pad;
     // 目录内部滚动不一定越过顶层块的 Near 范围，仍需按条目补齐当前视口。
     changed |= laid.refresh_tocs(app, frame, parsed, pad);
     // 视口补排、重建和目录更新优先，避免同一帧再叠加一次离屏批次。

@@ -810,7 +810,7 @@ fn fit_preview_shows_the_tail_and_reuses_its_image_while_scrolling() {
     assert_eq!(map.first, 0.0);
     assert!(map.scale < map.width_scale);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
-    assert!((laid.height + laid.pad * 2.0) * map.scale <= area.h + 0.1);
+    assert!(laid.height() * map.scale <= area.h + 0.1);
     let last = app.preview.markdown.minimap.scene().last().unwrap();
     let tail_y = ((last.rect.y + laid.pad) * map.scale).clamp(0.0, area.h - 1.0);
     let image = app

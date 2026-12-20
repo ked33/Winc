@@ -446,7 +446,7 @@ impl Laid {
                     && old.0 == doc.id
                     && crate::layout::drawn_scroll_line(old.1, app.fonts.line_height)
                         == crate::layout::drawn_scroll_line(doc.scroll_line, app.fonts.line_height)
-                    && old.2 == self.height + self.pad * 2.0 - app.preview.markdown.area.h)
+                    && old.2 == self.height() - app.preview.markdown.area.h)
                     .then_some((doc.id, old.1))
             })
             .flatten();
@@ -718,11 +718,8 @@ impl Laid {
         if height_from.is_some()
             && let Some((id, line)) = split_sync
         {
-            app.preview.markdown.synced = Some((
-                id,
-                line,
-                self.height + self.pad * 2.0 - app.preview.markdown.area.h,
-            ));
+            app.preview.markdown.synced =
+                Some((id, line, self.height() - app.preview.markdown.area.h));
         }
         if text_changed {
             app.preview.markdown.find_doc = None;

@@ -291,6 +291,7 @@ mod tests {
             height: top + height,
             left: 0.0,
             pad: 32.0,
+            bottom_pad: 32.0,
             hscroll: Default::default(),
             followed: None,
             stale: Vec::new(),

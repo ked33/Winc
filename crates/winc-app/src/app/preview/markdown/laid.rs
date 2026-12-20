@@ -97,8 +97,10 @@ pub(crate) struct Laid {
     pub(crate) height: f32,
     /// 上一次画的时候内容的左边缘（窗口坐标，逻辑像素），鼠标定位用。
     pub(crate) left: f32,
-    /// 上一次画的时候内容四周的留白（逻辑像素），鼠标定位用。
+    /// 上一次画的时候内容顶部的留白（逻辑像素），鼠标定位用。
     pub(crate) pad: f32,
+    /// 内容底部的留白（逻辑像素），独立于顶部的查找条避让。
+    pub(crate) bottom_pad: f32,
     /// 比正文宽的表格的横向滚动位置（逻辑像素）：键为（顶层块序号，块中表格的序号，见
     /// [`LaidBlock::scrolls`]）。重排后按序号沿用。
     pub(crate) hscroll: HashMap<(usize, usize), f32>,
@@ -815,6 +817,7 @@ pub(crate) fn lay_out(
         height: y,
         left: 0.0,
         pad: 0.0,
+        bottom_pad: 0.0,
         hscroll: HashMap::new(),
         followed: None,
         stale,
@@ -1354,7 +1357,7 @@ impl Laid {
                 points.push((line, y));
             }
         }
-        let end = (total.max(1) as f32, self.height + self.pad * 2.0);
+        let end = (total.max(1) as f32, self.height());
         if points.last().is_some_and(|&(l, y)| end.0 > l && end.1 >= y) {
             points.push(end);
         }
@@ -1418,11 +1421,11 @@ impl Laid {
         self.key.width
     }
 
-    /// 内容总高度（含四周留白）。
+    /// 内容总高度（含顶部和底部留白）。
     ///
     /// 分栏对齐滚动时判断排版变了没有。
     pub(crate) fn height(&self) -> f32 {
-        self.height + self.pad * 2.0
+        self.height + self.pad + self.bottom_pad
     }
 }
 

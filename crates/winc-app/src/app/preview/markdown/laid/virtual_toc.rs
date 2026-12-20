@@ -54,7 +54,7 @@ impl Laid {
                 && old.0 == doc.id
                 && crate::layout::drawn_scroll_line(old.1, app.fonts.line_height)
                     == crate::layout::drawn_scroll_line(doc.scroll_line, app.fonts.line_height)
-                && old.2 == self.height + pad * 2.0 - app.preview.markdown.area.h)
+                && old.2 == self.height + pad + self.bottom_pad - app.preview.markdown.area.h)
                 .then_some((doc.id, old.1))
         });
         let anchor = self.place_at(rows.0).map(|(i, offset)| {
@@ -115,7 +115,7 @@ impl Laid {
                 app.preview.markdown.synced = Some((
                     id,
                     line,
-                    self.height + pad * 2.0 - app.preview.markdown.area.h,
+                    self.height + pad + self.bottom_pad - app.preview.markdown.area.h,
                 ));
             }
             self.queue_near_shed();

@@ -199,18 +199,18 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         trace.add_count(Counter::PrepareOutlineAligns, usize::from(align_outline));
         trace.mark_detail(Phase::PrepareOutline);
     }
-    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+    let horizontal_pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
     let widest = match app.config.markdown_text_width.unwrap_or_default() {
         winc_config::TextWidth::Standard => MAX_WIDTH,
         winc_config::TextWidth::Wide => WIDE_WIDTH,
         winc_config::TextWidth::Full => f32::MAX,
     };
-    let width = (area.w - pad * 2.0).clamp(1.0, widest).floor();
+    let width = (area.w - horizontal_pad * 2.0).clamp(1.0, widest).floor();
     let left = (area.x + (area.w - width) / 2.0).round();
     // 有标题列表时正文左侧为指示条留出位置，留白不足时正文右移并变窄。钉住的列表占一列，
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
-    let narrowed = |to: f32| (area.right() - pad - to).floor();
+    let narrowed = |to: f32| (area.right() - horizontal_pad - to).floor();
     let outline = app.markdown_toc_on() && has_outline(&parsed);
     let bars = area.x + TOC_ROOM;
     let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
@@ -225,7 +225,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 行号只占用一次正文宽度预算；关闭时归还全部宽度，标准正文宽度也遵循同一规则。
     let source_width = (width - numbers).max(1.0).floor();
     if handles {
-        (left, width) = drag_view::make_room(numbers, (left, width), area.right() - pad);
+        (left, width) = drag_view::make_room(numbers, (left, width), area.right() - horizontal_pad);
         width = width.min(source_width);
     } else {
         left += numbers;
@@ -240,9 +240,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let floor = match (numbers > 0.0 || handles, pinned) {
                 (true, _) => left,
                 (false, true) => pushed.min(left),
-                (false, false) => area.x + pad,
+                (false, false) => area.x + horizontal_pad,
             };
-            let right = area.right() - pad - (left + width);
+            let right = area.right() - horizontal_pad - (left + width);
             ((left - floor).max(0.0), right.max(0.0))
         }
         false => (0.0, 0.0),
@@ -269,11 +269,20 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         bleed,
         headings: app.markdown_numbers_on(),
     };
-    // 查找条只增加纵向留白，不改变正文宽度。
-    let pad = if app.markdown_live() && app.layout.search.h > 0.0 {
-        pad.max(app.layout.search.bottom() - area.y + 8.0)
+    // Markdown 正文顶部与视口对齐；查找条只增加顶部避让，不改变左右和底部留白。
+    let base_top_pad = if app
+        .editor
+        .active()
+        .is_some_and(|doc| doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown))
+    {
+        0.0
     } else {
-        pad
+        horizontal_pad
+    };
+    let pad = if app.markdown_live() && app.layout.search.h > 0.0 {
+        base_top_pad.max(app.layout.search.bottom() - area.y + 8.0)
+    } else {
+        base_top_pad
     };
     let source = app.preview.markdown.parse_serial;
     if let Some(trace) = &mut trace {
@@ -338,6 +347,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(trace) = &mut trace {
         trace.finish_detail(Phase::PrepareNear, Phase::PreviewPrepare);
     }
+    let pad_changed = app
+        .preview
+        .markdown
+        .layout
+        .as_ref()
+        .is_none_or(|laid| laid.pad != pad || laid.bottom_pad != horizontal_pad);
     let layout::LayoutOutput {
         mut laid,
         toggling_code,
@@ -357,6 +372,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             near,
             area,
             pad,
+            bottom_pad: horizontal_pad,
             loaded,
             toggled,
             refold,
@@ -365,6 +381,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewResolve);
     }
+    laid.left = left;
     if app.layout.markdown_minimap.w > 0.0 {
         let fit_mode = app.config.minimap_mode.unwrap_or_default() == winc_config::MinimapMode::Fit;
         app.preview
@@ -372,14 +389,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .minimap
             .ensure(&laid, &parsed, frame, fit_mode);
     }
-    laid.left = left;
-    let pad_changed = laid.pad != pad;
-    if pad_changed {
-        laid.caret.set(None);
-    }
-    laid.pad = pad;
     laid.set_upstream(app.live_upstream());
-    app.preview.markdown.height = laid.height + pad * 2.0;
+    app.preview.markdown.height = laid.height();
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
         app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
@@ -434,12 +445,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 在最终视口补齐目录，避免等下一次用户输入才出现目标条目。
     let tocs_refreshed = laid.refresh_tocs(app, frame, &parsed, pad);
     if tocs_refreshed || refreshed {
-        let extra = if app.markdown_live() && laid.height + pad * 2.0 > area.h {
+        let extra = if app.markdown_live() && laid.height() > area.h {
             area.h * crate::layout::OVERSCROLL
         } else {
             0.0
         };
-        app.preview.markdown.height = laid.height + pad * 2.0 + extra;
+        app.preview.markdown.height = laid.height() + extra;
         if let Some(top) = app.outline_heading_top(&laid) {
             app.preview.markdown.height = app.preview.markdown.height.max(top + area.h);
         }
@@ -576,7 +587,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut languages = Vec::new();
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
-    // 分栏时将正文裁剪到上边距以下，保留整个预览区域用于定位和绘制滚动条。
+    // 分栏时将正文裁剪到顶部避让以下，保留整个预览区域用于定位和绘制滚动条。
     let body = if area == app.layout.markdown_content() {
         area
     } else {
@@ -1629,6 +1640,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
     let p = &palette;
     let scroll = app.preview.markdown.scroll();
     let max = (app.preview.markdown.height - area.h).max(0.0);
+    let vertical_padding = laid.pad + laid.bottom_pad;
     // 当前所在的一节：顶边已经滚到预览顶上（或以上）的最后一个标题。滚到底时，文末几个标题
     // 滚不到顶上，取屏幕里看得到的最后一个；在标题列表里点过、之后没有再滚动时，取点的那一个。
     let picked = app
@@ -1644,7 +1656,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
         if max > 0.0 && scroll >= max - 0.5 {
             headings
                 .iter()
-                .rposition(|h| h.2 < scroll + area.h - pad * 2.0)
+                .rposition(|h| h.2 < scroll + area.h - vertical_padding)
         } else {
             headings.iter().rposition(|h| h.2 <= scroll + 1.0)
         }
@@ -1653,7 +1665,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, pad: f
     let depth = |level: u8| f32::from(level.saturating_sub(top_level).min(3));
 
     // 标题很多时缩小间距，放不下的部分不画。
-    let room = (area.h - pad * 2.0).max(0.0);
+    let room = (area.h - vertical_padding).max(0.0);
     let step = (room / headings.len() as f32).clamp(TOC_BAR + 2.0, TOC_STEP);
     let shown = ((room / step).floor() as usize).min(headings.len());
     // 把手向左偏出预留槽位，指示条再向左让出把手左偏距离的 2 倍，窄窗口中不与把手、折叠箭头
