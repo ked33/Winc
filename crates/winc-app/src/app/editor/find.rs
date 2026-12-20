@@ -46,6 +46,7 @@ impl App {
             self.preview.table_layout.filter_popover = None;
         }
         self.finish_name_input();
+        self.bars.find.top_inset = None;
         self.bars.find.anchor = None;
         self.sync_search_history_fields();
 
@@ -530,6 +531,7 @@ impl App {
     pub(in crate::app) fn search_changed(&mut self) {
         self.finish_find_trace("query_changed");
         self.cancel_live_find_match();
+        self.clear_find_top_inset();
         self.bars.find.pending_markdown = None;
         if let Some((_, selection)) = self.update_diff_find() {
             self.find_from_anchor(selection.from());
@@ -630,17 +632,21 @@ impl App {
         if let Some((pending, pos, kind)) = self.bars.find.pending_jump.take() {
             if Some(pending) == context {
                 self.perform_find_jump(pos, kind);
-            } else if let Some(trace) = self.bars.find.trace() {
-                trace.event(
-                    "scan_cancelled",
-                    format_args!("old={pending:?} new={context:?}"),
-                );
+            } else {
+                if let Some(trace) = self.bars.find.trace() {
+                    trace.event(
+                        "scan_cancelled",
+                        format_args!("old={pending:?} new={context:?}"),
+                    );
+                }
+                self.clear_find_top_inset();
             }
         }
     }
 
     /// 结束本轮定位；保留查询和结果，关闭查找后可继续用 F3 导航。
     pub(in crate::app) fn clear_find_position(&mut self) {
+        self.bars.find.top_inset = None;
         self.bars.find.anchor = None;
         self.bars.find.pending_jump = None;
         self.bars.find.pending_markdown = None;
@@ -716,6 +722,7 @@ impl App {
 
     /// 大文件尚未搜索到匹配时保留定位方式，后续时间片不会把初次定位误作下一处。
     fn perform_find_jump(&mut self, pos: usize, kind: FindJump) {
+        self.clear_find_top_inset();
         self.bars.find.pending_jump = None;
         self.cancel_live_find_match();
         // 查找跳转接管滚动，旧滚轮动画或触摸惯性不能继续把结果推离视口。
@@ -769,11 +776,49 @@ impl App {
         }
     }
 
+    /// 结束旧匹配的顶部空间；只有下一次实际定位能重新启用。
+    pub(in crate::app) fn clear_find_top_inset(&mut self) {
+        if self.bars.find.top_inset.take().is_some() {
+            self.relayout();
+        }
+    }
+
+    /// 当前首行匹配需要的顶部空间，仅作用于实际定位的文档与窗格。
+    pub(crate) fn find_top_inset_active(&self) -> bool {
+        if !self.bars.find.open
+            || self.bars.search.query.is_empty()
+            || self.bars.search.total_matches() == 0
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(range) = self.bars.search.current_match() else {
+            return false;
+        };
+        if self.bars.find.top_inset != Some((doc.id, self.editor.panes.focused)) {
+            return false;
+        }
+        if self.markdown_focused() {
+            return self.markdown_rendered_find_first_row();
+        }
+        if !self.bars.search.is_for(doc) || (doc.selection.from(), doc.selection.to()) != range {
+            return false;
+        }
+        if self.markdown_live() {
+            self.markdown_find_first_row()
+        } else {
+            doc.row_at(range.0) == 0 && doc.scroll_line < 1.0
+        }
+    }
+
     /// 选中查找到的匹配 `start..end`，并滚动编辑区使其可见。
     ///
     /// 每次导航都按匹配所在的显示行居中，包括再次命中同一个结果。右上角查找条与固定行
     /// 占用的区域不算可见上下文；文档开头无法继续向上滚动时，临时让出查找条下方的空间。
     pub(in crate::app) fn reveal_match(&mut self, start: usize, end: usize) {
+        self.clear_find_top_inset();
         // 匹配在该行未显示的部分时展开该行。
         let hidden = self.editor.active().and_then(|doc| {
             let (line, col) = doc.text().pos_to_line_col(start);
@@ -812,15 +857,14 @@ impl App {
         let bar = self.layout.search;
         let overlaps = bar.h > 0.0 && right + 2.0 > bar.x && self.layout.text.x < bar.right();
         let lh = self.fonts.line_height;
-        let covered = if overlaps {
-            ((bar.bottom() + 4.0 - self.layout.text.y) / lh).max(0.0)
-        } else {
-            0.0
-        };
-        if row < f64::from(covered)
-            && self.bars.find.top_inset != Some((id, self.editor.panes.focused))
-        {
-            self.bars.find.top_inset = Some((id, self.editor.panes.focused));
+        let inset = (self.bars.find.open
+            && self.bars.search.total_matches() > 0
+            && self.bars.search.current_match() == Some((start, end))
+            && row == 0.0
+            && bar.h > 0.0)
+            .then_some((id, self.editor.panes.focused));
+        if self.bars.find.top_inset != inset {
+            self.bars.find.top_inset = inset;
             self.relayout();
         }
         let covered = if overlaps {
@@ -859,6 +903,7 @@ impl App {
         self.remember_search();
 
         if self.bars.search.query.is_empty() {
+            self.clear_find_top_inset();
             self.finish_find_trace("empty_query");
             return;
         }
@@ -1177,7 +1222,7 @@ pub struct FindBar {
     diagnostics: Option<Box<diagnostics::Diagnostics>>,
     pub(in crate::app) open: bool,
     pub(in crate::app) replace_open: bool,
-    /// 本次查找为文档开头的匹配让出的顶部空间，只作用于记录的文档。
+    /// 本次查找为当前首显示行匹配让出的顶部空间，只作用于记录的文档和窗格。
     pub(in crate::app) top_inset: Option<(DocumentId, winc_editor::panes::PaneId)>,
     /// 查找条上是否开启了「只显示匹配的行」。
     pub(crate) filter_lines: bool,

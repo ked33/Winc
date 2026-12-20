@@ -667,15 +667,12 @@ impl App {
     /// 卡片和查找条的位置不变；文字、行号和缩略图使用相同的正文顶部。只在所属文档上生效，
     /// 临时切换到其他窗格绘制时不影响它们。每次布局从未缩进的矩形开始，不累计留白。
     fn place_find_inset(&mut self) {
-        let owner = self
-            .editor
-            .active()
-            .map(|doc| (doc.id, self.editor.panes.focused));
         if !self.bars.find.open
             || !self.active_shows_text()
             || self.markdown_live()
+            || self.markdown_focused()
             || self.merge_panes_placed()
-            || owner != self.bars.find.top_inset
+            || !self.find_top_inset_active()
         {
             return;
         }

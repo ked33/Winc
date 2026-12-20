@@ -1921,6 +1921,13 @@ impl App {
     /// 选中预览中第 `from` 到 `to` 个字符（查找跳转到的匹配）并滚动使其可见：已在屏幕内时
     /// 不滚动，否则滚动到距顶部三分之一屏处。
     pub(crate) fn select_in_markdown(&mut self, from: usize, to: usize) {
+        let owner = self
+            .editor
+            .active()
+            .map(|doc| (doc.id, self.editor.panes.focused));
+        if let Some(owner) = owner {
+            self.update_live_find_top_inset(owner, false);
+        }
         if !self.markdown_selection_ready() {
             if let Some(trace) = self.bars.find.trace() {
                 trace.event("rendered_dropped", format_args!("reason=layout_incomplete"));
@@ -1930,6 +1937,14 @@ impl App {
         self.preview.markdown.pending_select_all = false;
         self.preview.markdown.deferred_selection = None;
         self.preview.markdown.selection = Some((from, to));
+        if let Some(owner) = owner {
+            let needed = self.bars.find.open
+                && self.layout.search.h > 0.0
+                && !self.bars.search.query.is_empty()
+                && self.bars.search.total_matches() > 0
+                && self.markdown_rendered_find_first_row();
+            self.update_live_find_top_inset(owner, needed);
+        }
         let top = laid::offset_top(self, from);
         let md = &self.preview.markdown;
         let scroll = md.scroll();

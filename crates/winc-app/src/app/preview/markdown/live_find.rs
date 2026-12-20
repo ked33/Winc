@@ -3,7 +3,10 @@
 use cpui_render::Rect;
 use winc_editor::{DocumentId, panes::PaneId};
 
-use super::{App, laid::Laid};
+use super::{
+    App,
+    laid::{self, Laid, line_box},
+};
 use crate::app::animation::{SCROLL_GLIDE, ease_out};
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 use crate::app::{Clock, ScrollTarget};
@@ -46,7 +49,159 @@ fn find_goal(area: Rect, bar: Rect, sticky: f32, (y, h): (f32, f32), bottom: f32
     (y + height / 2.0 - top - available / 2.0, covered)
 }
 
+/// 首行按预览排版判断；同一原文行折成的后续显示行不能借用首行留白。
+fn first_display_row(laid: &Laid, (y, h): (f32, f32)) -> bool {
+    if !laid.resolved(0) {
+        return false;
+    }
+    let mut spans = laid
+        .spans(0..1)
+        .filter(|(.., span, _, _)| span.source.is_some());
+    let bounds = if let Some((top, _, _, baseline, size, ..)) = spans.next() {
+        let (mut top, height) = line_box(top + baseline, size);
+        let mut bottom = top + height;
+        // 只读取首显示行；行内不同字号可以共享基线，按相交的行框合并其范围。
+        for (offset, _, _, baseline, size, ..) in spans {
+            let (next, height) = line_box(offset + baseline, size);
+            if next >= bottom - 0.5 {
+                break;
+            }
+            if next + height > top + 0.5 {
+                top = top.min(next);
+                bottom = bottom.max(next + height);
+            }
+        }
+        Some((top, bottom))
+    } else {
+        // 分隔线、图片和生成目录可能没有文字 span，沿用其明确的首原文锚点。
+        laid.ranges.first().and_then(|range| {
+            laid.navigation_row(range.start).map(|(top, height)| {
+                let top = top - laid.pad;
+                (top, top + height)
+            })
+        })
+    };
+    let Some((top, bottom)) = bounds else {
+        return false;
+    };
+    let y = y - laid.pad;
+    if bottom <= top {
+        (y - top).abs() <= 0.5
+    } else if h <= 0.0 {
+        y >= top - 0.5 && y < bottom - 0.5
+    } else {
+        y < bottom - 0.5 && y + h > top + 0.5
+    }
+}
+
 impl App {
+    fn live_find_needs_top_inset(
+        &self,
+        document: DocumentId,
+        range: (usize, usize),
+        first_row: bool,
+    ) -> bool {
+        self.markdown_live()
+            && self.bars.find.open
+            && self.layout.search.h > 0.0
+            && !self.bars.search.query.is_empty()
+            && self.bars.search.total_matches() > 0
+            && self.bars.search.current_match() == Some(range)
+            && self.editor.active().is_some_and(|doc| {
+                doc.id == document
+                    && self.bars.search.is_for(doc)
+                    && (doc.selection.from(), doc.selection.to()) == range
+            })
+            && first_row
+    }
+
+    /// 当前结果是否位于准确排版的首显示行；不依赖跳转动画请求的生存期。
+    pub(crate) fn markdown_find_first_row(&self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !self.bars.search.is_for(doc) {
+            return false;
+        }
+        let Some((start, _)) = self.bars.search.current_match() else {
+            return false;
+        };
+        let md = &self.preview.markdown;
+        if md.doc != Some(doc.id) || md.checked != Some(doc.revision) {
+            return false;
+        }
+        let (Some(rope), Some(laid)) = (doc.text().rope(), md.layout.as_ref()) else {
+            return false;
+        };
+        if laid.source != md.parse_serial {
+            return false;
+        }
+        let byte = rope.char_to_byte(start.min(rope.len_chars()));
+        laid.navigation_row(byte)
+            .is_some_and(|point| first_display_row(laid, point))
+    }
+
+    /// 锁定预览与分栏预览在已显示的文字中查找，使用合成文档的字符偏移。
+    pub(crate) fn markdown_rendered_find_first_row(&self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(range) = self.bars.search.current_match() else {
+            return false;
+        };
+        let md = &self.preview.markdown;
+        if md.doc != Some(doc.id)
+            || md.checked != Some(doc.revision)
+            || md.selection.map(|(a, b)| (a.min(b), a.max(b))) != Some(range)
+            || !md
+                .find_doc
+                .as_ref()
+                .is_some_and(|find_doc| self.bars.search.is_for(find_doc))
+        {
+            return false;
+        }
+        let Some(laid) = md
+            .layout
+            .as_ref()
+            .filter(|laid| laid.source == md.parse_serial)
+        else {
+            return false;
+        };
+        laid::offset_top(self, range.0).is_some_and(|y| first_display_row(laid, (y, 0.0)))
+    }
+
+    /// 重排后只复核已由真实导航建立的留白，避免首行折成后行时保留旧空间。
+    pub(crate) fn finish_rendered_find_inset(&mut self) {
+        if !self.markdown_focused() {
+            return;
+        }
+        let Some(owner) = self
+            .editor
+            .active()
+            .map(|doc| (doc.id, self.editor.panes.focused))
+        else {
+            return;
+        };
+        if self.bars.find.top_inset == Some(owner) {
+            let needed = self.find_top_inset_active();
+            self.update_live_find_top_inset(owner, needed);
+        }
+    }
+
+    /// 已匹配并实际定位到首显示行时增加顶部空间；导航结束后仍验证当前匹配。
+    pub(in crate::app) fn update_live_find_top_inset(
+        &mut self,
+        owner: (DocumentId, PaneId),
+        needed: bool,
+    ) {
+        let inset = needed.then_some(owner);
+        if self.bars.find.top_inset != inset {
+            self.bars.find.top_inset = inset;
+            // 排版在绘制中取得，下一帧应用新留白，不能在这里重新测量字体。
+            self.request_redraw();
+        }
+    }
+
     /// 查询自动选中首个结果、回车再次命中同一个结果都应重新定位。
     pub(in crate::app) fn reveal_live_find_match(&mut self, start: usize, end: usize) -> bool {
         if !self.markdown_live() {
@@ -62,6 +217,24 @@ impl App {
             range: (start, end),
             scroll: None,
         };
+        // 已有当前文档的准确排版时，先采用其首行坐标，避免查询后先画一帧被工具栏挡住的结果。
+        let position = doc.text().rope().and_then(|rope| {
+            let md = &self.preview.markdown;
+            if md.doc != Some(find.document) || md.checked != Some(find.revision) {
+                return None;
+            }
+            let laid = md.layout.as_ref()?;
+            if laid.source != md.parse_serial {
+                return None;
+            }
+            let byte = rope.char_to_byte(start.min(rope.len_chars()));
+            let point = laid.navigation_row(byte)?;
+            Some(first_display_row(laid, point))
+        });
+        let inset = position.is_some_and(|first_row| {
+            self.live_find_needs_top_inset(find.document, find.range, first_row)
+        });
+        self.update_live_find_top_inset((find.document, find.pane), inset);
         self.settle_glide_of(ScrollTarget::Markdown);
         let md = &mut self.preview.markdown;
         md.cancel_place();
@@ -266,6 +439,7 @@ impl App {
                 if let Some(trace) = self.bars.find.trace() {
                     trace.event("live_dropped", format_args!("reason=no_coordinates"));
                 }
+                self.update_live_find_top_inset((find.document, find.pane), false);
                 self.cancel_live_find_match();
             }
             return;
@@ -274,8 +448,11 @@ impl App {
         let sticky = laid
             .sticky_header(md.area, from, None)
             .map_or(0.0, |header| header.rect.h);
+        let first_row = first_display_row(laid, (y, h));
         let (requested, covered) = find_goal(md.area, self.layout.search, sticky, (y, h), bottom);
         let to = requested.clamp(0.0, max);
+        let inset = self.live_find_needs_top_inset(find.document, find.range, first_row);
+        self.update_live_find_top_inset((find.document, find.pane), inset);
         let min = GLIDE_MIN_ROWS as f32 * self.fonts.line_height;
         let clock = if (to - from).abs() >= min {
             let clock = self.scroll_clock(SCROLL_GLIDE);
@@ -331,6 +508,7 @@ impl App {
                 if let Some(trace) = self.bars.find.trace() {
                     trace.event("live_dropped", format_args!("reason=lost_coordinates"));
                 }
+                self.update_live_find_top_inset((find.document, find.pane), false);
                 self.cancel_live_find_match();
             }
             return;
@@ -343,6 +521,12 @@ impl App {
         let max = md.max_scroll();
         let shown = md.scroll().min(max);
         let to = to.clamp(0.0, max);
+        let inset = self.live_find_needs_top_inset(
+            find.document,
+            find.range,
+            first_display_row(laid, (y, h)),
+        );
+        self.update_live_find_top_inset((find.document, find.pane), inset);
         if at_end && (to - shown).abs() <= 0.5 {
             self.cancel_live_find_match();
             return;

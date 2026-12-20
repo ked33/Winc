@@ -562,18 +562,27 @@ fn split_markdown() -> (App, tempfile::TempDir) {
 }
 
 fn top_padding_markdown(mode: PreviewMode, width: f32) -> (App, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("top-padding.md");
-    std::fs::write(
-        &path,
-        format!(
+    top_padding_markdown_with_text(
+        mode,
+        width,
+        &format!(
             "# Heading\n\n{}",
             "Paragraph for preview padding.\n\n".repeat(60)
         ),
     )
-    .unwrap();
+}
+
+fn top_padding_markdown_with_text(
+    mode: PreviewMode,
+    width: f32,
+    text: &str,
+) -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("top-padding.md");
+    std::fs::write(&path, text).unwrap();
     let mut app = app_with(&path, false);
     app.config.ui_animations = Some(false);
+    app.config.smooth_scrolling = Some(false);
     app.config.markdown_text_width = Some(winc_config::TextWidth::Full);
     app.config.markdown_source_line_numbers = Some(false);
     app.config.markdown_drag = Some(false);
@@ -585,6 +594,19 @@ fn top_padding_markdown(mode: PreviewMode, width: f32) -> (App, tempfile::TempDi
     app.set_preview_mode(mode);
     settle(&mut app);
     (app, dir)
+}
+
+fn set_padding_find_query(app: &mut App, text: &str) {
+    app.focus = Focus::Search;
+    app.edit_field(|field| {
+        field.select_all();
+        if text.is_empty() {
+            field.delete(crate::field::Unit::Char, false)
+        } else {
+            field.insert(text)
+        }
+    });
+    settle(app);
 }
 
 #[test]
@@ -638,10 +660,26 @@ fn find_only_insets_the_preview_top_and_closing_it_restores_zero_padding() {
         let (mut app, _dir) = top_padding_markdown(PreviewMode::Preview, width);
         let area = app.preview.markdown.area;
         let laid = app.preview.markdown.layout.as_ref().unwrap();
-        let (left, text_width, height) = (laid.left, laid.key.width, laid.height());
+        let (left, text_width) = (laid.left, laid.key.width);
+        app.open_find(false, false);
+        settle(&mut app);
+        assert!(app.bars.search.query.is_empty());
+        assert!(app.bars.search.current_match().is_none());
+        assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+        for missing in ["not-present", ""] {
+            set_padding_find_query(&mut app, missing);
+            assert!(app.bars.search.current_match().is_none());
+            assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+        }
+        app.bars.search.regex = true;
+        set_padding_find_query(&mut app, "[");
+        assert!(app.bars.search.current_match().is_none());
+        assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+        app.bars.search.regex = false;
         for _ in 0..3 {
-            assert!(app.run_action(crate::keymap::Action::Find));
-            settle(&mut app);
+            set_padding_find_query(&mut app, "Heading");
+            assert!(app.bars.search.current_match().is_some());
+            assert!(app.find_top_inset_active());
             let laid = app.preview.markdown.layout.as_ref().unwrap();
             let inset = (app.layout.search.bottom() - area.y + 8.0).max(0.0);
             assert!(inset > 0.0);
@@ -649,16 +687,233 @@ fn find_only_insets_the_preview_top_and_closing_it_restores_zero_padding() {
             assert_eq!(laid.pad, inset);
             assert_eq!(laid.bottom_pad, side);
             assert_eq!((laid.left, laid.key.width), (left, text_width));
-            assert!((laid.height() - height - inset).abs() < 0.1);
+            set_padding_find_query(&mut app, "Paragraph");
+            let (start, _) = app.bars.search.current_match().unwrap();
+            assert!(app.editor.active().unwrap().row_at(start) > 0);
+            assert!(!app.find_top_inset_active());
+            assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
             app.close_search();
             settle(&mut app);
             let laid = app.preview.markdown.layout.as_ref().unwrap();
             assert_eq!(laid.pad, 0.0);
             assert_eq!(laid.bottom_pad, side);
             assert_eq!((laid.left, laid.key.width), (left, text_width));
-            assert_eq!(laid.height(), height);
+            app.open_find(false, false);
+            settle(&mut app);
         }
+        app.close_search();
     }
+}
+
+#[test]
+fn preview_find_padding_follows_the_current_result_and_toolbar_height() {
+    let text = format!(
+        "# needle\n\n{}needle later\n",
+        "Plain paragraph.\n\n".repeat(40)
+    );
+    let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1000.0, &text);
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "needle");
+    let first = app.bars.search.current_match().unwrap();
+    assert_eq!(first, (2, 8));
+    let area = app.preview.markdown.area;
+    let first_padding = app.preview.markdown.layout.as_ref().unwrap().pad;
+    let first_bar_height = app.layout.search.h;
+    assert!(first_padding > 0.0 && app.find_top_inset_active());
+
+    app.open_search(true);
+    settle(&mut app);
+    assert!(app.bars.find.replace_open);
+    assert!(app.layout.search.h > first_bar_height);
+    assert_eq!(app.bars.search.current_match(), Some(first));
+    assert_eq!(
+        app.preview.markdown.layout.as_ref().unwrap().pad,
+        app.layout.search.bottom() - area.y + 8.0
+    );
+    assert_eq!(
+        app.preview.markdown.layout.as_ref().unwrap().bottom_pad,
+        32.0
+    );
+
+    app.find_next(false);
+    settle(&mut app);
+    let later = app.bars.search.current_match().unwrap();
+    assert!(later.0 > first.0);
+    assert!(app.editor.active().unwrap().row_at(later.0) > 0);
+    assert!(!app.find_top_inset_active());
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+    app.find_next(true);
+    settle(&mut app);
+    assert_eq!(app.bars.search.current_match(), Some(first));
+    assert!(app.find_top_inset_active());
+    assert!(app.preview.markdown.layout.as_ref().unwrap().pad > first_padding);
+    app.close_search();
+    settle(&mut app);
+    assert!(!app.find_top_inset_active());
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+}
+
+#[test]
+fn preview_find_does_not_inset_a_wrapped_later_row_of_the_first_heading() {
+    let text = format!("# needle {}lateword\n", "filler ".repeat(150));
+    let late = text.find("lateword").unwrap();
+    let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1000.0, &text);
+    app.config.word_wrap = Some(true);
+    settle(&mut app);
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "needle");
+    assert_eq!(app.bars.search.current_match(), Some((2, 8)));
+    assert!(app.find_top_inset_active());
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (_, first_y, first_height) = laid.caret_point(2).unwrap();
+    let first_top = first_y - laid.pad;
+
+    set_padding_find_query(&mut app, "lateword");
+    assert_eq!(app.bars.search.current_match(), Some((late, late + 8)));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(late), 0);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (_, later_y, _) = laid.caret_point(late).unwrap();
+    assert!(later_y - laid.pad >= first_top + first_height);
+    assert!(!app.find_top_inset_active());
+    assert_eq!(laid.pad, 0.0);
+}
+
+#[test]
+fn preview_find_padding_does_not_follow_the_owner_to_another_document_or_pane() {
+    let (mut app, dir) = top_padding_markdown(PreviewMode::Preview, 1000.0);
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "Heading");
+    assert!(app.find_top_inset_active());
+    let owner = app.editor.panes.focused;
+    let document = app.editor.active().unwrap().id;
+    assert!(app.run_action(crate::keymap::Action::SplitRight));
+    settle(&mut app);
+    assert_ne!(app.editor.panes.focused, owner);
+    assert!(!app.find_top_inset_active());
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+
+    let other = dir.path().join("other.md");
+    std::fs::write(&other, "# Another document\n\nUnrelated text.\n").unwrap();
+    app.open_path(&other);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_ne!(app.editor.active().unwrap().id, document);
+    assert!(!app.find_top_inset_active());
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+    assert_eq!(
+        app.preview.markdown.layout.as_ref().unwrap().bottom_pad,
+        20.0
+    );
+}
+
+fn assert_rendered_find_padding(app: &App, first_row: bool) -> (usize, usize) {
+    let range = app.bars.search.current_match().unwrap();
+    let doc = app.preview.markdown.find_doc.as_ref().unwrap();
+    assert_eq!(app.bars.search.document(), Some(doc.id));
+    assert_eq!(app.preview.markdown.selection, Some(range));
+    assert_eq!(doc.text_range(range.0, range.1).as_deref(), Some("needle"));
+    assert_eq!(app.find_top_inset_active(), first_row);
+    let pad = app.preview.markdown.layout.as_ref().unwrap().pad;
+    if first_row {
+        assert!(pad > 0.0);
+    } else {
+        assert_eq!(pad, 0.0);
+    }
+    range
+}
+
+#[test]
+fn locked_preview_find_padding_uses_the_rendered_document_and_current_selection() {
+    let text = format!(
+        "prefix `needle` suffix\n\n{}needle later\n",
+        "Plain paragraph.\n\n".repeat(40)
+    );
+    let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1000.0, &text);
+    app.toggle_read_only();
+    settle(&mut app);
+    assert!(app.editor.active().unwrap().is_preview_locked());
+    assert!(!app.markdown_live() && app.markdown_focused());
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "needle");
+    // 行内代码与前面的正文使用不同字体，仍属于同一个首显示行。
+    let first = assert_rendered_find_padding(&app, true);
+    assert!(app.bars.search.total_matches() > 0);
+    app.find_next(false);
+    settle(&mut app);
+    let later = assert_rendered_find_padding(&app, false);
+    assert!(later.0 > first.0);
+    app.find_next(true);
+    settle(&mut app);
+    assert_eq!(assert_rendered_find_padding(&app, true), first);
+    set_padding_find_query(&mut app, "");
+    assert!(app.bars.search.current_match().is_none());
+    assert!(!app.find_top_inset_active());
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+    app.close_search();
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+}
+
+#[test]
+fn clicking_the_split_preview_keeps_find_padding_in_rendered_coordinates() {
+    let text = format!(
+        "# needle\n\n{}needle later\n",
+        "Plain paragraph.\n\n".repeat(40)
+    );
+    let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Split, 1600.0, &text);
+    let area = app.preview.markdown.area;
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(2).unwrap();
+    let at = (laid.left + x + 2.0, area.y + y + h / 2.0);
+    click(&mut app, at);
+    settle(&mut app);
+    assert!(app.markdown_focused() && !app.markdown_live());
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "needle");
+    let first = assert_rendered_find_padding(&app, true);
+    assert_eq!(
+        app.layout.text.y, app.layout.editor.y,
+        "预览结果不能移动源码正文"
+    );
+    app.find_next(false);
+    settle(&mut app);
+    assert!(assert_rendered_find_padding(&app, false).0 > first.0);
+    app.find_next(true);
+    settle(&mut app);
+    assert_eq!(assert_rendered_find_padding(&app, true), first);
+    app.close_search();
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
+}
+
+#[test]
+fn preview_find_padding_stays_within_a_tiny_viewport_when_replacement_is_open() {
+    let (mut app, _dir) = top_padding_markdown_with_text(
+        PreviewMode::Preview,
+        1000.0,
+        "# needle\n\nShort paragraph.\n",
+    );
+    app.frame.renderer = Some(offscreen(&app, (1000.0, 110.0), SCALE));
+    settle(&mut app);
+    app.open_find(false, false);
+    set_padding_find_query(&mut app, "needle");
+    assert!(app.bars.search.current_match().is_some());
+    for replace in [false, true] {
+        if replace {
+            app.open_search(true);
+            settle(&mut app);
+            assert!(app.bars.find.replace_open);
+        }
+        let area = app.preview.markdown.area;
+        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        assert!(area.w > 0.0 && area.h > 0.0 && laid.key.width > 0.0);
+        assert!(laid.pad >= 0.0 && laid.pad <= area.h);
+        assert_eq!(laid.bottom_pad, 32.0);
+    }
+    app.close_search();
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().pad, 0.0);
 }
 
 #[test]

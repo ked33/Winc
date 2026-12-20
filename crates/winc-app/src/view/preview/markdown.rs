@@ -269,7 +269,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         bleed,
         headings: app.markdown_numbers_on(),
     };
-    // Markdown 正文顶部与视口对齐；查找条只增加顶部避让，不改变左右和底部留白。
+    // Markdown 正文顶部与视口对齐；只在查找定位到首显示行时腾出工具栏空间。
     let base_top_pad = if app
         .editor
         .active()
@@ -279,8 +279,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else {
         horizontal_pad
     };
-    let pad = if app.markdown_live() && app.layout.search.h > 0.0 {
-        base_top_pad.max(app.layout.search.bottom() - area.y + 8.0)
+    let pad = if (app.markdown_live() || app.markdown_focused())
+        && app.find_top_inset_active()
+        && app.layout.search.h > 0.0
+    {
+        let inset = (app.layout.search.bottom() - area.y + 8.0)
+            .max(0.0)
+            .min((area.h - app.fonts.line_height).max(0.0));
+        base_top_pad.max(inset)
     } else {
         base_top_pad
     };
@@ -1328,6 +1334,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         });
     md.layout = Some(laid);
     md.motion = motion;
+    app.finish_rendered_find_inset();
     if trace_outlines {
         app.trace_find_outlines(outlined_range, outline_counts, first_outline);
     }

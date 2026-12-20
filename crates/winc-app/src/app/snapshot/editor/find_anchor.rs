@@ -28,6 +28,166 @@ fn assert_match(app: &App, start: usize, end: usize) {
     assert_eq!(app.editor.active().unwrap().selection.range(), start..end);
 }
 
+fn top_inset_app(name: &str) -> (App, PathBuf, usize) {
+    let text = format!("needle\n{}needle\n", "plain line\n".repeat(40));
+    let later = text.rfind("needle").unwrap();
+    let (mut app, dir) = find_app(name, &text);
+    app.config.ui_animations = Some(false);
+    app.config.word_wrap = Some(false);
+    app.panels.sidebar.visible = false;
+    app.frame.renderer = Some(offscreen(&app, (1000.0, 720.0), SCALE));
+    paint(&mut app);
+    (app, dir, later)
+}
+
+fn assert_source_inset(app: &App, active: bool) {
+    assert_eq!(app.find_top_inset_active(), active);
+    if active {
+        assert!(app.layout.text.y >= app.layout.search.bottom() + 8.0);
+        assert!(app.layout.text.y > app.layout.editor.y);
+    } else {
+        assert_eq!(app.layout.text.y, app.layout.editor.y);
+    }
+}
+
+#[test]
+fn source_find_only_reserves_top_space_for_a_current_first_row_match() {
+    let (mut app, dir, later) = top_inset_app("find-top-current-row");
+    app.open_find(false, false);
+    paint(&mut app);
+    assert!(app.bars.search.current_match().is_none());
+    assert_source_inset(&app, false);
+    query(&mut app, "needle");
+    paint(&mut app);
+    assert_match(&app, 0, 6);
+    assert!(app.bars.search.total_matches() > 0);
+    assert_source_inset(&app, true);
+
+    app.find_next(false);
+    paint(&mut app);
+    assert_match(&app, later, later + 6);
+    assert_source_inset(&app, false);
+    app.find_next(true);
+    paint(&mut app);
+    assert_match(&app, 0, 6);
+    assert_source_inset(&app, true);
+    // 查询仍有结果，但手动移动光标后已经没有正在定位的首行匹配。
+    app.select(0, 0);
+    paint(&mut app);
+    assert!(app.bars.search.total_matches() > 0);
+    assert_source_inset(&app, false);
+    app.close_search();
+    paint(&mut app);
+    assert_source_inset(&app, false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_find_does_not_inset_a_wrapped_continuation_of_the_first_physical_line() {
+    let text = format!("{}lateword\n", "filler ".repeat(150));
+    let late = text.find("lateword").unwrap();
+    let (mut app, dir) = find_app("find-top-wrapped-row", &text);
+    app.config.ui_animations = Some(false);
+    app.config.word_wrap = Some(true);
+    app.panels.sidebar.visible = false;
+    app.frame.renderer = Some(offscreen(&app, (1000.0, 720.0), SCALE));
+    paint(&mut app);
+    app.open_find(false, false);
+    query(&mut app, "filler");
+    paint(&mut app);
+    assert_match(&app, 0, 6);
+    assert_source_inset(&app, true);
+    query(&mut app, "lateword");
+    paint(&mut app);
+    assert_match(&app, late, late + 8);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().line_of(late), 0);
+    assert!(doc.row_at(late) > 0);
+    assert_source_inset(&app, false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_find_clears_top_space_for_empty_missing_or_invalid_queries() {
+    let (mut app, dir, _) = top_inset_app("find-top-invalid-query");
+    app.open_find(false, false);
+    for value in ["missing", ""] {
+        query(&mut app, "needle");
+        paint(&mut app);
+        assert_source_inset(&app, true);
+        query(&mut app, value);
+        paint(&mut app);
+        assert!(app.bars.search.current_match().is_none());
+        assert_source_inset(&app, false);
+    }
+    query(&mut app, "needle");
+    paint(&mut app);
+    assert_source_inset(&app, true);
+    app.bars.search.regex = true;
+    query(&mut app, "[");
+    paint(&mut app);
+    assert!(app.bars.search.current_match().is_none());
+    assert_source_inset(&app, false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn source_find_padding_tracks_replacement_height_and_stays_with_its_pane() {
+    let (mut app, dir, _) = top_inset_app("find-top-toolbar-pane");
+    app.open_find(false, false);
+    query(&mut app, "needle");
+    paint(&mut app);
+    assert_source_inset(&app, true);
+    let first_top = app.layout.text.y;
+    app.open_search(true);
+    paint(&mut app);
+    assert!(app.bars.find.replace_open);
+    assert_source_inset(&app, true);
+    assert!(app.layout.text.y > first_top);
+
+    let owner = app.editor.panes.focused;
+    let document = app.editor.active().unwrap().id;
+    assert!(app.run_action(crate::keymap::Action::SplitRight));
+    paint(&mut app);
+    assert_ne!(app.editor.panes.focused, owner);
+    assert_source_inset(&app, false);
+    let other = dir.join("other.txt");
+    std::fs::write(&other, "Another document.\n").unwrap();
+    app.open_path(&other);
+    paint(&mut app);
+    assert_ne!(app.editor.active().unwrap().id, document);
+    assert_source_inset(&app, false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scrolling_away_from_the_first_source_row_releases_top_space_until_returning() {
+    let (mut app, dir, _) = top_inset_app("find-top-manual-scroll");
+    app.frame.renderer = Some(offscreen(&app, (1000.0, 360.0), SCALE));
+    paint(&mut app);
+    assert!(app.max_scroll_line() > 3.0);
+    app.open_find(false, false);
+    query(&mut app, "needle");
+    paint(&mut app);
+    assert_match(&app, 0, 6);
+    assert_source_inset(&app, true);
+
+    app.set_active_scroll(3.0);
+    paint(&mut app);
+    assert!(app.editor.active().unwrap().scroll_line >= 1.0);
+    assert_match(&app, 0, 6);
+    assert_source_inset(&app, false);
+    app.set_active_scroll(0.0);
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().scroll_line, 0.0);
+    assert_match(&app, 0, 6);
+    assert_source_inset(&app, true);
+    app.close_search();
+    paint(&mut app);
+    assert_source_inset(&app, false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn opening_find_keeps_the_word_containing_or_ending_at_the_caret() {
     let (mut app, dir) = find_app("find-anchor-caret", "苹果 苹果 苹果\n");
