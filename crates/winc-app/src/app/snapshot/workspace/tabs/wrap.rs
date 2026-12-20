@@ -194,11 +194,16 @@ fn wrapped_background_keeps_full_width_when_svg_preview_narrows_the_editor() {
     resize(&mut app, (1000.0, 780.0));
     assert!(app.tabs.layout.wrapped);
     assert!(app.layout.split.w > 0.0);
-    let x = app.layout.top_bar.right() - 4.0;
+    // 避开首行右上角的 10px 圆角遮罩，仍在缩窄后的正文右侧取样。
+    let x = app.layout.top_bar.right() - 24.0;
     assert!(x > app.layout.editor.right());
     for row in 0..(app.layout.tabs.h / TOP_BAR) as usize {
         let y = app.layout.tabs.y + row as f32 * TOP_BAR + 1.0;
-        assert!(near(pixel(&app, (x, y)), app.palette.editor_bg));
+        assert!(
+            near(pixel(&app, (x, y)), app.palette.editor_bg),
+            "第 {} 行右侧背景与首行不同",
+            row + 1
+        );
     }
     let _ = std::fs::remove_dir_all(dir);
 }
