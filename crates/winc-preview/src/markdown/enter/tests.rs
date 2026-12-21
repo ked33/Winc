@@ -219,11 +219,11 @@ fn ordered_lists_continue_across_empty_lines_inside_the_same_quote() {
     let below = ["> ", "> 11. 乙", ">  ", "> 12. 丙"];
     assert_eq!(
         renumber("> 9. 甲", below.iter()),
-        vec![(1, 2..4, 10), (3, 2..4, 11)]
+        vec![(1, 2..4, "10".to_owned()), (3, 2..4, "11".to_owned())]
     );
     assert_eq!(
         renumber("> >   1) 甲", ["> >   ", "> >   3) 乙"].iter()),
-        vec![(1, 6..7, 2)]
+        vec![(1, 6..7, "2".to_owned())]
     );
     // 引用层级变化或同层正文隔开时，后面的列表不属于当前编号序列。
     for boundary in ["> > ", "正文", "> 正文"] {

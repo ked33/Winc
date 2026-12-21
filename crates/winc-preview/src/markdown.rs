@@ -75,6 +75,8 @@ pub struct Markdown {
     pub len: usize,
     /// 原文是否包含链接引用定义（`[id]: url`）：存在时局部重解析回退全文解析。
     has_link_defs: bool,
+    /// 文档中的链接引用定义，供可编辑预览单段重排时解析引用式链接与图片。
+    pub link_defs: Option<std::sync::Arc<str>>,
     /// 是否已通过 [`Markdown::with_blank_lines`] 插入块间空行段落。
     blank_lines: bool,
     /// 解析选项，局部重解析沿用。
@@ -1166,7 +1168,8 @@ impl Builder<'_> {
             leaves,
             toc_blocks,
             len: source.len(),
-            has_link_defs: incremental::has_link_ref_defs(source),
+            has_link_defs,
+            link_defs,
             blank_lines: false,
             options: self.options,
         }

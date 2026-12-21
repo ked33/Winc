@@ -527,8 +527,14 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
         #[cfg(windows)]
         "AVIF" | "HEIC" | "HEIF" => return wic::decode_heif(bytes, max),
         "WebP" => decode_webp(bytes, max),
-        "BMP" => decode_bmp(bytes),
-        _ => decode_ico(bytes),
+        "BMP" => decode_bmp(bytes).map(|pixels| {
+            let size = (pixels.width, pixels.height);
+            (pixels, size)
+        }),
+        _ => decode_ico(bytes).map(|pixels| {
+            let size = (pixels.width, pixels.height);
+            (pixels, size)
+        }),
     }?;
     let size = (pixels.width, pixels.height);
     Ok((shrink(pixels, max), size))

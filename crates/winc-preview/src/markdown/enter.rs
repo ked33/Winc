@@ -710,7 +710,7 @@ pub fn shift(
     let marker = p.marker.as_ref()?;
     let items: Vec<_> = above
         .take(LOOKBACK)
-        .map(parse)
+        .map(|line| parse(line.as_ref()))
         .enumerate()
         .filter(|(_, q)| q.marker.is_some() && depth(q.quote) == depth(p.quote))
         .collect();

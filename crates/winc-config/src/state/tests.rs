@@ -102,6 +102,7 @@ fn sample() -> State {
                 ],
                 active: Some(2),
                 bookmarks: vec![(PathBuf::from("/a/项目/main.rs"), vec![0, 41])],
+                breakpoints: vec![],
                 outline: vec![(
                     PathBuf::from("/a/项目/README.md"),
                     vec!["安装".into(), "用法\u{1f}配置".into()],
@@ -212,6 +213,7 @@ fn sample() -> State {
                 tabs: vec![Tab::File(PathBuf::from("/b/x"))],
                 active: None,
                 bookmarks: Vec::new(),
+                breakpoints: Vec::new(),
                 outline: Vec::new(),
                 folds: Vec::new(),
                 terminal: None,

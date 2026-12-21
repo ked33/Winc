@@ -148,7 +148,7 @@ impl Builder<'_> {
                 dest_url, title, ..
             } => {
                 self.image = Some(Image {
-                    url: dest_url.to_string(),
+                    url: dest_url.to_string().into(),
                     title: (!title.is_empty()).then(|| title.to_string()),
                     ..Image::default()
                 });

@@ -17,14 +17,24 @@ use super::{Block, IMAGE_MARK, Inline, Markdown, Run, SourceMap, Style, emphasis
 /// 光标的原文位置。
 /// 对照以 `text` 的开头为准（`Inline::source` 为 0）；原文已不是段落时逐字显示，不带样式。
 pub fn reveal(text: &str, caret: Option<usize>, insert: Option<&str>) -> Block {
-    reveal_leaf(text, caret, insert, |lines, _| {
+    reveal_with_defs(text, caret, insert, "")
+}
+
+/// 同 [`reveal`]，额外附加文档的链接引用定义，使引用式链接和图片保持样式。
+pub fn reveal_with_defs(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    link_defs: &str,
+) -> Block {
+    reveal_leaf(text, caret, insert, link_defs, |lines, _| {
         Block::Paragraph(lines.verbatim())
     })
 }
 
 /// 解析赶上当前版本之前更新正文或单元格。生成目录和 HTML 容器交给完整解析结果，调用方可保留原排版。
 pub fn reveal_pending(text: &str, caret: Option<usize>, insert: Option<&str>) -> Option<Block> {
-    reveal_leaf(text, caret, insert, |lines, parsed| {
+    reveal_leaf(text, caret, insert, "", |lines, parsed| {
         let generated = !parsed.toc_blocks.is_empty() || parsed.leaves.iter().any(|leaf| leaf.html);
         (!generated).then(|| Block::Paragraph(lines.verbatim()))
     })
@@ -34,6 +44,7 @@ fn reveal_leaf<T: From<Block>>(
     text: &str,
     caret: Option<usize>,
     insert: Option<&str>,
+    link_defs: &str,
     fallback: impl FnOnce(&Lines<'_>, &Markdown) -> T,
 ) -> T {
     let lines = Lines::strip(text);

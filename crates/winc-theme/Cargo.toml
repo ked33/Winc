@@ -16,6 +16,7 @@ winc-config.workspace = true
 winc-core.workspace = true
 winc-i18n.workspace = true
 winc-syntax.workspace = true
+winc-typeset.workspace = true
 
 [lints]
 workspace = true
