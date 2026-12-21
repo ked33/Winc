@@ -710,7 +710,7 @@ pub fn current_rows() -> PageRows {
 }
 
 /// 返回绑定到 `keys` 的命令在 [`ACTIONS`] 中的下标，按列表顺序排列，同一命令只列一次。
-pub(crate) fn shortcut_matches(keys: Keys) -> Option<Arc<[usize]>> {
+pub fn shortcut_matches(keys: Keys) -> Option<Arc<[usize]>> {
     let active = active();
     let index = active.shortcut_index.get_or_init(|| {
         let order: HashMap<_, _> = ACTIONS

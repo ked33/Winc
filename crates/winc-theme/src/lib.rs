@@ -652,9 +652,6 @@ impl Palette {
             TokenKind::Operator => self.syntax_operator,
             TokenKind::Interpolation => self.syntax_interpolation,
             // 保留未覆盖时的语法类别配色。
-            TokenKind::Variable => colors::ColorKey::SyntaxVariable.get(self),
-            TokenKind::Type => colors::ColorKey::SyntaxType.get(self),
-            TokenKind::Escape => colors::ColorKey::SyntaxEscape.get(self),
             TokenKind::Tag => colors::ColorKey::SyntaxTag.get(self),
             TokenKind::Attribute => colors::ColorKey::SyntaxAttribute.get(self),
             TokenKind::Heading => colors::ColorKey::SyntaxHeading.get(self),
@@ -787,6 +784,8 @@ pub const STATUS_HEIGHT: f32 = 26.0;
 pub const SIDEBAR_HEADER: f32 = 32.0;
 /// 侧栏里上下相邻两块（第二行的按钮、输入框、「提交」按钮）之间看得见的间距，各个视图统一。
 pub const SIDEBAR_GAP: f32 = 8.0;
+/// 侧栏开关图标的宽度（逻辑像素）。
+pub const SIDEBAR_WIDTH: f32 = 16.0;
 /// 第二行下面第一块的纵向偏移（相对第二行下沿）：第二行里的按钮都是 `BUTTON_SMALL` 高、上下
 /// 居中，下面已经留了 4，再加 4 正好是 `SIDEBAR_GAP`。
 pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2.0;

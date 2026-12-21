@@ -63,7 +63,7 @@ pub enum Setting {
     /// 按用途选择正在浏览的主题颜色分类。
     ColorGroup,
     /// 当前目标主题的一项颜色。
-    ThemeColor(crate::theme::colors::ColorKey),
+    ThemeColor(winc_theme::colors::ColorKey),
     /// 只恢复当前目标主题的颜色。
     ResetThemeColors,
     /// 应用图标的款式（`appIcon`）。
@@ -264,6 +264,8 @@ pub enum Setting {
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
     AutoReveal,
+    /// 在文件树中拖动移动文件或目录前确认。
+    ConfirmDragAndDrop,
     /// 按扩展名在文件树中隐藏已知的非文本文件。
     HideNonTextFiles,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。

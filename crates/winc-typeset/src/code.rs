@@ -62,6 +62,7 @@ struct CodeLayout {
     cell: f32,
     row: Row,
     tokens: Vec<Vec<winc_syntax::Token>>,
+    numbers: Vec<Item>,
     background: usize,
     top: f32,
     first_baseline: Option<f32>,
@@ -90,7 +91,18 @@ impl CodeWork {
             unreachable!("代码续排始终使用同一个代码块");
         };
         debug_assert_ne!(lang, "mermaid");
-        self.step_parts(cx, lang, text, map, x, y, width, false, &mut out.items)
+        self.step_parts(
+            cx,
+            lang,
+            text,
+            map,
+            x,
+            y,
+            width,
+            false,
+            &mut out.items,
+            &mut out.scrolls,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -105,6 +117,7 @@ impl CodeWork {
         width: f32,
         force_open: bool,
         out: &mut Vec<Item>,
+        scrolls: &mut Vec<Scroller>,
     ) -> Option<Flow> {
         if self.finished {
             return None;
@@ -143,13 +156,18 @@ impl CodeWork {
                     gutter,
                     cell: metrics.cell,
                     row: Row {
-                        room: (width - pad * 2.0 - gutter).max(size),
+                        room: if cx.code_wrap {
+                            (width - pad * 2.0 - gutter).max(size)
+                        } else {
+                            f32::INFINITY
+                        },
                         size,
                         line_h,
                         ascent: metrics.ascent,
                         descent: metrics.descent,
                     },
                     tokens,
+                    numbers: Vec::new(),
                     background: out.len(),
                     top: y + pad.max(CODE_TOOLBAR_HEIGHT),
                     first_baseline: None,
@@ -186,7 +204,7 @@ impl CodeWork {
                     baseline,
                     layout.row.size,
                     layout.cell,
-                    out,
+                    &mut layout.numbers,
                 );
             }
             cx.paste(
@@ -200,7 +218,9 @@ impl CodeWork {
             layout.number += 1;
             return None;
         }
-        let rect = cx.code_footer(Rect::new(x, y, width, layout.top - y));
+        let number_count = layout.numbers.len();
+        out.splice(layout.background..layout.background, std::mem::take(&mut layout.numbers));
+        let mut rect = cx.code_footer(Rect::new(x, y, width, layout.top - y));
         out.insert(
             layout.background,
             Item::Fill {
@@ -209,6 +229,20 @@ impl CodeWork {
                 radius: 6.0,
             },
         );
+        if !cx.code_wrap {
+            let start = layout.background + 1 + number_count;
+            let room = (width - layout.pad * 2.0 - layout.gutter).max(layout.row.size);
+            rect.h += push_code_scroller(
+                out,
+                start..out.len(),
+                Rect::new(x + layout.pad + layout.gutter, y, room, rect.h),
+                cx.colors.code_block,
+                scrolls,
+            );
+            if let Item::Fill { rect: background, .. } = &mut out[layout.background] {
+                *background = rect;
+            }
+        }
         // 放在代码后面：按钮盖在文字上。
         let char_end = if cx.chars > layout.char_start && cx.text.ends_with('\n') {
             cx.chars - 1
@@ -275,11 +309,22 @@ impl Cx<'_, '_> {
         width: f32,
         force_open: bool,
         out: &mut Vec<Item>,
-        _scrolls: &mut Vec<Scroller>,
+        scrolls: &mut Vec<Scroller>,
     ) -> Flow {
         let mut work = CodeWork::new();
         loop {
-            let next = work.step_parts(self, lang, text, map, x, y, width, force_open, out);
+            let next = work.step_parts(
+                self,
+                lang,
+                text,
+                map,
+                x,
+                y,
+                width,
+                force_open,
+                out,
+                scrolls,
+            );
             if let Some(flow) = next {
                 return flow;
             }

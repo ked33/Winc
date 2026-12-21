@@ -33,7 +33,6 @@ pub use dialog::*;
 pub use overlays::*;
 pub use plugin_input::*;
 pub use settings::*;
-pub(crate) use tabs::TabLayout;
 pub use workspace::panel::*;
 pub use workspace::sidebar::*;
 pub use wrap::wrap_text;

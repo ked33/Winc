@@ -1,7 +1,7 @@
 //! 主题颜色分类和控件几何，绘制与点击共用。
 
 use super::*;
-use crate::theme::colors::{ColorGroup, ColorKey};
+use winc_theme::colors::{ColorGroup, ColorKey};
 
 /// 当前语言中的颜色用途分类。
 pub fn theme_color_group_label(group: ColorGroup) -> &'static str {
