@@ -11,7 +11,7 @@ impl App {
     /// 不会与应用状态的借用冲突。
     #[cfg(windows)]
     pub(crate) fn sync_window_input(&self) {
-        if let Some(input) = &self.touch.window_input {
+        if let Some(input) = &self.input.touch.window_input {
             input.update(self.window_hit_test());
         }
     }
@@ -19,28 +19,35 @@ impl App {
     /// 返回提供给系统命中测试的顶栏区域划分。
     ///
     /// 系统在落指时即按命中测试的结果决定是否接管窗口拖动，因此该划分必须在落指前同步；
-    /// 顶栏中的控件按客户区处理，接收常规输入事件。浮层或设置页打开、已有接触点时返回
-    /// 空划分，整个窗口按客户区处理。
+    /// 独立设置窗口只交给系统处理边框，标题栏的搜索框、按钮和拖动仍由设置页处理。
     #[cfg(windows)]
     pub(in crate::app) fn window_hit_test(&self) -> crate::windows::WindowHitTest {
-        if self.touch_intercepted() || self.settings.open || self.touch.active() {
+        if self.touch_intercepted() || self.input.touch.active() {
             return Default::default();
         }
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
         let zoom = self.zoom();
+        let resize_border = self.resize_border() * zoom;
+        if self.settings.open {
+            return crate::windows::WindowHitTest {
+                resize_border,
+                ..Default::default()
+            };
+        }
+        let new_file_area = (self.config.new_file_on_double_click == Some(true))
+            .then_some(self.layout.tabs)
+            .filter(|r| r.w > 0.0 && r.h > 0.0)
+            .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom));
         crate::windows::WindowHitTest {
             caption_height: TOP_BAR_END * zoom,
-            resize_border: if self.window.controls {
-                crate::app::lifecycle::title_bar::RESIZE_EDGE * zoom
-            } else {
-                0.0
-            },
+            resize_border,
             control_gap: TAB_GAP * zoom,
             client: self
                 .caption_controls()
                 .into_iter()
                 .map(|r| cpui_render::Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom))
                 .collect(),
+            new_file_area,
         }
     }
 
@@ -51,10 +58,10 @@ impl App {
 
     /// 是否在双击顶栏空白处横坐标 `x`（逻辑像素）的位置时切换窗口的最大化。
     ///
-    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](crate::layout::in_control_column)；
+    /// 位于某个控件所在的列时不切换，见 [`in_control_column`](winc_layout::in_control_column)；
     /// 相邻控件的间距不超过 `TAB_GAP`，按该宽度把间隙并入两侧的列。
     pub(in crate::app) fn title_bar_double_click_zooms(&self, x: f32) -> bool {
-        !crate::layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
+        !winc_layout::in_control_column(&self.caption_controls(), TAB_GAP, x)
     }
 
     /// 返回 Git 面板及其上沿的间距中 (`x`, `y`) 处的目标：上沿、标题行的按钮和标签、日志的滚动条
@@ -213,15 +220,18 @@ impl App {
 
     /// 返回在 (`x`, `y`) 落指时立即开始的窗口操作：顶栏空白处移动窗口，窗口边缘调整大小。
     ///
-    /// 窗口操作不参与内容滚动与长按菜单的识别。浮层或设置页打开时返回 `None`。
+    /// 窗口操作不参与内容滚动与长按菜单的识别。浮层打开时返回 `None`。
     pub(in crate::app) fn touch_window_at(
         &self,
         x: f32,
         y: f32,
     ) -> Option<crate::app::input::touch::WindowTouch> {
         use crate::app::input::touch::WindowTouch;
-        if self.touch_intercepted() || self.settings.open {
+        if self.touch_intercepted() {
             return None;
+        }
+        if self.settings.open {
+            return self.resize_edge_at(x, y).map(WindowTouch::Resize);
         }
         match self.target_at(x, y) {
             Target::TitleBar => Some(WindowTouch::Move),
@@ -299,7 +309,10 @@ impl App {
             Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
             Drag::MarkdownMinimap { .. } => return Hover::MarkdownMinimap,
             Drag::DiffSplit { .. } => return Hover::None,
-            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
+            _ if self.tree_dragging().is_some()
+                || self.commit_dragging().is_some()
+                || self.tab_dragging() =>
+            {
                 return Hover::None;
             }
             _ => {}
@@ -391,7 +404,7 @@ impl App {
             },
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
             Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
-            Target::Editor | Target::Gutter | Target::CombinedBody
+            Target::Editor | Target::Gutter | Target::CombinedBody | Target::Breakpoint(_)
                 if let Some(index) = self
                     .hits
                     .lsp_diagnostics
@@ -402,6 +415,7 @@ impl App {
             }
             Target::CombinedBody => Hover::None,
             Target::Gutter => Hover::Gutter,
+            Target::Breakpoint(line) => Hover::Breakpoint(line),
             Target::TerminalDivider(dock) => Hover::TerminalDivider(dock),
             Target::GitPanel(hit) => Hover::GitPanel(hit),
             Target::OutlineDivider => Hover::OutlineDivider,
@@ -419,6 +433,7 @@ impl App {
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
             Target::Blocked
             | Target::Prompt
+            | Target::TreeFilter
             | Target::TitleBar
             | Target::LogText
             | Target::Editor
@@ -571,7 +586,9 @@ impl App {
         }
         // 在文件中查找的对话框浮在编辑区和侧栏之上。
         if let Some(part) = self.search_dialog_part_at(x, y) {
-            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+            return self
+                .search_preview_scrollbar_at(x, y)
+                .or_else(|| self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
                 .unwrap_or(Target::SearchDialog(part));
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
@@ -594,6 +611,7 @@ impl App {
                     | Scrollbar::GitPanel
                     | Scrollbar::Outline
                     | Scrollbar::LogBranches
+                    | Scrollbar::Debug(_)
             )
         };
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
@@ -754,7 +772,9 @@ impl App {
             return Target::TitleBar;
         }
         if let Some(part) = self.docked_part_at(x, y) {
-            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+            return self
+                .search_preview_scrollbar_at(x, y)
+                .or_else(|| self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
                 .unwrap_or(Target::SearchDock(part));
         }
         if self.terminal_contains(x, y) {
@@ -768,6 +788,9 @@ impl App {
                 Some(hit) => Target::TerminalBlock(hit),
                 None => Target::Terminal,
             };
+        }
+        if l.tree_filter.contains(x, y) {
+            return Target::TreeFilter;
         }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             return Target::Tree(self.tree_row_at(y));
@@ -822,6 +845,9 @@ impl App {
             && let Some(line) = hit(&self.hits.http_runs, x, y)
         {
             return Target::HttpRun(line);
+        }
+        if let Some(line) = self.breakpoint_slot_at(x, y) {
+            return Target::Breakpoint(line);
         }
         if self.editor.active.is_some()
             && self.active_shows_text()
@@ -911,6 +937,20 @@ impl App {
         (self.list_scrollbar_grab(bar, x, y)).map(|grab| Target::Scrollbar(bar, grab))
     }
 
+    /// 鼠标在搜索预览底部的水平滚动条上时返回它及抓取位置。
+    fn search_preview_scrollbar_at(&self, x: f32, y: f32) -> Option<Target> {
+        let preview = self.hits.search_preview.filter(|p| p.max > 0.0)?;
+        let track = preview.area;
+        if !track.contains(x, y) || y < track.bottom() - SCROLLBAR_HIT {
+            return None;
+        }
+        let thumb = hscrollbar_thumb(track, preview.scroll, track.w + preview.max)?;
+        Some(Target::Scrollbar(
+            Scrollbar::SearchPreview,
+            scrollbar_grab(x, thumb.x, thumb.w),
+        ))
+    }
+
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
     ///
     /// 抓取位置为到滑块起点的距离（逻辑像素）；点在滑块之外时抓住滑块中点，滑块跳到鼠标处。
@@ -918,13 +958,7 @@ impl App {
     /// 滚动条紧贴区域的右边和下边，可点击范围为从该边向内 `SCROLLBAR_HIT`，宽于绘制的滑块。
     /// 只在区域内判断，区域外的标签和状态栏不受影响。内容无需滚动、没有滑块时返回 `None`。
     fn scrollbar_at(&self, x: f32, y: f32) -> Option<(Scrollbar, f32)> {
-        let grab = |pos: f32, start: f32, len: f32| {
-            if (start..start + len).contains(&pos) {
-                pos - start
-            } else {
-                len / 2.0
-            }
-        };
+        let grab = scrollbar_grab;
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -959,6 +993,15 @@ impl App {
                 let content = self.outline_max_scroll() + list.h;
                 let thumb = scrollbar_thumb(list, self.panels.outline.scroll, content)?;
                 return Some((Scrollbar::Outline, grab(y, thumb.y, thumb.h)));
+            }
+        }
+        // 调试面板的三个列表。
+        if let Some(pane) = self.debug_pane_at(x, y) {
+            let list = self.debug_parts().list(pane);
+            if x >= list.right() - SCROLLBAR_HIT {
+                let (scroll, content) = (self.debug_scroll(pane), self.debug_content(pane));
+                let thumb = scrollbar_thumb(list, scroll, content)?;
+                return Some((Scrollbar::Debug(pane), grab(y, thumb.y, thumb.h)));
             }
         }
         // 提交视图中提交历史一组的各行。
@@ -1188,6 +1231,7 @@ impl App {
                 | Target::SearchDialog(_)
                 | Target::SearchDock(_)
                 | Target::Prompt
+                | Target::TreeFilter
                 | Target::Search
         )
     }
@@ -1234,9 +1278,11 @@ pub(super) enum Target {
     LatexSource,
     /// 跳转条，或正在输入名称的行。
     Prompt,
+    /// 文件树上方的按名称筛选框。
+    TreeFilter,
     Search,
     Splitter,
-    TreeTool(crate::layout::TreeTool),
+    TreeTool(winc_layout::TreeTool),
     ProjectName,
     SidebarButton,
     NewTab,
@@ -1314,6 +1360,8 @@ pub(super) enum Target {
     HttpRun(usize),
     /// 行号栏（包含折叠箭头）。
     Gutter,
+    /// 行号栏左侧设置断点的位置，参数是行（从 0 起）。
+    Breakpoint(usize),
     /// 日志详情中的文字。
     LogText,
     Editor,
@@ -1354,6 +1402,15 @@ pub(super) enum Target {
     /// 终端中命令块的色带与吸顶的命令行。
     TerminalBlock(crate::app::terminal::BlockHit),
     None,
+}
+
+/// 抓取滑块的位置（到滑块起点的距离）；点在滑块之外时抓住滑块中点。
+fn scrollbar_grab(pos: f32, start: f32, len: f32) -> f32 {
+    if (start..start + len).contains(&pos) {
+        pos - start
+    } else {
+        len / 2.0
+    }
 }
 
 /// Markdown 预览正文区域悬停时附带的提示目标。

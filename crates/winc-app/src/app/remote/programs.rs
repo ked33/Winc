@@ -8,11 +8,23 @@
 //! 没有记下清单的构建（开发时）沿用安装位置中的程序，连接时读出它们的内容。
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sha2::{Digest, Sha256};
 use winc_backend::remote::Program;
 use winc_i18n::t;
+
+/// 远端服务程序下载进度回调（百分比 `0..=99`）。
+pub(super) type Progress = Arc<dyn Fn(u8) + Send + Sync>;
+
+/// 下载远端服务程序失败时记录的上下文，供界面提供「手动导入…」等恢复操作。
+#[derive(Debug, Clone)]
+pub(super) struct FailedDownload {
+    /// 目标系统与架构（如 `Linux-x86_64`）。
+    pub system: String,
+    /// 明确的失败原因（已按网络/代理/超时/校验等归类）。
+    pub reason: String,
+}
 
 /// 构建时记下的各个系统的服务进程：以空白分隔的 `系统:字节数:SHA-256`，SHA-256 为小写十六进制。
 /// 由发布流程在构建前给出（`release/common/servers.mjs`）。
@@ -122,21 +134,29 @@ fn cache_root() -> Option<PathBuf> {
     winc_config::files::cache_dir().map(|dir| dir.join("servers"))
 }
 
-/// 返回连接时可以上传的各个系统的服务进程。
+/// 返回连接时可以上传的各个系统的服务进程，并在需要下载时向 `on_progress` 汇报百分比进度、
+/// 失败时将详情写入 `on_failure`。
 ///
 /// 有清单时只用清单中的字节数和摘要，内容在远端要求上传时才取出（见 [`fetch`]）；没有清单时
 /// 读出安装位置中的各个程序。
-pub(super) fn programs() -> Vec<Program> {
+pub(super) fn programs(
+    on_progress: Progress,
+    on_failure: Arc<Mutex<Option<FailedDownload>>>,
+) -> Vec<Program> {
     let listed = parse_manifest(MANIFEST.unwrap_or_default());
     if listed.is_empty() {
         return installed_programs();
     }
     (listed.into_iter())
-        .map(|listed| Program {
-            system: listed.system.clone(),
-            digest: listed.digest().to_owned(),
-            size: listed.size,
-            fetch: Arc::new(move || fetch(&listed)),
+        .map(|listed| {
+            let on_progress = Arc::clone(&on_progress);
+            let on_failure = Arc::clone(&on_failure);
+            Program {
+                system: listed.system.clone(),
+                digest: listed.digest().to_owned(),
+                size: listed.size,
+                fetch: Arc::new(move || fetch(&listed, Some(&on_progress), Some(&on_failure))),
+            }
         })
         .collect()
 }
@@ -175,7 +195,11 @@ fn installed_programs() -> Vec<Program> {
 /// # Errors
 ///
 /// 下载失败或下载的内容不对时返回给用户看的原因。
-fn fetch(listed: &Listed) -> Result<Vec<u8>, String> {
+fn fetch(
+    listed: &Listed,
+    on_progress: Option<&Progress>,
+    on_failure: Option<&Arc<Mutex<Option<FailedDownload>>>>,
+) -> Result<Vec<u8>, String> {
     let name = format!("{SERVER_PREFIX}{}", listed.system);
     let cached = cache_root().map(|root| root.join(listed.digest()).join(&name));
     let places = server_dirs().into_iter().map(|dir| dir.join(&name));
@@ -185,9 +209,22 @@ fn fetch(listed: &Listed) -> Result<Vec<u8>, String> {
     {
         return Ok(content);
     }
-    let content = download(listed).map_err(|reason| offline_hint(listed, &name, &reason))?;
+    let content = match download(listed, on_progress) {
+        Ok(content) => content,
+        Err(reason) => {
+            let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
+            let url = server_url(channels, &listed.system);
+            if let Some(slot) = on_failure {
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(FailedDownload {
+                    system: listed.system.clone(),
+                    reason: reason.clone(),
+                });
+            }
+            return Err(offline_hint(listed, &name, &reason, url.as_deref()));
+        }
+    };
     if let Some(path) = &cached {
-        store(path, &content);
+        let _ = store(path, &content);
     }
     Ok(content)
 }
@@ -200,7 +237,10 @@ fn offline_hint(listed: &Listed, name: &str, reason: &str) -> String {
     let Some(url) = server_url(base, channels, &listed.system) else {
         return reason.to_owned();
     };
-    let dir = server_dirs().into_iter().next().unwrap_or_default();
+    let dir = cache_root()
+        .map(|root| root.join(listed.digest()))
+        .or_else(|| server_dirs().into_iter().next())
+        .unwrap_or_default();
     t!(
         "workspace-remote-server-offline",
         reason = reason,
@@ -209,6 +249,22 @@ fn offline_hint(listed: &Listed, name: &str, reason: &str) -> String {
         dir = dir.display().to_string()
     )
     .to_string()
+}
+
+/// 把联网下载失败归类为面向远端服务程序的明确错误原因。
+fn describe_failure(failure: &crate::web::Failure) -> String {
+    use crate::web::Failure;
+    match failure {
+        Failure::Proxy => t!("workspace-remote-error-proxy").to_owned(),
+        Failure::ProxyAuth => t!("workspace-remote-error-proxy-auth").to_owned(),
+        Failure::Timeout => t!("workspace-remote-error-timeout").to_owned(),
+        Failure::Network => t!("workspace-remote-error-network").to_owned(),
+        Failure::Certificate => t!("workspace-remote-error-certificate").to_owned(),
+        Failure::NotFound => t!("workspace-remote-error-not-found").to_owned(),
+        Failure::RateLimited => t!("workspace-remote-error-rate-limited").to_owned(),
+        Failure::Invalid => t!("workspace-remote-error-checksum").to_owned(),
+        Failure::Server | Failure::Other(_) => failure.message(),
+    }
 }
 
 /// 在后台整理本机缓存的服务进程：删除其他版本的（见 [`prune`]）；`prefetch` 时（SSH 远程模块
@@ -222,7 +278,7 @@ pub(crate) fn maintain(prefetch: bool) {
         prune(&root, &listed);
         if let Some(common) = listed.iter().find(|l| prefetch && l.system == PREFETCH) {
             // 下载失败不提示：连接时还会再取。
-            let _ = fetch(common);
+            let _ = fetch(common, None, None);
         }
     });
 }
@@ -250,7 +306,7 @@ fn download(listed: &Listed) -> Result<Vec<u8>, String> {
     let content = crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size))
         .map_err(|failure| failure.message())?;
     if !listed.matches(&content) {
-        return Err(crate::web::Failure::Invalid.message());
+        return Err(describe_failure(&crate::web::Failure::Invalid));
     }
     Ok(content)
 }
@@ -268,19 +324,17 @@ fn server_url(base: &str, channels: &str, system: &str) -> Option<String> {
     (!base.is_empty()).then(|| format!("{base}/{SERVER_PREFIX}{version}-{system}"))
 }
 
-/// 把下载的程序存入缓存 `path`：先写入临时文件再改名，中途失败不留下残缺的程序。失败时不存，
-/// 下次连接再下载。
+/// 把下载或导入的程序存入缓存 `path`：先写入临时文件再改名，中途失败不留下残缺的程序。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：写入本机的缓存")]
-fn store(path: &Path, content: &[u8]) {
+fn store(path: &Path, content: &[u8]) -> std::io::Result<()> {
     let Some(dir) = path.parent() else {
-        return;
+        return Ok(());
     };
-    let _ = std::fs::create_dir_all(dir).and_then(|()| {
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        std::io::Write::write_all(&mut file, content)?;
-        file.persist(path).map_err(|e| e.error)?;
-        Ok(())
-    });
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut file, content)?;
+    file.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// 删除缓存目录 `root` 中不属于清单 `listed` 的版本目录：更新以后，旧版本的程序不再用到。名字

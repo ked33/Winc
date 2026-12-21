@@ -227,6 +227,8 @@ pub(crate) struct Key {
     pub(crate) images: u64,
     /// 代码块是否显示从 1 起的行号（见 `Cx::line_numbers`）。
     pub(crate) numbers: bool,
+    /// 代码块是否自动换行（见 `Cx::code_wrap`）。
+    pub(crate) code_wrap: bool,
     /// mermaid 图的高度上限（逻辑像素，见 `Cx::tall`）。
     pub(crate) tall: f32,
     /// 比正文宽的表格可以占用的两侧留白（逻辑像素，见 `Cx::bleed`）。

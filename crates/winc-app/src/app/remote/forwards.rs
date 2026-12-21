@@ -15,7 +15,7 @@ use crate::app::git::question::{QuestionInput, QuestionValue, QuestionView};
 use crate::app::input::context_menu::{MenuButton, MenuCommand, MenuEntry, MenuTarget};
 use crate::app::status::breadcrumb::MENU_TITLE_INSET;
 use crate::app::{App, NoticeKind, StatusItem, TextField};
-use crate::layout::DialogPart;
+use winc_layout::DialogPart;
 
 /// 转发对话框「正在转发」时 `FormDialog::running` 的取值：它不是 Git 操作的编号，只表示按钮
 /// 暂不可用。
@@ -32,19 +32,6 @@ fn remote_text(host: &str, port: u16) -> String {
 /// 本机一侧的地址：`localhost:5174`。
 fn local_text(local: u16) -> String {
     format!("localhost:{local}")
-}
-
-/// 读出对话框中填写的本机端口：1 到 65535 之间的数，空着时为 `Ok(None)`，其他写法为 `Err`。
-fn local_port(text: &str) -> Result<Option<u16>, ()> {
-    match text.trim() {
-        "" => Ok(None),
-        text => text
-            .parse()
-            .ok()
-            .filter(|&port| port > 0)
-            .map(Some)
-            .ok_or(()),
-    }
 }
 
 impl QuestionView {
@@ -102,7 +89,7 @@ impl App {
     pub(in crate::app) fn forward_port_plan(&self, dialog: &FormDialog) -> FormPlan {
         let remote = dialog.name.text().trim();
         let parsed = ForwardPort::parse(remote);
-        let local = local_port(dialog.second.text());
+        let local = super::parse_port(dialog.second.text());
         let (problem, problem_in) = if !remote.is_empty() && parsed.is_none() {
             (Some(t!("workspace-port-dialog-invalid-remote")), None)
         } else if local.is_err() {
@@ -132,7 +119,7 @@ impl App {
         };
         let (Some(port), Ok(local)) = (
             ForwardPort::parse(dialog.name.text()),
-            local_port(dialog.second.text()),
+            super::parse_port(dialog.second.text()),
         ) else {
             return;
         };

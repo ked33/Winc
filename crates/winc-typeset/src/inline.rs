@@ -87,6 +87,8 @@ struct RunStyle {
     font: Font,
     /// 文字颜色。
     color: Color,
+    /// 自定义文字背景色；为 `None` 时仅在带有 `Style::MARK` 时绘制默认荧光笔底色。
+    background: Option<Color>,
     /// 样式位（`Style` 的位或）：决定底色、下划线、删除线、链接。
     flags: u16,
     /// 链接在 `Inline::links` 中的序号，从 1 起；不是链接时为 0。
@@ -155,7 +157,7 @@ fn inline_links(inline: &Inline) -> Vec<InlineLink> {
 }
 
 impl Cx<'_, '_> {
-    fn style_of(&self, style: Style, para: Para) -> RunStyle {
+    fn style_of(&self, style: Style, colors: &[[u8; 4]], para: Para) -> RunStyle {
         let code = style.has(Style::CODE);
         let note = style.has(Style::NOTE);
         let (sup, sub) = (style.has(Style::SUP), style.has(Style::SUB));
@@ -173,9 +175,20 @@ impl Cx<'_, '_> {
             font = font.bold();
         }
         font.italic = style.has(Style::EMPHASIS);
+        let custom = |index: u16| {
+            index
+                .checked_sub(1)
+                .and_then(|i| colors.get(i as usize))
+                .copied()
+                .map(|[r, g, b, a]| {
+                    Color::hex((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
+                        .alpha(f32::from(a) / 255.0)
+                })
+        };
+        let syntax = style.has(Style::SYNTAX);
         RunStyle {
             font,
-            color: if style.has(Style::SYNTAX) {
+            color: if syntax {
                 self.colors.muted
             } else {
                 let color = if note {
@@ -283,7 +296,7 @@ impl Cx<'_, '_> {
                     paragraph_at: 0,
                     width,
                     run,
-                    brk: true,
+                    brk: can_break_after_last(&atoms),
                     joined: false,
                     space: false,
                     source: source_of(inline, range.start),
@@ -299,7 +312,7 @@ impl Cx<'_, '_> {
                     paragraph_at: 0,
                     width: pad,
                     run,
-                    brk: true,
+                    brk: can_break_after_last(&atoms),
                     joined: false,
                     space: false,
                     source: None,
@@ -324,7 +337,7 @@ impl Cx<'_, '_> {
                             paragraph_at: 0,
                             width: w,
                             run,
-                            brk: true,
+                            brk: can_break_after_last(&atoms),
                             joined: false,
                             space: false,
                             source,
@@ -406,12 +419,13 @@ impl Cx<'_, '_> {
         let paragraph: Arc<str> = paragraph.into();
         self.measure_runs(&mut atoms, &runs, &paragraph);
         mark_word_breaks(&mut atoms);
-        // 图片后面可以换行。
+        // 图片和公式后面可以换行，但紧跟行首禁则标点（如 `，`、`。`、`）`）时不拆开。
         for i in 1..atoms.len() {
             if matches!(
                 atoms[i - 1].kind,
                 AtomKind::Image { .. } | AtomKind::Math { .. }
-            ) {
+            ) && !matches!(atoms[i].kind, AtomKind::Char(c) if no_break_before(c))
+            {
                 atoms[i].brk = true;
             }
         }
@@ -505,7 +519,7 @@ impl Cx<'_, '_> {
         }
         let brk = match prev {
             Some(p) => can_break(p, c),
-            None => !atoms.is_empty(),
+            None => !atoms.is_empty() && !no_break_before(c),
         };
         atoms.push(Atom {
             kind: AtomKind::Char(c),
@@ -790,7 +804,7 @@ impl Cx<'_, '_> {
                 };
                 out.insert(group, fill);
             }
-            if st.flags & Style::MARK != 0 && end > start {
+            if (st.background.is_some() || st.flags & Style::MARK != 0) && end > start {
                 let m = self.frame.metrics(st.font);
                 let pad = st.font.size * 0.1;
                 let top = baseline - m.ascent - pad;
@@ -1058,6 +1072,15 @@ fn no_break_before(c: char) -> bool {
     "，。．、；：？！）〕］｝」』】》〉〗〙〟…‥—”’»›,.;:?!)]}%·・".contains(c)
 }
 
+/// 前一个原子是否允许在其后换行（前置开括号等行尾禁则标点后不断行）。
+fn can_break_after_last(atoms: &[Atom]) -> bool {
+    match atoms.last().map(|a| &a.kind) {
+        Some(AtomKind::Char(p)) => !no_break_after(*p),
+        None => false,
+        _ => true,
+    }
+}
+
 /// 标点 `c` 是否不能出现在行尾。
 fn no_break_after(c: char) -> bool {
     "（〔［｛「『【《〈〖〘〝“‘«‹([{".contains(c)
@@ -1079,4 +1102,47 @@ fn bounded(width: f32, height: f32) -> (f32, f32) {
     }
     let side = |side: f32| (side * shrink).floor().clamp(1.0, MAX_IMAGE_AREA);
     (side(width), side(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinsoku_prevents_breaks_around_inline_objects_and_code_padding() {
+        let mut atoms = Vec::new();
+        Cx::push_char(&mut atoms, '（', 0, None);
+        assert!(!can_break_after_last(&atoms));
+
+        // 模拟行内代码首尾留白：前置 `（` 与代码之间不换行，代码与后续 `）` / `。` 之间也不换行。
+        atoms.push(Atom {
+            kind: AtomKind::Pad,
+            paragraph_at: 0,
+            width: 4.0,
+            run: 0,
+            brk: can_break_after_last(&atoms),
+            joined: false,
+            space: false,
+            source: None,
+        });
+        Cx::push_char(&mut atoms, 'x', 0, None);
+        atoms.push(Atom {
+            kind: AtomKind::Pad,
+            paragraph_at: 0,
+            width: 4.0,
+            run: 0,
+            brk: false,
+            joined: false,
+            space: false,
+            source: None,
+        });
+        Cx::push_char(&mut atoms, '）', 0, None);
+        Cx::push_char(&mut atoms, '。', 0, None);
+        Cx::push_char(&mut atoms, '文', 0, None);
+
+        assert!(!atoms[1].brk); // `（` 后紧跟代码前置 Pad 不折行
+        assert!(!atoms[4].brk); // 代码尾 Pad 后紧跟 `）` 不折行
+        assert!(!atoms[5].brk); // `）` 后紧跟 `。` 不折行
+        assert!(atoms[6].brk); // `。` 后正文 `文` 允许折行
+    }
 }

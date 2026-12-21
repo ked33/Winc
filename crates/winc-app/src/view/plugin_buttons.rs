@@ -50,11 +50,12 @@ pub(super) fn draw_status_buttons(
     frame: &mut Frame<'_>,
     bar: Rect,
     right: &mut f32,
+    gap: f32,
 ) -> Vec<(Rect, usize)> {
     let location = ButtonLocation::StatusBar;
     let mut hits = Vec::new();
     for button in app.visible_plugin_buttons(location) {
-        if *right - button.width < bar.x {
+        if *right - button.width < bar.x + super::status::MIN_RIGHT_X {
             break;
         }
         let rect = Rect::new(
@@ -64,8 +65,8 @@ pub(super) fn draw_status_buttons(
             bar.h - 8.0,
         );
         draw(app, frame, location, button, rect, bar);
-        *right -= button.width + TAB_GAP;
-        hits.push((rect, button.index));
+        *right -= button.width + gap;
+        hits.push((rect.intersect(bar), button.index));
     }
     hits
 }
@@ -90,6 +91,9 @@ fn draw(
         } else {
             icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
         }
+    } else if let Some(icon) = content.builtin {
+        let color = if hovered { p.text } else { p.text_muted };
+        icons::stroke(frame, icon, center(rect), color, clip);
     } else if let Some(pixels) = &content.pixels {
         let pixels = &pixels[usize::from(hovered)];
         let scale = ICON_EDGE / pixels.width.max(pixels.height) as f32;
@@ -97,7 +101,7 @@ fn draw(
         let (x, y) = center(rect);
         let icon = Rect::new(x - w / 2.0, y - h / 2.0, w, h);
         frame.pixels_scaled(icon, pixels.width, pixels.height, &pixels.rgba, clip);
-    } else if !content.icon {
+    } else if !content.svg {
         let size = if bar == ButtonLocation::TabBar {
             app.fonts.ui
         } else {

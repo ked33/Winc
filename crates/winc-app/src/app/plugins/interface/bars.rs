@@ -7,7 +7,7 @@ use super::icons::{ICON_EDGE, tinted};
 use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
-use crate::theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
+use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
 
 type ButtonId = (ButtonLocation, usize);
 
@@ -31,7 +31,8 @@ pub(crate) struct VisibleButton {
     pub(crate) index: usize,
     pub(crate) title: String,
     pub(crate) width: f32,
-    pub(crate) icon: bool,
+    pub(crate) builtin: Option<crate::icons::Icon>,
+    pub(crate) svg: bool,
     pub(crate) pixels: Option<[Pixels; 2]>,
 }
 
@@ -199,8 +200,8 @@ impl App {
                             return None;
                         }
                         let title = entry.title.clone()?;
-                        let icon = button.icon.is_some();
-                        let width = if icon {
+                        let svg = button.svg.is_some();
+                        let width = if svg || entry.builtin.is_some() {
                             BUTTON
                         } else {
                             let size = if bar == ButtonLocation::TabBar as usize {
@@ -219,7 +220,8 @@ impl App {
                             index,
                             title,
                             width,
-                            icon,
+                            builtin: entry.builtin,
+                            svg,
                             pixels,
                         })
                     })
@@ -249,18 +251,20 @@ impl App {
             return;
         };
         let ui = &mut plugins.interface;
-        if ui.scale == edge
-            || plugins
-                .active
-                .interface
-                .buttons
-                .iter()
-                .flatten()
-                .all(|b| b.icon.is_none())
-        {
+        if ui.scale == edge {
             return;
         }
         ui.scale = edge;
+        if plugins
+            .active
+            .interface
+            .buttons
+            .iter()
+            .flatten()
+            .all(|b| b.svg.is_none())
+        {
+            return;
+        }
         let requested = Instant::now();
         ui.icon_request = Some(requested);
         let icons = plugins
@@ -268,7 +272,7 @@ impl App {
             .interface
             .buttons
             .each_ref()
-            .map(|bar| bar.iter().map(|b| b.icon.clone()).collect::<Vec<_>>());
+            .map(|bar| bar.iter().map(|b| b.svg.clone()).collect::<Vec<_>>());
         let render = move || IconResult {
             requested,
             masks: icons.map(|bar| bar.into_iter().map(|icon| Some(icon?.mask(edge))).collect()),
@@ -366,7 +370,7 @@ impl App {
     /// 返回位于该点的插件按钮。只返回当前显示列表中的按钮，按钮区域尚未随列表更新时也是如此。
     pub(in crate::app) fn plugin_button_at(&self, x: f32, y: f32) -> Option<ButtonId> {
         let hit =
-            |bar| crate::layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
+            |bar| winc_layout::hit(self.plugin_button_rects(bar), x, y).map(|index| (bar, index));
         hit(ButtonLocation::TabBar)
             .or_else(|| hit(ButtonLocation::Toolbar))
             .or_else(|| {

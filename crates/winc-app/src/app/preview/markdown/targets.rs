@@ -30,8 +30,16 @@ pub(super) fn is_remote(url: &str) -> bool {
     lower.starts_with("https://") || lower.starts_with("http://")
 }
 
-/// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：本地图片见
-/// [`local_target`]；网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
+/// 对图片地址计算 FNV-1a 64 位哈希，用作稳定的缓存键。
+fn url_hash(url: &str) -> u64 {
+    url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：内联 `data:image/...`
+/// 映射为基于内容哈希的虚拟键（未保存文档和关闭远程图片时均可用）；本地图片见 [`local_target`]；
+/// 网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
 pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<PathBuf> {
     if url.starts_with("winc-data-image:") {
         // 仅为现有排版缓存提供短键，不创建文件；读取必须同时持有 ImageUrl 的内存来源。
@@ -39,9 +47,7 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
     }
     if is_remote(url) {
         // FNV-1a：同一网址在每次启动时都映射到同一个文件，已下载的图片无需重新下载。
-        let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
+        let hash = url_hash(url);
         // 扩展名统一按位图写，读取时按内容判断真实格式。
         return remote.then(|| {
             std::env::temp_dir()

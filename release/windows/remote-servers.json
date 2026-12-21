@@ -1,13 +1,13 @@
 {
-  "version": "0.3.601",
-  "commit": "9c1c8756a399786ebfb417944fc7311e60552296",
-  "base": "https://github.com/DEEIX-AI/Winc/releases/download/v0.3.601",
+  "version": "0.3.978",
+  "commit": "11d66ff0715c7f0446a6ffcea92246a56f409bce",
+  "base": "https://github.com/DEEIX-AI/Winc/releases/download/v0.3.978",
   "servers": [
-    {"system": "Linux-x86_64", "size": 2797328, "sha256": "b78beb93ed520e45a88a8805986fb935cb8da2bb9575a2cdefa018762289a87a"},
-    {"system": "Linux-aarch64", "size": 2294760, "sha256": "eb57dc558cf200e681ba29d3c278c1246954ab7f0acde6edb3094711c7e06b81"},
-    {"system": "Darwin-arm64", "size": 2048960, "sha256": "d8783434081e802137e6233c1dbcbca532b165d365210d5cbeaf2aea7597bba3"},
-    {"system": "Darwin-x86_64", "size": 2301152, "sha256": "264561c55ec74b14c85763aaf1b6697d84fde3fd34c2067c4b416aa210a604ff"},
-    {"system": "Windows-x86_64", "size": 2396160, "sha256": "a1cdef76d5a8c869674bb28f1a36f547118a0eec79a0fe0a655d09221d3652ea"},
-    {"system": "Windows-aarch64", "size": 2139648, "sha256": "ffb80a12a04b35987c934b4f9ef84883a8a4f27c4db404b48ca1614ba172786f"}
+    {"system": "Linux-x86_64", "size": 2798352, "sha256": "fbf4782701362e050bc9507410441276195c8a859aefcd91eceb46d05bec9a97"},
+    {"system": "Linux-aarch64", "size": 2295832, "sha256": "447493f7afb6c620cd7377ee74fa4d796307f78556bec2a38ac21c894d7dbff2"},
+    {"system": "Darwin-arm64", "size": 2048960, "sha256": "dac4100b10cf2e7716de0c51abdc84d434b1468cfb633fc958969c336cdbef99"},
+    {"system": "Darwin-x86_64", "size": 2305248, "sha256": "fbaec8023eeecb2d817afd4558c86d42a04cda44cf3e19fbd416e88ba64dc955"},
+    {"system": "Windows-x86_64", "size": 2397184, "sha256": "ababa9c2fcfeff47e2ef7f1505c456add88c61c86cdcb0d0d89780a68d90febf"},
+    {"system": "Windows-aarch64", "size": 2140672, "sha256": "11c2f99524792c2e786384a8edafcc6bf353825d424119632c46f244f95328e6"}
   ]
 }

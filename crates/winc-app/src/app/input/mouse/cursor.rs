@@ -3,7 +3,7 @@
 use super::target::Target;
 use super::*;
 use crate::app::workspace::search_dialog::DialogPart;
-use crate::layout::PanelButton;
+use winc_layout::PanelButton;
 
 impl App {
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
@@ -119,13 +119,7 @@ impl App {
             return;
         }
         if self.settings.open {
-            if self.is_settings_window()
-                && let Some(direction) = self.resize_edge_at(x, y)
-            {
-                self.set_cursor_icon(resize_cursor(direction));
-                return;
-            }
-            self.update_settings_cursor(x, y);
+            self.update_settings_pointer(x, y);
             return;
         }
 
@@ -212,6 +206,12 @@ impl App {
             } else {
                 CursorIcon::Default
             }
+        } else if let Some(drag) = self.commit_dragging() {
+            if drag.target.is_none() && self.commit_parts().list.contains(x, y) {
+                CursorIcon::NotAllowed
+            } else {
+                CursorIcon::Default
+            }
         } else if matches!(
             self.pointer.drag,
             Drag::OutlineDivider { .. } | Drag::CommitDrawerDivider { .. }
@@ -238,6 +238,17 @@ impl App {
                 CursorIcon::RowResize
             } else {
                 CursorIcon::ColResize
+            }
+        } else if matches!(self.pointer.drag, Drag::DebugSplitter(_))
+            || matches!(
+                self.pointer.hover,
+                Hover::Debug(crate::app::debug::DebugHit::Splitter(_))
+            )
+        {
+            if self.debug_parts().wide {
+                CursorIcon::ColResize
+            } else {
+                CursorIcon::RowResize
             }
         } else if matches!(self.pointer.drag, Drag::GitPanelDivider { .. })
             || self.pointer.hover == Hover::GitPanel(crate::app::git::panel::PanelHit::Divider)

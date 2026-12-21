@@ -1,15 +1,18 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
-use crate::layout::PanelButton;
+use winc_layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
-    /// 时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）和调试面板中的悬停目标。不在
+    /// 这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
         if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
+        if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
+            return Some(hit(&self.hits.debug, x, y).map_or(Hover::None, Hover::Debug));
         }
 
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
@@ -134,12 +137,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按指针所在的设置控件更新光标形状。
-    pub(super) fn update_settings_cursor(&mut self, x: f32, y: f32) {
-        let part = self.settings_part_at(x, y);
-        self.set_settings_cursor(part);
-    }
-
     pub(super) fn set_settings_cursor(&mut self, part: Option<SettingsPart>) {
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         let icon = match part {
@@ -153,8 +150,20 @@ impl App {
             ) => CursorIcon::Text,
             Some(
                 SettingsPart::Link(_)
+                | SettingsPart::RequiredInstall(_)
+                | SettingsPart::Switch(_)
+                | SettingsPart::Action(_)
                 | SettingsPart::PluginBack
-                | SettingsPart::Action(crate::layout::Setting::Plugin(_))
+                | SettingsPart::PluginMenu(_)
+                | SettingsPart::PluginDoc(..)
+                | SettingsPart::PluginUpdate(_)
+                | SettingsPart::PluginTab(_)
+                | SettingsPart::PluginSelect(_)
+                | SettingsPart::CommunityMenu(_)
+                | SettingsPart::CommunitySelect(_)
+                | SettingsPart::CommunityUrl(_)
+                | SettingsPart::MarketDetailTab(_)
+                | SettingsPart::InstalledDetailTab(_)
                 | SettingsPart::PluginSearchHit(_)
                 | SettingsPart::Browse(_),
             ) => CursorIcon::Pointer,
@@ -248,19 +257,19 @@ impl App {
                 self.settings_adjust(setting, true);
             }
             Some(SettingsPart::Theme(choice)) => {
-                self.settings.selected = crate::layout::Setting::Theme;
+                self.settings.selected = winc_layout::Setting::Theme;
                 self.set_theme_choice(choice);
             }
             Some(SettingsPart::NamedTheme(dark, index)) => {
                 self.settings.selected = if dark {
-                    crate::layout::Setting::DarkTheme
+                    winc_layout::Setting::DarkTheme
                 } else {
-                    crate::layout::Setting::LightTheme
+                    winc_layout::Setting::LightTheme
                 };
                 self.set_named_theme(dark, index);
             }
             Some(SettingsPart::AppIcon(icon)) => {
-                self.settings.selected = crate::layout::Setting::AppIcon;
+                self.settings.selected = winc_layout::Setting::AppIcon;
                 self.set_app_icon(icon);
             }
             Some(SettingsPart::Switch(setting)) => {
@@ -272,7 +281,7 @@ impl App {
                 self.toggle_plugin_check(setting, index);
             }
             Some(SettingsPart::Action(setting)) => {
-                if setting.page() == crate::layout::SettingsPage::Plugins {
+                if setting.page() == winc_layout::SettingsPage::Plugins {
                     self.settings.selected = setting;
                 }
                 self.settings_open_menu(setting);
@@ -280,6 +289,49 @@ impl App {
             Some(part @ SettingsPart::PluginMenu(_)) => {
                 self.pointer.settings_plugin_pressed = Some(part);
             }
+            Some(SettingsPart::PluginTab(tab)) => {
+                if self.settings.listed.plugin_tab != tab {
+                    self.show_plugin_tab(tab);
+                }
+            }
+            Some(SettingsPart::MarketDetailTab(tab)) => {
+                let prev = self.settings.listed.market_detail_tab;
+                if prev != tab {
+                    self.settings.listed.market_detail_tab = tab;
+                    self.switch_plugin_detail_tab(SettingsPart::MarketDetailTab(prev));
+                    let sel = self.settings.listed.selected_community;
+                    self.ensure_community_inline_readme(sel);
+                }
+            }
+            Some(SettingsPart::InstalledDetailTab(tab)) => {
+                let prev = self.settings.listed.installed_detail_tab;
+                if prev != tab {
+                    self.settings_leave_field();
+                    self.settings.listed.installed_detail_tab = tab;
+                    self.switch_plugin_detail_tab(SettingsPart::InstalledDetailTab(prev));
+                    let sel = self.settings.listed.selected_installed;
+                    self.prepare_installed_plugin_detail(sel);
+                }
+            }
+            Some(SettingsPart::PluginSelect(index)) => {
+                if self.settings.listed.selected_installed != index {
+                    self.settings_leave_field();
+                    self.settings.listed.selected_installed = index;
+                    self.reset_plugin_detail();
+                }
+                self.settings.selected = winc_layout::Setting::Plugin(index);
+                self.prepare_installed_plugin_detail(index);
+            }
+            Some(SettingsPart::CommunitySelect(index)) => {
+                if self.settings.listed.selected_community != index {
+                    self.settings.listed.selected_community = index;
+                    self.settings.listed.market_detail_tab = winc_layout::MarketDetailTab::Readme;
+                    self.reset_plugin_detail();
+                }
+                self.settings.selected = winc_layout::Setting::CommunityPlugin(index);
+                self.ensure_community_inline_readme(index);
+            }
+            Some(SettingsPart::CommunityUrl(index)) => self.open_community_plugin_url(index),
             Some(SettingsPart::PluginBack) => {
                 self.close_plugin_settings();
             }
@@ -306,7 +358,7 @@ impl App {
                 self.click_field(x, y);
             }
             Some(SettingsPart::PluginSearch) => {
-                self.settings.selected = crate::layout::Setting::PluginSearch;
+                self.settings.selected = winc_layout::Setting::PluginSearch;
                 self.set_focus(Focus::PluginSearch);
                 self.click_field(x, y);
             }
@@ -318,7 +370,8 @@ impl App {
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
-            Some(SettingsPart::Install(crate::layout::Setting::LspCommand(id, slot))) => {
+            Some(SettingsPart::RequiredInstall(setting)) => self.run_required_install(setting),
+            Some(SettingsPart::Install(winc_layout::Setting::LspCommand(id, slot))) => {
                 self.settings_install_lsp(id, slot);
             }
             Some(SettingsPart::Install(id)) => {
@@ -350,7 +403,7 @@ impl App {
             && self.settings_part_at(x, y) == Some(part)
             && let SettingsPart::PluginMenu(index) = part
         {
-            self.settings.selected = crate::layout::Setting::PluginActions(index);
+            self.settings.selected = winc_layout::Setting::PluginActions(index);
             self.open_plugin_menu(index);
         }
         self.request_redraw();
@@ -443,11 +496,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）或调试面板的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
         if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             self.click_outline(x, y);
+            return true;
+        }
+        if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
+            self.press_debug(x, y);
             return true;
         }
 
@@ -722,9 +779,13 @@ impl App {
         }
         if jump && count == 1 && !on_gutter {
             self.select(pos, pos);
-            // 链接先于名字：不在链接上时转到定义。
+            // 链接先于名字：不在链接上时转到定义；按住 Alt/Option 时在旁边窗格打开定义。
             if !self.open_link_at_caret() {
-                self.go_to_definition();
+                if beside {
+                    self.go_to_definition_beside();
+                } else {
+                    self.go_to_definition();
+                }
             }
             return;
         }
@@ -786,10 +847,18 @@ impl App {
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                self.start_text_drag(Drag::Select {
-                    by_word: false,
-                    origin: (anchor, anchor),
-                });
+                let units = self.line_at_units(x.max(self.layout.text.x), y);
+                match units.filter(|_| !shift) {
+                    Some(units) => self.start_text_drag(Drag::SelectSwitch {
+                        origin: pos,
+                        units,
+                        columns: false,
+                    }),
+                    None => self.start_text_drag(Drag::Select {
+                        by_word: false,
+                        origin: (anchor, anchor),
+                    }),
+                }
             }
         }
     }

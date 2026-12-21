@@ -1,9 +1,9 @@
 //! 目录：只有 `[TOC]`（或 `[[TOC]]`）的段落换成按标题层级嵌套的列表。
 
-use super::{Block, Inline, Item, Style, slug, syntax};
+use super::{Block, Inline, Item, Style, sections, syntax};
 
 /// 把只有 `[TOC]`（或 `[[TOC]]`，不分大小写）的段落换成目录：按文中标题的层级嵌套的列表，每一项
-/// 链接到对应的标题（锚点见 [`slug`]）。`blocks` 是正文的顶层块，不含脚注。
+/// 链接到对应的标题（锚点见 [`sections::heading_keys`]）。`blocks` 是正文的顶层块，不含脚注。
 ///
 /// 返回占位块的下标，便于在标题变化后找到重排的目录。没有标题时目录为空。
 pub(super) fn contents(
@@ -79,7 +79,7 @@ pub(super) fn contents_list(blocks: &[Block], numbers: &[Option<Box<str>>]) -> O
     (!headings.is_empty()).then(|| Block::List(None, contents_items(&headings, numbers)))
 }
 
-/// 把按先后排列的（级别，标题）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
+/// 把按先后排列的（级别，标题，锚点）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
 ///
 /// `numbers` 不为空时与 `headings` 一一对应，是各项文字前显示的编号，没有编号的项为 `None`。
 fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<Item> {
@@ -122,4 +122,39 @@ fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<
         i = end;
     }
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::markdown::{Block, parse};
+
+    #[test]
+    fn toc_deduplicates_heading_anchors_and_keeps_inline_wiki_toc_paragraphs() {
+        let doc = parse(
+            "[TOC]\n\n详见 [[TOC]] 说明。\n\n## Section A\n\n### Example\n\n## Section B\n\n### Example\n",
+        );
+        let Block::List(None, items) = &doc.blocks[0] else {
+            panic!("expected [TOC] to become a list");
+        };
+        let Block::Paragraph(prose) = &doc.blocks[1] else {
+            panic!("inline [[TOC]] paragraph must stay a paragraph");
+        };
+        assert_eq!(prose.text, "详见 TOC 说明。");
+        let first_sub = match &items[0].blocks[1] {
+            Block::List(None, sub) => match &sub[0].blocks[0] {
+                Block::Paragraph(p) => p.links[0].as_str(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let second_sub = match &items[1].blocks[1] {
+            Block::List(None, sub) => match &sub[0].blocks[0] {
+                Block::Paragraph(p) => p.links[0].as_str(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        assert_eq!(first_sub, "#example");
+        assert_eq!(second_sub, "#example-1");
+    }
 }

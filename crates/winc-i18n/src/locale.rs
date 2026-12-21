@@ -8,16 +8,18 @@ use unic_langid::LanguageIdentifier;
 pub enum Locale {
     /// 简体中文。
     ZhCn,
+    /// 繁体中文。
+    ZhHant,
     /// 英文（美国）。
     EnUs,
 }
 
 impl Locale {
     /// 支持的语言数量（种），等于 [`Locale::ALL`] 的长度。
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 3;
 
     /// 全部语言，顺序与设置中列出的顺序一致。
-    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::EnUs];
+    pub const ALL: [Locale; Locale::COUNT] = [Locale::ZhCn, Locale::ZhHant, Locale::EnUs];
 
     /// 源语言：文案首先以这种语言写成，其他语言缺少某条消息时使用这种语言的文本。
     pub const SOURCE: Locale = Locale::ZhCn;
@@ -34,6 +36,7 @@ impl Locale {
     pub const fn tag(self) -> &'static str {
         match self {
             Locale::ZhCn => "zh-CN",
+            Locale::ZhHant => "zh-Hant",
             Locale::EnUs => "en-US",
         }
     }
@@ -42,6 +45,7 @@ impl Locale {
     pub const fn native_name(self) -> &'static str {
         match self {
             Locale::ZhCn => "简体中文",
+            Locale::ZhHant => "繁體中文",
             Locale::EnUs => "English",
         }
     }
@@ -51,18 +55,38 @@ impl Locale {
         self.tag().parse().expect("内置的语言标签合法")
     }
 
-    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言；只比较语言子标签。
+    /// 返回与 BCP 47 语言标签 `tag` 最接近的受支持语言，先比较语言子标签。
     ///
-    /// 例如 `zh-Hans-CN`、`zh-TW` 都对应简体中文，`en-GB` 对应英文。繁体中文没有语言包，
-    /// 简体中文是其中最接近的一种。
+    /// 中文按文字系统区分，规则与文字渲染选择字形的规则一致。标签带简体文字系统（`Hans`）的对应
+    /// 简体中文，不论地区。其余标签中，带繁体文字系统（`Hant`）或地区为台湾、香港、澳门的，
+    /// 以及粤语（`yue`）标签，对应繁体中文。其他中文标签（如 `zh`、`zh-CN`）对应简体中文。
+    /// `en-GB` 对应英文。
     pub fn matching(tag: &str) -> Option<Locale> {
         // macOS 返回的标签可能带 `_` 或 `@` 后缀（如 `zh_CN`、`en_US@rg=cnzzzz`）。
         let tag = tag.split('@').next().unwrap_or(tag).replace('_', "-");
         let langid: LanguageIdentifier = tag.parse().ok()?;
         match langid.language.as_str() {
-            "zh" => Some(Locale::ZhCn),
+            "zh" | "yue" => Some(Self::chinese(&langid)),
             "en" => Some(Locale::EnUs),
             _ => None,
+        }
+    }
+
+    /// 返回中文或粤语标签 `langid` 对应的语言，规则见 [`Locale::matching`]。
+    fn chinese(langid: &LanguageIdentifier) -> Locale {
+        let script = langid.script.as_ref().map(|script| script.as_str());
+        if script == Some("Hans") {
+            return Locale::ZhCn;
+        }
+        let traditional = script == Some("Hant")
+            || langid.language.as_str() == "yue"
+            || langid
+                .region
+                .is_some_and(|region| matches!(region.as_str(), "TW" | "HK" | "MO"));
+        if traditional {
+            Locale::ZhHant
+        } else {
+            Locale::ZhCn
         }
     }
 
@@ -72,6 +96,24 @@ impl Locale {
         let tag = tag.split('@').next().unwrap_or(&tag).replace('_', "-");
         let langid: LanguageIdentifier = tag.parse().ok()?;
         Some(format!("{}_{}", langid.language, langid.region?))
+    }
+
+    /// 规范化 BCP 47 语言标签 `tag`（如 `pt_br` → `pt-BR`）；标签不合法时返回 `None`。
+    pub fn normalize_tag(tag: &str) -> Option<String> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        let cleaned = tag.split('@').next().unwrap_or(tag).replace('_', "-");
+        let langid: LanguageIdentifier = cleaned.parse().ok()?;
+        Some(langid.to_string())
+    }
+
+    /// 返回系统首选语言列表（已规范化的 BCP 47 标签），用于自动匹配插件提供的语言包。
+    pub fn system_tags() -> Vec<String> {
+        sys_locale::get_locales()
+            .filter_map(|tag| Self::normalize_tag(&tag))
+            .collect()
     }
 
     /// 按系统的首选语言顺序，返回第一种受支持的语言；都不受支持时返回 [`Locale::FALLBACK`]。
@@ -107,47 +149,62 @@ impl Locale {
 }
 
 /// 用户在设置中选择的界面语言。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum LocaleChoice {
     /// 跟随系统的首选语言，见 [`Locale::system`]。
     #[default]
     Auto,
-    /// 固定使用一种语言。
+    /// 固定使用一种内置语言。
     Fixed(Locale),
+    /// 使用插件提供的外部界面语言（规范化后的 BCP 47 标签，如 `pt-BR`、`ja`）。
+    Custom(String),
 }
 
 impl LocaleChoice {
-    /// 全部选项，顺序与设置中列出的顺序一致。
+    /// 全部内置选项，顺序与设置中列出的顺序一致。
     pub const ALL: [LocaleChoice; Locale::COUNT + 1] = [
         LocaleChoice::Auto,
         LocaleChoice::Fixed(Locale::ZhCn),
+        LocaleChoice::Fixed(Locale::ZhHant),
         LocaleChoice::Fixed(Locale::EnUs),
     ];
 
-    /// 返回实际使用的语言。
-    pub fn resolve(self) -> Locale {
+    /// 返回实际使用的内置语言（外部语言不可用或需回退到内置语言时使用）。
+    pub fn resolve(&self) -> Locale {
         match self {
             LocaleChoice::Auto => Locale::system(),
-            LocaleChoice::Fixed(locale) => locale,
+            LocaleChoice::Fixed(locale) => *locale,
+            LocaleChoice::Custom(tag) => Locale::matching(tag).unwrap_or(Locale::FALLBACK),
         }
     }
 
     /// 返回配置文件中的写法：`auto` 或语言标签。
-    pub const fn key(self) -> &'static str {
+    pub fn key(&self) -> &str {
         match self {
             LocaleChoice::Auto => "auto",
             LocaleChoice::Fixed(locale) => locale.tag(),
+            LocaleChoice::Custom(tag) => tag.as_str(),
         }
     }
 
-    /// 按配置文件中的写法 `key` 返回选项；`key` 不是 `auto` 或受支持的语言标签时返回 `None`。
+    /// 按配置文件中的写法 `key` 返回选项；`key` 不是 `auto` 或合法 BCP 47 语言标签时返回 `None`。
     pub fn from_key(key: &str) -> Option<LocaleChoice> {
         if key == "auto" {
             return Some(LocaleChoice::Auto);
         }
-        Locale::ALL
+        if let Some(locale) = Locale::ALL
             .into_iter()
-            .find(|locale| locale.tag() == key)
-            .map(LocaleChoice::Fixed)
+            .find(|locale| locale.tag().eq_ignore_ascii_case(key))
+        {
+            return Some(LocaleChoice::Fixed(locale));
+        }
+        let normalized = Locale::normalize_tag(key)?;
+        if let Some(locale) = Locale::ALL
+            .into_iter()
+            .find(|locale| locale.tag().eq_ignore_ascii_case(&normalized))
+        {
+            return Some(LocaleChoice::Fixed(locale));
+        }
+        Some(LocaleChoice::Custom(normalized))
     }
 }

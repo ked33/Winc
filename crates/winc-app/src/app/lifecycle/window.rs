@@ -1,8 +1,8 @@
 //! 窗口：标题栏、前后台、显示和隐藏，各区域的排布，以及每帧的绘制。
 
-use super::*;
+mod layout;
 
-use winc_config::plugin::ButtonLocation;
+use super::*;
 
 use crate::app::scroll::set_scroll_line;
 
@@ -52,7 +52,7 @@ impl App {
         if self.settings.hover.take().is_some() {
             self.request_redraw();
         }
-        self.dismiss_lsp_hover();
+        self.dismiss_pointer_hover();
         self.overlays.tooltip.lsp_dismissed = false;
         if self.tabs.width_lock.take().is_some() || self.preview.markdown.drag.clear_hover() {
             self.request_redraw();
@@ -118,6 +118,8 @@ impl App {
             return;
         }
         if let Some(window) = &self.window.handle {
+            #[cfg(all(unix, not(target_os = "macos")))]
+            crate::x11::xim::close(window);
             window.set_visible(false);
         }
     }
@@ -358,6 +360,14 @@ impl App {
         }
     }
 
+    /// 窗口是否最大化。
+    pub(crate) fn is_maximized(&self) -> bool {
+        self.window
+            .handle
+            .as_ref()
+            .is_some_and(|window| window.is_maximized())
+    }
+
     /// 窗口是否处于全屏；隐藏的窗口不算。
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.window.fullscreen && !self.window.hidden
@@ -498,8 +508,7 @@ impl App {
     pub(super) fn place_traffic_lights(&self) {
         #[cfg(target_os = "macos")]
         if let (Some(window), Some(lights)) = (&self.window.handle, &self.link.traffic_lights)
-            && let Some(end) = lights.place()
-            && crate::layout::set_traffic_lights_end(end as f32)
+            && lights.place()
         {
             // 每次重绘都会重新计算布局。
             window.request_redraw();
@@ -1521,6 +1530,8 @@ pub struct WindowState {
     pub(crate) frame: Option<winc_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 窗口宽度变化后，较大文件重新自动换行的时刻（见 `App::window_resize_tick`）。
+    pub(in crate::app) resize_due: Option<Instant>,
     /// 最近一次已写入状态文件的（目录键，窗口位置与最大化状态），避免未变化时重复写盘。
     pub(in crate::app) persisted_frame: Option<(Option<PathBuf>, winc_config::WindowFrame)>,
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
@@ -1571,6 +1582,7 @@ impl Default for WindowState {
             settings_only: false,
             frame: None,
             frame_due: None,
+            resize_due: None,
             persisted_frame: None,
             occluded: false,
             minimized: false,
@@ -1589,59 +1601,6 @@ impl Default for WindowState {
             #[cfg(windows)]
             corners_supported: false,
         }
-    }
-}
-
-/// 左右分栏：左边宽 `first`，`preview_left` 为真时预览在左边。
-fn place_split_columns(l: &mut Layout, preview_left: bool, first: f32) {
-    let (editor_width, shrink) = if preview_left {
-        l.split = Rect::new(l.editor.x, l.editor.y, first, l.editor.h);
-        let shift = first + 1.0;
-        let width = l.editor.w - shift;
-        l.editor.x += shift;
-        l.gutter.x += shift;
-        l.text.x += shift;
-        if l.search.h > 0.0 {
-            // 编辑区右边缘不变，横向空间不足时收窄查找条。
-            let search_width = l.search.w.min(width - SCROLLBAR_HIT - 16.0);
-            l.search.x += l.search.w - search_width;
-            l.search.w = search_width;
-        }
-        (width, shift)
-    } else {
-        let shrink = l.editor.w - first;
-        l.split = Rect::new(
-            l.editor.x + first + 1.0,
-            l.editor.y,
-            shrink - 1.0,
-            l.editor.h,
-        );
-        l.search.x -= shrink;
-        (first, shrink)
-    };
-    l.editor.w = editor_width;
-    l.text.w = (l.text.w - shrink).max(0.0);
-}
-
-/// 上下分栏：上边高 `first`，`preview_top` 为真时预览在上边。查找条随源代码一边的上边缘。
-fn place_split_rows(l: &mut Layout, preview_top: bool, first: f32) {
-    let height = if preview_top {
-        l.split = Rect::new(l.editor.x, l.editor.y, l.editor.w, first);
-        let shift = first + 1.0;
-        for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
-            rect.y += shift;
-        }
-        if l.search.h > 0.0 {
-            l.search.y += shift;
-        }
-        l.editor.h - shift
-    } else {
-        let rest = l.editor.h - first;
-        l.split = Rect::new(l.editor.x, l.editor.y + first + 1.0, l.editor.w, rest - 1.0);
-        first
-    };
-    for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
-        rect.h = height;
     }
 }
 

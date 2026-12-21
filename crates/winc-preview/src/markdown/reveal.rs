@@ -69,7 +69,14 @@ fn reveal_leaf<T: From<Block>>(
         })
         .into();
     }
-    let parsed = parse(plain);
+    let combined;
+    let input = if link_defs.is_empty() {
+        plain.as_str()
+    } else {
+        combined = format!("{plain}\n\n{link_defs}");
+        combined.as_str()
+    };
+    let parsed = parse(input);
     let (heading, inline) = match parsed.blocks.as_slice() {
         [Block::Paragraph(inline)] => (None, inline),
         [Block::Heading(level, inline)] => (Some(*level), inline),
@@ -402,7 +409,7 @@ impl Out {
             self.map.push(self.text.len(), at, 0);
             let style = Style {
                 flags: Style::UNDERLINE,
-                link: 0,
+                ..Style::default()
             };
             for c in text.chars() {
                 self.push(c, style, None);

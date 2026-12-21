@@ -142,6 +142,8 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 调试面板中的可点击区域，绘制时更新。
+    pub(crate) debug: Vec<(Rect, debug::DebugHit)>,
     /// 可点击的区域，绘制时更新。
     pub(crate) log: Vec<(Rect, crate::app::git::log::LogTarget)>,
     /// Git 面板标题行中可点击的区域（日志的标签和按钮），绘制时更新。
@@ -223,9 +225,9 @@ pub struct Hits {
     /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
     ///
     /// 文字宽度要到绘制时才知道，悬停和点击使用这里记录的位置。
-    pub(crate) install_links: Vec<(crate::layout::Setting, Rect)>,
+    pub(crate) install_links: Vec<(winc_layout::Setting, Rect)>,
     /// 当前帧绘制出的「恢复默认」的位置，以及它所属的设置项；位置随名称的宽度而定。
-    pub(crate) reset_links: Vec<(crate::layout::Setting, Rect)>,
+    pub(crate) reset_links: Vec<(winc_layout::Setting, Rect)>,
     /// 当前帧「快捷键」页中绘制出的按钮、链接和键帽上的 ×；位置随文字宽度而定，悬停和点击用
     /// 这里的。
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
@@ -269,6 +271,7 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            debug,
             log,
             git_panel,
             merge,
@@ -346,6 +349,7 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        debug.clear();
         log.clear();
         git_panel.clear();
         merge.clear();

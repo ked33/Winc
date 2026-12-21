@@ -256,7 +256,7 @@ impl Cx<'_, '_> {
             start += line.len() + 1;
             let piece = self.code_piece(line, source, super::code::line_tokens(&tokens, i), row);
             first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
-            self.paste(&piece, x, top, source, out);
+            self.paste(&piece, x, top, source, &mut out.items);
             top += piece.height;
         }
         Flow {
@@ -277,7 +277,7 @@ impl Cx<'_, '_> {
         x: f32,
         y: f32,
         width: f32,
-        out: &mut Vec<Item>,
+        out: &mut Out,
     ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow {
@@ -287,6 +287,7 @@ impl Cx<'_, '_> {
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let fenced = matches!(raw.kind, RawKind::Fenced(_));
+        let nowrap = fenced && !self.code_wrap;
         let blanks = blanks(raw);
         let text = block.get(leaf.clone()).unwrap_or_default();
         let indented = raw.kind == RawKind::Plain;
@@ -328,23 +329,29 @@ impl Cx<'_, '_> {
         let caret = raw.caret;
         let mut code_line = 0;
         for (i, line) in text.split('\n').enumerate() {
-            let source = u32::try_from(start).unwrap_or(0);
+            let skip = if i > 0 {
+                winc_preview::markdown::cells::strip_quote_prefix(line, depth).0
+            } else {
+                0
+            };
+            let shown = &line[skip..];
+            let source = u32::try_from(start + skip).unwrap_or(0);
             let here = (start..=start + line.len()).contains(&caret);
             start += line.len() + 1;
             // 原文位置包含完整 CRLF，词法分析和排版使用不含行尾的文字。
             let line = line.strip_suffix('\r').unwrap_or(line);
             // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
-            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(line)));
+            let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(shown)));
             if fence && !here {
                 continue;
             }
             let piece = if fence {
                 let tokens =
-                    markdown.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, line));
-                self.code_piece(line, source, super::code::line_tokens(&tokens, 0), row)
+                    markdown.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, shown));
+                self.code_piece(shown, source, super::code::line_tokens(&tokens, 0), row)
             } else {
                 self.code_piece(
-                    line,
+                    shown,
                     source,
                     super::code::line_tokens(&tokens, i.saturating_sub(usize::from(fenced))),
                     row,

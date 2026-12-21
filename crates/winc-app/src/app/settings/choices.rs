@@ -84,6 +84,65 @@ impl App {
             // 汉字改按新的语言选字形，字体要重新加载；新字体总能加载，失败时留着原来的字体。
             let _ = self.apply_fonts();
         }
+        if winc_i18n::active_tag() != before_tag {
+            self.settings_locale_changed();
+            self.request_redraw();
+        }
+        glyph_changed
+    }
+
+    /// 按语言选择 `choice` 查找匹配的已启用插件语言包。
+    fn matching_plugin_localization(
+        &self,
+        choice: &winc_i18n::LocaleChoice,
+    ) -> Option<&crate::app::plugins::LoadedLocalization> {
+        let localizations = &self.contributions()?.localizations;
+        if localizations.is_empty() {
+            return None;
+        }
+        match choice {
+            winc_i18n::LocaleChoice::Fixed(_) => None,
+            winc_i18n::LocaleChoice::Custom(tag) => localizations
+                .iter()
+                .find(|loc| loc.id.eq_ignore_ascii_case(tag)),
+            winc_i18n::LocaleChoice::Auto => {
+                for sys in winc_i18n::Locale::system_tags() {
+                    if winc_i18n::Locale::matching(&sys).is_some() {
+                        return None;
+                    }
+                    if let Some(exact) = localizations
+                        .iter()
+                        .find(|loc| loc.id.eq_ignore_ascii_case(&sys))
+                    {
+                        return Some(exact);
+                    }
+                    let primary = sys.split('-').next().unwrap_or(&sys);
+                    if let Some(prefix) = localizations.iter().find(|loc| {
+                        loc.id
+                            .split('-')
+                            .next()
+                            .is_some_and(|p| p.eq_ignore_ascii_case(primary))
+                    }) {
+                        return Some(prefix);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// 切换界面语言并记住选择。
+    ///
+    /// 界面语言对整个进程生效，各窗口和菜单栏在下一帧使用新语言的文案；系统原生面板在下次启动时生效。
+    pub(in crate::app) fn set_locale_choice(&mut self, choice: winc_i18n::LocaleChoice) {
+        // 先同步 AppleLanguages，跟随系统时系统语言不再含上次写入的值。
+        #[cfg(target_os = "macos")]
+        if self.window.handle.is_some() {
+            crate::macos::sync_apple_languages(&choice);
+        }
+        let changed = self.config.language.as_ref() != Some(&choice);
+        self.config.language = Some(choice);
+        self.sync_active_locale();
         if changed {
             self.settings_locale_changed();
         }

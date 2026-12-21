@@ -199,7 +199,7 @@ impl App {
     /// 最后一行下方留出四成屏高的空白（[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
     /// 大纲定位到 Markdown 标题时，仅将上限补足到该标题能对齐顶部。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
-        crate::layout::editor_max_scroll(
+        winc_layout::editor_max_scroll(
             self.row_count(),
             self.scroll_track().h,
             self.fonts.line_height,
@@ -340,7 +340,7 @@ impl App {
     pub(in crate::app) fn ensure_caret_visible(&mut self) {
         let before = self.editor.active().map(|d| d.scroll_line);
         let typewriter = self.markdown_typewriter() && self.scroll.keyed;
-        self.reveal_caret();
+        self.reveal_position(self.vim_linewise_caret());
         if let Some(before) = before {
             let min = if typewriter {
                 TYPEWRITER_MIN
@@ -387,12 +387,11 @@ impl App {
             doc.reveal(selection.anchor);
             doc.reveal(selection.head);
         }
+        doc.reveal(caret);
+        let (line, col) = doc.text().pos_to_line_col(caret);
+        let row = doc.row_at(caret) as f64;
         let visible = self.visible_lines() as f64;
-        let caret_line = self
-            .editor
-            .active()
-            .map_or(0, |d| d.text().line_of(d.selection.head));
-        let top = (self.sticky_depth(caret_line) as f64).max(1.0);
+        let top = (self.sticky_depth(line) as f64).max(1.0);
         let width = self.layout.text.w;
         let pad = self.text_pad();
         let cell = self.metrics.cell;
@@ -421,7 +420,7 @@ impl App {
 
         if doc.is_wrapping() {
             doc.scroll_x = 0.0;
-            return;
+            return Some(row);
         }
         // 按列对齐的 CSV 先计算并记录当前版本的列信息，之后的换算和绘制都使用该结果。
         doc.columns(tab_width);
@@ -440,6 +439,7 @@ impl App {
         } else if caret_x > doc.scroll_x + right {
             doc.scroll_x = caret_x - right;
         }
+        Some(row)
     }
 
     /// 把当前文档的纵向和横向滚动位置限制在有效范围内；纵向上限见 [`Self::scroll_limit`]。

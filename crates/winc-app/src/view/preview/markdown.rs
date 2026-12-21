@@ -29,7 +29,8 @@ mod table;
 mod viewer;
 mod vim_caret;
 
-use code_buttons::{code_button, copied_pill, language_button};
+use code_buttons::{code_button, code_toggle_button, copied_pill, language_button};
+use outline::{draw_toc, has_outline, shows_outline};
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(crate) use code_buttons::copy_button;
@@ -399,7 +400,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.preview.markdown.height = laid.height();
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
     if app.markdown_live() && app.preview.markdown.height > area.h {
-        app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
+        app.preview.markdown.height += area.h * winc_layout::OVERSCROLL;
     }
     // 大纲定位到文末标题时，仅补足该标题到达视口顶部所需的空间。
     if let Some(top) = app.outline_heading_top(&laid) {
@@ -559,6 +560,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .copied
         .as_ref()
         .map(|(code, _)| code.clone());
+    let pill_optical = crate::view::optical_center(app, 12.0);
     let wallpaper = app.has_wallpaper();
     let md = &mut app.preview.markdown;
     let selection = md
@@ -811,6 +813,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
+                            if span.source.is_some() {
+                                for (a, b) in live_marks.into_iter().flatten() {
+                                    if a < b {
+                                        mark(from + local(a), from + local(b), p.selection, false);
+                                    }
+                                }
+                            }
                             if let Some((rope, current)) = live_matches
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
@@ -1114,7 +1123,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         if !*diagram || hovered || copied {
                             let button = copy_button(r);
                             let slot = if copied {
-                                copied_pill(frame, p, button, area)
+                                copied_pill(frame, p, button, pill_optical, area)
                             } else {
                                 button
                             };
@@ -1135,6 +1144,28 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             };
                             // 其余按钮从复制按钮起向左依次排开。
                             let mut left = slot.x;
+                            // 代码块的复制按钮左侧有「自动换行」切换按钮，点击后记住状态。
+                            if !*diagram {
+                                let wrap = Rect {
+                                    x: left - button.w - 4.0,
+                                    ..button
+                                };
+                                code_toggle_button(
+                                    frame,
+                                    p,
+                                    wrap,
+                                    area,
+                                    !app.state.markdown_code_nowrap,
+                                    icons::code_wrap,
+                                );
+                                app.hits.markdown_links.push((
+                                    wrap,
+                                    CODE_WRAP.to_owned(),
+                                    None,
+                                    None,
+                                ));
+                                left = wrap.x;
+                            }
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {
@@ -1233,7 +1264,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut chosen = None;
     for &(i, s, strip, off) in &bars {
         let scroller = &laid.blocks[i].block.scrolls[s];
-        draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        if scroller.bg.is_none() {
+            draw_table_fades(wallpaper, frame, p, scroller, strip, off, body);
+        }
         let bar = TableBar {
             key: (i, s),
             track: strip.intersect(body),
@@ -1270,6 +1303,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             align,
             tool_area,
             mouse,
+            pill_optical,
             &mut app.hits.markdown_links,
         );
     }
@@ -1477,7 +1511,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let content = app.preview.markdown.height;
     let track = app.layout.markdown_scrollbar(area);
     if let Some(rows) = app.markdown_find_marks() {
-        use crate::layout::{MARK_LANE, Ruler};
+        use winc_layout::{MARK_LANE, Ruler};
         let ruler = Ruler::new(area, content.round() as usize);
         ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
     }

@@ -27,6 +27,10 @@ impl App {
             self.ime.field_preedit.clear();
             return;
         }
+        if matches!(ime, Ime::Preedit(..) | Ime::Commit(_)) {
+            self.dismiss_hover_card();
+            self.dismiss_lsp_hover();
+        }
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, cursor) => {
@@ -39,13 +43,21 @@ impl App {
                     if !text.is_empty() && self.focus == Focus::Editor && self.markdown_live() {
                         self.start_live_editing();
                     }
+                    let starting = self.ime.preedit.is_empty() && !text.is_empty();
                     self.ime.preedit = text;
                     self.ime.field_preedit.clear();
+                    // 全选后光标可能在文末，首帧就要让组字起点和候选窗可见。
+                    if starting
+                        && let Some(doc) = self.editor.active()
+                        && let Some(sel) = self.preedit_selection(doc)
+                    {
+                        self.scroll.glide = None;
+                        self.reveal_position(Some(sel.from()));
+                    }
                 }
             }
             Ime::Commit(text) => {
-                self.ime.preedit.clear();
-                self.ime.field_preedit.clear();
+                self.ime.clear_preedit();
                 self.scroll.keyed = true;
 
                 if self.table_filter_commit(&text) {
@@ -61,14 +73,23 @@ impl App {
                     _ => {}
                 }
             }
-            Ime::Disabled => {
-                self.ime.preedit.clear();
-                self.ime.field_preedit.clear();
-            }
+            Ime::Disabled => self.ime.clear_preedit(),
             Ime::Enabled => {}
         }
 
         self.request_redraw();
+    }
+
+    /// 普通文本区中由组字暂时覆盖的选区，绘制和滚动共用同一起点。
+    pub(crate) fn preedit_selection(&self, doc: &winc_editor::Document) -> Option<Selection> {
+        (!self.preedit_at(Focus::Editor).is_empty()
+            && !doc.selection.is_empty()
+            && doc.shows_text()
+            && doc.readonly_reason().is_none()
+            && doc
+                .current_columns(doc.tab_width(self.editor.tab_width))
+                .is_none())
+        .then_some(doc.selection)
     }
 
     /// 返回输入法在组字文字 `text` 中的光标（字节偏移）。输入法要求隐藏光标，或位置不在 `text`
@@ -115,10 +136,37 @@ impl App {
             }
             Focus::Editor => self.editor.active().is_some_and(|doc| {
                 let diff = doc.diff.as_deref();
-                doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())
+                doc.edits_text()
+                    || diff.is_some_and(|v| v.editing.is_some() || v.read_caret().is_some())
             }),
             focus => focus.is_field(),
         }
+    }
+
+    /// 只向当前窗口的输入法提供正文；输入框、预览和模态提示框均不公开底下的文字。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) fn update_input_context(&self) {
+        let Some(context) = &self.ime.context else {
+            return;
+        };
+        let editor = if self.window.focused
+            && !self.window.hidden
+            && self.focus == Focus::Editor
+            && !self.settings.open
+            && !self.overlays.has_dialog()
+            && self.input.pending_chord.is_none()
+            && self.takes_text()
+            && !self.markdown_focused()
+            && !self.table_filter_open()
+        {
+            self.editor
+                .active()
+                .filter(|doc| doc.edits_text() && doc.text_editable())
+                .and_then(|doc| Some((doc.text().rope()?, doc.selection)))
+        } else {
+            None
+        };
+        context.update(editor);
     }
 
     /// 让输入法的状态与焦点一致，并把候选窗的位置（`ImeState::cursor`，逻辑像素）同步给窗口。
@@ -128,7 +176,35 @@ impl App {
     /// 像素乘以界面缩放倍数后传入。
     pub(in crate::app) fn update_ime_area(&mut self) {
         // 等待两段组合键的第二段时同样停用：第二段的字母键不进入组字。
-        let allowed = self.takes_text() && self.pending_chord.is_none();
+        let allowed = self.takes_text() && self.input.pending_chord.is_none();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let xim_handled = if let Some(window) = &self.window.handle {
+            let switched = self.ime.last_focus != Some(self.focus);
+            self.ime.last_focus = Some(self.focus);
+            let zoom = self.zoom();
+            let area = allowed.then_some(self.ime.cursor).flatten().map(|area| {
+                cpui_render::Rect::new(area.x * zoom, area.y * zoom, area.w * zoom, area.h * zoom)
+            });
+            crate::x11::xim::sync(window, allowed, area, switched)
+        } else {
+            false
+        };
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        let xim_handled = false;
+
+        if !allowed {
+            if !self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty() {
+                self.request_redraw();
+            }
+            self.ime.clear_preedit();
+        }
+        if xim_handled {
+            // 保持 winit 侧缓存为空：若 XIM 连接中途断开并回退到 winit，下一帧会重新启用并定位。
+            self.ime.allowed = None;
+            self.ime.last_area = None;
+            return;
+        }
+
         if self.ime.allowed != Some(allowed)
             && let Some(window) = &self.window.handle
         {
@@ -137,10 +213,8 @@ impl App {
             // 重新启用后再告知一次候选窗的位置。
             self.ime.last_area = None;
         }
-        if !allowed && !(self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty()) {
-            self.ime.preedit.clear();
-            self.ime.field_preedit.clear();
-            self.request_redraw();
+        if !allowed {
+            return;
         }
         if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
             && self.ime.last_area != Some(area)
@@ -156,11 +230,37 @@ impl App {
             crate::windows::set_ime_composition_position(window, position);
         }
     }
+
+    /// 收取 X11 XIM 产生的输入法事件（组字与提交）并交给 [`App::on_ime`]。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) fn poll_xim(&mut self) {
+        let Some(window) = self.window.handle.clone() else {
+            return;
+        };
+        for ime in crate::x11::xim::take_text(&window) {
+            self.on_ime(ime);
+        }
+    }
+
+    /// 轮询 X11 XIM 连接以接收无按键事件伴随的提交（例如鼠标点击候选词）。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) fn xim_tick(&mut self, now: Instant) -> Option<Instant> {
+        if crate::x11::xim::poll() {
+            self.poll_xim();
+        }
+        crate::x11::xim::active().then_some(now + crate::x11::xim::POLL)
+    }
 }
 
 /// 输入法的状态：正在组字的文字，以及候选框的定位。
 #[derive(Default)]
 pub struct ImeState {
+    /// 供当前窗口的输入法查询的文档快照。
+    #[cfg(target_os = "macos")]
+    pub(in crate::app) context: Option<std::rc::Rc<crate::macos::InputContext>>,
+    /// 上一次同步 X11 XIM 时的焦点区域，用于切换输入框时重置组字。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) last_focus: Option<Focus>,
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
     /// 输入框中输入法正在组字的文字。
@@ -174,4 +274,12 @@ pub struct ImeState {
     pub(in crate::app) last_area: Option<cpui_render::Rect>,
     /// 上一次告知窗口的输入法是否启用，尚未告知时为 `None`。
     pub(in crate::app) allowed: Option<bool>,
+}
+
+impl ImeState {
+    fn clear_preedit(&mut self) {
+        self.preedit.clear();
+        self.field_preedit.clear();
+        self.preedit_cursor = None;
+    }
 }

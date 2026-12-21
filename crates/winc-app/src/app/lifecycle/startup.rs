@@ -59,6 +59,7 @@ impl App {
             editor,
             terminal: terminal::TerminalPanel::default(),
             run: terminal::run::RunConfigs::default(),
+            debug: Default::default(),
             remote_projects: Default::default(),
             store: crate::app::settings::Store {
                 problems: Vec::new(),
@@ -70,17 +71,19 @@ impl App {
             },
             config,
             plugins: None,
-            plugin_command_runs: Default::default(),
-            plugin_secrets: Default::default(),
-            theme_choice,
+            plugin_runtime: Default::default(),
             state: State::default(),
             lsp: Default::default(),
             backup: backup::BackupState::default(),
             opened_terminal: None,
             one_off: Default::default(),
             palette,
-            themes,
-            themes_edited_at: None,
+            appearance: lifecycle::appearance::AppearanceState {
+                theme_choice,
+                themes,
+                themes_edited_at: None,
+                wallpaper: Default::default(),
+            },
             fonts,
             metrics,
             focus: Focus::Editor,
@@ -105,7 +108,7 @@ impl App {
                 text_drag_doc: None,
                 cursor_inside: false,
             },
-            touch: Default::default(),
+            input: Default::default(),
             window: Default::default(),
             blink: Default::default(),
             ime: Default::default(),
@@ -116,7 +119,7 @@ impl App {
             diff: Default::default(),
             status: Default::default(),
             caches: crate::app::editor::EditorCaches {
-                sticky_cache: None,
+                sticky_cache: std::collections::HashMap::new(),
                 wraps: Arc::default(),
                 compares: Default::default(),
                 minimap: Default::default(),
@@ -124,7 +127,7 @@ impl App {
                 line_widths: ((winc_editor::DocumentId(0), 0, 0, 0), Default::default()),
                 ruler_cache: None,
                 highlight_pending: false,
-                brace_cache: None,
+                brace_cache: std::collections::HashMap::new(),
             },
             preview: crate::app::preview::PreviewState {
                 picture_cache: None,
@@ -152,13 +155,14 @@ impl App {
                 dialog_card: Default::default(),
                 alert_card: Default::default(),
                 search_card: Default::default(),
+                menu_card: Default::default(),
+                plugin_card: Default::default(),
                 module_fx: Default::default(),
                 fold_motion: None,
                 diff_fold: None,
                 caret_motion: None,
             },
             release_notes: Default::default(),
-            wallpaper: Default::default(),
             key_path: Default::default(),
             panels: crate::app::workspace::Panels {
                 tree: Default::default(),
@@ -197,12 +201,15 @@ impl App {
                 picker: Default::default(),
                 context_menu: None,
                 menu_button: None,
+                #[cfg(target_os = "macos")]
+                native_menu: None,
+                #[cfg(target_os = "macos")]
+                next_native_menu: 0,
                 tooltip: Default::default(),
                 color_picker: None,
                 swatch_hits: Default::default(),
             },
             text_content_w: 0.0,
-            preview_tab: None,
             startup_file: None,
             clipboard: Default::default(),
             snippet: None,
@@ -228,12 +235,14 @@ impl App {
                 solo: false,
                 open_alone: None,
                 project_offer: None,
+                project_icon: Default::default(),
                 changes_due: None,
                 rereads: Default::default(),
                 saves: Default::default(),
                 loads: Default::default(),
                 file_work: Default::default(),
                 compares: Default::default(),
+                related: None,
                 ordered: None,
             },
             history: crate::app::workspace::History {
@@ -242,8 +251,6 @@ impl App {
                 commands: Vec::new(),
                 closed: Vec::new(),
             },
-            pending_chord: None,
-            taps: Default::default(),
             setup: Default::default(),
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
@@ -275,6 +282,7 @@ impl App {
                 window_diagnostics: None,
                 presented: 0,
                 dirty: true,
+                incremental: Default::default(),
                 after_paint: None,
             },
             link: crate::app::lifecycle::AppLink {
@@ -301,7 +309,9 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
+        app.load_changelists_from_state();
         app.prepare_remote_servers(true);
+        app.refresh_project_icon();
         app
     }
 

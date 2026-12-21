@@ -95,7 +95,12 @@ impl App {
         if self.tab_switch.list.is_some() {
             return;
         }
-        let Some(id) = self.editor.active().map(|d| d.id) else {
+        let Some(id) = self
+            .editor
+            .active
+            .filter(|&index| index < self.editor.tab_count())
+            .map(|index| self.editor.documents[index].id)
+        else {
             return;
         };
         let recent = &mut self.tab_switch.recent;
@@ -239,8 +244,9 @@ impl App {
     fn switch_key(&self, key: &Key, event: &winit::event::KeyEvent) -> Option<bool> {
         let base = self.key_base(event);
         let stroke = self.stroke_of(key, &base, event.physical_key, event.location)?;
-        let table = keymap::current();
-        let Lookup::Run(actions) = keymap::lookup(&table, stroke, None, Context::Editor) else {
+        let table = winc_keymap::current();
+        let Lookup::Run(actions) = winc_keymap::lookup(&table, stroke, None, Context::Editor)
+        else {
             return None;
         };
         actions.iter().find_map(|action| match action {

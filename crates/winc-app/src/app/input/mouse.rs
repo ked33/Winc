@@ -25,11 +25,11 @@ use crate::app::{
     App, Click, DOUBLE_CLICK, Drag, Focus, Hover, MenuCommand, TreeDrag, WindowControl,
     resize_cursor, tree_max_scroll,
 };
-use crate::layout::{
+use winc_layout::{
     RowAction, Scrollbar, SettingControl, SettingsPart, SidebarView, hit, hscrollbar_thumb,
     scroll_for_thumb, scrollbar_thumb, settings_thumb, settings_track,
 };
-use crate::theme::*;
+use winc_theme::*;
 
 /// 触控板调整字号时，每调整一档所需的滚动距离（逻辑像素）。
 ///
@@ -86,6 +86,7 @@ impl App {
         }
         if button == MouseButton::Left {
             self.release_tree_item();
+            self.release_commit_item();
             self.release_tab();
         }
 
@@ -96,9 +97,7 @@ impl App {
         {
             // 固定的标签上左键点图钉是取消固定。
             if button == MouseButton::Left && self.editor.documents[index].is_pinned() {
-                self.editor.pin_tab(index, false);
-                self.relayout();
-                self.request_redraw();
+                self.pin_tabs(&[index], false);
             } else {
                 self.tabs.width_lock = (!self.tabs.layout.wrapped)
                     .then(|| self.tabs.widths.get(index).map(|&w| (index, w)))
@@ -228,15 +227,27 @@ impl App {
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let pixels = matches!(delta, MouseScrollDelta::PixelDelta(_));
-        let over_tip = !self.covered_by_overlay(x, y) && self.lsp_tip_scrolls_at(x, y);
+        let covered = self.covered_by_overlay(x, y);
+        let tip = if covered { None } else { self.lsp_tip_at(x, y) };
+        let scrollable = tip.is_some_and(|i| self.hits.lsp_tips[i].max_scroll() > 0.0);
         if fresh {
-            self.scroll.wheel.on_tip = over_tip;
+            self.scroll.wheel.on_tip = scrollable;
         }
-        if over_tip && (!pixels || self.scroll.wheel.on_tip) && self.lsp_tip_wheel(delta) {
+        if let Some(i) = tip {
+            if scrollable && (!pixels || self.scroll.wheel.on_tip) {
+                self.lsp_tip_wheel(i, delta);
+            }
+            return;
+        }
+        // 诊断卡片和追溯卡片也接收滚轮，避免滚动下方的编辑区。
+        if !covered
+            && ((self.hits.lsp_diagnostic_card).is_some_and(|card| card.zone.contains(x, y))
+                || (self.hits.blame_card).is_some_and(|card| card.card.contains(x, y)))
+        {
             return;
         }
         self.dismiss_hover_card();
-        if self.git.log.refs_popover.is_some() && !self.covered_by_overlay(x, y) {
+        if self.git.log.refs_popover.is_some() && !covered {
             let dy = match delta {
                 MouseScrollDelta::LineDelta(_, lines) => lines * 3.0 * crate::app::PICKER_ROW,
                 MouseScrollDelta::PixelDelta(p) => {
@@ -253,7 +264,7 @@ impl App {
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
         let search =
             self.search_dialog_part_at(x, y).is_some() || self.docked_part_at(x, y).is_some();
-        if search && !self.covered_by_overlay(x, y) {
+        if search && !covered {
             let (dx, dy) = match delta {
                 MouseScrollDelta::LineDelta(cols, lines) => {
                     let line = 3.0 * crate::app::PICKER_ROW;
@@ -330,7 +341,7 @@ impl App {
             Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
             Target::Picture => Some(Zoomed::Picture),
             Target::MarkdownText(_) => Some(Zoomed::Markdown),
-            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
+            Target::Editor | Target::Gutter | Target::Breakpoint(_) => Some(Zoomed::Editor),
             Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
             _ => None,
         };
@@ -389,7 +400,7 @@ impl App {
         match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
             Target::MarkdownText(_) => Some(Zoomed::Markdown),
             Target::Editor if self.on_pdf_body() => None,
-            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
+            Target::Editor | Target::Gutter | Target::Breakpoint(_) => Some(Zoomed::Editor),
             Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
             _ => None,
         }
@@ -432,7 +443,7 @@ impl App {
             Zoomed::Editor | Zoomed::Terminal | Zoomed::Markdown => {}
         }
         if zoomed == Zoomed::Markdown {
-            self.settings_adjust(crate::layout::Setting::MarkdownSize, up);
+            self.settings_adjust(winc_layout::Setting::MarkdownSize, up);
             return;
         }
         if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {

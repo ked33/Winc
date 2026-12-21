@@ -11,6 +11,22 @@ impl App {
             MenuCommand::PluginContribution(index) => {
                 MenuLabel::plain(self.plugin_menu_title(index))
             }
+            MenuCommand::Locale(i) => MenuLabel::plain(
+                self.locale_choices()
+                    .get(i)
+                    .map(|(_, label)| label.as_str())
+                    .unwrap_or_default(),
+            ),
+            MenuCommand::CommitChangelistMove(Some(id)) => {
+                let name = self
+                    .git
+                    .root
+                    .as_deref()
+                    .and_then(|r| self.git.commit.repo_changelists(r))
+                    .and_then(|c| c.list(id))
+                    .map_or("", |l| l.name.as_str());
+                MenuLabel::plain(name)
+            }
             MenuCommand::PluginButton(index) => MenuLabel::plain(&self.plugin_button_title(index)),
             MenuCommand::Language(index)
             | MenuCommand::UseLanguage(index)
@@ -47,6 +63,14 @@ impl App {
                 MenuLabel::plain(label.unwrap_or(""))
             }
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
+            MenuCommand::OutlineItem(i) => match self.panels.outline.items.get(i) {
+                Some(symbol) => {
+                    let indent = "  ".repeat(symbol.depth);
+                    MenuLabel::plain(&format!("{indent}{}", symbol.name))
+                }
+                None => MenuLabel::plain(""),
+            },
+            MenuCommand::OutlineEmpty => MenuLabel::plain(self.outline_empty_message()),
             // 块把手菜单里的各项：标题随操作而定。
             MenuCommand::MarkdownBlock(op) => MenuLabel::plain(op.label()),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
@@ -68,9 +92,13 @@ impl App {
                     .get(i)
                     .map_or("", |source| &source.name),
             ),
-            MenuCommand::NamedTheme(dark, i) => {
-                MenuLabel::plain(self.themes.list(dark).get(i).map_or("", ThemeEntry::name))
-            }
+            MenuCommand::NamedTheme(dark, i) => MenuLabel::plain(
+                self.appearance
+                    .themes
+                    .list(dark)
+                    .get(i)
+                    .map_or("", ThemeEntry::name),
+            ),
             MenuCommand::ImportKeymap(i) => {
                 let source = self.settings.import_sources.get(i);
                 let name = source.map_or("", |s| s.name.as_str());
@@ -78,6 +106,23 @@ impl App {
                     title: t!("settings-keys-import-from", name = name),
                     subtitle: None,
                     tooltip: source.map(|s| winc_editor::display_path(&s.dir, None)),
+                }
+            }
+            MenuCommand::DebugSelect(i) => {
+                let entry = self.debug_choices().into_iter().nth(i);
+                let (name, subtitle) = entry.map_or_else(Default::default, |entry| {
+                    let name = self.debug_label(&entry);
+                    let subtitle = if entry.file {
+                        t!("debug-menu-file", kind = entry.config.adapter)
+                    } else {
+                        entry.config.adapter
+                    };
+                    (name, subtitle)
+                });
+                MenuLabel {
+                    title: name,
+                    subtitle: Some(subtitle),
+                    tooltip: None,
                 }
             }
             MenuCommand::RunSelect(i) => {
@@ -153,7 +198,11 @@ impl App {
                 }
             }
             MenuCommand::NewTerminalShell(i) | MenuCommand::NewEditorTerminalShell(i) => {
-                let shell = self.terminal_shell_list().into_iter().nth(i);
+                let shells = match command {
+                    MenuCommand::NewTerminalShell(_) => self.terminal_menu_shells(),
+                    _ => self.terminal_shell_list(),
+                };
+                let shell = shells.into_iter().nth(i);
                 MenuLabel {
                     title: shell.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
                     subtitle: shell.map(|s| s.command),
@@ -233,13 +282,20 @@ impl App {
             }
             MenuCommand::ToolAuto | MenuCommand::ToolPreset(_) => self.tool_label(command),
             MenuCommand::LspServerChoice(i) => self.lsp_server_label(i),
-            MenuCommand::LspLogOf(i) => match &self.overlays.context_menu {
-                Some(ContextMenu {
+            MenuCommand::LspInfo(i) | MenuCommand::LspLogOf(i) => {
+                let Some(ContextMenu {
                     target: MenuTarget::Lsp(id),
                     ..
-                }) => self.lsp_log_label(*id, i),
-                _ => MenuLabel::plain(""),
-            },
+                }) = &self.overlays.context_menu
+                else {
+                    return MenuLabel::plain("");
+                };
+                if matches!(command, MenuCommand::LspInfo(_)) {
+                    self.lsp_info_label(*id, i)
+                } else {
+                    self.lsp_log_label(*id, i)
+                }
+            }
             MenuCommand::LogSquashCommits => {
                 let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
                 let count = match target {
@@ -271,9 +327,9 @@ impl App {
             MenuCommand::FormRemote(i) => {
                 MenuLabel::plain(self.git.remotes.get(i).map_or("", String::as_str))
             }
-            MenuCommand::LogAuthor(1..)
-            | MenuCommand::LogSince(1..)
-            | MenuCommand::LogPath(1..) => MenuLabel::plain(&self.log_filter_label(command)),
+            MenuCommand::LogSince(days @ 1..) => {
+                MenuLabel::plain(&crate::app::git::log::since_label(days))
+            }
             MenuCommand::GitBranch(..)
             | MenuCommand::GitFetch
             | MenuCommand::GitPush
@@ -281,7 +337,17 @@ impl App {
             | MenuCommand::GitPullRebase
             | MenuCommand::GitPullMerge
             | MenuCommand::GitContinue
-            | MenuCommand::GitAbort => self.git_label(command),
+            | MenuCommand::GitAbort => {
+                // 文件树和提交视图多仓库标题行上的同步菜单可能作用于子仓，不套用当前主仓的分支副标题。
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::Tree(_) | MenuTarget::Repository(_))
+                ) {
+                    MenuLabel::plain(command.label())
+                } else {
+                    self.git_label(command)
+                }
+            }
             _ => MenuLabel::plain(command.label()),
         }
     }
@@ -325,7 +391,11 @@ impl App {
                 }
             }
             _ => {
-                let branch = self.current_branch_label();
+                let branch = if in_log && self.active_log_root() != self.git.root.as_deref() {
+                    "HEAD".to_owned()
+                } else {
+                    self.current_branch_label()
+                };
                 MenuLabel::plain(&t!("menu-log-cherry-pick-onto", branch = branch))
             }
         }
@@ -358,6 +428,10 @@ impl App {
                     None => command.label().to_owned(),
                 }
             }
+            MenuCommand::GitBranch(BranchOp::ToggleFavorite, i) => match self.git.branches.get(i) {
+                Some(b) if self.is_favorite_branch(b) => t!("git-branch-unfavorite").to_owned(),
+                _ => t!("git-branch-favorite").to_owned(),
+            },
             MenuCommand::GitContinue | MenuCommand::GitAbort => {
                 use winc_editor::git::Operation;
                 let operation = self.git.status.as_ref().and_then(|s| s.operation);

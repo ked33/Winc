@@ -71,7 +71,7 @@ fn auto_save_writes_on_switching_tabs_and_leaving_the_window() {
     assert!(notice.contains("已从磁盘上删除"), "{notice}");
     app.auto_save(&ids);
     assert!(app.notices.is_empty());
-    assert!(app.run_action(crate::keymap::Action::Save));
+    assert!(app.run_action(winc_keymap::Action::Save));
     assert!(b.exists());
 
     // 从未保存的新文档不自动保存：该文档没有路径，且自动保存不会弹出「另存为」。
@@ -214,4 +214,68 @@ fn zero_width_find_advances_after_replace_and_selects_carets() {
     let (points, _) = doc.selections();
     assert_eq!(points, [5, 10, 16].map(winc_core::Selection::point));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn ime_replaces_the_selection_only_on_commit() {
+    use winit::event::Ime;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.txt");
+    std::fs::write(&path, "你好，世界").unwrap();
+    let mut app = app_with(&path, false);
+    app.focus = Focus::Editor;
+    app.config.auto_save = Some(winc_config::AutoSave::AfterDelay);
+    let selection = Selection::new(5, 3);
+    app.editor.active_mut().unwrap().selection = selection;
+    let preedit = || Ime::Preedit("zhong".into(), Some((5, 5)));
+    app.on_ime(preedit());
+    if let Some(due) = app.auto_save_tick(Instant::now()) {
+        app.auto_save_tick(due);
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "你好，世界");
+    app.on_ime(Ime::Disabled);
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.selection, selection);
+
+    app.on_ime(preedit());
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("中国".into()));
+    assert_eq!(text(&app), "你好，中国");
+    app.run(Command::Undo);
+    assert_eq!(text(&app), "你好，世界");
+}
+
+#[test]
+fn modal_alert_suspends_composition_until_dismissed() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = blank_app(false);
+    app.new_file();
+    app.on_ime(Ime::Preedit("n".into(), Some((1, 1))));
+    assert!(app.show_confirm("Discard changes?", "", "Discard", |_| None));
+    assert!(!app.takes_text());
+    assert!(app.ime.preedit.is_empty());
+    app.on_ime(Ime::Commit("你".into()));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(app.takes_text());
+    app.on_ime(Ime::Commit("好".into()));
+    assert_eq!(text(&app), "好");
+}
+
+#[test]
+fn ime_reveals_the_start_of_an_offscreen_selection() {
+    use winit::event::Ime;
+
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(Command::Insert("内容\n".repeat(160)));
+    app.run(Command::SelectAll);
+    assert!(app.editor.active().unwrap().scroll_line > 0.0);
+    app.on_ime(Ime::Preedit("zhong".into(), Some((5, 5))));
+    paint(&mut app);
+    let cursor = app.ime.cursor.unwrap();
+    assert!(app.layout.text.contains(cursor.x, cursor.y));
 }

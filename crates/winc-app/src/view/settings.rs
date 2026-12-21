@@ -5,6 +5,10 @@
 
 mod keys;
 mod plugins;
+mod themes;
+
+pub(crate) use plugins::CachedMdLayout;
+use themes::{draw_icon_grid, draw_theme_grid};
 
 use std::borrow::Cow;
 
@@ -14,13 +18,13 @@ use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
-use crate::layout::{
-    ActionButton, ICON_MARGIN, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl,
-    SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES,
-    icon_thumb, icon_tile, settings_thumb, theme_segment, theme_thumb, theme_tile,
-};
 use winc_config::ThemeChoice;
 use winc_i18n::t;
+use winc_layout::{
+    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
+    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
+    theme_segment,
+};
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
 fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
@@ -152,6 +156,13 @@ fn draw_dialog_contents(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsL
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout.body)
+    } else if let Some(split) = &layout.plugin_split {
+        if split.list.w > 0.0 || split.detail.w > 0.0 {
+            plugins::draw_split_body(app, frame, layout, split)
+        } else {
+            plugins::draw_tab_bar(app, frame, layout, split);
+            frame.within(split.content, |frame| draw_body(app, frame, layout))
+        }
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
@@ -351,7 +362,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     // 「关于」页最下方的版权与许可声明：小号淡色，居中；放不下时在末尾截短。
     if let Some(line) = layout.footer {
         let size = app.fonts.ui_small;
-        let text = crate::layout::legal_line();
+        let text = winc_layout::legal_line();
         let text = ellipsize(frame, &text, size, line.w);
         let w = frame.measure(Font::ui(size), &text);
         let x = (line.x + (line.w - w) / 2.0).round();
@@ -431,6 +442,12 @@ fn draw_row(
             .editor
             .find_language(id)
             .map_or(id, |language| language.name),
+        Setting::GitTrustedRepo(i) => app
+            .settings
+            .listed
+            .git_trusted_repos
+            .get(i)
+            .map_or("", |(name, _)| name.as_str()),
         _ => plugin_value.map_or_else(|| row.setting.label(), |value| value.title.as_str()),
     };
     let indent = if searching && plugin_value.is_some() {
@@ -439,7 +456,7 @@ fn draw_row(
         0.0
     };
     let x = row.row.x + SETTINGS_INSET + indent;
-    let room = (crate::layout::description_room(row.row, row.control) - indent).max(0.0);
+    let room = (winc_layout::description_room(row.row, row.control) - indent).max(0.0);
     let plugin_reset =
         !searching && plugin_value.is_some() && app.settings.changed.contains(&row.setting);
     let reset_room = if plugin_reset {
@@ -559,8 +576,7 @@ fn draw_row(
                     );
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(Font::ui(size), s);
-                    let lines =
-                        crate::layout::description_lines(setting, &text, room, &mut measure);
+                    let lines = winc_layout::description_lines(setting, &text, room, &mut measure);
                     let last = lines.len().saturating_sub(1);
                     for (i, line) in lines.into_iter().enumerate() {
                         let line = if i == last {
@@ -638,7 +654,7 @@ fn draw_row(
             None
         }
         SettingControl::Button if row.setting == Setting::KeyMatches => {
-            let count = crate::keymap::count_matches(app.settings.search.text());
+            let count = winc_keymap::count_matches(app.settings.search.text());
             let label = t!("settings-key-matches-show", count = count);
             let role = ButtonRole::Normal;
             draw_action_button(app, frame, row.control, &label, role, true, hovered);
@@ -647,13 +663,22 @@ fn draw_row(
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings | Setting::ImportSettings
+                Setting::OpenConfig
+                    | Setting::DefaultApps
+                    | Setting::ExportSettings
+                    | Setting::ImportSettings
+                    | Setting::GitTrustedRepo(_)
+                    | Setting::GitClearTrustedRepos
             ) =>
         {
-            let label = if row.setting == Setting::ExportSettings {
-                t!("settings-export-button")
-            } else {
-                t!("settings-import-button")
+            let label = match row.setting {
+                Setting::OpenConfig => t!("settings-open-config-button"),
+                Setting::DefaultApps => t!("settings-default-apps-button"),
+                Setting::ExportSettings => t!("settings-export-button"),
+                Setting::ImportSettings => t!("settings-import-button"),
+                Setting::GitTrustedRepo(_) => t!("settings-git-trust-revoke"),
+                Setting::GitClearTrustedRepos => t!("settings-git-trust-clear-button"),
+                _ => "",
             };
             draw_action_button(
                 app,
@@ -752,7 +777,7 @@ fn draw_import_preview(
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
-    theme: &crate::theme::vscode::Import,
+    theme: &winc_theme::vscode::Import,
 ) {
     let p = &theme.palette;
     let area = row.inset(SETTINGS_INSET, 4.0);
@@ -853,13 +878,13 @@ fn draw_reset(
 
 /// 绘制「关于」页的链接：右对齐的显示名后跟外链箭头；在应用内打开的更新日志后跟朝右的箭头。
 ///
-/// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
+/// 悬停时只在内容处铺悬停底色（[`winc_layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &*app.palette;
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
+    let text = winc_layout::about_value(row.setting).unwrap_or_default();
     let text_w = frame.measure(Font::ui(app.fonts.ui), &text);
-    let icon_w = crate::layout::LINK_ICON_W;
-    let area = crate::layout::value_area(row.control, text_w + icon_w);
+    let icon_w = winc_layout::LINK_ICON_W;
+    let area = winc_layout::value_area(row.control, text_w + icon_w);
     if app.settings.hover == Some(SettingsPart::Link(row.setting)) {
         frame.rect_clipped(area, RADIUS_ROW, p.hover, clip);
     }
@@ -905,12 +930,12 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
 
     // 名称比界面文字大 7 点，随界面字号一同缩放。
     let name_size = app.fonts.ui + 7.0;
-    let name = crate::layout::PRODUCT_NAME;
+    let name = winc_layout::PRODUCT_NAME;
     let w = frame.measure(Font::ui(name_size), name);
     let x = (parts.name.x + (parts.name.w - w) / 2.0).round();
     label(frame, app, name_size, (x, parts.name), name, p.text, clip);
 
-    let text = crate::layout::version_line();
+    let text = winc_layout::version_line();
     let w = frame.measure(Font::ui(app.fonts.ui), &text);
     let area = parts.version_area(w);
     if app.settings.hover == Some(SettingsPart::Copy(row.setting)) {
@@ -1205,7 +1230,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     };
     // 字体和路径输入框的文字不进入右端的按钮。
     let area = if font || browse {
-        let button = crate::layout::font_menu_button(rect);
+        let button = winc_layout::font_menu_button(rect);
         Rect::new(
             rect.x + 10.0,
             rect.y,
@@ -1224,7 +1249,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             icons::up_down(frame, arrows, app.palette.text_dim, clip);
         }
         if browse {
-            let button = crate::layout::font_menu_button(rect);
+            let button = winc_layout::font_menu_button(rect);
             let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
             icons::more(frame, center, app.palette.text_dim, clip);
         }
@@ -1249,7 +1274,7 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         };
         app.settings.editing = Some((setting, field));
         if on_menu {
-            let button = crate::layout::font_menu_button(rect);
+            let button = winc_layout::font_menu_button(rect);
             frame.rect_clipped(button, RADIUS_ROW, p.hover, clip);
         }
         draw_arrows(app, frame);
@@ -1362,7 +1387,7 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let track = row.control;
     // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
     let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
-    let slot = index(app.theme_choice)
+    let slot = index(app.appearance.theme_choice)
         .map(|i| theme_segment(track, i))
         .map(|to| match app.settings.mode_slide {
             Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
@@ -1380,7 +1405,7 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     for (i, &(choice, label)) in THEME_CHOICES.iter().enumerate() {
         let label = label();
         let segment = theme_segment(track, i);
-        let selected = app.theme_choice == choice;
+        let selected = app.appearance.theme_choice == choice;
         let hovered = app.settings.hover == Some(SettingsPart::Theme(choice));
         if hovered && !selected {
             frame.rect_clipped(segment, RADIUS_ROW, p.hover, clip);

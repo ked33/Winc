@@ -390,9 +390,16 @@ impl App {
     fn wheel_step_for(&self, _target: ScrollTarget, _from_touchpad: bool) -> (f32, f32) {
         let (x, y) = self.pointer.mouse;
         if self.terminal_contains(x, y) {
+            let lines = if self.scroll_target_at(x, y) == ScrollTarget::Terminal
+                && self.terminal_reports_mouse_at(x, y)
+            {
+                1.0
+            } else {
+                3.0
+            };
             return (
-                self.metrics.terminal_cell * 3.0,
-                self.fonts.terminal_line_height * 3.0,
+                self.metrics.terminal_cell * lines,
+                self.fonts.terminal_line_height * lines,
             );
         }
         // if self.wsp_percent_scroll_applies(target, from_touchpad)
