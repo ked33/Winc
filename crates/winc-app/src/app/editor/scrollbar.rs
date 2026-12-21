@@ -225,7 +225,7 @@ pub(crate) const PANE_AREAS: [ScrollArea; 11] = [
 ];
 
 /// 各区域滚动条的可见范围和交互颜色状态。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Scrollbars {
     reveals: [Reveal; ScrollArea::ALL.len()],
     /// 鼠标所在的边缘命中区，仅控制颜色，滚动条仍常驻显示。

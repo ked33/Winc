@@ -453,12 +453,12 @@ impl App {
         if !viewing_image && self.focus == Focus::Editor && self.markdown_live() {
             self.parse_markdown_inline();
         }
-        let table = keymap::current();
+        let table = winc_keymap::current();
 
         // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
         if !viewing_image
             && self.focus == Focus::Terminal
-            && self.pending_chord.is_some()
+            && self.input.pending_chord.is_some()
             && (!self.terminal_at_prompt()
                 || self.config.terminal_application_priority == Some(true))
         {
@@ -523,13 +523,13 @@ impl App {
             Lookup::Run(actions) => {
                 // 新增的通用插行让出 Markdown 原有的命令回车；用户另绑的命令和组合键照常执行。
                 let command = if cfg!(target_os = "macos") {
-                    keymap::Mods::META
+                    winc_keymap::Mods::META
                 } else {
-                    keymap::Mods::CTRL
+                    winc_keymap::Mods::CTRL
                 };
                 let native_enter = actions.contains(&Action::InsertLineBelow)
                     && self.focus == Focus::Editor
-                    && stroke.key == keymap::KeyCode::Enter
+                    && stroke.key == winc_keymap::KeyCode::Enter
                     && stroke.mods == command
                     && self.live_command_enter_available();
                 actions.into_iter().any(|action| {

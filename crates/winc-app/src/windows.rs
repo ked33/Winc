@@ -16,6 +16,7 @@ mod dpi;
 #[cfg_attr(test, allow(dead_code))]
 mod drag;
 mod file_dialog;
+mod file_drop;
 mod first_frame;
 mod jump_list;
 mod pointer;
@@ -40,6 +41,7 @@ pub use drag::drag_files;
 pub use file_dialog::{
     DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
 };
+pub use file_drop::{FileDrag, FileDrop};
 pub(crate) use first_frame::FirstFrame;
 pub use jump_list::sync_jump_list;
 pub use pointer::{middle_mouse_held, mouse_location, topmost_at_cursor, wheel_from_touchpad};
