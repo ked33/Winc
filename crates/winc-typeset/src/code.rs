@@ -219,7 +219,10 @@ impl CodeWork {
             return None;
         }
         let number_count = layout.numbers.len();
-        out.splice(layout.background..layout.background, std::mem::take(&mut layout.numbers));
+        out.splice(
+            layout.background..layout.background,
+            std::mem::take(&mut layout.numbers),
+        );
         let mut rect = cx.code_footer(Rect::new(x, y, width, layout.top - y));
         out.insert(
             layout.background,
@@ -239,7 +242,10 @@ impl CodeWork {
                 cx.colors.code_block,
                 scrolls,
             );
-            if let Item::Fill { rect: background, .. } = &mut out[layout.background] {
+            if let Item::Fill {
+                rect: background, ..
+            } = &mut out[layout.background]
+            {
                 *background = rect;
             }
         }
@@ -313,18 +319,8 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let mut work = CodeWork::new();
         loop {
-            let next = work.step_parts(
-                self,
-                lang,
-                text,
-                map,
-                x,
-                y,
-                width,
-                force_open,
-                out,
-                scrolls,
-            );
+            let next =
+                work.step_parts(self, lang, text, map, x, y, width, force_open, out, scrolls);
             if let Some(flow) = next {
                 return flow;
             }

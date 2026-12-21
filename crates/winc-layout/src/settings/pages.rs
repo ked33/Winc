@@ -704,7 +704,8 @@ impl Setting {
             | S::MiddleButtonAutoScroll
             | S::MiddleButtonScrollSensitivity
             | S::AltWheelAcceleration
-            | S::WheelScrollDistance => SettingsPage::Editor,
+            | S::WheelScrollDistance
+            | S::InsertSpaces => SettingsPage::Editor,
             S::MarkdownMinimap
             | S::MarkdownToc
             | S::MarkdownDiagnostics
@@ -769,7 +770,8 @@ impl Setting {
             | S::TabMaxWidth
             | S::CloseTabOnDoubleClick
             | S::NewFileOnDoubleClick
-            | S::MaxTabs => SettingsPage::Files,
+            | S::MaxTabs
+            | S::RenameOnTabClick => SettingsPage::Files,
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
