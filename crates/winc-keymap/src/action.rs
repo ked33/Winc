@@ -57,6 +57,10 @@ pub enum Action {
     EditProjectSnippets,
 
     NewFile,
+    /// 在文件树选中的目录或当前文件目录中新建文件。
+    NewFileInCurrentFolder,
+    /// 在工作区根目录中新建文件。
+    NewFileInRoot,
     OpenWithDefaultApp,
     NewWindow,
     /// 从磁盘重新加载：重新扫描打开的目录，按磁盘核对已打开的文档，重启中断的监视。
@@ -95,8 +99,6 @@ pub enum Action {
     CloseTabsRight,
     CloseSavedTabs,
     CloseAllTabs,
-    /// 固定或取消固定当前标签。
-    TogglePinTab,
     ReopenClosed,
     NextTab,
     PreviousTab,

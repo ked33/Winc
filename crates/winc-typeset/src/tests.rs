@@ -98,6 +98,7 @@ fn lay_sized_raw_in(
             cell: None,
             preedit: false,
             line_numbers: false,
+            code_wrap: true,
             tall: f32::INFINITY,
             repeat: 0,
             toggles: HashMap::new(),
@@ -690,13 +691,13 @@ fn fenced_aliases_highlight_code_and_preserve_multiline_lexer_state() {
 #[test]
 fn the_code_of_a_fenced_block_is_the_text_between_its_fences() {
     assert_eq!(
-        fenced_code("```rust\nfn a() {}\n\nfn b() {}\n```"),
+        fenced_code_in("```rust\nfn a() {}\n\nfn b() {}\n```", 0).as_ref(),
         "fn a() {}\n\nfn b() {}"
     );
     // 还没有结尾围栏：到末尾为止。
-    assert_eq!(fenced_code("```\nlet x = 1;"), "let x = 1;");
+    assert_eq!(fenced_code_in("```\nlet x = 1;", 0).as_ref(), "let x = 1;");
     for empty in ["```", "```\n```", "```\n"] {
-        assert_eq!(fenced_code(empty), "", "{empty:?}");
+        assert_eq!(fenced_code_in(empty, 0).as_ref(), "", "{empty:?}");
     }
 }
 
@@ -812,6 +813,7 @@ fn folded_code_blocks_keep_the_toolbar_and_first_line() {
             cell: None,
             preedit: false,
             line_numbers: true,
+            code_wrap: true,
             tall: f32::INFINITY,
             repeat: 0,
             toggles: HashMap::new(),
@@ -847,7 +849,7 @@ fn folded_code_blocks_keep_the_toolbar_and_first_line() {
     assert_eq!(code_copy_button(folded_rect), copy_btn);
     assert!(folded_h < *expanded_h);
     assert_eq!(folded_h, folded_rect.h);
-    assert_eq!(folded_text, fenced_code(markdown.trim_end()));
+    assert_eq!(folded_text, fenced_code_in(markdown.trim_end(), 0).as_ref());
     assert_eq!(visible, "fn main() {\n");
     assert_eq!(lines(&folded_out), 1);
     assert!(folded_out.items.iter().any(|item| matches!(item,

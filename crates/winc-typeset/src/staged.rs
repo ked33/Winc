@@ -916,6 +916,7 @@ mod tests {
                 cell: None,
                 preedit: false,
                 line_numbers: false,
+                code_wrap: true,
                 heading_number: None,
                 tall: f32::INFINITY,
                 repeat: 0,

@@ -72,7 +72,6 @@ impl Action {
             TogglePinTab => "Pin or Unpin Tab",
             CloseOtherTabs => "Close Other Editors",
             CloseAllTabs => "Close All Editors",
-            TogglePinTab => "Toggle Pin Editor",
             ReopenClosed => "Reopen Closed Editor",
             NextTab => "Open Next Editor",
             PreviousTab => "Open Previous Editor",

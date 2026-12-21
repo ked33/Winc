@@ -71,7 +71,6 @@ impl Action {
             | TogglePinTab
             | CloseOtherTabs
             | CloseAllTabs
-            | TogglePinTab
             | ReopenClosed
             | NextTab
             | PreviousTab

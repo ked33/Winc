@@ -88,7 +88,6 @@ pub const ACTIONS: &[Action] = {
         CloseTabsRight,
         CloseSavedTabs,
         CloseAllTabs,
-        TogglePinTab,
         ReopenClosed,
         NextTab,
         PreviousTab,

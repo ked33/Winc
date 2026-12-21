@@ -30,16 +30,21 @@ fn collapsed(doc: &Document) -> Vec<(usize, usize)> {
     doc.folds().iter().map(|f| (f.start, f.end)).collect()
 }
 
+fn run_fold(doc: &mut Document, command: FoldCommand, tab_width: usize) -> bool {
+    let line = doc.text().line_of(doc.selection.head);
+    doc.run_fold_at(command, tab_width, line)
+}
+
 #[test]
 fn rows_skip_folded_lines() {
     let mut d = doc(PY);
     put(&mut d, 2);
-    assert!(d.run_fold(FoldCommand::Fold, 4));
+    assert!(run_fold(&mut d, FoldCommand::Fold, 4));
     // 光标在 `if` 所在的行：折叠 `if` 块。
     assert_eq!(collapsed(&d), [(2, 3)]);
     assert_eq!((d.row_of(4), d.line_of_row(3)), (3, 4));
     // 再次折叠时折叠外层的块；不显示的行合并为一段。
-    d.run_fold(FoldCommand::Fold, 4);
+    run_fold(&mut d, FoldCommand::Fold, 4);
     assert_eq!(collapsed(&d), [(1, 4), (2, 3)]);
     assert_eq!(d.folds().hidden, [(2, 4)]);
     // 光标所在的 `if` 行被隐藏：光标移到 `def` 行的行尾。
@@ -51,9 +56,9 @@ fn rows_skip_folded_lines() {
     assert_eq!(d.folds().segments(1, 100, 10), [1..2, 5..10]);
 
     // 展开外层的块，内层的块仍保持折叠。
-    d.run_fold(FoldCommand::Unfold, 4);
+    run_fold(&mut d, FoldCommand::Unfold, 4);
     assert_eq!(collapsed(&d), [(2, 3)]);
-    d.run_fold(FoldCommand::UnfoldAll, 4);
+    run_fold(&mut d, FoldCommand::UnfoldAll, 4);
     assert!(d.folds().is_empty());
 }
 
@@ -61,26 +66,26 @@ fn rows_skip_folded_lines() {
 fn fold_all_levels_and_recursion() {
     let mut d = doc(PY);
     put(&mut d, 8);
-    d.run_fold(FoldCommand::FoldAll, 4);
+    run_fold(&mut d, FoldCommand::FoldAll, 4);
     assert_eq!(collapsed(&d), [(0, 7), (1, 4), (2, 3), (6, 7)]);
     assert_eq!(d.row_count(), 3);
-    d.run_fold(FoldCommand::UnfoldAll, 4);
+    run_fold(&mut d, FoldCommand::UnfoldAll, 4);
 
     // 第二层：两个方法，光标所在的方法除外。
     put(&mut d, 7);
-    d.run_fold(FoldCommand::FoldLevel(2), 4);
+    run_fold(&mut d, FoldCommand::FoldLevel(2), 4);
     assert_eq!(collapsed(&d), [(1, 4)]);
-    d.run_fold(FoldCommand::UnfoldAll, 4);
+    run_fold(&mut d, FoldCommand::UnfoldAll, 4);
 
     put(&mut d, 1);
-    d.run_fold(FoldCommand::FoldRecursively, 4);
+    run_fold(&mut d, FoldCommand::FoldRecursively, 4);
     assert_eq!(collapsed(&d), [(1, 4), (2, 3)]);
-    d.run_fold(FoldCommand::UnfoldRecursively, 4);
+    run_fold(&mut d, FoldCommand::UnfoldRecursively, 4);
     assert!(d.folds().is_empty());
 
-    d.run_fold(FoldCommand::Toggle, 4);
+    run_fold(&mut d, FoldCommand::Toggle, 4);
     assert_eq!(collapsed(&d), [(1, 4)]);
-    d.run_fold(FoldCommand::Toggle, 4);
+    run_fold(&mut d, FoldCommand::Toggle, 4);
     assert!(d.folds().is_empty());
 }
 
@@ -230,7 +235,7 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
     let (wrapped, inner) = (d.row_count(), d.rows_of(1));
     assert!(inner > 1);
     d.selection = Selection::point(0);
-    d.run_fold(FoldCommand::Fold, 4);
+    run_fold(&mut d, FoldCommand::Fold, 4);
     assert_eq!(d.row_count(), wrapped - inner - 1);
     assert_eq!(d.line_of_row(1), 3);
     // 关闭自动换行。
@@ -300,7 +305,7 @@ fn edits_keep_wrapped_rows_in_step_with_a_full_rewrap() {
 
     // 折叠 `class A:` 后删除该行行尾的换行符：块被移除，隐藏的行重新显示。
     put(&mut d, 2);
-    assert!(d.run_fold(FoldCommand::Fold, 4));
+    assert!(run_fold(&mut d, FoldCommand::Fold, 4));
     assert!(d.folds().is_hidden(3));
     let head = d.text().line_end(2);
     d.selection = Selection::new(head, d.text().line_start(3));
@@ -350,7 +355,7 @@ fn layout_generation_tracks_equal_sized_folds_and_filters() {
     assert_ne!(d.folds().generation(), first);
     assert_eq!(d.revision, revision);
 
-    d.run_fold(FoldCommand::UnfoldAll, 4);
+    run_fold(&mut d, FoldCommand::UnfoldAll, 4);
     d.filter_lines(Some(&[1, 3]), usize::MAX);
     let first = d.folds().generation();
     d.filter_lines(Some(&[2, 4]), usize::MAX);
