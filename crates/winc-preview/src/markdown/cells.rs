@@ -319,6 +319,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
     if end <= delim || !is_delimiter(lines[delim].1) {
         return None;
     }
+    let table_cols = cells(lines[delim].1).len();
     let here = (0..end).find(|&i| {
         let (prefix, line) = lines[i];
         (starts[i] + prefix.len()..=starts[i] + prefix.len() + line.len()).contains(&caret)

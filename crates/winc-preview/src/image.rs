@@ -15,6 +15,7 @@ use std::thread;
 use crate::svg::Drawing;
 
 mod animation;
+mod resample;
 pub use animation::Gif;
 #[cfg(target_os = "macos")]
 mod imageio;
@@ -525,7 +526,7 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
         "GIF" => return decode_gif(bytes, max).map_err(Into::into),
         #[cfg(windows)]
         "AVIF" | "HEIC" | "HEIF" => return wic::decode_heif(bytes, max),
-        "WebP" => decode_webp(bytes),
+        "WebP" => decode_webp(bytes, max),
         "BMP" => decode_bmp(bytes),
         _ => decode_ico(bytes),
     }?;

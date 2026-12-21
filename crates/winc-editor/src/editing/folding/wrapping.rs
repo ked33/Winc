@@ -553,15 +553,20 @@ impl Document {
             self.wrap_pending = None;
             self.wrap_cancel = None;
         }
-        self.wrap_wanted = None;
-        self.folds.install_wrap(Wrap {
+        if result.cancelled
+            || result.key.revision != self.revision
+            || result.key.epoch != self.wrap_epoch
+        {
+            return FinishWrap::Ignored;
+        }
+        let make_wrap = |limit| Wrap {
             generation: next_generation(),
             fold_generation: self.folds.generation,
             width: result.key.width,
             rule: result.key.rule,
             limit,
-            extra: result.rows.extra,
-            long: result.rows.long,
+            extra: result.rows.extra.clone(),
+            long: result.rows.long.clone(),
             partial: false,
             revision: result.key.revision,
             epoch: result.key.epoch,

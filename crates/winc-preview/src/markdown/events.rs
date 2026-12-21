@@ -110,7 +110,6 @@ impl Builder<'_> {
                     self.finish_inline();
                 }
                 self.html = Some(String::new());
-                self.html_images = 0;
                 self.in_html = true;
             }
             Tag::List(start) => {
@@ -225,6 +224,8 @@ impl Builder<'_> {
                     range: self.start..self.end,
                     prose: false,
                     table: false,
+                    code: false,
+                    html: true,
                 });
             }
             TagEnd::List(_) => {

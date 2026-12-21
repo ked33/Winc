@@ -9,6 +9,15 @@ use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, Sourc
 mod tests;
 
 impl Builder<'_> {
+    /// 为行内 HTML 开始标签压入样式；自闭合标签不压栈。
+    fn push_html_style(&mut self, tag: &str, flags: u16, allow_color_attr: bool) {
+        if tag.trim_end().ends_with('/') {
+            return;
+        }
+        let (color, background) = tag_colors(tag, allow_color_attr);
+        self.push_inline_style(flags, None, color, background);
+    }
+
     /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
     pub(super) fn end_details(&mut self) {
         if !matches!(self.stack.last(), Some(Container::Details(..))) {

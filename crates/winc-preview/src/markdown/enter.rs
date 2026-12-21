@@ -745,23 +745,7 @@ pub fn shift(
             }
             _ => (p.indent.to_owned(), None, None),
         }
-        if outdent {
-            continue;
-        }
-        if q.indent.len() == p.indent.len() {
-            // 子项与上一项的内容对齐，接续该项下已有的同层编号。
-            indent = format!("{}{}", q.indent, " ".repeat(m.bullet.len() + m.gap.len()));
-            let sibling = descendants
-                .iter()
-                .find(|(width, _)| *width <= indent.len())
-                .filter(|(width, _)| *width == indent.len());
-            number = Some(sibling.and_then(|(_, n)| *n).map_or(1, |n| n + 1));
-            break;
-        }
-        if marker.ordered() {
-            descendants.push((q.indent.len(), m.number()));
-        }
-    }
+    };
     let start = p.quote.len();
     let end = start + p.indent.len();
     let (range, text) = match (marker.number(), number) {

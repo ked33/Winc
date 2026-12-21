@@ -71,7 +71,7 @@ fn reveal_leaf<T: From<Block>>(
     }
     let combined;
     let input = if link_defs.is_empty() {
-        plain.as_str()
+        plain
     } else {
         combined = format!("{plain}\n\n{link_defs}");
         combined.as_str()
@@ -179,6 +179,7 @@ fn reveal_parsed(
         runs: out.runs,
         links: inline.links.clone(),
         link_titles: inline.link_titles.clone(),
+        colors: inline.colors.clone(),
         images,
         align: inline.align,
         map: out.map,
@@ -469,6 +470,8 @@ impl Out {
                         Style {
                             flags: Style::SYNTAX,
                             link: 0,
+                            color: 0,
+                            background: 0,
                         },
                         Some(lines.to_text(at)),
                     );
