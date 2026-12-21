@@ -30,7 +30,6 @@ mod viewer;
 mod vim_caret;
 
 use code_buttons::{code_button, code_toggle_button, copied_pill, language_button};
-use outline::{draw_toc, has_outline, shows_outline};
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(crate) use code_buttons::copy_button;

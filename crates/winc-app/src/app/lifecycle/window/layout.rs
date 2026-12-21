@@ -119,6 +119,10 @@ impl App {
                 .place_picker(self.overlays.picker.hits.len().clamp(1, most), top);
         }
         self.place_editor_parts();
+        // 其他窗格同样在绘制前确定自己的标签行数和正文高度。
+        for pane in self.background_panes() {
+            self.with_pane(pane, |_| {});
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -145,14 +149,47 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        let tab_area = self.layout.tabs;
         self.place_terminal_return();
         self.place_preview_button();
         self.place_browser_button();
         self.place_run_button();
         self.place_plugin_buttons();
+        self.place_wrapped_tabs(tab_area);
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
+        self.place_find_inset();
+    }
+
+    /// 顶部匹配无法向上滚动避开查找条时，为当前文档的正文留出空间。
+    ///
+    /// 卡片和查找条的位置不变；文字、行号和缩略图使用相同的正文顶部。只在所属文档上生效，
+    /// 临时切换到其他窗格绘制时不影响它们。每次布局从未缩进的矩形开始，不累计留白。
+    fn place_find_inset(&mut self) {
+        if !self.bars.find.open
+            || !self.active_shows_text()
+            || self.markdown_live()
+            || self.markdown_focused()
+            || self.merge_panes_placed()
+            || !self.find_top_inset_active()
+        {
+            return;
+        }
+        let l = &mut self.layout;
+        if l.search.h <= 0.0 {
+            return;
+        }
+        // 窄小窗格仍至少保留一行，避免正文与滚动条出现负高度。
+        let inset = (l.search.bottom() + 8.0 - l.text.y)
+            .max(0.0)
+            .min((l.text.h - self.fonts.line_height).max(0.0));
+        for rect in [&mut l.text, &mut l.gutter, &mut l.minimap] {
+            if rect.h > 0.0 {
+                rect.y += inset;
+                rect.h = (rect.h - inset).max(0.0);
+            }
+        }
     }
 
     /// 当前标签是终端或日志时，在标签栏右端留出「移至面板」按钮；终端自己的标签栏不绘制。
@@ -169,35 +206,47 @@ impl App {
         let bar = l.tabs;
         l.terminal_return = Rect::new(
             bar.right() - BUTTON,
-            bar.y + (bar.h - BUTTON) / 2.0,
+            bar.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             BUTTON,
             BUTTON,
         );
         l.tabs.w -= BUTTON + TAB_GAP;
     }
 
-    /// 当前文件能预览（SVG）时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
-    /// 让出这一块。
+    /// 在标签栏右端为非 Markdown 文件的「源代码 / 分栏 / 预览」按钮留出位置；Markdown 的
+    /// 模式按钮在底部状态栏中绘制。
     ///
     /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
     /// 收回空间。
     fn place_preview_button(&mut self) {
         let present = self.editor.active().is_some_and(|d| d.can_preview());
         let share = self.motion.module_fx.preview.share(present);
+        let markdown = self.markdown_preview_document();
         let l = &mut self.layout;
         l.preview = Rect::default();
         let full = winc_layout::PREVIEW_GROUP_W;
-        if share <= 0.0 || l.tabs.w < full * 2.0 {
+        if markdown || share <= 0.0 || l.tabs.w < full * 2.0 {
             return;
         }
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         );
         l.tabs.w -= (full + TAB_GAP) * share;
+    }
+
+    /// 当前文档是否为 Markdown。
+    pub(in crate::app) fn markdown_preview_document(&self) -> bool {
+        self.editor.active().and_then(|doc| doc.preview_kind())
+            == Some(winc_editor::PreviewKind::Markdown)
+    }
+
+    /// 标签栏中非 Markdown 文件的模式按钮几何，与绘制、命中和提示共用。
+    pub(crate) fn preview_segments(&self) -> [Rect; 3] {
+        crate::layout::preview_segments(self.layout.preview)
     }
 
     /// 当前文件是网页（`App::browser_page`）时，在标签栏右端留出「在浏览器中打开」按钮，标签栏
@@ -227,7 +276,7 @@ impl App {
         l.tabs.w -= (BUTTON + TAB_GAP) * share;
         Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.bottom() - TOP_BAR + (TOP_BAR - BUTTON) / 2.0,
             w,
             BUTTON,
         )
@@ -245,6 +294,32 @@ impl App {
         // 缩略图占的宽度（逻辑像素，取自调参），右边一段让给滚动条。
         const MINIMAP_W: f32 = 84.0;
         self.layout.minimap = Rect::default();
+        self.layout.markdown_minimap = Rect::default();
+        let markdown = self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(winc_editor::PreviewKind::Markdown)
+                && doc.preview_mode() == winc_editor::PreviewMode::Preview
+                && doc.diff.is_none()
+                && doc.log.is_none()
+        });
+        if self.markdown_minimap_on()
+            && markdown
+            && self.layout.editor.w >= 640.0
+            && !self.combined_active()
+        {
+            let area = self.layout.editor;
+            self.layout.markdown_minimap = Rect::new(
+                area.right() - MINIMAP_W,
+                area.y,
+                MINIMAP_W - SCROLLBAR_HIT,
+                area.h,
+            );
+        } else if !self.markdown_minimap_on()
+            || self.config.markdown_keep_preview_cache == Some(false)
+        {
+            // 切标签后的几何更新可能早于预览入库；开启缓存时保留仍属于旧标签的有界缩略图。
+            // 暂时隐藏同一标签的缩略图也沿用缓存生命周期，关闭缩略图开关仍立即释放当前数据。
+            self.preview.markdown.minimap.clear();
+        }
         let shows_code = self.editor.active().is_some_and(|doc| {
             doc.shows_text()
                 && doc.diff.is_none()
