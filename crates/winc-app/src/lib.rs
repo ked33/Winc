@@ -9,6 +9,10 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod app;
+// 迁移到独立 crate 后保留旧模块路径，减少跨模块源码的无意义改名。
+pub(crate) use winc_keymap as keymap;
+pub(crate) use winc_layout as layout;
+pub(crate) use winc_theme as theme;
 mod askpass;
 mod bench;
 mod cli;

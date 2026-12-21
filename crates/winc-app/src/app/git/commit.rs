@@ -46,8 +46,6 @@ mod message;
 mod press;
 mod staging;
 mod state;
-mod view_state;
-pub(crate) use view_state::ContextRow;
 
 use picks::Skip;
 use staging::StageJob;

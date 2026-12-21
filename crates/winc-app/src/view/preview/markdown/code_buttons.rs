@@ -15,6 +15,29 @@ pub(super) fn code_button(
     clip: Rect,
     icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
+    draw_code_button(frame, p, button, clip, false, icon);
+}
+
+/// 绘制带启用状态的代码块切换按钮。
+pub(super) fn code_toggle_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    clip: Rect,
+    active: bool,
+    icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
+) {
+    draw_code_button(frame, p, button, clip, active, icon);
+}
+
+fn draw_code_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    button: Rect,
+    clip: Rect,
+    active: bool,
+    icon: fn(&mut Frame<'_>, (f32, f32), Color, Rect),
+) {
     frame.rect_clipped(button, 6.0, p.markdown_bg(), clip);
     frame.rect_clipped(button, 6.0, p.text.alpha(0.08), clip);
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);

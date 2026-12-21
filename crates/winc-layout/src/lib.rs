@@ -25,6 +25,7 @@ mod dialog;
 mod overlays;
 mod plugin_input;
 mod settings;
+#[cfg(test)]
 mod tabs;
 mod workspace;
 mod wrap;
@@ -127,7 +128,7 @@ pub struct Layout {
 
 impl Layout {
     /// 完整预览的正文视口，右侧结构缩略图独立占用一列。
-    pub(crate) fn markdown_content(&self) -> Rect {
+    pub fn markdown_content(&self) -> Rect {
         if self.markdown_minimap.w > 0.0 {
             Rect::new(
                 self.editor.x,
@@ -143,7 +144,7 @@ impl Layout {
     /// 预览竖向滚动条的范围；完整预览有缩略图时延伸到编辑区最右侧。
     ///
     /// 正文视口仍由 `markdown_content` 保持原来的排版宽度，分栏及隐藏缩略图时不变。
-    pub(crate) fn markdown_scrollbar(&self, preview: Rect) -> Rect {
+    pub fn markdown_scrollbar(&self, preview: Rect) -> Rect {
         if self.markdown_minimap.w > 0.0 && preview == self.markdown_content() {
             self.editor
         } else {
