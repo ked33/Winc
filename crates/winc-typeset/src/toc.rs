@@ -306,9 +306,7 @@ fn shape(cx: &mut Cx<'_, '_>, row: &TocRow, width: f32, env: Env) -> (RowLayout,
     // 此缓存由目录本身按条目保留，不在全局 Memo 中留下所有曾滚过的目录项。
     let flow = cx.flow_at(&row.inline, x, 0.0, (width - x).max(1.0), para, &mut items);
     let right = x - cx.base * LIST_MARKER_GAP;
-    let left = cx.number_marker_x("1.", right)
-        + cx.frame
-            .glyph_left_bearing(Font::new(cx.prose, cx.base), '1');
+    let left = cx.number_marker_x("1.", right);
     cx.bullet(
         left,
         0.0,

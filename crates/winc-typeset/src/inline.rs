@@ -190,6 +190,8 @@ impl Cx<'_, '_> {
             font,
             color: if syntax {
                 self.colors.muted
+            } else if let Some(color) = custom(style.color) {
+                color
             } else {
                 let color = if note {
                     self.colors.footnote_link
@@ -205,6 +207,7 @@ impl Cx<'_, '_> {
                 let code = code.then_some(self.colors.code_inline_text).flatten();
                 highlight.or(code).unwrap_or(color)
             },
+            background: (!syntax).then(|| custom(style.background)).flatten(),
             failed_image: None,
             flags: style.flags,
             link: style.link,
@@ -282,7 +285,7 @@ impl Cx<'_, '_> {
         let mut images = inline.images.iter();
         for (range, style) in inline.runs() {
             let run = runs.len();
-            let st = self.style_of(style, para);
+            let st = self.style_of(style, &inline.colors, para);
             runs.push(st.clone());
             if style.has(Style::MATH) {
                 let tex = &inline.text[range.clone()];
@@ -827,13 +830,13 @@ impl Cx<'_, '_> {
                     Item::Highlight {
                         x: start..end,
                         y: y0..y1,
-                        color: self.colors.mark,
+                        color: st.background.unwrap_or(self.colors.mark),
                         radii: [upper, upper, lower, lower],
                     }
                 } else {
                     Item::Fill {
                         rect: Rect::new(start, top, end - start, h),
-                        color: self.colors.mark,
+                        color: st.background.unwrap_or(self.colors.mark),
                         radius: 2.0,
                     }
                 };

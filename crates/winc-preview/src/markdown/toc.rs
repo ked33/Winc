@@ -1,6 +1,6 @@
 //! 目录：只有 `[TOC]`（或 `[[TOC]]`）的段落换成按标题层级嵌套的列表。
 
-use super::{Block, Inline, Item, Style, sections, slug, syntax};
+use super::{Block, Inline, Item, Style, slug, syntax};
 
 /// 把只有 `[TOC]`（或 `[[TOC]]`，不分大小写）的段落换成目录：按文中标题的层级嵌套的列表，每一项
 /// 链接到对应的标题（锚点见 [`sections::heading_keys`]）。`blocks` 是正文的顶层块，不含脚注。

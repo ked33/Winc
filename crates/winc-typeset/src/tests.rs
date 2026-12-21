@@ -1024,9 +1024,8 @@ fn bullet_left_edges_align_with_numbered_markers_at_each_depth() {
     assert_eq!(bullets.len(), numbers.len());
     let mut renderer = Renderer::offscreen(200.0, 100.0, 1.0, Color::hex(0xffffff)).unwrap();
     renderer.draw(|frame| {
-        let bearing = frame.glyph_left_bearing(Font::ui(16.0), '1');
         for (&bullet, &number) in bullets.iter().zip(&numbers) {
-            assert!((bullet - (number + bearing)).abs() < 0.001);
+            assert!((bullet - number).abs() < 0.001);
         }
     });
 }

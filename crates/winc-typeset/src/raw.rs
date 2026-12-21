@@ -149,9 +149,9 @@ impl Cx<'_, '_> {
         let indented = matches!(block, Block::Code { .. })
             && self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Plain);
         let flow = if indented {
-            self.raw_box("", code_key, x, y, width, &mut out.items)
+            self.raw_box("", code_key, x, y, width, out)
         } else {
-            self.raw_with_code_key(code_key, x, y, width, &mut out.items)
+            self.raw_with_code_key(code_key, x, y, width, out)
         };
         let boxed = self
             .raw
@@ -210,7 +210,7 @@ impl Cx<'_, '_> {
     ///
     /// 代码和公式放入代码框（见 `Cx::raw_box`）；其余块使用等宽字体并按 Markdown 着色，
     /// 保留原有换行，过长时在字符之间折行。每段文字的原文位置即其在原文中的位置。
-    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Vec<Item>) -> Flow {
+    pub fn raw(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
         self.raw_with_code_key(None, x, y, width, out)
     }
 
@@ -220,7 +220,7 @@ impl Cx<'_, '_> {
         x: f32,
         y: f32,
         width: f32,
-        out: &mut Vec<Item>,
+        out: &mut Out,
     ) -> Flow {
         let Some(raw) = &self.raw else {
             return Flow {
@@ -297,27 +297,38 @@ impl Cx<'_, '_> {
             text.trim_end()
         };
         let code = indented || (fenced && !text.trim_start().starts_with("$$"));
+        let language = winc_syntax::fence_language(lang);
+        let markdown = winc_syntax::find("markdown");
+        let line_start = block[..leaf.start].rfind('\n').map_or(0, |at| at + 1);
+        let depth = quote_depth(&block[line_start..leaf.start]);
+        let body = if fenced {
+            fenced_code_in(text, depth)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
         let pad = self.base;
         let size = self.base * 0.95;
         let m = self.frame.metrics(Font::mono(size));
         let numbered = self.line_numbers && fenced && !matches!(lang, "mermaid" | "latex");
+        let line_count = body.split('\n').count();
         let gutter = if numbered {
-            (fenced_code(text).split('\n').count().to_string().len() + 1) as f32 * m.cell
+            (line_count.to_string().len() + 1) as f32 * m.cell
         } else {
             0.0
         };
         let row = Row {
-            room: (width - pad * 2.0 - gutter).max(size),
+            room: if nowrap {
+                f32::INFINITY
+            } else {
+                (width - pad * 2.0 - gutter).max(size)
+            },
             size,
             line_h: (size * 1.45).round(),
             ascent: m.ascent,
             descent: m.descent,
         };
-        let language = winc_syntax::fence_language(lang);
-        let markdown = winc_syntax::find("markdown");
-        let body = if fenced { fenced_code(text) } else { text };
         let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, body));
-        let bg_at = out.len();
+        let bg_at = out.items.len();
         let top_pad = if code {
             pad.max(super::code::CODE_TOOLBAR_HEIGHT)
         } else {
@@ -328,7 +339,8 @@ impl Cx<'_, '_> {
         let count = text.split('\n').count();
         let caret = raw.caret;
         let mut code_line = 0;
-        for (i, line) in text.split('\n').enumerate() {
+        for (i, physical) in text.split('\n').enumerate() {
+            let line = physical.strip_suffix('\r').unwrap_or(physical);
             let skip = if i > 0 {
                 winc_preview::markdown::cells::strip_quote_prefix(line, depth).0
             } else {
@@ -336,10 +348,8 @@ impl Cx<'_, '_> {
             };
             let shown = &line[skip..];
             let source = u32::try_from(start + skip).unwrap_or(0);
-            let here = (start..=start + line.len()).contains(&caret);
-            start += line.len() + 1;
-            // 原文位置包含完整 CRLF，词法分析和排版使用不含行尾的文字。
-            let line = line.strip_suffix('\r').unwrap_or(line);
+            let here = (start..=start + physical.len()).contains(&caret);
+            start += physical.len() + 1;
             // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
             let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(shown)));
             if fence && !here {
@@ -368,16 +378,16 @@ impl Cx<'_, '_> {
                         baseline,
                         size,
                         m.cell,
-                        out,
+                        &mut out.items,
                     );
                 }
             }
-            let at = out.len();
-            self.paste(&piece, x + pad + gutter, top, source, out);
+            let at = out.items.len();
+            self.paste(&piece, x + pad + gutter, top, source, &mut out.items);
             if fence {
                 // 围栏只是标记，以较淡的颜色绘制。
                 let muted = self.colors.code_fence;
-                for item in &mut out[at..] {
+                for item in &mut out.items[at..] {
                     if let Item::Text { color, .. } = item {
                         *color = muted;
                     }
@@ -394,7 +404,7 @@ impl Cx<'_, '_> {
                 ..body
             }
         };
-        out.insert(
+        out.items.insert(
             bg_at,
             Item::Fill {
                 rect,
@@ -404,9 +414,9 @@ impl Cx<'_, '_> {
         );
         // 代码块在编辑时同样显示复制和折叠按钮，复制围栏之间的代码。
         if fenced && !matches!(lang, "mermaid" | "latex") {
-            let code_text = fenced_code(text);
+            let code_text = body.as_ref();
             let id = self.toggle_id(super::code::code_id(code_key.unwrap_or(code_text)));
-            out.push(Item::Code {
+            out.items.push(Item::Code {
                 rect,
                 text: code_text.into(),
                 chars: 0..0,
@@ -418,7 +428,7 @@ impl Cx<'_, '_> {
         }
         let mut blank_out = Out::default();
         let extra = self.blank_lines(&blanks, x, rect.bottom(), width, &mut blank_out);
-        out.append(&mut blank_out.items);
+        out.items.append(&mut blank_out.items);
         Flow {
             height: rect.h + extra,
             first_baseline,

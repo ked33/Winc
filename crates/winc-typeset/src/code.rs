@@ -275,7 +275,7 @@ impl Cx<'_, '_> {
         width: f32,
         force_open: bool,
         out: &mut Vec<Item>,
-        scrolls: &mut Vec<Scroller>,
+        _scrolls: &mut Vec<Scroller>,
     ) -> Flow {
         let mut work = CodeWork::new();
         loop {
