@@ -327,7 +327,7 @@ impl Cx<'_, '_> {
             ascent: m.ascent,
             descent: m.descent,
         };
-        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, body));
+        let tokens = language.map_or_else(Vec::new, |l| winc_syntax::highlight_block(l, &body));
         let bg_at = out.items.len();
         let top_pad = if code {
             pad.max(super::code::CODE_TOOLBAR_HEIGHT)
@@ -395,13 +395,13 @@ impl Cx<'_, '_> {
             }
             top += piece.height;
         }
-        let body = Rect::new(x, y, width, top - y);
+        let body_rect = Rect::new(x, y, width, top - y);
         let rect = if code {
-            self.code_footer(body)
+            self.code_footer(body_rect)
         } else {
             Rect {
-                h: body.h + pad,
-                ..body
+                h: body_rect.h + pad,
+                ..body_rect
             }
         };
         out.items.insert(

@@ -389,7 +389,12 @@ impl Item {
                 frame.rect_clipped(at(rect), *radii, *color, clip)
             }
             Item::Highlight { x, y, color, radii } => frame.rect_clipped(
-                Rect::new(left + x.start, top + y.start, x.end - x.start, y.end - y.start),
+                Rect::new(
+                    left + x.start,
+                    top + y.start,
+                    x.end - x.start,
+                    y.end - y.start,
+                ),
                 *radii,
                 *color,
                 clip,
@@ -1437,9 +1442,8 @@ impl Cx<'_, '_> {
             }
             (None, None) => {
                 // 同层级的图形标记以 `1.` 的字形左缘为基准。每个列表只量一次。
-                let left = *bullet_left.get_or_insert_with(|| {
-                    self.number_marker_x("1.", marker_right)
-                });
+                let left =
+                    *bullet_left.get_or_insert_with(|| self.number_marker_x("1.", marker_right));
                 self.bullet(left, top, baseline, env, &mut out.items);
             }
         }
