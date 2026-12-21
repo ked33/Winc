@@ -708,9 +708,13 @@ pub fn shift(
 ) -> Option<ListShift> {
     let p = parse(line);
     let marker = p.marker.as_ref()?;
-    let items: Vec<_> = above
+    let lines: Vec<String> = above
         .take(LOOKBACK)
-        .map(|line| parse(line.as_ref()))
+        .map(|line| line.as_ref().to_owned())
+        .collect();
+    let items: Vec<_> = lines
+        .iter()
+        .map(|line| parse(line))
         .enumerate()
         .filter(|(_, q)| q.marker.is_some() && depth(q.quote) == depth(p.quote))
         .collect();

@@ -520,7 +520,7 @@ pub fn inflate_zlib(bytes: &[u8], limit: usize) -> Result<Vec<u8>, String> {
 /// 解码一张图，长边缩到不超过 `max`（像素，[`KEEP_MAX`] 或 [`FULL`]）；返回缩小后的图和原图的
 /// 大小。
 fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), ImageLoadError> {
-    let pixels = match format {
+    let (pixels, size) = match format {
         "PNG" => return decode_png(bytes, max).map_err(Into::into),
         "JPEG" => return decode_jpeg_fitted(bytes, max).map_err(Into::into),
         "GIF" => return decode_gif(bytes, max).map_err(Into::into),
@@ -536,7 +536,6 @@ fn decode(format: &str, bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), 
             (pixels, size)
         }),
     }?;
-    let size = (pixels.width, pixels.height);
     Ok((shrink(pixels, max), size))
 }
 
