@@ -341,7 +341,7 @@ fn command_palette_runs_commands_and_remembers_them() {
     // Markdown 的写作命令只在编辑 Markdown 时列出，预览显示方式只在能预览的文件中列出。
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
-            CompareSelectedFiles, DiffCopyToLeft, DiffCopyToRight, DiffOpenSource,
+            CompareSelectedFiles, DiffCopyToLeft, DiffCopyToRight, DiffOpenSource, OpenInBrowser,
             InstallShellCommand, LatexFocusMode, MoveToOtherWindow, MoveToSplitDown,
             MoveToSplitRight, NextPane, PreviousPane, SendHttpRequest, ShowPreviewOnly,
             ShowPreviewSource, ShowPreviewSplit, ToggleAlwaysOnTop, ToggleExpandedPane,
@@ -371,6 +371,7 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | ToggleAlwaysOnTop
                     | MoveToOtherWindow
                     | DiffOpenSource
+                    | OpenInBrowser
             )
     };
     let always: Vec<_> = (palette().iter())
