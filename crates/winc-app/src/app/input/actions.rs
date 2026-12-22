@@ -1210,7 +1210,9 @@ impl App {
             {
                 return Some(t!("cmd-unavailable-multiple-tabs"));
             }
-            Action::MoveToOtherWindow if !self.link.shared.others() => return false,
+            Action::MoveToOtherWindow if !self.link.shared.others() => {
+                return Some(t!("cmd-unavailable-other-window"));
+            }
             Action::MoveToNewWindow | Action::MoveToOtherWindow
                 if !self
                     .editor
@@ -1239,7 +1241,9 @@ impl App {
                 return Some(t!("cmd-unavailable-remote-folder"));
             }
             // 在主机上新建终端要用到远程模块。
-            Action::NewSshTerminal if !self.remote_enabled() => return false,
+            Action::NewSshTerminal if !self.remote_enabled() => {
+                return Some(t!("cmd-unavailable-remote-module"));
+            }
             // 转发端口要用到打开的目录所在主机的连接。
             Action::RemoteForwardPort if self.port_host().is_none() => {
                 return Some(t!("cmd-unavailable-remote-folder"));

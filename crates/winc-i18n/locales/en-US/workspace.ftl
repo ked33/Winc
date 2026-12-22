@@ -755,6 +755,7 @@ cmd-unavailable-markdown-keys = Requires a Markdown editing context with shortcu
 cmd-unavailable-http = Open an .http request file
 cmd-unavailable-multiple-tabs = Open at least two tabs
 cmd-unavailable-movable-tab = This tab cannot be moved to a new window
+cmd-unavailable-other-window = Open another window first
 cmd-unavailable-split = Split the editor first
 cmd-unavailable-split-terminal = Split the current terminal first
 cmd-unavailable-remote-folder = Open a folder on an SSH host

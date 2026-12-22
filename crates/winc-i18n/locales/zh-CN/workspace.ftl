@@ -646,6 +646,7 @@ cmd-unavailable-markdown-keys = 需要 Markdown 编辑上下文及快捷键支�
 cmd-unavailable-http = 请先打开 .http 请求文件
 cmd-unavailable-multiple-tabs = 请先打开至少两个标签页
 cmd-unavailable-movable-tab = 当前标签不能移至新窗口
+cmd-unavailable-other-window = 请先打开另一个窗口
 cmd-unavailable-split = 请先拆分编辑区
 cmd-unavailable-split-terminal = 请先拆分当前终端
 cmd-unavailable-remote-folder = 请先打开 SSH 远端目录
