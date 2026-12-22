@@ -191,7 +191,6 @@ impl Card {
             Card::Menu => winc_theme::RADIUS_POPUP,
         }
     }
-
 }
 
 /// 把未加缓动的进度 `t`（0 到 1）换算为三次缓出（先快后慢）的进度。
