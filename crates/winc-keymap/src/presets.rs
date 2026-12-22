@@ -626,7 +626,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(
         StartDebugging,
         Global,
-        &["ctrl+d", "f9"],
+        &["f9"],
         &["shift+f9", "f9"],
     ),
     row(StepOver, Global, &["f8"], &["f8"]),

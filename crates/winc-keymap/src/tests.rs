@@ -652,6 +652,7 @@ fn no_two_bindings_fight_over_a_key() {
                         | (Action::LspNextProblem, Action::NextDifference)
                         | (Action::LspPreviousProblem, Action::PreviousDifference)
                         | (Action::LatexFocusMode, Action::LspNextProblem)
+                        | (Action::StopDebugging, Action::StopConfiguration)
                 );
                 assert!(
                     narrower || fallback || a.action == b.action,
@@ -772,6 +773,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
         JumpToBracket,
         TransformToUppercase,
         TransformToLowercase,
+        TransformToggleCase,
         TransformToTitlecase,
         SortLinesAscending,
         SortLinesDescending,

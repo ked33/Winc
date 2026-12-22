@@ -18,6 +18,7 @@ common-key-enter = { $platform ->
    *[other] Enter
 }
 common-close = 关闭
+common-copy = 复制
 common-close-dialog-first = 请先关闭当前对话框
 
 ## 移到废纸篓

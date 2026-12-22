@@ -679,8 +679,13 @@ pub fn parse_with(text: &str, options: impl Into<Options>) -> Markdown {
             builder.start_at = block_start;
         }
         let is_task_marker = matches!(event, Event::TaskListMarker(_));
+        let is_inline_html = matches!(&event, Event::InlineHtml(_));
         (builder.start, builder.cursor, builder.end) = (block_start, range.start, range.end);
         builder.event(event);
+        if is_inline_html && builder.inline.is_none() && !builder.styles.is_empty() {
+            let leaf = builder.leaf.get_or_insert(range.start..range.end);
+            *leaf = leaf.start.min(range.start)..leaf.end.max(range.end);
+        }
         if builder.inline.is_some() && !is_task_marker {
             let leaf = builder.leaf.get_or_insert(block_start..range.end);
             *leaf = leaf.start.min(block_start)..leaf.end.max(range.end);
@@ -738,6 +743,8 @@ struct Builder<'s> {
     styles: Vec<Style>,
     /// 正在收集替代文字的图片。
     image: Option<Image>,
+    /// 当前图片写法的原文起点。
+    image_at: Option<usize>,
     /// 正在收集的代码块：语言和代码。
     code: Option<(String, String)>,
     /// 正在收集的 HTML 块。
@@ -1073,8 +1080,9 @@ impl Builder<'_> {
         self.push_style(0, Some(link));
     }
 
-    fn push_image(&mut self, image: Image) {
-        let at = self.start;
+    fn push_image(&mut self, mut image: Image) {
+        let at = self.image_at.take().unwrap_or(self.start);
+        image.source_len = u32::try_from(self.end.saturating_sub(at)).unwrap_or(0);
         self.push_image_at(image, at);
     }
 

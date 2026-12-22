@@ -126,7 +126,7 @@ fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use crate::markdown::{Block, parse};
+    use crate::markdown::{Block, parse, syntax};
 
     #[test]
     fn toc_deduplicates_heading_anchors_and_keeps_inline_wiki_toc_paragraphs() {
@@ -154,7 +154,7 @@ mod tests {
             },
             _ => panic!(),
         };
-        assert_eq!(first_sub, "#example");
-        assert_eq!(second_sub, "#example-1");
+        assert_eq!(first_sub, format!("{}example", syntax::CONTENTS));
+        assert_eq!(second_sub, format!("{}example-1", syntax::CONTENTS));
     }
 }

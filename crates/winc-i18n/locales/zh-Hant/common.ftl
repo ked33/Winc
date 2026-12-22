@@ -18,6 +18,7 @@ common-key-enter = { $platform ->
    *[other] Enter
 }
 common-close = 關閉
+common-copy = 複製
 common-close-dialog-first = 請先關閉目前對話方塊
 
 ## 移到垃圾桶

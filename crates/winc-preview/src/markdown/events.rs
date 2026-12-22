@@ -147,6 +147,7 @@ impl Builder<'_> {
             Tag::Image {
                 dest_url, title, ..
             } => {
+                self.image_at = Some(self.start);
                 self.image = Some(Image {
                     url: dest_url.to_string().into(),
                     title: (!title.is_empty()).then(|| title.to_string()),

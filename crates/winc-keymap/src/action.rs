@@ -779,6 +779,7 @@ impl Action {
             self,
             Action::CopyAsPrompt
                 | Action::NewFolder
+                | Action::FindInFolder
                 | Action::RefreshTree
                 | Action::CollapseTree
                 | Action::CompareSelectedFiles
