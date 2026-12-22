@@ -145,10 +145,6 @@ fn search_finds_settings_on_every_page() {
     let terminal: Vec<_> = (rows.into_iter())
         .filter(|row| row.page() == SettingsPage::Terminal)
         .collect();
-    let cursor = [
-        Setting::TerminalCursorStyle,
-        Setting::TerminalCursorBlinking,
-    ];
     assert_eq!(
         terminal,
         [
