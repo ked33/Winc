@@ -101,7 +101,9 @@ pub use workspace::global::{GlobalSearch, ResultRow};
 pub(crate) use workspace::outline::{
     OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
-pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
+#[cfg(test)]
+pub use workspace::outline::OutlineEmpty;
+pub use workspace::outline::{OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PlacesGhost,
 };

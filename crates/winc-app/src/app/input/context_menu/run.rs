@@ -1161,7 +1161,7 @@ impl App {
                     self.run_script(&path);
                 }
             }
-            MenuCommand::PinTab(pinned) => self.pin_tabs(&targets, pinned),
+            MenuCommand::PinTab(pinned) => self.pin_tabs(&selection(), pinned),
             MenuCommand::CloseOthers
             | MenuCommand::CloseRight
             | MenuCommand::CloseLeft

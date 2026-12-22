@@ -397,8 +397,7 @@ impl App {
             doc.reveal(doc.selection.anchor);
         }
         doc.reveal(caret);
-        let (line, col) = doc.text().pos_to_line_col(caret);
-        let row = doc.row_at(caret) as f64;
+        let (line, _) = doc.text().pos_to_line_col(caret);
         let visible = self.visible_lines() as f64;
         let top = (self.sticky_depth(line) as f64).max(1.0);
         let width = self.layout.text.w;

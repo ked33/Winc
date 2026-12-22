@@ -1134,7 +1134,9 @@ impl App {
             Action::SwitchHeaderSource if !self.switch_header_source_available() => {
                 return Some(t!("cmd-unavailable-lsp-running"));
             }
-            Action::GoToRelatedFile if !self.go_to_related_file_available() => return false,
+            Action::GoToRelatedFile if !self.go_to_related_file_available() => {
+                return Some(t!("cmd-unavailable-file"));
+            }
             // Git 面板中的日志获得焦点时，编辑、查找文字的命令不作用于编辑区的文档；复制和查找
             // 按日志处理（复制提交号、筛选），日志自己的命令照常执行。
             _ if self.focus == Focus::GitPanel
