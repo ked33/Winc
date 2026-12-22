@@ -192,18 +192,6 @@ impl Card {
         }
     }
 
-    /// 返回出现的动画时长：菜单与位置浮窗相同，其余卡片用 [`DIALOG_IN`]。
-    fn opening(self) -> Duration {
-        match self {
-            Card::Menu => POPUP_IN,
-            _ => DIALOG_IN,
-        }
-    }
-
-    /// 关闭时是否有淡出的动画。
-    fn fades_out(self) -> bool {
-        !matches!(self, Card::Menu | Card::Plugin)
-    }
 }
 
 /// 把未加缓动的进度 `t`（0 到 1）换算为三次缓出（先快后慢）的进度。

@@ -773,6 +773,24 @@ impl App {
         let count = self.click_count(x, y);
 
         let on_gutter = l.gutter.contains(x, y);
+        let jump = self.command_held();
+        // 搜索结果标签页的结果行支持双击或命令键单击跳回原始行列，文件标题支持命令键单击打开。
+        if !on_gutter && (count == 2 || jump) {
+            let on_row = self
+                .editor
+                .active()
+                .map(|doc| ((y - l.text.y) / self.fonts.line_height) as f64 + doc.scroll_line)
+                .is_some_and(|row| row >= 0.0 && (row.floor() as usize) < self.row_count());
+            if on_row
+                && let Some((path, line, col)) = self.search_result_target_at(pos)
+                && (jump || line.is_some())
+            {
+                self.ime.preedit.clear();
+                self.open_search_result_target(&path, line, col);
+                return;
+            }
+        }
+
         let jump = self.source_navigation_modifier();
         let beside = self.pointer.modifiers.alt_key();
         if !on_gutter && self.click_lsp_inlay((x, y), jump, count) {

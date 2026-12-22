@@ -407,9 +407,7 @@ impl App {
         let max_scroll = self.max_scroll_line();
         let centered = self.markdown_typewriter() && self.scroll.keyed;
 
-        let Some(doc) = self.editor.active_mut() else {
-            return None;
-        };
+        let doc = self.editor.active_mut()?;
         let (line, col) = doc.text().pos_to_line_col(caret);
         // 自动换行时按光标所在的显示行计算，且无需横向滚动。
         let row = doc

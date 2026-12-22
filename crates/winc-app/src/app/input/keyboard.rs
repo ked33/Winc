@@ -183,7 +183,7 @@ impl App {
             self.dismiss_hint();
             self.dismiss_lsp_hover();
         }
-        if self.popup_key(event) {
+        if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
             return;
         }
         // 就地重命名时回车确认、`Esc` 取消，先于 Vim 层和键位表。

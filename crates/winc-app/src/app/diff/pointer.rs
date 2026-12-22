@@ -562,13 +562,6 @@ impl App {
             .then_some(side)
     }
 
-    fn diff_path_at(&self, index: usize, side: usize) -> Option<&Path> {
-        self.editor.documents[index]
-            .diff
-            .as_deref()?
-            .editable_path(side)
-    }
-
     /// 返回单栏时窗口纵坐标 `y` 处的显示行所属的一侧；并排时或该位置没有行时为 `None`。
     fn diff_unified_side_at(&self, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;

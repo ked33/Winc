@@ -9,9 +9,10 @@ use super::*;
 use crate::app::animation::CARET_MOVE;
 
 // 所有测试共用一份只读测试主题，保持差分可见，不修改应用共享的原始主题。
-static CARET_PALETTE: LazyLock<Palette> = LazyLock::new(|| Palette {
-    caret: Color::hex(0xff00ff),
-    ..crate::theme::WINC_DAY.clone()
+static CARET_PALETTE: LazyLock<Palette> = LazyLock::new(|| {
+    let mut palette = crate::theme::WINC_DAY.clone();
+    palette.caret = Color::hex(0xff00ff);
+    palette
 });
 
 const TEXT: &str = "abcdefghijklmnopqrstuvwxyz";

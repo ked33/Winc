@@ -53,6 +53,11 @@ impl App {
         if button == MouseButton::Middle && self.stop_middle_scroll() {
             return;
         }
+        if button == MouseButton::Left && self.overlays.alert.is_some() {
+            self.alert_mouse_up();
+            self.finish_press(button);
+            return;
+        }
         let picture = if button == MouseButton::Left {
             self.pointer.markdown_picture_pressed.take()
         } else {

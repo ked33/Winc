@@ -919,6 +919,7 @@ impl App {
                         self.git_count_lines();
                     }
                     self.carry_checks_in();
+                    self.begin_commit_shift(old.clone(), rows.clone());
                     self.carry_commit_rows(old, rows);
                     if let Some(refs) = outcome.refs {
                         let before = std::mem::replace(&mut self.git.branches, refs.branches);

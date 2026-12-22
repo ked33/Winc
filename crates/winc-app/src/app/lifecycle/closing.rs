@@ -48,6 +48,7 @@ impl SaveChoice {
     const BUTTONS: [SaveChoice; 3] = [SaveChoice::Save, SaveChoice::Discard, SaveChoice::Cancel];
 
     /// 返回按钮序号 `index` 对应的选择；序号超出范围时视为取消。
+    #[cfg(test)]
     fn from_index(index: usize) -> SaveChoice {
         Self::BUTTONS
             .get(index)
@@ -259,6 +260,18 @@ impl App {
     }
 
     fn prepare_close(&mut self, request: CloseRequest) {
+        let request = match request {
+            CloseRequest::Tabs(mut ids) => {
+                ids.retain(|&id| self.editor.index_of(id).is_some());
+                if ids.is_empty() {
+                    return;
+                }
+                let sources = self.unused_diff_documents(&ids);
+                ids.extend(sources);
+                CloseRequest::Tabs(ids)
+            }
+            other => other,
+        };
         // 后台保存和备份仍由原来的工作线程完成；事件循环继续响应取消与编辑。
         if self.close_saves_pending(&request) || self.backup.job.is_some() {
             self.wait_to_close(CloseWait::Prepare(request));

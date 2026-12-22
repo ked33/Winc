@@ -1929,7 +1929,3 @@ fn soft_break(doc: &winc_editor::Document, rope: &ropey::Rope, head: usize) -> b
         && change.start + breaks == rope.line_to_char(line)
         && !line_is_blank(rope, line - 1)
 }
-
-/// 退格时判断上下两项是否同一列表，向上读取的最多行数（200 行）：同列表回车续写时的回看上限，
-/// 足以越过一项的子项和续行。
-const LIST_LOOKBACK: usize = 200;

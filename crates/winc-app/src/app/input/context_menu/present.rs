@@ -620,10 +620,12 @@ impl App {
             }
             MenuTarget::Markdown(_, link) => {
                 let mut menu = markdown_link_menu(link.as_ref());
-                menu.extend([
-                    MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
-                    MenuEntry::Item(MenuCommand::SelectAll, true),
-                ]);
+                let has_selection = self.markdown_selected_text().is_some();
+                menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
+                if self.markdown_selected_source().is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::CopyMarkdown, true));
+                }
+                menu.push(MenuEntry::Item(MenuCommand::SelectAll, true));
                 if self.markdown_menu_image_failed() {
                     menu.extend([
                         MenuEntry::Separator,

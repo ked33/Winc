@@ -360,14 +360,6 @@ impl App {
         }
     }
 
-    /// 窗口是否最大化。
-    pub(crate) fn is_maximized(&self) -> bool {
-        self.window
-            .handle
-            .as_ref()
-            .is_some_and(|window| window.is_maximized())
-    }
-
     /// 窗口是否处于全屏；隐藏的窗口不算。
     pub(crate) fn is_fullscreen(&self) -> bool {
         self.window.fullscreen && !self.window.hidden
@@ -596,6 +588,7 @@ impl App {
 
     /// 绘制一帧之前推进动画、滚动和预览，并重新排版。
     pub(in crate::app) fn prepare_frame(&mut self) {
+        self.release_unused_diff_documents();
         self.sync_markdown_diagnostics();
         if self.frame.window_diagnostics.is_some() {
             let snapshot = self.window_diagnostic_snapshot();
@@ -667,6 +660,11 @@ impl App {
     /// 返回是否画成。
     pub(in crate::app) fn draw_scrolled(&mut self, renderer: &mut FrameRenderer) -> bool {
         let scrolled = self.begin_scroll_frame();
+        let damage = std::mem::replace(
+            &mut self.frame.incremental.damage,
+            super::damage::FrameDamage::Full,
+        );
+        self.frame.incremental.partial = self.begin_frame_damage(renderer, damage);
         let profiled = self.frame.window_diagnostics.is_some()
             || self
                 .markdown_previews_mut()
@@ -694,6 +692,7 @@ impl App {
         } else {
             (renderer.draw(|frame| view::draw(self, frame)), None)
         };
+        self.end_frame_damage();
         let find_scroll = self.drawn_find_scroll();
         self.end_scroll_frame(scrolled);
         if let Some(scroll) = find_scroll {

@@ -329,9 +329,12 @@ impl App {
 
     /// 程序停下时继续运行，没有会话且未在构建时按选中的配置开始调试。
     pub(in crate::app) fn start_debugging(&mut self) {
+        if !self.can_start_debugging() {
+            return;
+        }
         if self.debug_stopped() {
             self.resume_debugging(dap::Request::Continue);
-        } else if !self.debugging() && !self.debug_building() {
+        } else {
             let target = self.editor.active().and_then(|doc| doc.path.clone());
             // 当前文件可能就是配置文件，保存后再读取。
             if self.save_for_debugging(target.as_deref()) {

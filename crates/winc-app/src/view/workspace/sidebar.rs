@@ -95,7 +95,7 @@ fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
         let only_more = header.right() - 8.0 - BUTTON_SMALL - 4.0;
         let name_right = (bar.left + bar.project_full() + 8.0)
             .min(only_more)
-            .max(bar.left + PROJECT_NAME_PAD + TREE_NAME_MIN);
+            .max(bar.left + bar.name_offset() + TREE_NAME_MIN);
         tree_tools(header, name_right)
     } else {
         (Vec::new(), None)
@@ -120,6 +120,8 @@ const GIT_DOT: f32 = 6.0;
 pub(in crate::view) const NAME_FADE: f32 = 20.0;
 /// 项目按钮中文字左边的留白（逻辑像素）。
 const PROJECT_NAME_PAD: f32 = 6.0;
+/// 自定义项目图标占用的宽度（左边 6、图标 20、右边 8）。
+const PROJECT_ICON_ROOM: f32 = 34.0;
 
 /// 项目名与其后未保存的标注之间的间隔（逻辑像素）。
 const UNSAVED_GAP: f32 = 6.0;
@@ -137,6 +139,8 @@ pub(in crate::view) struct ContextBar {
     left: f32,
     /// 项目名完整显示时的文字宽度。
     project_w: f32,
+    /// 当前项目有可显示的自定义图标。
+    has_icon: bool,
     /// 项目未保存时项目名后的淡色标注及其宽度（见 [`App::project_unsaved`]）。
     unsaved: Option<(String, f32)>,
 }
@@ -149,6 +153,13 @@ impl ContextBar {
             .project_name()
             .filter(|_| opened)
             .unwrap_or_else(|| t!("workspace-sidebar-no-folder").to_owned());
+        let has_icon = opened
+            && app.project_icon().is_some()
+            && app
+                .editor
+                .workspace
+                .as_ref()
+                .is_none_or(|workspace| workspace.extra_folders().is_empty());
         let project_w = frame.measure(Font::ui(app.fonts.ui), &project);
         let unsaved = (opened && app.project_unsaved()).then(|| {
             let tag = t!("workspace-project-unsaved").to_owned();
@@ -160,7 +171,17 @@ impl ContextBar {
             opened,
             left: app.layout.sidebar_header.x + 8.0,
             project_w,
+            has_icon,
             unsaved,
+        }
+    }
+
+    /// 项目图标存在时为它留出位置。
+    fn name_offset(&self) -> f32 {
+        if self.has_icon {
+            PROJECT_ICON_ROOM
+        } else {
+            PROJECT_NAME_PAD
         }
     }
 
@@ -173,7 +194,7 @@ impl ContextBar {
 
     /// 项目按钮完整显示时的宽度。
     pub(in crate::view) fn project_full(&self) -> f32 {
-        PROJECT_NAME_PAD + self.project_w + self.unsaved_w() + 18.0
+        self.name_offset() + self.project_w + self.unsaved_w() + 18.0
     }
 }
 
@@ -187,7 +208,13 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     // 留 0.5 的余量：刚好放得下时，浮点运算的误差不应该让名字被截短。
     let fits = bar.project_full() <= room + 0.5;
     let project_w = if fits { bar.project_full() } else { room };
-    let name_x = bar.left + PROJECT_NAME_PAD;
+    let name_x = bar.left + bar.name_offset();
+    let icon_rect = Rect::new(
+        bar.left + PROJECT_NAME_PAD,
+        header.y + (header.h - 20.0) / 2.0,
+        20.0,
+        20.0,
+    );
 
     // 项目名太长时从末尾截短，其后是下拉箭头。
     let name_max = if fits {
@@ -212,6 +239,19 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
         app.pointer.hover == Hover::ProjectName,
         open,
     );
+    if bar.has_icon
+        && let Some(icon) = app.project_icon()
+    {
+        let size = (icon_rect.w * frame.scale()).round().max(1.0) as u32;
+        let pixels = icon.pixels(size);
+        frame.pixels(
+            (icon_rect.x, icon_rect.y),
+            pixels.width,
+            pixels.height,
+            &pixels.rgba,
+            clip,
+        );
+    }
     let color = if bar.opened { p.text } else { p.text_muted };
     let mut x = ui_text(frame, app, name_x, header, &name, color, clip);
     if let Some((tag, _)) = &bar.unsaved {

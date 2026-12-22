@@ -811,6 +811,7 @@ impl App {
     }
 
     /// 是否选中了不止一个标签。
+    #[cfg(test)]
     pub(crate) fn tabs_multi_selected(&self) -> bool {
         self.tab_selection().len() > 1
     }
