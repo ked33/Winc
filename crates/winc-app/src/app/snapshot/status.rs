@@ -140,7 +140,7 @@ fn diff_crumbs_open_the_compared_files_folder() {
         assert!(app.editor.active().unwrap().path.is_none());
         paint(&mut app);
 
-        let (rect, _) = *app.hits.crumbs.last().unwrap();
+        let (rect, _) = app.hits.crumbs[app.hits.crumbs.len() - 2];
         click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
         let menu = app.popup().expect("差异文件的路径应当打开目录菜单");
         let rows = &menu.levels[0].rows;
@@ -394,8 +394,8 @@ fn the_folder_menu_is_drawn_in_the_window_without_a_system_menu() {
     app.open_path(&main);
     paint(&mut app);
 
-    // 点 `main.rs` 一段：列出 `src` 的内容，目录在前、文件在后，`main.rs` 打勾。
-    let (crumb, _) = app.hits.crumbs[2];
+    // 点 `src` 一段：列出该目录的内容，目录在前、文件在后，`main.rs` 打勾。
+    let (crumb, _) = app.hits.crumbs[1];
     click(&mut app, (crumb.x + 4.0, crumb.y + crumb.h / 2.0));
     paint(&mut app);
     let level = app.popup().expect("窗口内的目录菜单").levels[0].clone();

@@ -646,11 +646,11 @@ struct Active {
 }
 
 /// 当前的键位表；尚未调用 [`install`] 时为默认方案。
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 static ACTIVE: std::sync::RwLock<Option<std::sync::Arc<Active>>> = std::sync::RwLock::new(None);
 
 // 测试并行运行，各测试线程各用一张键位表。
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ACTIVE: std::cell::RefCell<Option<std::sync::Arc<Active>>> =
         const { std::cell::RefCell::new(None) };
@@ -665,24 +665,24 @@ pub fn install(preset: Preset, custom: &Custom) {
         rows: Default::default(),
         shortcut_index: OnceLock::new(),
     });
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
         *ACTIVE
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(active);
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     ACTIVE.with_borrow_mut(|slot| *slot = Some(active));
 }
 
 /// 返回当前的键位表信息；尚未安装时先安装默认方案。
 fn active() -> std::sync::Arc<Active> {
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     let installed = ACTIVE
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let installed = ACTIVE.with_borrow(Clone::clone);
     if let Some(active) = installed {
         return active;

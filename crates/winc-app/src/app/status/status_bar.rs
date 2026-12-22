@@ -121,6 +121,11 @@ impl App {
         {
             return;
         }
+        if item == StatusItem::ReadOnly
+            && self.editor.active().is_some_and(|d| d.preview_lockable())
+        {
+            return self.toggle_read_only();
+        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };

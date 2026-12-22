@@ -54,7 +54,7 @@ fn search_finds_settings_on_every_page() {
     let (rows, titles) = listed(&app);
     assert!(rows.contains(&Setting::LightTheme) && rows.contains(&Setting::DarkTheme));
     assert!(rows.contains(&Setting::PluginsModule));
-    assert_eq!(titles, ["外观", "模块"]);
+    assert_eq!(titles, ["外观", "终端", "模块"]);
 
     // 组标题也参与匹配：按「Vim」一次搜到这一组的全部设置项，以及说明中提到 Vim 的光标样式。
     search(&mut app, "vim");

@@ -407,7 +407,7 @@ fn folded_symbols_are_remembered_across_tabs_and_sessions() {
     again.state = state;
     again.open_path(&dir);
     again.open_path(&file);
-    again.run_action(Action::ShowOutline);
+    assert!(again.outline_shown());
     paint(&mut again);
     assert_eq!(row_names(&again), ["Path", "load_config", "main"]);
 
@@ -500,7 +500,6 @@ fn the_outline_moves_into_an_aux_panel_and_back() {
     paint(&mut app);
     assert_eq!(app.config.outline_position, Some(OutlinePosition::Sidebar));
     assert!(!app.outline_docked());
-    app.run_action(Action::ShowOutline);
     paint(&mut app);
     let outline = app.layout.outline;
     assert!(app.outline_shown() && app.layout.sidebar.contains(outline.x, outline.y));

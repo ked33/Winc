@@ -118,7 +118,7 @@ impl App {
     /// Vim 模式下只有插入模式可以输入文字：其余模式停用输入法，按键以字符送达。查找对话框处于
     /// 普通模式时同样如此。
     pub(in crate::app) fn takes_text(&self) -> bool {
-        if self.markdown_image_viewer_open() {
+        if self.overlays.alert.is_some() || self.markdown_image_viewer_open() {
             return false;
         }
         if self.table_filter_open() {

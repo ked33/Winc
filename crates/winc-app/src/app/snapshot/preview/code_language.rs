@@ -88,7 +88,15 @@ fn the_language_and_copy_buttons_share_a_top_toolbar_above_the_first_code_line()
     let copy = crate::view::preview::markdown::copy_button(code);
     assert!((chip.y - copy.y).abs() < 0.5);
     assert!((chip.bottom() - copy.bottom()).abs() < 0.5);
-    assert!((chip.right() - (copy.x - 4.0)).abs() < 0.5);
+    let wrap = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url, ..)| url == crate::app::preview::markdown::laid::CODE_WRAP)
+        .unwrap()
+        .0;
+    assert!((chip.right() - (wrap.x - 4.0)).abs() < 0.5);
+    assert!((wrap.right() - (copy.x - 4.0)).abs() < 0.5);
     assert!(chip.x >= code.x);
     assert!(
         first_code_glyph_top(&app, code, "fn main() {}")

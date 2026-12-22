@@ -382,11 +382,7 @@ impl App {
 
     /// 滚动编辑区使光标可见，不做平滑滚动；供 [`Self::ensure_caret_visible`] 调用。
     pub(in crate::app) fn reveal_caret(&mut self) {
-        if let Some(doc) = self.editor.active_mut() {
-            let selection = doc.selection;
-            doc.reveal(selection.anchor);
-            doc.reveal(selection.head);
-        }
+        self.reveal_position(None);
     }
 
     /// 直接滚动到指定位置，未指定时显示选区的光标端。返回目标所在的显示行。

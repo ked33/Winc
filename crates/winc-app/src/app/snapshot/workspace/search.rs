@@ -378,6 +378,7 @@ fn only_the_editor_seeds_find_in_files() {
         .unwrap()
         .set_project(Some(dir.join("project.winc")));
     app.open_path(&dir.join("src/main.rs"));
+    app.config.find_in_files = Some(winc_config::SearchStyle::Sidebar);
     app.panels.global.query.set_text("earlier");
 
     app.focus = Focus::Tree;
@@ -563,8 +564,8 @@ fn shoot_search_no_results() {
 fn right_clicking_a_search_result_offers_its_menu() {
     crate::app::snapshot::use_vscode_keys();
     use MenuCommand::{
-        Copy, CopyFileName, CopyPath, CopyRelativePath, DismissResult, OpenFiles,
-        OpenSearchInEditor, ReplaceResult, RevealInTree,
+        Copy, CopyAllSearchResults, CopyFileName, CopyPath, CopyRelativePath, DismissResult,
+        OpenFiles, OpenSearchInEditor, ReplaceResult, RevealInTree,
     };
 
     let dir = search_folder("result-menu");
@@ -604,6 +605,7 @@ fn right_clicking_a_search_result_offers_its_menu() {
             CopyFileName,
             RevealInTree,
             DismissResult,
+            CopyAllSearchResults,
             OpenSearchInEditor
         ]
     );
@@ -635,7 +637,13 @@ fn right_clicking_a_search_result_offers_its_menu() {
     click_row(&mut app, found);
     assert_eq!(
         commands(&app),
-        [OpenFiles, Copy, DismissResult, OpenSearchInEditor]
+        [
+            OpenFiles,
+            Copy,
+            DismissResult,
+            CopyAllSearchResults,
+            OpenSearchInEditor
+        ]
     );
     app.run_menu_command(Copy);
     assert_eq!(
@@ -679,6 +687,7 @@ fn right_clicking_a_search_result_offers_its_menu() {
             Copy,
             ReplaceResult(false),
             DismissResult,
+            CopyAllSearchResults,
             OpenSearchInEditor
         ]
     );
@@ -694,6 +703,7 @@ fn right_clicking_a_search_result_offers_its_menu() {
             RevealInTree,
             ReplaceResult(true),
             DismissResult,
+            CopyAllSearchResults,
             OpenSearchInEditor
         ]
     );

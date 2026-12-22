@@ -143,8 +143,6 @@ pub(crate) struct Rediffed {
     new: ropey::Rope,
     /// 比较时右侧文档的版本号（`revision`），用于丢弃过时的结果。
     revision: u64,
-    /// 比较时右侧文档是否有未保存的修改，决定右侧标题是否标出「未保存」。
-    dirty: bool,
     /// 两侧的比较结果。
     compared: Compared,
 }
@@ -653,11 +651,13 @@ impl App {
         {
             *current = encoding;
         }
-        if view.source == Some(revision) {
+        if view.repo_path.is_some() {
             let title = worktree_title(dirty);
             if view.new.title != title {
                 view.new.title = title.to_owned();
             }
+        }
+        if view.source == Some(revision) {
             return;
         }
         // 不超过 `REDIFF_IN_PLACE` 行的文档同步比较；更大的文档在后台比较，同一标签同一时刻
@@ -670,7 +670,6 @@ impl App {
         else {
             view.set_new_text(rope);
             view.source = Some(revision);
-            view.new.title = worktree_title(dirty).to_owned();
             return;
         };
         if !self.diff.rediff.running.insert(id) {
@@ -687,7 +686,6 @@ impl App {
                 old,
                 new: rope,
                 revision,
-                dirty,
                 compared,
             });
             let _ = proxy.send_event(UserEvent::Rediffed);
@@ -721,7 +719,6 @@ impl App {
             }
             view.apply(done.new, done.compared);
             view.source = Some(done.revision);
-            view.new.title = worktree_title(done.dirty).to_owned();
             self.clamp_scroll();
             self.request_redraw();
         }
@@ -882,7 +879,7 @@ impl App {
         let view = self.editor.documents[index].diff.as_deref()?;
         let id = self.editor.documents[index].id;
         let before = self.editor.documents[index].scroll_line;
-        let path = view.new.path.clone()?;
+        let path = view.editing_path()?.to_owned();
         let source = self.diff_source(&path, true)?;
         // 编辑后光标不一定仍在跳转到的那一段，因此清除当前段标记。
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {

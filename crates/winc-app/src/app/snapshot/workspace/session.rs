@@ -430,6 +430,7 @@ fn switching_folders_keeps_each_folders_tabs() {
             MenuCommand::OpenProject,
             MenuCommand::AddFolder,
             MenuCommand::SaveProject,
+            MenuCommand::ChangeProjectIcon,
             MenuCommand::RenameGroup,
             MenuCommand::CloseFolder
         ]

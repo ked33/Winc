@@ -6,8 +6,9 @@ use super::*;
 fn right_clicking_the_text_offers_format_cut_copy_paste() {
     use MenuCommand::{
         AddBookmark, CompareSelectionWithClipboard, CompareWithClipboard, CompareWithSaved, Copy,
-        CopyReference, Cut, FindReferences, Fix, Format, FormatSelection, GoToDefinition,
-        ListBookmarks, LspRestart, LspStart, LspStop, Paste, RemoveBookmark, Reveal,
+        CopyReference, Cut, FindInFiles, FindReferences, Fix, Format, FormatSelection,
+        GoToDefinition, GoToDefinitionBeside, ListBookmarks, LspRestart, LspStart, LspStop, Paste,
+        RemoveBookmark, Reveal,
     };
 
     let dir = search_folder("editor-menu");
@@ -38,7 +39,9 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
         menu_commands(&app),
         [
             (GoToDefinition, true),
+            (GoToDefinitionBeside, true),
             (FindReferences, true),
+            (FindInFiles, true),
             (AddBookmark, true),
             (RemoveBookmark, false),
             (ListBookmarks, true),
@@ -58,7 +61,7 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
     app.config.lsp_enabled = Some(true);
     right_click_text(&mut app, 1, 10);
     assert_eq!(
-        menu_commands(&app)[14..],
+        menu_commands(&app)[16..],
         [
             (LspStart, true),
             (LspStop, false),
@@ -115,6 +118,7 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
         menu_commands(&app),
         [
             (GoToDefinition, true),
+            (GoToDefinitionBeside, true),
             (FindReferences, true),
             (AddBookmark, true),
             (RemoveBookmark, false),

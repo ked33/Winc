@@ -1033,8 +1033,18 @@ fn markdown_loads_base64_and_svg_data_images_without_remote_images() {
     app.paint_now();
 
     // 未保存文档（doc = None）且禁用远程图片时也能解析 data:image/... 路径键。
-    let png_key = image_path(None, png_url, false).expect("png data key");
-    let svg_key = image_path(None, svg_url, false).expect("svg data key");
+    let png_key = image_path(
+        None,
+        &winc_preview::data_image::ImageUrl::from(png_url),
+        false,
+    )
+    .expect("png data key");
+    let svg_key = image_path(
+        None,
+        &winc_preview::data_image::ImageUrl::from(svg_url),
+        false,
+    )
+    .expect("svg data key");
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
@@ -1082,7 +1092,7 @@ fn code_block_wrap_toggle_persists_state_and_enables_horizontal_scroller() {
     assert!(laid.blocks[0].block.scrolls.is_empty());
 
     // 悬停代码块露出换行切换按钮，点击后切换到横向滚动并记住状态。
-    let code_rect = app.hits.markdown_codes[0];
+    let code_rect = app.hits.markdown_code_blocks[0];
     app.on_mouse_move(code_rect.x + 12.0, code_rect.y + 12.0);
     shoot_if_asked(&mut app, "md-code-wrap-on");
     let idx = app

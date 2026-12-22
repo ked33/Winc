@@ -234,7 +234,12 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     for _ in 0..10 {
         app.settings_step(false);
     }
-    assert!(appearance::shows_theme(&app, true, 0));
+    assert_eq!(app.theme_slot(true), 0);
+    if before.dark {
+        assert!(appearance::shows_theme(&app, true, 0));
+    } else {
+        assert!(Arc::ptr_eq(&app.palette, &before));
+    }
 
     // 编辑器字号（「编辑器」页的第二项）：→ 加 0.5；到达上限后不再变化，对应一侧的按钮变淡。
     app.settings_show_page(SettingsPage::Editor);

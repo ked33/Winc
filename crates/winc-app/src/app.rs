@@ -1365,6 +1365,9 @@ impl App {
     /// 按住鼠标时切换到其他应用不会收到松开事件；若不结束拖动，切回后即使未按键，
     /// 移动鼠标时分隔条、选区、滚动条和标签仍会跟随移动。
     fn drop_drags(&mut self) {
+        if let Some(alert) = &mut self.overlays.alert {
+            alert.armed = None;
+        }
         self.cancel_markdown_image_viewer_press();
         self.stop_middle_scroll();
         self.cancel_tree_drag();

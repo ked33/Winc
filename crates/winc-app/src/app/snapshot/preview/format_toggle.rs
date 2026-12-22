@@ -31,6 +31,7 @@ fn marked(app: &App) -> String {
 }
 
 fn shortcut(app: &mut App) -> bool {
+    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
     let held = app.pointer.modifiers;
     app.pointer.modifiers = command_modifiers() | ModifiersState::SHIFT;
     let handled = app.on_shortcut(Stroke {

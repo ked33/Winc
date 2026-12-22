@@ -861,6 +861,15 @@ impl App {
         // 子项和续行（缩进多于该项的各行）随该项移动同样的宽度，层级关系不变。
         let (quote, old) = margins(&text);
         let new = indent.len() - indent.trim_start_matches([' ', '\t']).len();
+        // 用调整后的子项判断 CommonMark 是否需要父子项间的空行。
+        let mut prefix = String::new();
+        if let Some(parent) = parent {
+            let child = format!("{}{indent}{}", &text[..range.start], &text[range.end..]);
+            if let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &child) {
+                prefix.push_str(gap);
+                prefix.push_str(doc.line_ending.as_str());
+            }
+        }
         let mut changes = vec![winc_core::Change {
             start: rope.line_to_char(line) + range.start,
             removed: text[range].to_owned(),
@@ -883,14 +892,15 @@ impl App {
                 });
             }
         }
-        if let Some(parent) = parent
-            && let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &text)
-        {
-            changes.push(winc_core::Change {
-                start: rope.line_to_char(line),
-                removed: String::new(),
-                inserted: format!("{gap}{}", doc.line_ending.as_str()),
-            });
+        if !prefix.is_empty() {
+            changes.insert(
+                0,
+                winc_core::Change {
+                    start: rope.line_to_char(line),
+                    removed: String::new(),
+                    inserted: prefix,
+                },
+            );
         }
         let mut applied = changes.clone();
         applied.reverse();

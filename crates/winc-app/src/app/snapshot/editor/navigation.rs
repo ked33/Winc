@@ -370,11 +370,24 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | ToggleAlwaysOnTop
             )
     };
-    let always = (palette().iter())
+    let always: Vec<_> = (palette().iter())
         .filter(|a| a.in_palette() && a.module().is_none())
         .filter(installable)
-        .count();
-    assert_eq!(app.overlays.picker.hits.len(), always);
+        .copied()
+        .collect();
+    let listed: Vec<_> = app
+        .overlays
+        .picker
+        .hits
+        .iter()
+        .map(|&i| palette()[i])
+        .collect();
+    let missing: Vec<_> = always.iter().filter(|a| !listed.contains(a)).collect();
+    let extra: Vec<_> = listed.iter().filter(|a| !always.contains(a)).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "missing {missing:?}, extra {extra:?}"
+    );
 
     // 中文名和英文名都能搜索；回车执行选中的命令。
     app.overlays.picker.input.set_text(">toggle comment");
