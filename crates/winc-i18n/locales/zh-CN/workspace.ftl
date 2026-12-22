@@ -615,6 +615,7 @@ cmd-unavailable-terminal-module = 请先在设置中启用终端模块
 cmd-unavailable-remote-module = 请先在设置中启用 SSH 远程模块
 cmd-unavailable-lsp-module = 请先在设置中启用语言服务器模块
 cmd-unavailable-plugins-module = 请先在设置中启用插件模块
+cmd-unavailable-debug-module = 请先在设置中启用调试和终端模块
 cmd-unavailable-folder = 请先打开目录或切回目录内的文件
 cmd-unavailable-compare-files = 请在文件树中选择两个文件
 cmd-unavailable-file = 请先打开或选中一个文件

@@ -724,6 +724,7 @@ cmd-unavailable-terminal-module = Enable the terminal module in Settings
 cmd-unavailable-remote-module = Enable the SSH remote module in Settings
 cmd-unavailable-lsp-module = Enable language servers in Settings
 cmd-unavailable-plugins-module = Enable plugins in Settings
+cmd-unavailable-debug-module = Enable the debugger and terminal modules in Settings
 cmd-unavailable-folder = Open a folder or switch back to a file in it
 cmd-unavailable-compare-files = Select two files in the file tree
 cmd-unavailable-file = Open or select a file
