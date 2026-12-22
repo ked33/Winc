@@ -23,7 +23,7 @@ impl App {
     /// 确认导入时立即应用；只有系统外观与所选主题不同才需要离开跟随系统模式。
     pub(super) fn select_named_theme(&mut self, dark: bool, index: usize, apply_now: bool) {
         self.settings_leave_field();
-        let Some(entry) = self.themes.list(dark).get(index) else {
+        let Some(entry) = self.appearance.themes.list(dark).get(index) else {
             return;
         };
         let id = entry.id.to_string();

@@ -50,7 +50,7 @@ fn color_overrides_are_isolated_and_reset_at_the_requested_scope() {
     app.settings_set_color_theme(Some("ink"));
     assert_eq!(
         app.settings_color_value(key),
-        pack_color(key.get(crate::theme::palette_by_id("ink").unwrap()))
+        pack_color(key.get(&app.appearance.themes.by_id("ink").unwrap().palette))
     );
     type_color(&mut app, key, "#ABCDEF");
     app.settings_reset(Setting::ThemeColor(key));
@@ -84,7 +84,10 @@ fn color_editing_locks_the_theme_until_commit_or_cancel() {
     assert_eq!(app.config.theme_colors[id.as_str()][key.key()], 0x123456FF);
     assert!(app.settings.editing_color_theme.is_none());
     app.set_named_theme(true, 0);
-    assert_eq!(app.settings_color_theme().id, app.themes.list(true)[0].id);
+    assert_eq!(
+        app.settings_color_theme().id,
+        app.appearance.themes.list(true)[0].id
+    );
 }
 
 #[test]
@@ -252,7 +255,7 @@ fn clicking_a_color_reset_preserves_other_variables_and_other_themes() {
     assert_eq!(app.store.config_rev, before_revision + 1);
     assert_eq!(
         app.settings_color_value(key),
-        pack_color(key.get(crate::theme::palette_by_id("sky").unwrap()))
+        pack_color(key.get(&app.appearance.themes.by_id("sky").unwrap().palette))
     );
     // 恢复后仍保留按钮，再次点击不会保存无意义的配置变更。
     paint(&mut app);

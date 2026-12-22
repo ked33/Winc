@@ -9,6 +9,7 @@ use winc_editor::goto::{self, TargetPos};
 use super::*;
 use crate::app::input::palette::PaletteShortcut;
 use crate::layout::PickerParts;
+use crate::winc::WindowKey;
 
 pub use winc_layout::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 /// 文件图标左边缘到卡片左边缘的距离（逻辑像素）。

@@ -104,6 +104,7 @@ mod tests {
             background: Color::hex(0xffffff),
             images: 0,
             numbers: false,
+            code_wrap: true,
             tall: 800.0,
             bleed: (0.0, 0.0),
             headings: false,

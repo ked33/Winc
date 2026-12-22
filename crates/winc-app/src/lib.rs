@@ -642,6 +642,11 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             continue;
         }
         let index = editor.open_tab_or_new(&target.path);
+        if let Some(path) = editor.documents[index].path.as_ref()
+            && !files.contains(path)
+        {
+            files.push(path.clone());
+        }
         // 会话、备份和旧浏览位置恢复后再落实显式行列，包括普通文件和第 1 行第 1 列。
         if let Some(pos) = target.pos {
             jumps.push((editor.documents[index].id, pos));
@@ -657,7 +662,6 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
             let (start, end) = pos.resolve(doc.text());
             doc.selection = winc_core::Selection::new(end, start);
             // 窗口布局完成后再显示目标；普通打开和恢复现场不强制滚动到光标。
-            jumps.push((doc.id, pos));
         }
         first_file.get_or_insert(index);
     }

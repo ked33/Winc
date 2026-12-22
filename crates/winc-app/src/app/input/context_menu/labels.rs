@@ -210,7 +210,7 @@ impl App {
                 }
             }
             MenuCommand::ColorTheme(Some((dark, i))) => {
-                let theme = self.themes.list(dark).get(i);
+                let theme = self.appearance.themes.list(dark).get(i);
                 MenuLabel {
                     title: theme.map_or("", ThemeEntry::name).to_owned(),
                     subtitle: theme.map(|theme| theme.id.to_string()),

@@ -225,7 +225,7 @@ impl WindowInput {
 
     /// 替换命中区域；内容未变或锁已中毒时忽略本次更新。
     pub fn update(&self, hit: WindowHitTest) {
-        if let Ok(mut state) = self.0.lock()
+        if let Ok(mut state) = self.0.hit.lock()
             && *state != hit
         {
             *state = hit;

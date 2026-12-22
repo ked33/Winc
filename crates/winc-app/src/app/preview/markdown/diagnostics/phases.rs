@@ -97,7 +97,7 @@ pub(crate) enum Counter {
     PrepareOutlineAligns,
     PrepareLiveLeaves,
     PreparePlaceHolds,
-    PreparePrefillSkippedPixels,
+    PrepareCoverEligible,
     FitReuses,
     FitDeferred,
     FitRebuilds,
@@ -126,7 +126,7 @@ const COUNTER_NAMES: [&str; Counter::FixedDraws as usize + 1] = [
     "prepare_outline_aligns",
     "prepare_live_leaves",
     "prepare_place_holds",
-    "prepare_prefill_skipped_pixels",
+    "prepare_cover_eligible",
     "minimap_fit_reuses",
     "minimap_fit_deferred",
     "minimap_fit_rebuilds",
@@ -356,7 +356,7 @@ mod tests {
                 Counter::PrepareOutlineAligns,
                 Counter::PrepareLiveLeaves,
                 Counter::PreparePlaceHolds,
-                Counter::PreparePrefillSkippedPixels,
+                Counter::PrepareCoverEligible,
             ]
             .into_iter()
             .zip(counts)
@@ -390,7 +390,7 @@ mod tests {
             "prepare_outline_aligns=5",
             "prepare_live_leaves=7",
             "prepare_place_holds=9",
-            "prepare_prefill_skipped_pixels=300",
+            "prepare_cover_eligible=300",
         ] {
             assert!(line.split_whitespace().any(|field| field == expected));
         }

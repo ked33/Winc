@@ -810,6 +810,11 @@ impl App {
             .collect()
     }
 
+    /// 是否选中了不止一个标签。
+    pub(crate) fn tabs_multi_selected(&self) -> bool {
+        self.tab_selection().len() > 1
+    }
+
     /// 当前标签在多选中时返回原始标记。只用来匹配前台标签，已关闭或移出的标记不参与操作。
     pub(crate) fn marked_tabs(&self) -> &[DocumentId] {
         let marked = &self.tabs.marked;

@@ -300,7 +300,7 @@ impl App {
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
             MenuTarget::ColorTheme => std::iter::once(MenuCommand::ColorTheme(None))
                 .chain([false, true].into_iter().flat_map(|dark| {
-                    (0..self.themes.list(dark).len())
+                    (0..self.appearance.themes.list(dark).len())
                         .map(move |i| MenuCommand::ColorTheme(Some((dark, i))))
                 }))
                 .map(|command| MenuEntry::Item(command, true))
@@ -1301,7 +1301,7 @@ impl App {
             MenuTarget::Tree(path) => path.as_deref().or(self.editor.root()),
             MenuTarget::Tab(id) => self.document_file_target(*id),
             MenuTarget::Editor(_) | MenuTarget::Markdown(..) => document_path,
-            MenuTarget::CommitFile(path)
+            MenuTarget::CommitFile(path, _)
             | MenuTarget::LogFile(_, path)
             | MenuTarget::Repository(path) => Some(path.as_path()),
             _ => None,

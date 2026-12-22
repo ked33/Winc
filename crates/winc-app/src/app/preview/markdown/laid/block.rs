@@ -95,6 +95,7 @@ fn memo_key(key: Key) -> u64 {
         }
         key.images.hash(h);
         key.numbers.hash(h);
+        key.code_wrap.hash(h);
     })
 }
 

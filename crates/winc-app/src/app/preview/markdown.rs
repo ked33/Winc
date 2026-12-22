@@ -34,6 +34,17 @@ use crate::app::lsp::LspSource;
 use crate::app::{App, Drag, Focus, Hover, UserEvent};
 use crate::system;
 
+/// 返回第 `line` 行末尾（换行符之前）的位置（字符偏移）。
+pub(super) fn line_end(rope: &ropey::Rope, line: usize) -> usize {
+    let text = rope.line(line);
+    let ending = text
+        .chars_at(text.len_chars())
+        .reversed()
+        .take_while(|c| matches!(c, '\n' | '\r'))
+        .count();
+    rope.line_to_char(line) + text.len_chars() - ending
+}
+
 mod block_menu;
 pub(crate) use block_menu::{BlockTarget, CALLOUT_ALERTS};
 mod book;
@@ -909,7 +920,7 @@ impl App {
     /// 各会话共享整窗口的帧耗时；这些数值不能跨窗格相加。
     pub(in crate::app) fn end_markdown_diagnostic_frame(
         &mut self,
-        timings: Option<cpui_render::DrawTimings>,
+        timings: Option<diagnostics::DrawTimings>,
     ) {
         if let Some(diagnostics) = &mut self.frame.window_diagnostics {
             diagnostics.end_frame(timings);

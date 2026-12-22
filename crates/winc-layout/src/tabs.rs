@@ -7,7 +7,7 @@ const EDITOR_MIN_HEIGHT: f32 = 70.0;
 
 /// 标签栏的最终排布；位置相对于标签栏左上角。
 #[derive(Debug, Clone, Default)]
-pub(crate) struct TabLayout {
+pub struct TabLayout {
     /// 各标签的位置，顺序与文档一致。
     pub slots: Vec<Rect>,
     /// 整个标签栏的高度。
@@ -22,7 +22,7 @@ pub(crate) struct TabLayout {
 
 impl TabLayout {
     /// 参考 VS Code 的 flex 排布：仅末行让出工具栏，过窄或过高时整体回退单行。
-    pub(crate) fn compute(widths: &[f32], width: f32, tools: f32, height: f32, wrap: bool) -> Self {
+    pub fn compute(widths: &[f32], width: f32, tools: f32, height: f32, wrap: bool) -> Self {
         let width = width.max(0.0);
         let tools = tools.max(0.0);
         let mut single = Self {

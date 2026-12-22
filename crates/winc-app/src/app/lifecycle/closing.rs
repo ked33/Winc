@@ -458,12 +458,23 @@ impl App {
             )
         };
 
+        let detail = if keeps {
+            format!("{detail}\n\n{}", t!("workspace-close-keep-detail"))
+        } else {
+            detail
+        };
+        let mut choices = SaveChoice::BUTTONS.to_vec();
+        if keeps {
+            choices.insert(2, SaveChoice::Keep);
+        }
+
         // 没有窗口（测试中）时不弹出，由测试直接回答（`answer_save_prompt`）。
         if self.window.handle.is_none() {
             return;
         }
-        let buttons = SaveChoice::BUTTONS
-            .into_iter()
+        let buttons = choices
+            .iter()
+            .copied()
             .map(|choice| match choice {
                 SaveChoice::Save => AlertButton::new(save).mnemonic('s'),
                 SaveChoice::Discard => AlertButton {
@@ -471,11 +482,14 @@ impl App {
                     ..AlertButton::new(t!("workspace-close-dont-save"))
                 }
                 .mnemonic('n'),
+                SaveChoice::Keep => AlertButton::new(t!("workspace-close-keep-untitled")),
                 SaveChoice::Cancel => AlertButton::cancel(t!("common-cancel")),
             })
             .collect();
         let shown = self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            Some(UserEvent::SaveChoice(SaveChoice::from_index(index)))
+            Some(UserEvent::SaveChoice(
+                choices.get(index).copied().unwrap_or(SaveChoice::Cancel),
+            ))
         });
         // 窗口上已有其他面板，提示框没有弹出：放弃这次询问，不关闭任何内容。
         if !shown {
@@ -510,7 +524,7 @@ impl App {
                     quit_abandoned();
                     self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
                 } else if let Some(request) = prompt.request {
-                    self.finish_close(request);
+                    self.finish_close(request, &[]);
                 }
             }
             SaveChoice::Save => self.save_then_close(prompt),

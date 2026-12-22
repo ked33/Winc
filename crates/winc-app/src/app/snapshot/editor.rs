@@ -3,6 +3,11 @@
 
 use super::*;
 
+fn text(app: &App) -> String {
+    let doc = app.editor.active().unwrap();
+    doc.text_range(0, usize::MAX).unwrap()
+}
+
 mod autoscroll;
 mod compare;
 pub(super) mod cursors;

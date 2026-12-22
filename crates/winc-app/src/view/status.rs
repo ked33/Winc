@@ -1091,7 +1091,8 @@ fn draw_markdown_modes(
     }) else {
         return;
     };
-    let width = 3.0 * (GEAR_INK + ICON_GAP);
+    const GEAR_INK: f32 = 14.0;
+    let width = 3.0 * (ICON_BUTTON_W + ITEM_GAP);
     // 先确保语言项和三个按钮均在状态栏内；不挤出残缺的按钮或屏外命中区域。
     if bar.h <= 8.0 || *right - width - language_width - CRUMB_PAD < bar.x + 14.0 {
         return;
@@ -1100,7 +1101,9 @@ fn draw_markdown_modes(
     let rows = app.split_position().vertical();
     let p = &*app.palette;
     for mode in [Preview, Split, Source] {
-        let (pill, center) = icon_slot(bar, right, GEAR_INK, 1.0);
+        let Some((pill, center)) = icon_slot(bar, right, 1.0) else {
+            return;
+        };
         let item = StatusItem::Preview(mode);
         let hovered = interactive && app.pointer.hover == Hover::Status(item);
         let selected = current == mode;

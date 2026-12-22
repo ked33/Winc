@@ -371,7 +371,7 @@ impl App {
         self.lsp.hover.image = Some(HoverImage::Loading(receiver));
         let proxy = self.link.proxy.clone();
         let scale = self.frame.renderer.as_ref().map_or(1.0, |r| r.scale());
-        let read = self.markdown_image_reader(path, "");
+        let read = self.markdown_image_reader(path, "", false);
         let svg = image::is_svg(path).then(|| path.to_owned());
         winc_editor::background::spawn(move || {
             let pixels = (|| {
@@ -382,7 +382,7 @@ impl App {
                 {
                     return None;
                 }
-                let picture = read().ok()?;
+                let picture = read(None).ok()?;
                 let (w, h) = (picture.width as f32, picture.height as f32);
                 let ratio = (320.0 / w).min(240.0 / h).min(1.0 / picture.density as f32) * scale;
                 Some(picture.render(

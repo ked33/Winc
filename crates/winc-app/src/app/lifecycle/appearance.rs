@@ -156,13 +156,22 @@ impl App {
     /// 当前主题文件或内置主题叠加同一标识下的颜色覆盖。
     #[cfg(test)]
     pub(crate) fn resolved_theme_palette(&self, id: &str) -> Option<Arc<Palette>> {
-        let entry = self.themes.by_id(id)?;
+        let entry = self.appearance.themes.by_id(id)?;
         Some(entry.resolved(&self.config))
     }
 
     /// 深色或浅色外观当前生效的配色。
     pub(crate) fn theme_palette(&self, dark: bool) -> Arc<Palette> {
-        self.themes.list(dark)[self.theme_slot(dark)].resolved(&self.config)
+        self.appearance.themes.list(dark)[self.theme_slot(dark)].resolved(&self.config)
+    }
+
+    /// 终端内容区使用的配色：按 `terminal.theme` 跟随窗口主题，或固定使用已选的浅色/深色主题。
+    pub(crate) fn terminal_palette(&self) -> Arc<Palette> {
+        match self.config.terminal_theme {
+            Some(ThemeChoice::Light) => self.theme_palette(false),
+            Some(ThemeChoice::Dark) => self.theme_palette(true),
+            Some(ThemeChoice::Auto) | None => Arc::clone(&self.palette),
+        }
     }
 
     /// 切到 `theme` 对应的主题，终端跟着换配色。
@@ -228,7 +237,7 @@ impl App {
         {
             self.settings.color_theme = None;
         }
-        self.themes = themes;
+        self.appearance.themes = themes;
         if matches!(self.settings.hover, Some(SettingsPart::NamedTheme(..))) {
             self.settings.hover = None;
         }

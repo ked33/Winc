@@ -934,8 +934,8 @@ impl App {
     pub(crate) fn keys_layout_with(&self, rows: KeyRows) -> KeysLayout {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
-        let query = keymap::RowQuery::new(query, Os::CURRENT, recorded);
-        let keep = |row: &keymap::Row| query.matches(row);
+        let query = winc_keymap::RowQuery::new(query, Os::CURRENT, recorded);
+        let keep = |row: &winc_keymap::Row| query.matches(row);
         let settings = self.settings_layout();
         let scroll = self.settings.scroll;
         let source = (winc_keymap::current_rows(), self.plugin_key_rows().page);

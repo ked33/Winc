@@ -157,10 +157,7 @@ impl App {
             return false;
         };
         let parts = self.diff_parts(view);
-        if view.image.is_some() {
-            self.set_focus(Focus::Editor);
-            return true;
-        }
+        let editable = view.new.path.is_some();
         let (unified, has_new) = (view.is_unified(), view.new.text.len_chars() > 0);
         self.set_focus(Focus::Editor);
         // 点击后光标不再停在跳转到的那一段，因此清除当前段标记。
@@ -173,6 +170,7 @@ impl App {
             self.pointer.modifiers.alt_key(),
         );
 
+        let right = parts.panes[RIGHT];
         let on_pane = |pane: &DiffPane| pane.text.contains(x, y) || pane.gutter.contains(x, y);
         let on_left = on_pane(&parts.panes[LEFT]);
         let on_right = on_pane(&right);
@@ -182,22 +180,22 @@ impl App {
         // 需要文档，此时打开。
         let add_cursor = self.multi_cursor_mouse_modifier();
         let columns = alt && shift;
-        let writable =
-            editable && (((add_cursor || columns) && !on_gutter) || self.diff_source_open(index));
+        let writable = editable
+            && (((add_cursor || columns) && !on_gutter) || self.diff_source_open(index, RIGHT));
         // 单栏的两列行号共用一个文字区：所属侧由该行决定，与鼠标所在的列无关。
         let (read_side, on_right) = match self.diff_unified_side_at(y) {
             Some(side) if on_left || on_right => {
                 ((side == LEFT || !writable).then_some(side), true)
             }
-            _ if unified => self.diff_unified_side_at(y).unwrap_or(
-                if has_new || self.diff_path_at(index, RIGHT).is_some() {
-                    RIGHT
-                } else {
-                    LEFT
-                },
-            ),
-            (true, _) => LEFT,
-            _ => RIGHT,
+            Some(_) => (None, false),
+            // 单栏最后一行下方的空白属于右侧（同右键菜单），右侧不可编辑且没有内容时才属于左侧。
+            None if unified && (on_left || on_right) => match (writable, editable || has_new) {
+                (true, _) => (None, true),
+                (false, true) => (Some(RIGHT), true),
+                (false, false) => (Some(LEFT), true),
+            },
+            None if on_left => (Some(LEFT), on_right),
+            None => ((!writable && on_right).then_some(RIGHT), on_right),
         };
         // 源码导航沿用本地修饰键，和添加光标的键分开。
         let jump = self.source_navigation_modifier() && count == 1 && !on_gutter;
@@ -236,11 +234,22 @@ impl App {
         if add_cursor && !shift && !on_gutter && editable && on_right {
             self.edit_at_read_caret();
         }
+        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+            view.read_selection = None;
+        }
+
+        if !(editable && on_right) {
+            if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+                view.editing = None;
+            }
+            self.request_redraw();
+            return true;
+        }
         if alt && shift && !on_gutter {
             self.start_diff_columns(x, y);
             return true;
         }
-        let Some((source, pos)) = self.diff_pos_at(side, x, y, true) else {
+        let Some((source, pos)) = self.diff_pos_at(RIGHT, x, y, true) else {
             return true;
         };
         let unit = if on_gutter {
@@ -276,8 +285,7 @@ impl App {
             doc.selection = Selection::new(anchor, head);
         }
         if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
-            view.editing = Some(side);
-            view.read_selection = None;
+            view.editing = Some(RIGHT);
         }
         self.ime.preedit.clear();
         if jump && !add {

@@ -1604,6 +1604,7 @@ fn finishing_a_save_queue_rechecks_earlier_files_and_new_drafts() {
     app.save_then_close(SavePrompt {
         request: Some(CloseRequest::Quit),
         dirty: vec![last],
+        keep: Vec::new(),
     });
     assert!(!app.closing.quit_requested);
     let prompt = app.closing.prompt.as_ref().unwrap();

@@ -156,6 +156,7 @@ fn search_results_follow_only_the_files_that_changed() {
         rescan: true,
         git: false,
         git_config: false,
+        git_index_only: false,
         repository: false,
     });
     finish_search(&mut app);
@@ -500,6 +501,7 @@ fn git_changed() -> Changes {
         rescan: false,
         git: true,
         git_config: false,
+        git_index_only: false,
         repository: true,
     }
 }

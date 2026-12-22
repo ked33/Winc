@@ -347,11 +347,14 @@ impl App {
                 (self.config.terminal_vertical_tabs == Some(true)) == right
             }
             MenuCommand::ColorTheme(None) => self.settings.color_theme.is_none(),
-            MenuCommand::ColorTheme(Some((dark, i))) => {
-                self.themes.list(dark).get(i).is_some_and(|theme| {
+            MenuCommand::ColorTheme(Some((dark, i))) => self
+                .appearance
+                .themes
+                .list(dark)
+                .get(i)
+                .is_some_and(|theme| {
                     self.settings.color_theme.as_deref() == Some(theme.id.as_ref())
-                })
-            }
+                }),
             MenuCommand::ColorGroup(i) => self.settings.listed.color_group == i,
             MenuCommand::Zoom(i) => {
                 crate::app::settings::ZOOM_STEPS.get(i) == Some(&self.config.ui_zoom.unwrap_or(100))

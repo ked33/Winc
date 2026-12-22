@@ -164,8 +164,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let background = p.markdown_bg();
     if let Some(trace) = &mut trace {
         trace.add_count(
-            Counter::PreparePrefillSkippedPixels,
-            frame.base_prefill_skipped_pixels(),
+            Counter::PrepareCoverEligible,
+            usize::from(crate::view::markdown_background_cover(app).is_some()),
         );
         trace.mark_detail(Phase::PrepareEntry);
     }
@@ -225,7 +225,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 行号只占用一次正文宽度预算；关闭时归还全部宽度，标准正文宽度也遵循同一规则。
     let source_width = (width - numbers).max(1.0).floor();
     if handles {
-        (left, width) = drag_view::make_room(numbers, (left, width), area.right() - horizontal_pad);
+        let floor = match (outline, pinned) {
+            (true, true) => pushed,
+            (true, false) => bars,
+            (false, _) => area.x + horizontal_pad,
+        };
+        (left, width) =
+            drag_view::make_room(numbers, (left, width), floor, area.right() - horizontal_pad);
         width = width.min(source_width);
     } else {
         left += numbers;
@@ -265,6 +271,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         images: app.preview.markdown.images_version,
         // 代码块内部行号在可编辑、分栏和只读预览中使用同一设置。
         numbers: app.markdown_line_numbers_on(),
+        code_wrap: !app.state.markdown_code_nowrap,
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
         headings: app.markdown_numbers_on(),
@@ -815,7 +822,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if span.source.is_some() {
                                 for (a, b) in live_marks.into_iter().flatten() {
                                     if a < b {
-                                        mark(from + local(a), from + local(b), p.selection, false);
+                                        mark(
+                                            from + local(a),
+                                            from + local(b),
+                                            p.selection,
+                                            false,
+                                            false,
+                                        );
                                     }
                                 }
                             }
@@ -1385,7 +1398,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             None => vec![clip],
         };
         for clip in clips {
-            if let Some(chip) = language_button(frame, p, code, slot, left - 4.0, name, clip) {
+            if let Some(chip) =
+                language_button(frame, p, code, slot, left - 4.0, name, pill_optical, clip)
+            {
                 let url = format!("{CODE_LANGUAGE}{at}");
                 app.hits.markdown_links.push((chip, url, None, None));
             }

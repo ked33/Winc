@@ -5,7 +5,7 @@ use super::*;
 
 /// 给用户看的图片失败类型；避免把地址、文件路径或下载器输出带进提示。
 #[derive(Clone, Copy)]
-pub(super) enum ImageFailure {
+pub(in crate::app) enum ImageFailure {
     /// 无法下载远程图片。
     Download,
     /// 无法读取或解码图片内容。
@@ -188,7 +188,6 @@ impl App {
     ) -> impl FnOnce(Option<&mut Sample>) -> Result<Picture, ImageFailure> + Send + 'static + use<>
     {
         let path = path.to_path_buf();
-        let data_url = image::is_data_url(url).then(|| url.to_owned());
         let remote = is_remote(url).then(|| url.to_owned());
         let embedded = self.preview.markdown.embedded.get(&path).cloned();
         let memory = self

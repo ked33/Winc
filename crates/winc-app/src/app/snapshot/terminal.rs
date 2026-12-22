@@ -302,7 +302,7 @@ fn only_command_shortcuts_reach_past_the_terminal() {
     }
     // ⌘K（其他系统 Ctrl+Shift+K）在终端里是清屏，不是组合键的第一段。
     assert!(press(&mut app, &["term"], Char('k')));
-    assert!(app.pending_chord.is_none());
+    assert!(app.input.pending_chord.is_none());
 
     // ⌃` 在终端里也认：焦点在终端时收起面板，焦点回编辑区；再按一次又打开。
     assert!(press(&mut app, &["ctrl"], Char('`')));

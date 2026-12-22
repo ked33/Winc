@@ -7,8 +7,8 @@ use std::thread::ThreadId;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{
-    CPU_PERCENT_MIN_WALL, CpuDelta, CpuSample, Log, SUMMARY_INTERVAL, Wall, cpu_sample,
-    milliseconds, optional_milliseconds,
+    CPU_PERCENT_MIN_WALL, CpuDelta, CpuSample, DrawTimings, Log, SUMMARY_INTERVAL, Wall,
+    cpu_sample, milliseconds, optional_milliseconds,
 };
 
 static NEXT_WINDOW: AtomicU64 = AtomicU64::new(1);
@@ -131,11 +131,11 @@ impl WindowDiagnostics {
         }
     }
 
-    pub(crate) fn end_frame(&mut self, timings: Option<cpui_render::DrawTimings>) {
+    pub(crate) fn end_frame(&mut self, timings: Option<DrawTimings>) {
         self.end_frame_at(Instant::now(), timings);
     }
 
-    fn end_frame_at(&mut self, now: Instant, timings: Option<cpui_render::DrawTimings>) {
+    fn end_frame_at(&mut self, now: Instant, timings: Option<DrawTimings>) {
         let (Some(frame), Some(interval)) = (self.frame.take(), &mut self.interval) else {
             return;
         };
@@ -319,8 +319,8 @@ mod tests {
         }
     }
 
-    fn drawn() -> cpui_render::DrawTimings {
-        cpui_render::DrawTimings {
+    fn drawn() -> DrawTimings {
+        DrawTimings {
             setup_wall: Duration::from_millis(2),
             paint_wall: Duration::from_millis(5),
             present_wall: Duration::from_millis(3),
@@ -390,14 +390,14 @@ mod tests {
             (0, None),
             (
                 20,
-                Some(cpui_render::DrawTimings {
+                Some(DrawTimings {
                     setup_wall: Duration::from_millis(4),
-                    ..cpui_render::DrawTimings::default()
+                    ..DrawTimings::default()
                 }),
             ),
             (
                 40,
-                Some(cpui_render::DrawTimings {
+                Some(DrawTimings {
                     presented: false,
                     ..drawn()
                 }),

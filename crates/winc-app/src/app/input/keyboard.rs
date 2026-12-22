@@ -112,6 +112,7 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        let cmd = self.command_held();
         let stopped = self.stop_middle_scroll();
         if stopped && matches!(event.logical_key, Key::Named(NamedKey::Escape)) {
             return;

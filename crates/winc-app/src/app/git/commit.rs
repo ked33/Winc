@@ -1420,6 +1420,39 @@ impl App {
         });
     }
 
+    /// 后台统计完成前沿用上次的行数。仅在改动列表过渡动画中需要同时绘制新旧两份。
+    pub(in crate::app) fn carry_commit_rows(
+        &mut self,
+        old: Option<Status>,
+        rows: Option<Rc<CommitRows>>,
+    ) {
+        let Some(mut old) = old else {
+            return;
+        };
+        let Some(new) = self.git.status.as_mut() else {
+            return;
+        };
+        new.line_counts = std::mem::take(&mut old.line_counts);
+        let Some(rows) = rows else { return };
+        if self.git.commit.motion.is_some() || !entries_changed(&old, new) {
+            return;
+        }
+        if let Some(new) = &self.git.status {
+            old.line_counts = new.line_counts.clone();
+        }
+        let scroll = self.git.commit.scroll;
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
+        self.git.commit.shift = clock.map(|clock| CommitShift {
+            status: old,
+            rows,
+            scroll,
+            clock,
+        });
+    }
+
     /// 窗口坐标的 `y` 是否落在写全名的那一改动行上：鼠标在这一行上时不唤出列表的滚动条，
     /// 和文件树相同。
     pub(crate) fn over_commit_overflow_row(&self, y: f32) -> bool {
@@ -1448,22 +1481,21 @@ impl App {
         ((rows + 1.0) * COMMIT_ROW - list).max(0.0)
     }
 
+    /// 显示提交侧栏，必要时展开侧栏。
+    pub(super) fn show_commit_sidebar(&mut self) {
+        self.set_sidebar(true);
+        self.set_sidebar_view(winc_layout::SidebarView::Commit);
+    }
+
     /// 打开提交视图（⌃⇧G），焦点放进提交信息。
     pub(in crate::app) fn show_commit(&mut self) {
         // 不是仓库：仍然打开提交视图，那里写明原因并给出初始化和克隆的入口；没有可以写的提交
         // 信息，焦点不动。
+        self.show_commit_sidebar();
         if self.git.root.is_none() {
-            if !self.panels.sidebar.visible {
-                self.set_sidebar(true);
-            }
-            self.set_sidebar_view(crate::layout::SidebarView::Commit);
             self.request_redraw();
             return;
         }
-        if !self.panels.sidebar.visible {
-            self.set_sidebar(true);
-        }
-        self.set_sidebar_view(crate::layout::SidebarView::Commit);
         self.git_refresh();
         self.set_focus(self.commit_view_focus());
         self.request_redraw();

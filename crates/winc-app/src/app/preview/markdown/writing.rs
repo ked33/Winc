@@ -7,6 +7,7 @@ use std::ops::Range;
 use crate::keymap::Action;
 use winc_preview::markdown::paragraph::{self, Kind};
 
+use super::line_end;
 use super::*;
 use crate::app::preview::{PARAGRAPH_LOOK, line_text};
 

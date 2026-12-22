@@ -669,10 +669,10 @@ fn shortcuts_come_from_the_keymap() {
 
     // 两段组合键：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
     assert!(press(&mut app, &["cmd"], Char('k')));
-    assert!(app.pending_chord.is_some());
+    assert!(app.input.pending_chord.is_some());
     assert!(app.chord_hint().unwrap().contains("请按第二个键"));
     assert!(press(&mut app, &["cmd"], Char('s')));
-    assert!(app.pending_chord.is_none());
+    assert!(app.input.pending_chord.is_none());
     assert!(app.settings.open);
     assert_eq!(
         app.settings.selected.page(),
@@ -753,7 +753,7 @@ fn a_pending_chord_ends_when_focus_moves() {
     super::click(&mut app, (editor.x + editor.w / 2.0, editor.y + 40.0));
     paint(&mut app);
     assert_eq!(app.focus, Focus::Editor);
-    assert!(app.pending_chord.is_some());
+    assert!(app.input.pending_chord.is_some());
     press(&mut app, &[], KeyCode::Escape);
 
     // 点文件树最后一行下面的空白处：焦点移到文件树，不打开文件。
@@ -764,14 +764,14 @@ fn a_pending_chord_ends_when_focus_moves() {
     super::click(&mut app, (x, y));
     paint(&mut app);
     assert_eq!(app.focus, Focus::Tree);
-    assert!(app.pending_chord.is_none());
+    assert!(app.input.pending_chord.is_none());
     assert_eq!(app.chord_hint(), None);
 
     // 焦点由命令移走、尚未重新布局时，下一次按键同样不作为第二段。
     press(&mut app, &["cmd"], Char('k'));
     app.focus = Focus::Editor;
     assert!(!press(&mut app, &[], Char('x')));
-    assert!(app.pending_chord.is_none());
+    assert!(app.input.pending_chord.is_none());
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

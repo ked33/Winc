@@ -35,11 +35,6 @@ fn click_at(app: &mut App, row: usize, col: usize) {
     click(app, at);
 }
 
-fn text(app: &App) -> String {
-    let doc = app.editor.active().unwrap();
-    doc.text_range(0, usize::MAX).unwrap()
-}
-
 /// 返回各选区（按位置排序）的（行，列）两端：（起点，光标端）。
 fn carets(app: &App) -> Vec<((usize, usize), (usize, usize))> {
     let doc = app.editor.active().unwrap();

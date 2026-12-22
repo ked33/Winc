@@ -74,7 +74,7 @@ pub(super) fn diff(
         }
         Ok(VersionContent::Bytes(bytes)) => match winc_preview::image::load_bytes(&bytes) {
             Ok(picture) => ImageSide::Picture(picture),
-            Err(error) => ImageSide::Unavailable(error),
+            Err(error) => ImageSide::Unavailable(error.into()),
         },
         Err(error) => ImageSide::Unavailable(t!("git-image-diff-read-failed", error = error)),
     });

@@ -173,7 +173,7 @@ impl App {
     }
 
     /// 是否有对话框、弹出菜单等浮层打开；此时触摸由浮层接收，不开始窗口操作或控件拖动。
-    fn touch_intercepted(&self) -> bool {
+    pub(in crate::app) fn touch_intercepted(&self) -> bool {
         self.markdown_image_viewer_open()
             || self.overlays.alert.is_some()
             || self.popup().is_some()

@@ -8,13 +8,13 @@ impl App {
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         self.settings_leave_field();
         self.settings.color_theme = None;
-        if choice != self.theme_choice {
+        if choice != self.appearance.theme_choice {
             self.settings.mode_slide = self
                 .motion_clock(
                     crate::app::animation::Kind::Popup,
                     crate::app::animation::VIEW_SLIDE,
                 )
-                .map(|clock| (self.theme_choice, clock));
+                .map(|clock| (self.appearance.theme_choice, clock));
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
@@ -28,10 +28,10 @@ impl App {
             .editing_color_theme
             .as_deref()
             .or(self.settings.color_theme.as_deref())
-            .and_then(|id| self.themes.by_id(id))
+            .and_then(|id| self.appearance.themes.by_id(id))
             .unwrap_or_else(|| {
                 let dark = self.palette.dark;
-                &self.themes.list(dark)[self.theme_slot(dark)]
+                &self.appearance.themes.list(dark)[self.theme_slot(dark)]
             })
     }
 
@@ -67,7 +67,7 @@ impl App {
 
     /// 选择编辑目标；None 随当前外观选择主题。
     pub(in crate::app) fn settings_set_color_theme(&mut self, id: Option<&str>) {
-        if id.is_some_and(|id| self.themes.by_id(id).is_none()) {
+        if id.is_some_and(|id| self.appearance.themes.by_id(id).is_none()) {
             return;
         }
         self.settings_leave_field();
@@ -187,7 +187,7 @@ impl App {
     fn settings_colors_applied(&mut self) {
         self.settings.cache = None;
         self.settings.scroll_base = None;
-        self.apply_theme(self.theme_choice);
+        self.apply_theme(self.appearance.theme_choice);
         self.save_config();
         self.request_redraw();
     }

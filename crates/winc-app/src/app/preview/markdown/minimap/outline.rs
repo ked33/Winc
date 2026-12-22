@@ -198,6 +198,7 @@ mod tests {
             background: Color::hex(0),
             images: 0,
             numbers: false,
+            code_wrap: true,
             tall: 1000.0,
             bleed: (0.0, 0.0),
             headings: false,

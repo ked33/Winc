@@ -42,18 +42,13 @@ fn same_frame(app: &mut App, skip: bool) {
     let mut renderer = app.frame.renderer.take().unwrap();
     poison(&mut renderer);
     renderer.base_next_frame(&view::base(app));
-    assert!(renderer.draw(|frame| {
-        assert_eq!(frame.base_prefill_skipped_pixels(), 0);
-        view::draw(app, frame);
-    }));
+    assert!(renderer.draw(|frame| view::draw(app, frame)));
     let expected = renderer.snapshot().unwrap().pixels.clone();
 
     poison(&mut renderer);
+    assert_eq!(view::markdown_background_cover(app).is_some(), skip);
     app.declare_base(&mut renderer);
-    assert!(renderer.draw(|frame| {
-        assert_eq!(frame.base_prefill_skipped_pixels() > 0, skip);
-        view::draw(app, frame);
-    }));
+    assert!(renderer.draw(|frame| view::draw(app, frame)));
     let actual = &renderer.snapshot().unwrap().pixels;
     assert_eq!(actual.len(), expected.len());
     let mismatch = actual

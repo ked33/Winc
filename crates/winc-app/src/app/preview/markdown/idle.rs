@@ -303,6 +303,7 @@ mod tests {
                 background: cpui_render::Color::hex(0xffffff),
                 images: 0,
                 numbers: true,
+                code_wrap: true,
                 tall: 500.0,
                 bleed: (0.0, 0.0),
                 headings: false,

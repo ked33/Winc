@@ -587,7 +587,8 @@ impl App {
             // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
             renderer.cover_next_frame(window);
         } else if let Some(cover) = view::markdown_background_cover(self) {
-            renderer.base_next_frame_with_cover(&view::base(self), cover);
+            renderer.cover_next_frame(cover);
+            renderer.base_next_frame(&view::base(self));
         } else {
             renderer.base_next_frame(&view::base(self));
         }
@@ -671,7 +672,24 @@ impl App {
                 .markdown_previews_mut()
                 .any(|markdown| markdown.diagnostics.is_some());
         let (drawn, timings) = if profiled {
-            let (drawn, timings) = renderer.draw_profiled(|frame| view::draw(self, frame));
+            let started = Instant::now();
+            let mut first = None;
+            let mut last = None;
+            let drawn = renderer.draw(|frame| {
+                first.get_or_insert_with(Instant::now);
+                view::draw(self, frame);
+                last = Some(Instant::now());
+            });
+            let ended = Instant::now();
+            let timings = crate::app::preview::markdown::diagnostics::DrawTimings {
+                setup_wall: first.unwrap_or(ended) - started,
+                paint_wall: last
+                    .zip(first)
+                    .map_or(std::time::Duration::ZERO, |(end, start)| end - start),
+                present_wall: last.map_or(std::time::Duration::ZERO, |end| ended - end),
+                painted: first.is_some(),
+                presented: drawn,
+            };
             (drawn, Some(timings))
         } else {
             (renderer.draw(|frame| view::draw(self, frame)), None)

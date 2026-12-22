@@ -145,9 +145,9 @@ Markdown 的排版、绘制与命中使用同一小数滚动坐标，字形在�
 | `layout_wall_ms` | 布局调用累计经过时间 |
 | `frame_wall_ms` | 已记录整帧的累计经过时间，包含布局、准备、绘制及提交 |
 | `prepare_wall_ms` | 动画、状态更新、布局准备及后台结果轮询等帧前工作 |
-| `renderer_setup_wall_ms` | 渲染器准备及获取呈现缓冲 |
-| `paint_wall_ms` | 清背景和界面绘制回调，**包含 Markdown 布局** |
-| `present_wall_ms` | 绘制结束后的平台提交、同步等待及收尾 |
+| `renderer_setup_wall_ms` | 从进入渲染器到首次绘制回调，包含获取缓冲和首次清背景。没有回调时记录整个调用 |
+| `paint_wall_ms` | 从首次绘制回调进入到末次回调退出，包含 Markdown 布局及局部重绘各回调之间的时间 |
+| `present_wall_ms` | 末次回调退出到渲染器返回，包含绘制队列刷新、平台提交及收尾 |
 
 所有 `*_wall_ms` 都可能包含线程被抢占或同步等待，不能当作 CPU 时间。
 `frame_wall_ms` 包含各阶段，`paint_wall_ms` 又包含 `layout_wall_ms`，不能重复相加。
@@ -222,8 +222,8 @@ CPU。计数用于区分路径：同步解析函数返回成功也可能只是�
 内部像素，四边各保留一个物理像素；Markdown 原位置的背景填充仍完整执行，以清除旧内容。
 此优化不要求预览背景与编辑区底色相同；透明背景、壁纸、源码／分栏预览、多窗格、设置页
 及窗格过渡等路径保留原有预填充。它不改变缓存保留、图片并发或更新时机。
-`prepare_prefill_skipped_pixels` 可确认实际省去的写入量，但不是耗时或收益百分比。
-省略发生在渲染器进入界面绘制回调之前，仍属于整帧 `paint_wall_ms`；
+`prepare_cover_eligible` 统计满足覆盖条件的预览绘制次数。CPUI 0.4.2 未提供实际省略的像素数。
+首次绘制回调之前的预填耗时计入 `renderer_setup_wall_ms`；
 `prepare_background` 继续记录 Markdown 原位置的填充，不能只看该字段是否下降判断收益。
 比较时应结合相同操作下的整帧、绘制耗时和 CPU；计数增加并不保证等比例提速。
 
@@ -297,7 +297,7 @@ Fit 位图继续保留原有 RGBA 缓存；本轮为脏行标记新增 512 B 常
 | `prepare_outline_aligns` | 大纲跳转准备返回本帧仍需定位的次数；保持已有定位也计入，不等于新跳转次数 |
 | `prepare_live_leaves` | 光标准备实际找到活动叶段的次数；没有进入编辑状态或没有找到叶段时记零 |
 | `prepare_place_holds` | 阅读位置准备后仍持有阅读锚点的次数；包含已有锚点，不等于新捕获次数 |
-| `prepare_prefill_skipped_pixels` | 当前会话已结算预览调用中，渲染器初始预填实际省略的物理像素数之和；每次调用累加，不是文档像素去重数，也不表示省略了 Markdown 原位置的背景填充 |
+| `prepare_cover_eligible` | 当前会话已结算的预览绘制调用中，满足 Markdown 不透明背景覆盖条件的次数 |
 | `minimap_fit_reuses` / `minimap_fit_rebuilds` | Fit 调用中无需像素更新的缓存复用或实际像素生成次数；不含延期。生成包含全量和局部两类，仅诊断开启时比较调用前后的累计构建计数，不等于概览数据更新次数 |
 | `minimap_fit_deferred` | 初始渐进排版中等待下一次位图刷新而暂用旧图的调用次数；不表示场景未变化，不计入缓存命中或像素生成 |
 | `minimap_fit_full_builds` / `minimap_fit_partial_builds` | Fit 位图实际全量生成或局部脏行重算的次数，两者之和等于 `minimap_fit_rebuilds` |

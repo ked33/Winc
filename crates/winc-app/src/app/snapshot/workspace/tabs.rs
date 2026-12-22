@@ -319,6 +319,7 @@ fn images_open_as_previews_decoded_in_the_background() {
         rescan: false,
         git: false,
         git_config: false,
+        git_index_only: false,
         repository: false,
     });
     app.wait_for_images();

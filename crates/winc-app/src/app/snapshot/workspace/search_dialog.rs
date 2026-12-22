@@ -40,7 +40,10 @@ fn the_search_dialog_filters_by_mask_and_directory() {
 
     // 目录：只搜索 src，不再有 Cargo.toml。
     app.press_search_dialog(DialogPart::Scope(1), 0.0, 0.0);
-    assert!(app.search_dialog.in_dir);
+    assert_eq!(
+        app.search_dialog.scope,
+        crate::app::workspace::search_dialog::SearchScope::Directory
+    );
     let names = files(&mut app);
     assert!(
         !names.is_empty() && names.iter().all(|n| !n.ends_with("Cargo.toml")),

@@ -387,6 +387,15 @@ impl App {
             doc.reveal(selection.anchor);
             doc.reveal(selection.head);
         }
+    }
+
+    /// 直接滚动到指定位置，未指定时显示选区的光标端。返回目标所在的显示行。
+    pub(in crate::app) fn reveal_position(&mut self, position: Option<usize>) -> Option<f64> {
+        let doc = self.editor.active_mut()?;
+        let caret = position.unwrap_or(doc.selection.head);
+        if position.is_none() {
+            doc.reveal(doc.selection.anchor);
+        }
         doc.reveal(caret);
         let (line, col) = doc.text().pos_to_line_col(caret);
         let row = doc.row_at(caret) as f64;
@@ -400,13 +409,13 @@ impl App {
         let centered = self.markdown_typewriter() && self.scroll.keyed;
 
         let Some(doc) = self.editor.active_mut() else {
-            return;
+            return None;
         };
-        let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
+        let (line, col) = doc.text().pos_to_line_col(caret);
         // 自动换行时按光标所在的显示行计算，且无需横向滚动。
         let row = doc
-            .visual_column_caret_row(doc.selection.head, tab_width)
-            .unwrap_or_else(|| doc.row_at(doc.selection.head)) as f64;
+            .visual_column_caret_row(caret, tab_width)
+            .unwrap_or_else(|| doc.row_at(caret)) as f64;
 
         let mut scroll = doc.scroll_line;
         if centered {

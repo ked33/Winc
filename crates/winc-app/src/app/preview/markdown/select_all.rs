@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use super::line_end;
 use super::*;
 use winc_core::Selection;
 use winc_preview::markdown::{Block, LeafRange, Markdown};

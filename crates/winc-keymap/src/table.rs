@@ -62,7 +62,7 @@ impl Binding {
 }
 
 /// 返回一条快捷键的显示文字。
-pub(crate) fn binding_label((first, second): Keys, os: Os) -> String {
+pub fn binding_label((first, second): Keys, os: Os) -> String {
     match second {
         // 连按两下同一个修饰键：macOS 上写作 `⇧⇧`，其他系统上写作 `Shift Shift`。
         Some(second) if os == Os::Mac && first.key == KeyCode::Tap => {

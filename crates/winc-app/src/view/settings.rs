@@ -19,9 +19,9 @@ use crate::icons::Direction;
 use winc_config::ThemeChoice;
 use winc_i18n::t;
 use winc_layout::{
-    ActionButton, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl, SettingRow,
-    SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb,
-    theme_segment,
+    ActionButton, ICON_MARGIN, PLUGIN_SETTING_INDENT, ProductParts, Setting, SettingControl,
+    SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts, THEME_CHOICES,
+    icon_thumb, icon_tile, settings_thumb, theme_segment, theme_thumb, theme_tile,
 };
 
 /// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
@@ -1470,7 +1470,7 @@ fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
     let p = &*app.palette;
     let dark = row.setting == Setting::DarkTheme;
     let chosen = app.theme_slot(dark);
-    for (i, theme) in app.themes.list(dark).iter().enumerate() {
+    for (i, theme) in app.appearance.themes.list(dark).iter().enumerate() {
         let tile = theme_tile(row.control, i);
         if tile.inset(-2.5, -2.5).intersect(clip).h <= 0.0 {
             continue;

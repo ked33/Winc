@@ -8,8 +8,7 @@
 //! 只在会话开始和写日志时成对查询，并使用与查询配对的时钟。三种百分比均按本进程可用的
 //! 逻辑处理器数归一化，表示机器容量占比，不能当作 Markdown 独占成本或任务管理器瞬时值。
 //! CPU 采样区间不足 250 ms 时百分比记为 unknown，保留原始 CPU 时间与采样区间。
-//! `paint_wall` 包含布局，`renderer_setup_wall` 包含取得像素缓冲，`present_wall` 表示提交及
-//! 同步等待，不能用它判断图像何时实际显示在屏幕上；这些经过时间不能与 CPU 时间直接相加。
+//! CPUI 0.4.2 以首次绘制回调进入和最后一次回调退出划分渲染耗时。回调之间的时间计入绘制。
 //! 每秒最多追加一条进度汇总，完成和取消另记一条；不逐帧写盘，不主动 `sync_all`。
 //! 低频的小行同步追加避免增加常驻线程，但慢磁盘仍可能延迟日志调用。
 
@@ -30,6 +29,16 @@ const SUMMARY_INTERVAL: Duration = Duration::from_secs(1);
 const CPU_PERCENT_MIN_WALL: Duration = Duration::from_millis(250);
 const LOG_LIMIT: u64 = 1024 * 1024;
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+
+/// CPUI 绘制调用按界面回调边界划分的经过时间。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DrawTimings {
+    pub(crate) setup_wall: Duration,
+    pub(crate) paint_wall: Duration,
+    pub(crate) present_wall: Duration,
+    pub(crate) painted: bool,
+    pub(crate) presented: bool,
+}
 
 /// 一次布局调用的结果；计数由调用方已有的布局状态提供，不在这里遍历全文。
 #[derive(Default)]
@@ -249,11 +258,11 @@ impl Diagnostics {
     }
 
     /// 放在整帧绘制结束处。先停止计时再写日志，汇总追加本身不计入这帧的 `frame_wall`。
-    pub(crate) fn end_frame(&mut self, timings: Option<cpui_render::DrawTimings>) {
+    pub(crate) fn end_frame(&mut self, timings: Option<DrawTimings>) {
         self.end_frame_at(Instant::now(), timings);
     }
 
-    fn end_frame_at(&mut self, now: Instant, timings: Option<cpui_render::DrawTimings>) {
+    fn end_frame_at(&mut self, now: Instant, timings: Option<DrawTimings>) {
         let frame = self
             .frame_started
             .take()
@@ -765,6 +774,7 @@ mod tests {
             background: cpui_render::Color::hex(0xffffff),
             images: 0,
             numbers: false,
+            code_wrap: true,
             tall: f32::INFINITY,
             bleed: (0.0, 0.0),
             headings: false,
@@ -1113,7 +1123,7 @@ mod tests {
             (
                 0,
                 3,
-                cpui_render::DrawTimings {
+                DrawTimings {
                     setup_wall: Duration::from_millis(1),
                     paint_wall: Duration::from_millis(4),
                     present_wall: Duration::from_millis(2),
@@ -1124,15 +1134,15 @@ mod tests {
             (
                 20,
                 5,
-                cpui_render::DrawTimings {
+                DrawTimings {
                     setup_wall: Duration::from_millis(6),
-                    ..cpui_render::DrawTimings::default()
+                    ..DrawTimings::default()
                 },
             ),
             (
                 40,
                 2,
-                cpui_render::DrawTimings {
+                DrawTimings {
                     setup_wall: Duration::from_millis(2),
                     paint_wall: Duration::from_millis(8),
                     present_wall: Duration::from_millis(7),

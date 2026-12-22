@@ -626,11 +626,11 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
     assert!(app.markdown_image_viewer_open());
     assert_eq!(app.editor.tab_count(), 1);
     send(&mut app, &first, Pressed, false);
-    assert!(app.pending_chord.is_some());
+    assert!(app.input.pending_chord.is_some());
     send(&mut app, &second, Pressed, false);
     assert!(!app.markdown_image_viewer_open());
     send(&mut app, &second, Released, false);
-    assert!(app.pending_chord.is_none());
+    assert!(app.input.pending_chord.is_none());
 
     click_picture(&mut app);
     send(&mut app, &close, Pressed, false);

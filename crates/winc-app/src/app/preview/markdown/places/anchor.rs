@@ -261,6 +261,7 @@ mod tests {
                 background: color,
                 images: 0,
                 numbers: false,
+                code_wrap: true,
                 tall: 600.0,
                 bleed: (0.0, 0.0),
                 headings: false,

@@ -567,7 +567,7 @@ impl App {
             MenuTarget::ColorTheme => {
                 if let MenuCommand::ColorTheme(id) = command {
                     let theme_id = id
-                        .and_then(|(dark, i)| self.themes.list(dark).get(i))
+                        .and_then(|(dark, i)| self.appearance.themes.list(dark).get(i))
                         .map(|theme| theme.id.to_string());
                     self.settings_set_color_theme(theme_id.as_deref());
                 }
@@ -1205,20 +1205,12 @@ impl App {
     }
 
     /// 固定（`pinned` 为真）或取消固定 `ids` 里的标签，它们之间保持原有的先后。
-    fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
-        let mut indices: Vec<usize> = ids
+    pub(in crate::app) fn pin_tabs(&mut self, ids: &[DocumentId], pinned: bool) {
+        let indices: Vec<usize> = ids
             .iter()
             .filter_map(|&id| self.editor.index_of(id))
             .collect();
-        indices.sort_unstable();
-        // 取消固定的标签依次排到固定标签之后，倒着处理才不颠倒先后。
-        if !pinned {
-            indices.reverse();
-        }
-        for index in indices {
-            self.editor.pin_tab(index, pinned);
-        }
-        self.editor.pin_tabs(indices, pinned);
+        self.editor.pin_tabs(&indices, pinned);
         self.remember_session();
         self.relayout();
         self.request_redraw();

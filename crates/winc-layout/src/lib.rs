@@ -25,8 +25,8 @@ mod dialog;
 mod overlays;
 mod plugin_input;
 mod settings;
-#[cfg(test)]
 mod tabs;
+pub use tabs::TabLayout;
 mod workspace;
 mod wrap;
 

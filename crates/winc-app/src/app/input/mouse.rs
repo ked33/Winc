@@ -97,7 +97,7 @@ impl App {
         {
             // 固定的标签上左键点图钉是取消固定。
             if button == MouseButton::Left && self.editor.documents[index].is_pinned() {
-                self.pin_tabs(&[index], false);
+                self.pin_tabs(&[id], false);
             } else {
                 self.tabs.width_lock = (!self.tabs.layout.wrapped)
                     .then(|| self.tabs.widths.get(index).map(|&w| (index, w)))
@@ -205,7 +205,7 @@ impl App {
 
     /// (`x`, `y`) 处是否盖着浮在编辑区和面板上面的东西：提示框、菜单、表单对话框、设置和命令
     /// 面板。滚轮先交给它们（见 [`App::scroll_target_at`]）。
-    fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
+    pub(in crate::app) fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()

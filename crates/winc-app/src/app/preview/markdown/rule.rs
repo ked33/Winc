@@ -1,5 +1,6 @@
 //! 分隔线的结构选择、删除与回车：维护真实空段、父容器、CRLF 和撤销选区。
 
+use super::line_end;
 use super::*;
 use std::ops::Range;
 use winc_preview::markdown::Block;

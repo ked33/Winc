@@ -774,6 +774,7 @@ impl App {
 
         let on_gutter = l.gutter.contains(x, y);
         let jump = self.source_navigation_modifier();
+        let beside = self.pointer.modifiers.alt_key();
         if !on_gutter && self.click_lsp_inlay((x, y), jump, count) {
             return;
         }
@@ -847,7 +848,7 @@ impl App {
             _ => {
                 let anchor = if shift { doc.selection.anchor } else { pos };
                 doc.selection = Selection::new(anchor, pos);
-                let units = self.line_at_units(x.max(self.layout.text.x), y);
+                let units = self.visual_cell_at(x.max(self.layout.text.x), y);
                 match units.filter(|_| !shift) {
                     Some(units) => self.start_text_drag(Drag::SelectSwitch {
                         origin: pos,

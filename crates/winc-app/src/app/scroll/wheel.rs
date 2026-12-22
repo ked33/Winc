@@ -215,7 +215,16 @@ impl App {
     ///
     /// 用于没有手势信息的来源（触摸滚动）；窗口的滚轮事件经 [`Self::scroll_by_wheel`] 处理。
     pub(in crate::app) fn on_wheel(&mut self, delta: MouseScrollDelta) {
-        if self.markdown_image_viewer_wheel(delta) || self.lsp_tip_wheel(delta) {
+        if self.markdown_image_viewer_wheel(delta) {
+            return;
+        }
+        let (x, y) = self.pointer.mouse;
+        if !self.covered_by_overlay(x, y)
+            && let Some(index) = self.lsp_tip_at(x, y)
+        {
+            if self.hits.lsp_tips[index].max_scroll() > 0.0 {
+                self.lsp_tip_wheel(index, delta);
+            }
             return;
         }
         self.dismiss_hover_card();

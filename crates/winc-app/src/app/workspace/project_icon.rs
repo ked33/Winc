@@ -115,7 +115,7 @@ fn load_picture(path: &Path) -> Result<Picture, String> {
         let text = winc_backend::fs::read_to_string(path).map_err(|error| error.to_string())?;
         svg::load(&text, path.parent(), Some(system_glyphs()))
     } else {
-        image::load(path)
+        image::load(path).map_err(String::from)
     }
 }
 

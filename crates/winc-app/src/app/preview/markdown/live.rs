@@ -2,7 +2,8 @@
 //!
 //! 编辑落在源文档上，预览随之重新解析；光标的定位与移动在 `live_caret` 中。
 
-use super::writing::{chars_in, lines_above};
+use super::line_end;
+use super::writing::lines_above;
 use super::*;
 
 mod fence_format;
@@ -655,7 +656,7 @@ impl App {
         let before = rope.byte_slice(start..from).to_string();
         let to_line = rope.byte_to_line(to);
         let rest = line_text(to_line);
-        let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
+        let after = &rest[(to - rope.line_to_byte(to_line)).min(rest.len())..];
         let first = line_of(from);
         let prev = (first > 0).then(|| line_text(first - 1));
         let mut edit = if shift {
@@ -688,7 +689,7 @@ impl App {
         let gap = !shift
             && edit.before == before.len()
             && first > 0
-            && enter::quote_gap(&before, after, Some(&line_text(first - 1)));
+            && enter::quote_gap(&before, after, prev.as_deref());
         let a = if gap {
             rope.line_to_byte(first - 1)
         } else {
@@ -816,10 +817,10 @@ impl App {
     ///
     /// 规则见 `winc_preview::markdown::enter::shift`，光标和选区随该行移动，子项和续行随该项
     /// 移动。不是列表项、有多个光标或选区跨行时返回 `false`，交给编辑区按普通缩进处理。
-    pub(super) fn live_list_shift(&mut self, outdent: bool) -> bool {
+    fn shift_list(&mut self, outdent: bool, source: bool) -> bool {
         use winc_preview::markdown::enter::{ListShift, margins, shift};
 
-        if self.live_leaf().is_some_and(|l| !l.prose) {
+        if !source && self.live_leaf().is_some_and(|l| !l.prose) {
             return false;
         }
         let Some(doc) = self.editor.active() else {
@@ -857,17 +858,6 @@ impl App {
         if text[range.clone()] == indent {
             return true;
         }
-        // 替换的范围只含空格、Tab 和有序列表的序号，字节数等于字符数。
-        let start = rope.line_to_char(line);
-        let (a, b) = (start + range.start, start + range.end);
-        let moved = |c: usize| {
-            if c >= b {
-                (c + indent.len()).saturating_sub(range.len())
-            } else {
-                c.min(a + indent.len())
-            }
-        };
-        let after = winc_core::Selection::new(moved(sel.anchor), moved(sel.head));
         // 子项和续行（缩进多于该项的各行）随该项移动同样的宽度，层级关系不变。
         let (quote, old) = margins(&text);
         let new = indent.len() - indent.trim_start_matches([' ', '\t']).len();
@@ -894,31 +884,35 @@ impl App {
             }
         }
         if let Some(parent) = parent
-            && let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &lines[0])
+            && let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &text)
         {
-            let ending = doc.line_ending.as_str();
-            let added = gap.len() + ending.len();
-            let after = winc_core::Selection::new(after.anchor + added, after.head + added);
-            let start = rope.line_to_byte(line);
-            let end = rope.char_to_byte(line_end(rope, last));
-            let inserted = format!("{gap}{ending}{}", lines.join(ending));
-            if !self.apply_live_edit(start..end, inserted, after) {
-                return true;
-            }
-            self.preview.markdown.line_end = None;
-        } else {
-            let (a, b, indent) = if last == line {
-                (a, b, indent)
-            } else {
-                (start, line_end(rope, last), lines.join("\n"))
-            };
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = winc_core::Selection::new(a, b);
-            }
-            self.run(winc_editor::Command::Insert(indent));
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = after;
-            }
+            changes.push(winc_core::Change {
+                start: rope.line_to_char(line),
+                removed: String::new(),
+                inserted: format!("{gap}{}", doc.line_ending.as_str()),
+            });
+        }
+        let mut applied = changes.clone();
+        applied.reverse();
+        let after = winc_core::edit::shift_selection(sel, &applied);
+        changes.sort_by_key(|change| change.start);
+        let start = changes[0].start;
+        let end = changes
+            .iter()
+            .map(|change| change.start + change.removed.chars().count())
+            .max()
+            .unwrap_or(start);
+        let mut inserted = String::new();
+        let mut at = start;
+        for change in changes {
+            inserted.push_str(&rope.slice(at..change.start).to_string());
+            inserted.push_str(&change.inserted);
+            at = change.start + change.removed.chars().count();
+        }
+        inserted.push_str(&rope.slice(at..end).to_string());
+        let bytes = rope.char_to_byte(start)..rope.char_to_byte(end);
+        if !self.apply_live_edit(bytes, inserted, after) {
+            return false;
         }
         self.preview.markdown.goal = None;
         if !source {

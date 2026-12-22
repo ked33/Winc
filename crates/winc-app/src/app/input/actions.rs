@@ -1017,11 +1017,12 @@ impl App {
             Action::ToggleAlwaysOnTop if !self.can_toggle_always_on_top() => {
                 return Some(t!("cmd-unavailable-always-on-top"));
             }
-            Action::DiffOpenSource => {
-                return matches!(self.focus, Focus::Editor | Focus::Picker)
-                    && self.diff_source_path().is_some();
+            Action::DiffOpenSource
+                if !matches!(self.focus, Focus::Editor | Focus::Picker)
+                    || self.diff_source_path().is_none() =>
+            {
+                return Some(t!("cmd-unavailable-file-comparison"));
             }
-            Action::GitFocusChanges if self.git.root.is_none() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders

@@ -213,7 +213,8 @@ fn fetch(
         Ok(content) => content,
         Err(reason) => {
             let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
-            let url = server_url(channels, &listed.system);
+            let base = option_env!("WINC_REMOTE_SERVER_BASE").unwrap_or_default();
+            let url = server_url(base, channels, &listed.system);
             if let Some(slot) = on_failure {
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(FailedDownload {
                     system: listed.system.clone(),
@@ -229,12 +230,62 @@ fn fetch(
     Ok(content)
 }
 
-/// 下载 `listed` 失败（`reason`）时给用户看的说明：在能联网的电脑上取得这个程序，放进 Winc 查找
-/// 服务进程的目录（`name` 是放进去的文件名），即可离线连接。
-fn offline_hint(listed: &Listed, name: &str, reason: &str) -> String {
-    let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
-    let base = option_env!("WINC_REMOTE_SERVER_BASE").unwrap_or_default();
-    let Some(url) = server_url(base, channels, &listed.system) else {
+/// 手动导入用户已下载的远端服务程序 `source`：核对 `system` 对应的字节数与 SHA-256 后写入本机缓存。
+///
+/// 用户无需自行改名或寻找缓存目录，直接选择从浏览器下载的文件即可。
+///
+/// # Errors
+///
+/// 无法读取文件、校验不匹配或写入缓存失败时返回给用户看的说明。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：读取用户手动选择的服务程序并写入本机缓存"
+)]
+pub(super) fn import_server(system: &str, source: &Path) -> Result<PathBuf, String> {
+    let listed = parse_manifest(MANIFEST.unwrap_or_default());
+    let Some(entry) = listed.iter().find(|entry| entry.system == system) else {
+        return Err(t!("workspace-remote-no-server").to_owned());
+    };
+    import_listed(entry, source, cache_root().as_deref())
+}
+
+/// [`import_server`] 的可测试核心：校验 `source` 是否匹配 `entry` 并写入 `root` 下的缓存路径。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：读取用户手动选择的服务程序并写入本机缓存"
+)]
+fn import_listed(entry: &Listed, source: &Path, root: Option<&Path>) -> Result<PathBuf, String> {
+    let content = std::fs::read(source).map_err(|error| {
+        t!(
+            "workspace-remote-import-read-failed",
+            error = error.to_string()
+        )
+    })?;
+    if !entry.matches(&content) {
+        return Err(t!(
+            "workspace-remote-import-mismatch",
+            system = entry.system.as_str()
+        ));
+    }
+    let name = format!("{SERVER_PREFIX}{}", entry.system);
+    let Some(dest) = root.map(|root| root.join(entry.digest()).join(&name)) else {
+        return Err(t!(
+            "workspace-remote-import-write-failed",
+            error = "no cache dir"
+        ));
+    };
+    store(&dest, &content).map_err(|error| {
+        t!(
+            "workspace-remote-import-write-failed",
+            error = error.to_string()
+        )
+    })?;
+    Ok(dest)
+}
+
+/// 下载 `listed` 失败（`reason`）时给用户看的说明：给出明确的错误原因、下载地址与可写入的缓存目录。
+fn offline_hint(listed: &Listed, name: &str, reason: &str, url: Option<&str>) -> String {
+    let Some(url) = url else {
         return reason.to_owned();
     };
     let dir = cache_root()
@@ -298,13 +349,21 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
 /// # Errors
 ///
 /// 这个构建没有下载源、下载失败或内容不对时返回给用户看的原因。
-fn download(listed: &Listed) -> Result<Vec<u8>, String> {
+fn download(listed: &Listed, on_progress: Option<&Progress>) -> Result<Vec<u8>, String> {
     let channels = option_env!("WINC_UPDATE_CHANNELS").unwrap_or_default();
     let base = option_env!("WINC_REMOTE_SERVER_BASE").unwrap_or_default();
     let url = server_url(base, channels, &listed.system)
         .ok_or_else(|| t!("workspace-remote-no-server"))?;
-    let content = crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size))
-        .map_err(|failure| failure.message())?;
+    let result = match on_progress {
+        Some(on_progress) => {
+            on_progress(0);
+            crate::web::fetch_with_progress(&url, DOWNLOAD_TIMEOUT, listed.size, |pct| {
+                on_progress(pct);
+            })
+        }
+        None => crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size)),
+    };
+    let content = result.map_err(|failure| describe_failure(&failure))?;
     if !listed.matches(&content) {
         return Err(describe_failure(&crate::web::Failure::Invalid));
     }

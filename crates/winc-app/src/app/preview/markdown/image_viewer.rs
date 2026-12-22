@@ -143,7 +143,7 @@ impl App {
         });
         self.pointer.last_click = None;
         self.cancel_chord();
-        self.taps = Default::default();
+        self.input.taps = Default::default();
         self.update_ime_area();
         self.set_hover(Hover::None);
         self.advance_markdown_image_viewer();
@@ -155,7 +155,7 @@ impl App {
     pub(in crate::app) fn close_markdown_image_viewer(&mut self) {
         if self.preview.markdown_image_viewer.view.take().is_some() {
             self.cancel_chord();
-            self.taps = Default::default();
+            self.input.taps = Default::default();
             self.request_redraw();
             self.update_cursor_icon();
             #[cfg(windows)]

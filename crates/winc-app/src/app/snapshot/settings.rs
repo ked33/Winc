@@ -189,13 +189,13 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::Theme);
     app.set_theme_choice(ThemeChoice::Auto);
     app.settings_step(true);
-    assert_eq!(app.theme_choice, ThemeChoice::Light);
+    assert_eq!(app.appearance.theme_choice, ThemeChoice::Light);
     assert!(!app.palette.dark);
     app.settings_step(true);
-    assert_eq!(app.theme_choice, ThemeChoice::Dark);
+    assert_eq!(app.appearance.theme_choice, ThemeChoice::Dark);
     assert!(app.palette.dark);
     app.settings_step(true);
-    assert_eq!(app.theme_choice, ThemeChoice::Dark);
+    assert_eq!(app.appearance.theme_choice, ThemeChoice::Dark);
 
     // 语言：← → 不改变选择。
     app.settings_show_page(SettingsPage::General);
@@ -212,19 +212,19 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::LightTheme);
     app.settings_step(true);
     assert_eq!(app.config.light_theme.as_deref(), Some("winc-paper"));
-    assert_eq!(app.theme_choice, ThemeChoice::Light);
+    assert_eq!(app.appearance.theme_choice, ThemeChoice::Light);
     assert!(appearance::shows_theme(&app, false, 1));
     app.settings_move(true);
     app.settings_move(true);
     assert_eq!(app.settings.selected, Setting::DarkTheme);
     app.settings_step(true);
     assert_eq!(app.config.dark_theme.as_deref(), Some("winc-slate"));
-    assert_eq!(app.theme_choice, ThemeChoice::Dark);
+    assert_eq!(app.appearance.theme_choice, ThemeChoice::Dark);
     assert!(appearance::shows_theme(&app, true, 1));
     for _ in 0..10 {
         app.settings_step(true);
     }
-    let last = app.themes.list(true).len() - 1;
+    let last = app.appearance.themes.list(true).len() - 1;
     assert!(appearance::shows_theme(&app, true, last));
     // 跟随系统时只换那一种外观的主题，现在的配色不变。
     app.set_theme_choice(ThemeChoice::Auto);
@@ -710,7 +710,7 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     let menu = app.overlays.context_menu.as_ref().unwrap();
     assert_eq!(menu.target, MenuTarget::NamedTheme(true));
     let listed: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
-    let all: Vec<_> = (0..app.themes.list(true).len())
+    let all: Vec<_> = (0..app.appearance.themes.list(true).len())
         .map(|i| MenuCommand::NamedTheme(true, i))
         .collect();
     assert_eq!(listed, all);

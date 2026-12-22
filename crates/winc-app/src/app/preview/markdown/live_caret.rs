@@ -1,5 +1,6 @@
 //! Markdown 预览中实时编辑的光标：源位置与预览位置的换算、水平与垂直移动、点击和拖选。
 
+use super::line_end;
 use super::*;
 
 /// 选区用于布局的位置；`reveal` 为假时只定位，不把末尾的围栏或表格边界切换为源码。
@@ -152,6 +153,7 @@ impl App {
         let parsed = self.preview.markdown.parsed.as_ref()?;
         let rope = doc.text().rope()?;
         let len = rope.len_bytes();
+        let snap = |at: usize| rope.char_to_byte(rope.byte_to_char(at.min(len)));
         // 解析结果中的范围先换算为当前文字中的位置，再与光标比较。
         let drift = self.markdown_drift();
         let start = |at: usize| drift.moved_start(at).min(len);
@@ -933,7 +935,7 @@ impl App {
                 .and_then(|source| laid.caret_point(source))
         });
         let Some((x, y, h)) = point else {
-            return;
+            return false;
         };
         let head = self.editor.active().map_or(0, |d| d.selection.head);
         let goal = match self.preview.markdown.goal {
@@ -1000,7 +1002,7 @@ impl App {
             {
                 let head = self.editor.active().map_or(0, |doc| doc.selection.head);
                 self.preview.markdown.goal = Some((goal, head));
-                return;
+                return true;
             }
         }
         // 仍在原来的行上（已是第一行或最后一行）时，移到文档的开头或末尾。

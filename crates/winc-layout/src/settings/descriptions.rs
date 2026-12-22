@@ -4,7 +4,7 @@ use super::*;
 
 impl Setting {
     /// 字体输入框下方常驻的作用范围说明。
-    pub(crate) fn font_description(self) -> Option<&'static str> {
+    pub fn font_description(self) -> Option<&'static str> {
         match self {
             Setting::UiFont => Some(t!("settings-ui-font-desc")),
             Setting::EditorFont => Some(t!("settings-editor-font-desc")),

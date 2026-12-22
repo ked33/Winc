@@ -690,7 +690,7 @@ fn draw_palette_rows(
         let matched_shortcut = action.and_then(|_| app.palette_shortcut_match(index));
         if let Some(shortcut) = matched_shortcut
             .map(Cow::Borrowed)
-            .or_else(|| action.and_then(keymap::shortcut).map(Cow::Owned))
+            .or_else(|| action.and_then(winc_keymap::shortcut).map(Cow::Owned))
         {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
             ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);

@@ -8,7 +8,7 @@ use winit::event::MouseButton;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
-use crate::keymap::{self, Action, Context, Lookup};
+use crate::keymap::{Action, Context, Lookup};
 use crate::theme::PICKER_WIDTH;
 
 /// 记录的最近使用的标签页数（个）；更早的不再参与排序，按标签栏的顺序排在后面。

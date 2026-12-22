@@ -1718,6 +1718,8 @@ pub(crate) const RUN: &str = "\u{1}run:";
 pub(crate) const TASK: &str = "\u{1}task:";
 /// 代码块语言按钮链接的地址前缀，其后为代码块在原文中的位置（字节偏移）；点击时弹出语言菜单。
 pub(crate) const CODE_LANGUAGE: &str = "\u{1}code-language:";
+/// 切换代码块自动换行的预览链接。
+pub(crate) const CODE_WRAP: &str = "\u{1}code-wrap";
 /// 标题折叠箭头的地址前缀，其后为标题的键（`Section::key`）；点击时收起或展开这一节。
 pub(crate) const FOLD: &str = "\u{1}fold:";
 /// 表格工具栏按钮链接的地址前缀，其后为操作名（见 [`table_tools`]）。

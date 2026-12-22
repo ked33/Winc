@@ -687,6 +687,11 @@ impl Action {
         }
     }
 
+    /// 按插件快捷键的作用范围查找编辑区可用的内置命令。
+    pub fn editor_step(id: &str) -> Option<Action> {
+        Self::from_id(id).filter(|action| action.unbound_scope().covers(Context::Editor))
+    }
+
     /// 是否是在差异里导航的命令：跳到改动、切换文件。
     pub fn navigates_diff(self) -> bool {
         use Action::*;
@@ -755,7 +760,7 @@ impl Action {
     }
 
     /// 没有绑定时设置页和自定义快捷键采用的范围，避免清除默认键后扩大命令的生效区域。
-    pub(crate) fn unbound_scope(self) -> When {
+    pub fn unbound_scope(self) -> When {
         if self.markdown_table_op().is_some() {
             When::MarkdownTable
         } else if matches!(

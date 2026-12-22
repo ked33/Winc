@@ -77,11 +77,11 @@ fn draw_current_match_outline(frame: &mut Frame<'_>, rect: Rect, color: Color, c
 /// 新的结果还没有到达时，上一次的结果（搜索对话框的各处匹配、重新读取的日志）的不透明度。
 const STALE_ALPHA: f32 = 0.45;
 
-/// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
+/// 返回本帧的底色矩形：侧栏、顶栏和编辑区的底色，由 [`draw`] 最先绘制。
 ///
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。
-/// 侧栏收起时其矩形位于窗口之外。
-pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
+/// 符合条件的 Markdown 区域由预览直接填色，编辑区底色矩形只覆盖其余区域。侧栏收起时矩形位于窗口之外。
+pub(crate) fn base(app: &App) -> [(Rect, Color); 6] {
     let (l, p) = (&app.layout, &*app.palette);
     let mut top_bar = l.top_bar;
     if app.panes.card.is_none() {
@@ -94,11 +94,38 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
         let h = l.plugin_toolbar.h;
         Rect::new(editor.x, editor.y - h, editor.w, editor.h + h)
     });
+    let content = if let Some(cover) = markdown_background_cover(app) {
+        [
+            Rect::new(
+                content.x,
+                content.y,
+                content.w,
+                (cover.y - content.y).max(0.0),
+            ),
+            Rect::new(
+                content.x,
+                cover.bottom(),
+                content.w,
+                (content.bottom() - cover.bottom()).max(0.0),
+            ),
+            Rect::new(content.x, cover.y, (cover.x - content.x).max(0.0), cover.h),
+            Rect::new(
+                cover.right(),
+                cover.y,
+                (content.right() - cover.right()).max(0.0),
+                cover.h,
+            ),
+        ]
+    } else {
+        [content, Rect::default(), Rect::default(), Rect::default()]
+    };
     [
         (l.sidebar, p.sidebar_bg),
         (top_bar, p.editor_bg),
-        // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
-        (content, p.editor_bg),
+        (content[0], p.editor_bg),
+        (content[1], p.editor_bg),
+        (content[2], p.editor_bg),
+        (content[3], p.editor_bg),
     ]
 }
 
@@ -116,6 +143,7 @@ pub(crate) fn markdown_background_cover(app: &App) -> Option<Rect> {
         || app.panes.drawing_background
         || app.git.merge.panes.is_some()
         || app.layout.split.w > 0.0
+        || app.has_wallpaper()
         || app.palette.markdown_bg().a != 1.0
     {
         return None;
