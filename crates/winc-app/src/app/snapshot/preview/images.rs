@@ -641,7 +641,28 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.id, markdown);
     assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    eprintln!(
+        "before final close: focus={:?} context={:?} lookup={:?} active={:?} documents={} tabs={} viewer={} pending={:?} prompt={}",
+        app.focus,
+        app.key_context(),
+        app.lookup_shortcut(close.2, None),
+        app.editor.active,
+        app.editor.documents.len(),
+        app.editor.tab_count(),
+        app.markdown_image_viewer_open(),
+        app.input.pending_chord,
+        app.closing.prompt.is_some(),
+    );
     send(&mut app, &close, Pressed, false);
+    eprintln!(
+        "after final close: active={:?} documents={} tabs={} viewer={} pending={:?} prompt={}",
+        app.editor.active,
+        app.editor.documents.len(),
+        app.editor.tab_count(),
+        app.markdown_image_viewer_open(),
+        app.input.pending_chord,
+        app.closing.prompt.is_some(),
+    );
     app.answer_save_prompt(SaveChoice::Discard);
     assert_eq!(app.editor.tab_count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
