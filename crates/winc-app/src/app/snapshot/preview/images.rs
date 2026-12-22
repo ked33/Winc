@@ -576,6 +576,7 @@ fn back_side_button_exits_image_viewing_before_navigating() {
 
 #[test]
 fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
+    use crate::app::SaveChoice;
     use crate::keymap::{self, Action, Custom, KeyCode, Mods, Preset, Stroke};
     use winit::event::ElementState::{Pressed, Released};
     use winit::keyboard::{Key, KeyCode as PhysicalCode, NamedKey, PhysicalKey};
@@ -641,6 +642,7 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
     assert_eq!(doc.id, markdown);
     assert_eq!(doc.preview_mode(), PreviewMode::Preview);
     send(&mut app, &close, Pressed, false);
+    app.answer_save_prompt(SaveChoice::Discard);
     assert_eq!(app.editor.tab_count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
 }

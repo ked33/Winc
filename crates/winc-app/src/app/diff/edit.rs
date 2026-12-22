@@ -7,6 +7,29 @@ use crate::app::input::keyboard::EditorKey;
 impl App {
     /// 仅供差异使用、关闭指定标签后不再被任何视图引用的源文档。
     pub(in crate::app) fn unused_diff_documents(&self, closing: &[DocumentId]) -> Vec<DocumentId> {
+        if !closing.is_empty() {
+            let paths: std::collections::HashSet<_> = closing
+                .iter()
+                .filter_map(|&id| self.editor.document(id))
+                .filter_map(|doc| doc.diff.as_deref())
+                .flat_map(|view| {
+                    [LEFT, RIGHT]
+                        .into_iter()
+                        .filter_map(|side| view.editable_path(side))
+                })
+                .collect();
+            return self
+                .editor
+                .documents
+                .iter()
+                .filter(|doc| {
+                    !closing.contains(&doc.id)
+                        && !self.editor.has_tab(doc.id)
+                        && doc.path.as_deref().is_some_and(|path| paths.contains(path))
+                })
+                .map(|doc| doc.id)
+                .collect();
+        }
         let mut sources = self
             .editor
             .documents
