@@ -49,7 +49,6 @@ cmd-save-without-formatting = 保存但不格式化
 cmd-save-as = 另存为…
 cmd-save-all = 全部保存
 cmd-close-tab = 关闭标签页
-cmd-toggle-pin-tab = 固定/取消固定标签页
 cmd-close-other-tabs = 关闭其他标签页
 cmd-close-all-tabs = 关闭所有标签页
 cmd-toggle-pin-tab = 切换固定标签页
