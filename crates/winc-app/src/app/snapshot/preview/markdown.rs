@@ -1179,6 +1179,8 @@ fn pinned_toc_prevents_wide_table_left_bleed() {
     let (mut app, dir) = live_doc("md-pinned-toc-bleed", md);
     app.panels.sidebar.visible = false;
     app.config.markdown_line_numbers = Some(false);
+    // 本地默认保留表格两侧留白，这个回归用例显式关闭正文宽度限制以验证 bleed。
+    app.config.markdown_fit_tables = Some(false);
 
     // 未钉住目录时，宽表格可向两侧留白延伸。
     app.state.markdown_toc_pinned = false;

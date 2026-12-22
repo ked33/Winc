@@ -1067,9 +1067,7 @@ impl App {
             {
                 return None;
             }
-            Action::OpenInBrowser if self.browser_page().is_none() => {
-                return Some(t!("cmd-unavailable-browser-page"));
-            }
+            Action::OpenInBrowser if self.browser_page().is_none() => return false,
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self
                     .editor

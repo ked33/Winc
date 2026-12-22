@@ -334,7 +334,7 @@ impl App {
         let (dx, dy) = axis.keep(dx, dy);
 
         let factor = if line && !continuous {
-            self.wheel_distance_factor(target) * self.wheel_speed()
+            self.wheel_distance_factor(target)
         } else {
             1.0
         };
