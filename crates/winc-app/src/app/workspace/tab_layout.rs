@@ -49,15 +49,19 @@ impl App {
         if self.layout.preview.w > 0.0 {
             self.layout.preview.y += delta;
         }
-        // 其余文档工具栏固定在最后一行；窗口按钮仍留在系统标题栏那一行。
-        for rect in [
-            &mut self.layout.browser,
-            &mut self.layout.run_file,
-            &mut self.layout.terminal_return,
-        ] {
-            if rect.w > 0.0 {
+        // 标签栏的内置按钮和终端返回按钮固定在最后一行；窗口按钮仍留在系统标题栏那一行。
+        for (rect, button) in self
+            .layout
+            .bar_buttons
+            .iter_mut()
+            .zip(&crate::app::bar_buttons::PLACED)
+        {
+            if button.bar == winc_config::plugin::ButtonLocation::TabBar && rect.w > 0.0 {
                 rect.y += delta;
             }
+        }
+        if self.layout.terminal_return.w > 0.0 {
+            self.layout.terminal_return.y += delta;
         }
         self.shift_tab_plugin_buttons(delta);
         if let Some(rects) = self

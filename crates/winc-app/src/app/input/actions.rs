@@ -1026,8 +1026,12 @@ impl App {
             {
                 return Some(t!("cmd-unavailable-file-comparison"));
             }
-            Action::GitFocusChanges if self.git.root.is_none() => return false,
-            Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
+            Action::GitFocusChanges if self.git.root.is_none() => {
+                return Some(t!("cmd-unavailable-non-repository"));
+            }
+            Action::ToggleProblems if !self.lsp_problems_enabled() => {
+                return Some(t!("cmd-unavailable-lsp-problems"));
+            }
             Action::RunConfiguration
             | Action::EditProjectSnippets
             | Action::CollapseAllFolders
@@ -1063,8 +1067,9 @@ impl App {
             {
                 return None;
             }
-            Action::RunCurrentFile if !self.may_run_active_file() => return false,
-            Action::OpenInBrowser if self.browser_page().is_none() => return false,
+            Action::OpenInBrowser if self.browser_page().is_none() => {
+                return Some(t!("cmd-unavailable-browser-page"));
+            }
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self
                     .editor

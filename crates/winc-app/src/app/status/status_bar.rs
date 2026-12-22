@@ -114,7 +114,11 @@ impl App {
             (StatusItem::Lsp, Some(id)) => MenuTarget::Lsp(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
-                StatusItem::Position | StatusItem::Branch | StatusItem::Debug | StatusItem::Update,
+                StatusItem::Position
+                | StatusItem::Preview(_)
+                | StatusItem::Branch
+                | StatusItem::Debug
+                | StatusItem::Update,
                 _,
             ) => return,
         };

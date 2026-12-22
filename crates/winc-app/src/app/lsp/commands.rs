@@ -574,7 +574,7 @@ impl App {
     }
 
     /// 固定诊断条目并打开问题菜单，菜单结构和行样式与编译问题一致。
-    fn open_lsp_problems(&mut self) {
+    pub(in crate::app) fn open_lsp_problems(&mut self) {
         let (problems, hidden) = self.lsp_problems(MENU_PROBLEMS, Some(Severity::Hint));
         self.lsp.problems_hidden = hidden;
         self.lsp.problems = problems;

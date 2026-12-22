@@ -87,7 +87,7 @@ impl ApplicationHandler<UserEvent> for App {
             .with_theme(theme)
             .with_visible(false);
         if let Some((frame, position)) = frame {
-            // Windows 上窗口在遮蔽之后最大化（见下文 `show_cloaked`）。
+            // Windows 上窗口在首帧提交前遮蔽并最大化（见下文 `FirstFrame::show`）。
             attributes = attributes.with_maximized(frame.maximized && cfg!(not(windows)));
             if let Some(at) = position {
                 attributes = attributes.with_position(window_position(at, frame.scale));
@@ -187,8 +187,6 @@ impl ApplicationHandler<UserEvent> for App {
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
             crate::windows::keep_shadow(&window, self.window.controls);
-            let maximized = frame.is_some_and(|(frame, _)| frame.maximized);
-            self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
