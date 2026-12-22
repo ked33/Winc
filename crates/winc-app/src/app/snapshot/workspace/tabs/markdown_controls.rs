@@ -3,6 +3,7 @@
 use super::*;
 use winc_editor::PreviewMode::{self, Preview, Source, Split};
 use winc_i18n::t;
+use winc_keymap::Action;
 
 fn markdown_app(name: &str, controls: bool) -> (App, PathBuf) {
     let dir = sample_folder(name);
@@ -70,7 +71,12 @@ fn assert_status_controls(app: &App) -> [Rect; 3] {
     assert_eq!(preview_hits(app).len(), 3);
     let buttons = [Source, Split, Preview].map(|mode| status_rect(app, StatusItem::Preview(mode)));
     let language = status_rect(app, StatusItem::Language);
-    let settings = status_rect(app, StatusItem::Settings);
+    let settings = app
+        .hits
+        .status_buttons
+        .iter()
+        .find_map(|&(rect, action)| (action == Action::Settings).then_some(rect))
+        .expect("missing settings button");
     let lock = status_rect(app, StatusItem::ReadOnly);
     assert!(language.right() <= buttons[0].x);
     for pair in buttons.windows(2) {

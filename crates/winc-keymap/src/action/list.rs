@@ -276,6 +276,8 @@ pub const ACTIONS: &[Action] = {
         FocusSidebar,
         ShowFiles,
         ShowOutline,
+        ToggleProblems,
+        OpenInBrowser,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,

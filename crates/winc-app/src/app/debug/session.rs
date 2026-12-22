@@ -909,7 +909,7 @@ impl App {
             self.request_redraw();
             return;
         }
-        self.open_path_then(&path, move |app| {
+        self.open_debug_path_then(&path, move |app| {
             if app.debug.visit != visit {
                 return;
             }
@@ -1068,7 +1068,7 @@ impl App {
         let Some(session) = self.debug.sessions.first() else {
             return;
         };
-        let hint = (!session.ready && session.entry.config.command.is_none())
+        let hint = (!session.ready && self.custom_adapter(&session.entry).is_none())
             .then(|| session.adapter.install_command(&session.entry.folder))
             .filter(|install| !install.is_empty())
             .map(|install| t!("debug-install-hint", command = install));

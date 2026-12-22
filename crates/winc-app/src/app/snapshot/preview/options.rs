@@ -582,7 +582,6 @@ fn the_status_lock_freezes_the_markdown_preview() {
     assert!(app.editor.active().unwrap().readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 /// 标题多到列表放不下时只列出一段：滚轮在列表上时逐行移动列表，不滚动正文；正文滚到另一节后
 /// 列表回到当前所在的一节。
 #[test]

@@ -5,12 +5,13 @@
 //! 会话中适配器的事件由 `session.rs` 处理，面板的标签和输入由 `panel.rs` 处理。配置来自项目，
 //! 第一次使用和内容改变后都要用户确认。
 
+mod draft;
 mod launch;
 mod panel;
 mod session;
 
-use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 use winc_config::{DebugConfig, run_configs_path};
 use winc_i18n::t;
@@ -21,6 +22,7 @@ use winc_pty::width::cells;
 use super::*;
 use crate::app::lifecycle::alert::AlertButton;
 
+pub(crate) use draft::{Added, Draft, Drafted};
 pub(crate) use launch::Adapter;
 use launch::{host_text, launch_arguments};
 pub(crate) use panel::{CONSOLE_PAD, DebugHit, DebugPanel, PANE_PAD, PANE_TITLE};
@@ -90,6 +92,8 @@ pub(crate) struct Debugger {
     focus: usize,
     /// 显示的位置每次改变后加一，用于忽略此前请求的跳转。
     visit: u64,
+    /// 由调试器跳转到调用栈帧时新打开的标签（不写入最近打开的文件列表）。
+    opened: HashSet<DocumentId>,
     /// 正在构建、构建成功后开始调试的配置，和构建的标签名。
     building: Option<(DebugEntry, String)>,
     /// 会话结束后重新开始的配置。
@@ -99,6 +103,21 @@ pub(crate) struct Debugger {
 }
 
 impl Debugger {
+    /// 记录由调试器新打开的标签，避免标准库等外部源码进入最近文件列表。
+    pub(in crate::app) fn record_opened(&mut self, id: DocumentId) {
+        self.opened.insert(id);
+    }
+
+    /// 文档 `id` 是否是由调试器新打开的标签。
+    pub(in crate::app) fn has_opened(&self, id: DocumentId) -> bool {
+        self.opened.contains(&id)
+    }
+
+    /// 标签关闭后移除其调试打开记录。
+    pub(in crate::app) fn forget_opened(&mut self, id: DocumentId) {
+        self.opened.remove(&id);
+    }
+
     /// 返回输出的各行，最早的在前。
     pub fn console(&self) -> &VecDeque<ConsoleLine> {
         &self.console
@@ -235,6 +254,23 @@ impl App {
             && doc.is_some_and(|doc| doc.shows_text() && doc.title.is_none() && doc.path.is_some())
     }
 
+    /// 当前标签能否设置断点，并且有调试器适用于它的语言。
+    pub(crate) fn debugs_active_file(&self) -> bool {
+        let Some(doc) = self.editor.active().filter(|_| self.takes_breakpoints()) else {
+            return false;
+        };
+        let language = doc.highlighter.language().id;
+        let folder = doc.path.as_deref().and_then(Path::parent);
+        (dap::ADAPTERS.iter()).any(|adapter| adapter.languages.contains(&language))
+            || self
+                .contributions()
+                .zip(folder)
+                .is_some_and(|(all, folder)| {
+                    (all.debug_adapters(folder))
+                        .any(|adapter| adapter.languages.iter().any(|id| id == language))
+                })
+    }
+
     /// 能否开始或继续调试：程序运行途中或正在执行调试前构建时不能。
     pub(in crate::app) fn can_start_debugging(&self) -> bool {
         self.debug_stopped()
@@ -365,7 +401,9 @@ impl App {
         let choices = self.debug_choices_for(doc);
         let Some(mut entry) = (self.debug_choice(&choices)).map(|index| choices[index].clone())
         else {
-            self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            if !self.draft_debug_config(target) {
+                self.notify(NoticeKind::Info, t!("debug-no-configuration"));
+            }
             return;
         };
         entry.target = target;

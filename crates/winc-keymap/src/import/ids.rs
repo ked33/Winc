@@ -542,6 +542,12 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (ShowOutline, &["ActivateStructureToolWindow"], &[]),
     (
+        ToggleProblems,
+        &["ActivateProblemsViewToolWindow"],
+        &["workbench.actions.view.problems"],
+    ),
+    (OpenInBrowser, &["OpenInBrowser"], &[]),
+    (
         IncreaseFontSize,
         &["EditorIncreaseFontSizeGlobal", "EditorIncreaseFontSize"],
         &["editor.action.fontZoomIn"],
@@ -674,7 +680,6 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["ActivateDebugToolWindow"],
         &["workbench.view.debug"],
     ),
-    (RunCurrentFile, &[], &["python.execInTerminal"]),
     (SelectPythonInterpreter, &[], &["python.setInterpreter"]),
     (
         NewTerminal,

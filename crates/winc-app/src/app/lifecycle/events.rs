@@ -186,11 +186,9 @@ impl ApplicationHandler<UserEvent> for App {
                 .and_then(|proxy| crate::windows::FileDrop::attach(&window, proxy));
             // 同时把窗口的圆角偏好设为圆角：标题栏由应用绘制时，系统默认不一定绘制圆角。
             self.window.corners_supported = crate::windows::request_round_corners(&window);
-            crate::windows::keep_shadow(
-                &window,
-                self.window.corners_supported,
-                self.window.controls,
-            );
+            crate::windows::keep_shadow(&window, self.window.controls);
+            let maximized = frame.is_some_and(|(frame, _)| frame.maximized);
+            self.window.cloaked = crate::windows::show_cloaked(&window, maximized);
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -471,10 +469,11 @@ impl App {
                 if self.note_minimized() {
                     return;
                 }
+                // 按过小的尺寸画出的一帧会在新的大小生效前被系统拉伸到整个窗口，等新的大小再画。
                 self.refresh_frame_interval();
                 #[cfg(windows)]
-                if restoring {
-                    self.ensure_restored_size();
+                if restoring && self.ensure_restored_size() {
+                    return;
                 }
                 let prev_w = self.layout.window.w;
                 let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
@@ -591,12 +590,9 @@ impl App {
             } => {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let Some(window) = self.window.handle.clone() {
-                    let consumed = crate::x11::xim::key(
-                        &window,
-                        event.state == winit::event::ElementState::Pressed,
-                    );
+                    let forwarded = crate::x11::xim::key(&window, &event);
                     self.poll_xim();
-                    if consumed {
+                    if forwarded {
                         return;
                     }
                 }
@@ -764,8 +760,7 @@ impl App {
             // 离开窗口时关掉窗口内画出来的菜单：回来时它已经不对应当前看到的位置。
             self.dismiss_popup();
             self.close_tab_switch();
-            let ids: Vec<DocumentId> = self.editor.documents.iter().map(|d| d.id).collect();
-            self.auto_save(&ids);
+            self.auto_save_all();
             #[cfg(target_os = "macos")]
             self.withdraw_selection();
             // Vim 的历史与大写标记随之写入状态文件，进程意外中止时不丢失本次运行的内容。
@@ -891,6 +886,9 @@ impl App {
             UserEvent::RunApproved(config) => self.approved_run(*config),
             UserEvent::Debug => self.poll_debug(),
             UserEvent::DebugApproved(entry) => self.approved_debug(*entry),
+            UserEvent::DebugDrafted(drafted) => self.debug_drafted(&drafted),
+            UserEvent::DebugDraftApproved(draft) => self.add_debug_draft(*draft),
+            UserEvent::DebugDraftAdded(added) => self.debug_draft_added(&added),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {

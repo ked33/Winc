@@ -49,6 +49,8 @@ pub(crate) enum ScrollArea {
     DebugVariables,
     /// 调试面板的输出。
     DebugConsole,
+    /// 问题面板的列表。
+    Problems,
     /// Git 日志左侧的分支面板。
     LogBranches,
     /// 设置页的内容，包括快捷键列表。
@@ -87,7 +89,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 33] = [
+    const ALL: [ScrollArea; 34] = [
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -105,6 +107,7 @@ impl ScrollArea {
         ScrollArea::DebugStack,
         ScrollArea::DebugVariables,
         ScrollArea::DebugConsole,
+        ScrollArea::Problems,
         ScrollArea::LogBranches,
         ScrollArea::Settings,
         ScrollArea::SettingsNav,
@@ -154,6 +157,7 @@ impl ScrollArea {
             ScrollArea::DebugStack => Some(Scrollbar::Debug(DebugPane::Stack)),
             ScrollArea::DebugVariables => Some(Scrollbar::Debug(DebugPane::Variables)),
             ScrollArea::DebugConsole => Some(Scrollbar::Debug(DebugPane::Console)),
+            ScrollArea::Problems => Some(Scrollbar::Problems),
             ScrollArea::Suggest
             | ScrollArea::LspTip
             | ScrollArea::LspHint
