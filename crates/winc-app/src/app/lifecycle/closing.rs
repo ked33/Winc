@@ -2,6 +2,7 @@
 //! 使用同一条依次保存的流程。
 
 use winc_editor::Document;
+use winc_editor::diff_view::{LEFT, RIGHT};
 use winc_i18n::t;
 
 use crate::app::git::form::FormKind;
@@ -399,16 +400,33 @@ impl App {
             .map(|d| d.id)
             .collect();
 
-        // 没有修改的标签先关闭，只有剩下的才需要询问。
+        let dirty_paths: std::collections::HashSet<_> = dirty
+            .iter()
+            .filter_map(|&id| self.editor.document(id))
+            .filter_map(|doc| doc.path.as_deref())
+            .map(Path::to_path_buf)
+            .collect();
+
+        // 保留引用待确认源文档的差异标签，取消时仍可继续查看或编辑。
         let request = match request {
             CloseRequest::Tabs(ids) if !dirty.is_empty() => {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
                     .filter(|id| !dirty.contains(id))
+                    .filter(|id| {
+                        !self.editor.document(*id).is_some_and(|doc| {
+                            doc.diff.as_deref().is_some_and(|view| {
+                                [LEFT, RIGHT].into_iter().any(|side| {
+                                    view.editable_path(side)
+                                        .is_some_and(|path| dirty_paths.contains(path))
+                                })
+                            })
+                        })
+                    })
                     .collect();
                 self.close_requested_tabs(&clean);
-                CloseRequest::Tabs(dirty.clone())
+                CloseRequest::Tabs(ids)
             }
             other => other,
         };
