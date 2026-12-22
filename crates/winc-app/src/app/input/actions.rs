@@ -1160,7 +1160,9 @@ impl App {
                 return Some(t!("cmd-unavailable-git-log-list"));
             }
             // 刷新日志只在焦点位于日志视图时可用：编辑区里 `⌘R` 继续执行替换等命令。
-            Action::GitRefreshLog if !self.log_focused() => return false,
+            Action::GitRefreshLog if !self.log_focused() => {
+                return Some(t!("cmd-unavailable-git-log"));
+            }
             // 只有打开的目录还不是仓库时才能初始化。
             Action::GitInit if self.editor.root().is_none() || self.git.root.is_some() => {
                 return Some(t!("cmd-unavailable-non-repository"));
