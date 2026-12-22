@@ -745,6 +745,8 @@ struct Builder<'s> {
     image: Option<Image>,
     /// 当前图片写法的原文起点。
     image_at: Option<usize>,
+    /// 当前图片是否使用了折叠引用写法。
+    image_collapsed: bool,
     /// 正在收集的代码块：语言和代码。
     code: Option<(String, String)>,
     /// 正在收集的 HTML 块。
@@ -1082,7 +1084,13 @@ impl Builder<'_> {
 
     fn push_image(&mut self, mut image: Image) {
         let at = self.image_at.take().unwrap_or(self.start);
-        image.source_len = u32::try_from(self.end.saturating_sub(at)).unwrap_or(0);
+        let mut end = self.end;
+        if self.image_collapsed && self.source.get(end..).is_some_and(|tail| tail.starts_with("[]"))
+        {
+            end += 2;
+        }
+        self.image_collapsed = false;
+        image.source_len = u32::try_from(end.saturating_sub(at)).unwrap_or(0);
         self.push_image_at(image, at);
     }
 

@@ -1,6 +1,8 @@
 //! 目录：只有 `[TOC]`（或 `[[TOC]]`）的段落换成按标题层级嵌套的列表。
 
-use super::{Block, Inline, Item, Style, slug, syntax};
+use std::collections::HashMap;
+
+use super::{Block, Inline, Item, Style, sections, syntax};
 
 /// 把只有 `[TOC]`（或 `[[TOC]]`，不分大小写）的段落换成目录：按文中标题的层级嵌套的列表，每一项
 /// 链接到对应的标题（锚点见 [`sections::heading_keys`]）。`blocks` 是正文的顶层块，不含脚注。
@@ -47,7 +49,8 @@ pub(super) fn heading(block: &Block) -> Option<(u8, &str)> {
 }
 
 pub(super) fn list(headings: &[(u8, &str)]) -> Block {
-    Block::List(None, contents_items(headings, &[]))
+    let keys = keys_for(headings);
+    Block::List(None, contents_items(headings, &[], &keys))
 }
 
 pub(super) fn replace(blocks: &mut [Block], markers: &[usize], list: Block) {
@@ -76,13 +79,26 @@ pub(super) fn contents_list(blocks: &[Block], numbers: &[Option<Box<str>>]) -> O
         .filter_map(listed)
         .map(|(level, inline)| (level, inline.text.as_str()))
         .collect();
-    (!headings.is_empty()).then(|| Block::List(None, contents_items(&headings, numbers)))
+    let keys = keys_for(&headings);
+    (!headings.is_empty()).then(|| Block::List(None, contents_items(&headings, numbers, &keys)))
+}
+
+fn keys_for(headings: &[(u8, &str)]) -> Vec<String> {
+    let mut seen = HashMap::new();
+    headings
+        .iter()
+        .map(|(_, text)| sections::heading_key(text, &mut seen))
+        .collect()
 }
 
 /// 把按先后排列的（级别，标题，锚点）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
 ///
 /// `numbers` 不为空时与 `headings` 一一对应，是各项文字前显示的编号，没有编号的项为 `None`。
-fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<Item> {
+fn contents_items(
+    headings: &[(u8, &str)],
+    numbers: &[Option<Box<str>>],
+    keys: &[String],
+) -> Vec<Item> {
     let mut items = Vec::new();
     let mut i = 0;
     while i < headings.len() {
@@ -95,7 +111,7 @@ fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<
         let mut inline = Inline::default();
         inline
             .links
-            .push(format!("{}{}", syntax::CONTENTS, slug(text)));
+            .push(format!("{}{}", syntax::CONTENTS, keys[i]));
         let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
         let style = Style {
             link,
@@ -110,7 +126,7 @@ fn contents_items(headings: &[(u8, &str)], numbers: &[Option<Box<str>>]) -> Vec<
             let numbers = numbers.get(i + 1..end).unwrap_or_default();
             blocks.push(Block::List(
                 None,
-                contents_items(&headings[i + 1..end], numbers),
+                contents_items(&headings[i + 1..end], numbers, &keys[i + 1..end]),
             ));
         }
         items.push(Item {

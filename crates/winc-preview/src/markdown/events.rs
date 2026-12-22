@@ -1,6 +1,6 @@
 //! 将 pulldown-cmark 的事件转换为块、行内样式和原文位置。
 
-use pulldown_cmark::CodeBlockKind;
+use pulldown_cmark::{CodeBlockKind, LinkType};
 
 use super::*;
 
@@ -145,9 +145,13 @@ impl Builder<'_> {
                 self.start_link(link_url(link_type, &dest_url), title);
             }
             Tag::Image {
-                dest_url, title, ..
+                link_type,
+                dest_url,
+                title,
+                ..
             } => {
                 self.image_at = Some(self.start);
+                self.image_collapsed = link_type == LinkType::Collapsed;
                 self.image = Some(Image {
                     url: dest_url.to_string().into(),
                     title: (!title.is_empty()).then(|| title.to_string()),

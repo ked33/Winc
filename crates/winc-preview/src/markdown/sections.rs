@@ -81,13 +81,18 @@ pub(super) fn heading_keys(blocks: &[Block]) -> Vec<Option<String>> {
             let Block::Heading(_, inline) = block else {
                 return None;
             };
-            let slug = slug(&inline.text);
-            let n = seen.entry(slug.clone()).or_default();
-            let key = if *n == 0 { slug } else { format!("{slug}-{n}") };
-            *n += 1;
-            Some(key)
+            Some(heading_key(&inline.text, &mut seen))
         })
         .collect()
+}
+
+/// 按标题出现顺序生成锚点，同名标题依次附加 `-1`、`-2`。
+pub(super) fn heading_key(text: &str, seen: &mut HashMap<String, usize>) -> String {
+    let slug = slug(text);
+    let n = seen.entry(slug.clone()).or_default();
+    let key = if *n == 0 { slug } else { format!("{slug}-{n}") };
+    *n += 1;
+    key
 }
 
 /// 把 `blocks` 中的文字依次接到 `out` 后面，块之间隔一个空格。
