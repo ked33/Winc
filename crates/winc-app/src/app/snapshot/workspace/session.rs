@@ -476,7 +476,9 @@ fn switching_folders_keeps_each_folders_tabs() {
             None,
             None,
             None,
-            None
+            None,
+            None,
+            None,
         ]
     );
     let row = popup.row_rects[0];

@@ -400,17 +400,17 @@ fn saving_a_key_takes_it_from_changed_commands() {
     let mut app = keys_page();
     let j = key(KeyCode::Char('j'), command() | Mods::SHIFT);
     app.change_shortcuts(|custom| custom.set(Action::Format, vec![(j, None)]));
-    show_row(&mut app, Action::GoToLine);
+    show_row(&mut app, Action::FormatSelection);
     click_part(
         &mut app,
-        SettingsPart::KeyRow(RowId::Action(Action::GoToLine)),
+        SettingsPart::KeyRow(RowId::Action(Action::FormatSelection)),
     );
     app.key_edit_stroke(j);
     assert_eq!(app.key_edit_conflicts(), [Action::Format]);
     assert!(!app.key_edit_takes_typing());
     app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
     assert_eq!(app.config.shortcuts.get("format"), Some(&Vec::new()));
-    assert_eq!(runs(j), Some(Action::GoToLine));
+    assert_eq!(runs(j), Some(Action::FormatSelection));
 
     app.start_key_edit(RowId::Action(Action::GoToLine), true);
     app.key_edit_stroke(key(KeyCode::Char('q'), Mods::NONE));

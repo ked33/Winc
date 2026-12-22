@@ -864,8 +864,17 @@ impl App {
         // 用调整后的子项判断 CommonMark 是否需要父子项间的空行。
         let mut prefix = String::new();
         if let Some(parent) = parent {
+            let parent_text = line_text(parent);
+            let ordered = parent_text
+                .trim_start_matches([' ', '\t'])
+                .split_once('.')
+                .is_some_and(|(number, _)| {
+                    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit())
+                });
             let child = format!("{}{indent}{}", &text[..range.start], &text[range.end..]);
-            if let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &child) {
+            if !ordered
+                && let Some(gap) = self.live_nested_list_gap(rope, line, line - parent, &child)
+            {
                 prefix.push_str(gap);
                 prefix.push_str(doc.line_ending.as_str());
             }

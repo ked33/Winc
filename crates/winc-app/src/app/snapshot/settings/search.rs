@@ -149,7 +149,14 @@ fn search_finds_settings_on_every_page() {
         Setting::TerminalCursorStyle,
         Setting::TerminalCursorBlinking,
     ];
-    assert_eq!(terminal, cursor);
+    assert_eq!(
+        terminal,
+        [
+            Setting::TerminalTheme,
+            Setting::TerminalCursorStyle,
+            Setting::TerminalCursorBlinking,
+        ]
+    );
     assert!(titles.iter().any(|t| t == SettingsPage::Terminal.title()));
 
     // 「自动配对」：各种括号与引号的开关都在其中。

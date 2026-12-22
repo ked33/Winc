@@ -7,7 +7,9 @@ use crate::app::input::keyboard::EditorKey;
 impl App {
     /// 仅供差异使用、关闭指定标签后不再被任何视图引用的源文档。
     pub(in crate::app) fn unused_diff_documents(&self, closing: &[DocumentId]) -> Vec<DocumentId> {
-        let mut sources = self.editor.documents[self.editor.tab_count()..]
+        let mut sources = self
+            .editor
+            .documents
             .iter()
             .filter(|doc| !self.editor.has_tab(doc.id) && !closing.contains(&doc.id))
             .filter_map(|doc| Some((doc.path.as_deref()?, doc.id)))
