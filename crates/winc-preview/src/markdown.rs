@@ -1085,7 +1085,11 @@ impl Builder<'_> {
     fn push_image(&mut self, mut image: Image) {
         let at = self.image_at.take().unwrap_or(self.start);
         let mut end = self.end;
-        if self.image_collapsed && self.source.get(end..).is_some_and(|tail| tail.starts_with("[]"))
+        if self.image_collapsed
+            && self
+                .source
+                .get(end..)
+                .is_some_and(|tail| tail.starts_with("[]"))
         {
             end += 2;
         }
