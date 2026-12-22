@@ -1,7 +1,8 @@
 //! 颜色编辑的输入校验、主题隔离、恢复和分类搜索。
 
 use super::*;
-use crate::theme::colors::{ColorGroup, ColorKey, pack_color};
+use crate::theme::colors::{ColorGroup, ColorKey, pack_color, unpack_color};
+use std::collections::BTreeMap;
 
 fn type_color(app: &mut App, key: ColorKey, text: &str) {
     app.settings_start_editing(Setting::ThemeColor(key));
@@ -330,5 +331,68 @@ fn resetting_an_uncommitted_default_color_does_not_save_the_draft() {
         assert!(app.settings.editing_color_theme.is_none());
         assert!(app.settings.error.is_none());
         assert_eq!(app.focus, Focus::Settings);
+    }
+}
+
+#[test]
+fn resolved_colors_are_isolated_by_theme_and_leave_builtins_unchanged() {
+    let mut config = Config::default();
+    config.theme_colors.insert(
+        "winc-night".into(),
+        BTreeMap::from([
+            ("editor_bg".into(), 0x11223380),
+            ("diff_added_word".into(), 0x12345678),
+            ("badge_10_text".into(), 0x456789ab),
+            ("ansi_bright_white".into(), 0xabcdef00),
+            ("future_color".into(), 0),
+        ]),
+    );
+    let app = App::for_test(Editor::default(), config);
+    let themes = &app.appearance.themes;
+    for theme in themes.list(false).iter().chain(themes.list(true)) {
+        let resolved = app.resolved_theme_palette(theme.id.as_ref()).unwrap();
+        assert_eq!(resolved.dark, theme.palette.dark);
+        for &key in ColorKey::ALL {
+            let saved = app.config.theme_colors.get(theme.id.as_ref());
+            let expected = saved.and_then(|values| values.get(key.key())).map_or_else(
+                || key.default_color(&theme.palette, saved),
+                |&v| unpack_color(v),
+            );
+            assert_eq!(key.get(&resolved), expected, "{}: {}", theme.id, key.key());
+        }
+    }
+    assert_eq!(
+        themes.by_id("winc-night").unwrap().palette.editor_bg,
+        crate::theme::WINC_NIGHT.editor_bg
+    );
+    assert!(app.resolved_theme_palette("missing-theme").is_none());
+}
+
+#[test]
+fn adopting_color_changes_replaces_owned_palette_and_restores_defaults() {
+    let mut app = App::for_test(Editor::default(), Config::default());
+    let base = Arc::clone(&app.palette);
+    let mut config = app.config.clone();
+    config.theme = Some(ThemeChoice::Dark);
+    config.dark_theme = Some("winc-night".into());
+    config.theme_colors.insert(
+        "winc-night".into(),
+        BTreeMap::from([("syntax_keyword".into(), 0x12345678)]),
+    );
+    app.adopt_config(config);
+    assert!(!Arc::ptr_eq(&base, &app.palette));
+    let old = Arc::downgrade(&app.palette);
+    assert_eq!(pack_color(app.palette.syntax_keyword), 0x12345678);
+    let mut config = app.config.clone();
+    config.theme_colors.clear();
+    app.adopt_config(config);
+    assert!(old.upgrade().is_none(), "replaced palettes must not leak");
+    for &key in ColorKey::ALL {
+        assert_eq!(
+            key.get(&app.palette),
+            key.get(&crate::theme::WINC_NIGHT),
+            "{}",
+            key.key()
+        );
     }
 }
