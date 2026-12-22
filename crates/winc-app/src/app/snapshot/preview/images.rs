@@ -589,20 +589,20 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
         click(app, (image.x + image.w / 2.0, image.y + image.h / 2.0));
         assert!(app.markdown_image_viewer_open());
     };
-    let button = |key, code, n| {
+    let button = |key, code, n, mods| {
         (
             Key::Named(key),
             PhysicalKey::Code(code),
             Stroke {
                 key: KeyCode::F(n),
-                mods: Mods::NONE,
+                mods,
             },
         )
     };
-    let close = button(NamedKey::F8, PhysicalCode::F8, 8);
-    let first = button(NamedKey::F9, PhysicalCode::F9, 9);
-    let second = button(NamedKey::F10, PhysicalCode::F10, 10);
-    let unrelated = button(NamedKey::F11, PhysicalCode::F11, 11);
+    let close = button(NamedKey::F8, PhysicalCode::F8, 8, Mods::CTRL | Mods::ALT);
+    let first = button(NamedKey::F9, PhysicalCode::F9, 9, Mods::NONE);
+    let second = button(NamedKey::F10, PhysicalCode::F10, 10, Mods::NONE);
+    let unrelated = button(NamedKey::F11, PhysicalCode::F11, 11, Mods::NONE);
     let mut custom = Custom::default();
     custom.set(
         Action::CloseTab,
@@ -641,28 +641,7 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.id, markdown);
     assert_eq!(doc.preview_mode(), PreviewMode::Preview);
-    eprintln!(
-        "before final close: focus={:?} context={:?} lookup={:?} active={:?} documents={} tabs={} viewer={} pending={:?} prompt={}",
-        app.focus,
-        app.key_context(),
-        app.lookup_shortcut(close.2, None),
-        app.editor.active,
-        app.editor.documents.len(),
-        app.editor.tab_count(),
-        app.markdown_image_viewer_open(),
-        app.input.pending_chord,
-        app.closing.prompt.is_some(),
-    );
     send(&mut app, &close, Pressed, false);
-    eprintln!(
-        "after final close: active={:?} documents={} tabs={} viewer={} pending={:?} prompt={}",
-        app.editor.active,
-        app.editor.documents.len(),
-        app.editor.tab_count(),
-        app.markdown_image_viewer_open(),
-        app.input.pending_chord,
-        app.closing.prompt.is_some(),
-    );
     app.answer_save_prompt(SaveChoice::Discard);
     assert_eq!(app.editor.tab_count(), 0);
     let _ = std::fs::remove_dir_all(&dir);
