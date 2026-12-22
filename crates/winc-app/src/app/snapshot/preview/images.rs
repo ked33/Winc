@@ -582,7 +582,6 @@ fn close_tab_shortcuts_dismiss_image_viewing_before_closing_the_tab() {
     use winit::keyboard::{Key, KeyCode as PhysicalCode, NamedKey, PhysicalKey};
 
     let (mut app, dir) = readme("md-picture-close-shortcut", false, PreviewMode::Preview);
-    app.config.quit_on_last_tab_close = Some(false);
     let markdown = app.editor.active().unwrap().id;
     let click_picture = |app: &mut App| {
         settle(app);
