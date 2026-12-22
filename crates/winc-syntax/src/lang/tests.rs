@@ -34,13 +34,18 @@ fn extension_languages_cover_only_unrecognized_extensions() {
     for name in ["main.rs", "Makefile", ".env", "README", "app.log.1"] {
         assert_eq!(unrecognized_extension(name), None, "{name}");
     }
-    set_extension_languages([("UX", "vue"), ("rs", "python"), ("tpl", "no-such-language")]);
+    set_extension_languages([
+        ("UX", "vue"),
+        ("PYTEST", "python"),
+        ("tpl", "no-such-language"),
+    ]);
     assert_eq!(detect("page.ux").id, "vue");
     assert_eq!(detect("PAGE.UX").id, "vue");
     assert!(has_extension_language("PAGE.UX"));
     assert!(!has_extension_language("page.tpl"));
     assert!(!has_extension_language(".ux"));
     assert_eq!(detect_with_first_line("run.ux", "#!/bin/sh").id, "vue");
+    assert_eq!(detect("sample.pytest").id, "python");
     assert_eq!(detect("main.rs").id, "rust");
     assert_eq!(detect("page.tpl").id, "text");
     set_extension_languages([]);
