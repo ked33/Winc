@@ -623,12 +623,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     // 调试的命令只在调试期间可用，其余时候同一个键执行后面的命令。
     row(StopDebugging, Global, &["cmd+f2"], &["ctrl+f2"]),
     row(StopConfiguration, Global, &["cmd+f2"], &["ctrl+f2"]),
-    row(
-        StartDebugging,
-        Global,
-        &["f9"],
-        &["shift+f9", "f9"],
-    ),
+    row(StartDebugging, Global, &["f9"], &["shift+f9", "f9"]),
     row(StepOver, Global, &["f8"], &["f8"]),
     row(StepOut, Global, &["shift+f8"], &["shift+f8"]),
     row(ToggleBreakpoint, Editor, &["cmd+f8"], &["ctrl+f8"]),
