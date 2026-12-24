@@ -222,32 +222,36 @@ impl InlineFormats {
         }
 
         for format in &self.0 {
+            let opening = format.source.start..format.visible.start;
+            let closing = format.visible.end..format.source.end;
+            if opening.start <= range.start && range.end <= opening.end && !opening.is_empty() {
+                return opening.start..opening.start;
+            }
+            if closing.start <= range.start && range.end <= closing.end && !closing.is_empty() {
+                return closing.end..closing.end;
+            }
             // 选区从开标记进入正文时，不删除开标记。
-            if whole.start >= format.source.start
-                && whole.start < format.visible.start
+            if whole.start >= opening.start
+                && whole.start < opening.end
                 && whole.end <= format.visible.end
             {
                 whole.start = format.visible.start;
             }
             // 选区到达闭标记时，不删除闭标记，除非上面已经确认整段可见文字被选中。
             if whole.end > format.visible.end
-                && whole.end <= format.source.end
+                && whole.end <= closing.end
                 && whole.start >= format.visible.start
                 && whole.start < format.visible.end
             {
                 whole.end = format.visible.end;
             }
-            // 只选中开标记时，整个隐藏范围都不应成为删除内容。
-            if whole.end > format.source.start
-                && whole.end <= format.visible.start
-                && whole.start >= format.source.start
-            {
-                whole.end = format.source.start;
-            }
             // 选区从闭标记开始并延伸到后文时，跳过闭标记。
-            if whole.start >= format.visible.end && whole.start < format.source.end {
-                whole.start = format.source.end;
+            if whole.start >= closing.start && whole.start < closing.end {
+                whole.start = closing.end;
             }
+        }
+        if whole.start > whole.end {
+            whole.end = whole.start;
         }
         whole
     }

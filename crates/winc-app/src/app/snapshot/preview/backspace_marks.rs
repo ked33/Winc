@@ -421,13 +421,21 @@ fn enter_at_the_visible_start_of_inline_format_moves_before_the_format() {
 
 #[test]
 fn backspace_at_a_heading_after_a_code_block_keeps_the_heading_marker() {
-    let source = "```\ncode\n```\n\n## 标题";
-    let (mut app, dir) = live_doc("md-backspace-heading-after-code", source);
-    let at = source.find("##").unwrap();
-    let rope = app.editor.active().unwrap().text().rope().unwrap();
-    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(rope.byte_to_char(at));
-    backspace(&mut app);
-    assert_eq!(with_caret(&app), "```\ncode\n```\n\n## 标题|");
-    assert_eq!(doc_text(&app), source);
-    let _ = std::fs::remove_dir_all(&dir);
+    for (name, source) in [
+        ("md-backspace-heading-at-start", "## 标题"),
+        (
+            "md-backspace-heading-after-code",
+            "```\ncode\n```\n\n## 标题",
+        ),
+    ] {
+        let (mut app, dir) = live_doc(name, source);
+        let at = source.find("##").unwrap();
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        app.editor.active_mut().unwrap().selection =
+            winc_core::Selection::point(rope.byte_to_char(at));
+        backspace(&mut app);
+        assert_eq!(with_caret(&app), format!("{source}|"));
+        assert_eq!(doc_text(&app), source);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
