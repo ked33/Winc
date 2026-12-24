@@ -447,11 +447,12 @@ fn backspace_at_a_heading_after_prose_removes_its_marker_and_joins_the_paragraph
     let at = source.find("##").unwrap();
     let rope = app.editor.active().unwrap().text().rope().unwrap();
     app.editor.active_mut().unwrap().selection = winc_core::Selection::point(rope.byte_to_char(at));
+    let before = with_caret(&app);
     backspace(&mut app);
     assert_eq!(with_caret(&app), "测试|标题");
     assert_eq!(doc_text(&app), "测试标题");
     app.run(winc_editor::Command::Undo);
     settle(&mut app);
-    assert_eq!(with_caret(&app), source);
+    assert_eq!(with_caret(&app), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
