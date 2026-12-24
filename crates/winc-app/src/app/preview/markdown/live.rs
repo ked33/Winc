@@ -650,9 +650,14 @@ impl App {
             self.apply_live_boundary_edit(start..start, ending.to_owned(), caret);
             return true;
         }
+        let opening = single.then(|| self.live_format_edge(from, false)).flatten();
         let closing = single.then(|| self.live_format_edge(from, true)).flatten();
         let moved = closing.is_some_and(|at| at != from);
-        let (from, to) = (closing.unwrap_or(from), closing.unwrap_or(to));
+        let (from, to) = if let Some(opening) = opening.filter(|&at| at != from) {
+            (opening, opening)
+        } else {
+            (closing.unwrap_or(from), closing.unwrap_or(to))
+        };
         let before = rope.byte_slice(start..from).to_string();
         let to_line = rope.byte_to_line(to);
         let rest = line_text(to_line);
@@ -987,9 +992,53 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        self.live_rule_backspace(true)
+        self.live_preserve_block_marker_backspace()
+            || self.live_rule_backspace(true)
             || self.live_image_backspace()
             || self.live_backspace_from(None)
+    }
+
+    /// 代码块、表格等非正文块后面的标题或列表在预览中隐藏行首标记。退格落在可见正文开头时，
+    /// 保留该标记并把光标放到当前可见行末，避免把块标记当作可见文字删除。
+    fn live_preserve_block_marker_backspace(&mut self) -> bool {
+        if !self.markdown_live() {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let caret = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
+        let line = rope.byte_to_line(caret);
+        let start = rope.line_to_byte(line);
+        let hidden = self.live_hidden_prefix(line);
+        let visible = rope.char_to_byte(rope.line_to_char(line) + hidden);
+        if hidden == 0 || (caret != start && caret != visible) {
+            return false;
+        }
+        let Some(above) = (0..line).rev().find(|&l| !line_is_blank(rope, l)) else {
+            return false;
+        };
+        if line == 0
+            || !line_is_blank(rope, line - 1)
+            || self.live_prose_at(rope.char_to_byte(line_end(rope, above))) != Some(false)
+        {
+            return false;
+        }
+        let end = line_end(rope, line);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.selection = winc_core::Selection::point(end);
+        }
+        self.preview.markdown.goal = None;
+        self.start_live_editing();
+        self.request_redraw();
+        true
     }
 
     /// 普通及按词退格共用：删除最后的可见文字时同步去掉空格式，避免留下标记残片。
@@ -1449,19 +1498,68 @@ impl App {
             rope.len_bytes()
         };
         let text = rope.byte_slice(base..slice_end).to_string();
-        let Some(expanded) =
+        let expanded =
             winc_preview::markdown::reveal::expand_deleted_links(&text, from - base..to - base)
-        else {
-            return false;
-        };
+                .unwrap_or(from - base..to - base);
         let range = base + expanded.start..base + expanded.end;
+        let range = self.live_delete_inline_formats(rope, range);
         let after = winc_core::Selection::point(rope.byte_to_char(range.start));
+        if range.is_empty() {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.selection = after;
+            }
+            self.request_redraw();
+            return true;
+        }
         if !self.apply_live_edit(range, String::new(), after) {
             return false;
         }
         self.preview.markdown.goal = None;
         self.start_live_editing();
         true
+    }
+
+    /// 统一处理预览拖选中的行内格式边界。完整选中可见文字时删除成对标记，
+    /// 只碰到隐藏标记时把端点移到标记外。
+    fn live_delete_inline_formats(
+        &self,
+        rope: &ropey::Rope,
+        range: std::ops::Range<usize>,
+    ) -> std::ops::Range<usize> {
+        use winc_preview::markdown::format::InlineFormats;
+
+        if range.is_empty() {
+            return range;
+        }
+        let start_line = rope.byte_to_line(range.start);
+        let end_line = rope.byte_to_line(range.end.saturating_sub(1));
+        let mut out = range.clone();
+        for line in start_line..=end_line {
+            let line_start = rope.line_to_byte(line);
+            let line_end_byte = rope.char_to_byte(line_end(rope, line));
+            let selected_start = range.start.max(line_start);
+            let selected_end = range.end.min(line_end_byte);
+            if selected_start >= selected_end {
+                continue;
+            }
+            let text = rope.byte_slice(line_start..line_end_byte).to_string();
+            let local = selected_start - line_start..selected_end - line_start;
+            let adjusted = InlineFormats::new(&text).delete_range(local.clone());
+            let start = line_start + adjusted.start;
+            let end = line_start + adjusted.end;
+            if selected_start == range.start {
+                out.start = start;
+            } else {
+                out.start = out.start.min(start);
+            }
+            if selected_end == range.end {
+                out.end = end;
+            } else {
+                out.end = out.end.max(end);
+            }
+        }
+        out
     }
 
     /// 处理正文末尾的向前删除键：光标位于块的最后一行末尾、其后隔着空行时，与下一块合并。

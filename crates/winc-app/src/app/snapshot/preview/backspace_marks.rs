@@ -370,3 +370,64 @@ fn deleting_selected_formatted_content_cleans_only_the_selected_empty_format() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dragging_across_lines_deletes_complete_inline_formats() {
+    for mark in ["`", "**", "=="] {
+        let source = format!("{mark}测试{mark}\n\n后文\n");
+        let (mut app, dir) = live_doc("md-backspace-drag-format", &source);
+        let text = doc_text(&app);
+        let start = text.find("测试").unwrap();
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        app.editor.active_mut().unwrap().selection =
+            winc_core::Selection::new(rope.byte_to_char(start), rope.len_chars());
+        backspace(&mut app);
+        assert_eq!(doc_text(&app), "", "{mark}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn dragging_past_a_closing_inline_mark_keeps_the_mark() {
+    for mark in ["`", "**", "=="] {
+        let source = format!("{mark}测试{mark}\n");
+        let (mut app, dir) = live_doc("md-backspace-drag-boundary", &source);
+        let close = source.find("测试").unwrap() + "测试".len();
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        app.editor.active_mut().unwrap().selection =
+            winc_core::Selection::new(rope.byte_to_char(close), rope.len_chars());
+        backspace(&mut app);
+        assert_eq!(doc_text(&app), format!("{mark}测试{mark}\n"), "{mark}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn enter_at_the_visible_start_of_inline_format_moves_before_the_format() {
+    use winit::keyboard::{Key, NamedKey};
+
+    for mark in ["`", "**", "=="] {
+        let source = format!("{mark}测试{mark}\n");
+        let (mut app, dir) = live_doc("md-enter-format-start", &source);
+        let rope = app.editor.active().unwrap().text().rope().unwrap();
+        app.editor.active_mut().unwrap().selection =
+            winc_core::Selection::point(rope.byte_to_char(mark.len()));
+        assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), format!("\n{source}"), "{mark}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn backspace_at_a_heading_after_a_code_block_keeps_the_heading_marker() {
+    let source = "```\ncode\n```\n\n## 标题";
+    let (mut app, dir) = live_doc("md-backspace-heading-after-code", source);
+    let at = source.find("##").unwrap();
+    let rope = app.editor.active().unwrap().text().rope().unwrap();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(rope.byte_to_char(at));
+    backspace(&mut app);
+    assert_eq!(with_caret(&app), "```\ncode\n```\n\n## 标题|");
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}

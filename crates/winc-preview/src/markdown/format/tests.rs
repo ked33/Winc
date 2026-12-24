@@ -159,6 +159,23 @@ fn backspace_skips_only_markers_hidden_by_the_preview() {
 }
 
 #[test]
+fn delete_range_expands_complete_formats_and_skips_partial_hidden_marks() {
+    for (line, selected, expected) in [
+        ("`测试`", 1..7, 0..8),
+        ("**测试**", 2..8, 0..10),
+        ("==测试==", 2..8, 0..10),
+        ("`测试`", 7..8, 8..8),
+        ("`测试`", 0..1, 0..0),
+    ] {
+        assert_eq!(
+            InlineFormats::new(line).delete_range(selected),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn deleting_all_visible_content_removes_only_its_emptied_formatting() {
     for (line, removed, expected) in [
         ("**加粗**", "加粗", ""),

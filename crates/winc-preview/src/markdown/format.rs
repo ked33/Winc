@@ -199,6 +199,58 @@ impl InlineFormats {
         }
         whole
     }
+
+    /// 返回删除源码选区时应使用的范围。
+    ///
+    /// 选区覆盖格式的全部可见文字时连同两端标记删除。只碰到开标记或闭标记时，
+    /// 将该端点移到标记外，避免预览拖选把隐藏标记单独删除。
+    pub fn delete_range(&self, range: Range<usize>) -> Range<usize> {
+        if range.is_empty() {
+            return range;
+        }
+        let mut whole = range.clone();
+        let mut expanded = false;
+        for format in &self.0 {
+            if whole.start <= format.visible.start && format.visible.end <= whole.end {
+                whole.start = whole.start.min(format.source.start);
+                whole.end = whole.end.max(format.source.end);
+                expanded = true;
+            }
+        }
+        if expanded {
+            return whole;
+        }
+
+        for format in &self.0 {
+            // 选区从开标记进入正文时，不删除开标记。
+            if whole.start >= format.source.start
+                && whole.start < format.visible.start
+                && whole.end <= format.visible.end
+            {
+                whole.start = format.visible.start;
+            }
+            // 选区到达闭标记时，不删除闭标记，除非上面已经确认整段可见文字被选中。
+            if whole.end > format.visible.end
+                && whole.end <= format.source.end
+                && whole.start >= format.visible.start
+                && whole.start < format.visible.end
+            {
+                whole.end = format.visible.end;
+            }
+            // 只选中开标记时，整个隐藏范围都不应成为删除内容。
+            if whole.end > format.source.start
+                && whole.end <= format.visible.start
+                && whole.start >= format.source.start
+            {
+                whole.end = format.source.start;
+            }
+            // 选区从闭标记开始并延伸到后文时，跳过闭标记。
+            if whole.start >= format.visible.end && whole.start < format.source.end {
+                whole.start = format.source.end;
+            }
+        }
+        whole
+    }
 }
 
 /// 当前可编辑片段中，预览实际隐藏的行内格式符号以及可见文字的原文位置。
