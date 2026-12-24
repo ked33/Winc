@@ -439,3 +439,19 @@ fn backspace_at_a_heading_after_a_code_block_keeps_the_heading_marker() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn backspace_at_a_heading_after_prose_removes_its_marker_and_joins_the_paragraph() {
+    let source = "测试\n\n## 标题";
+    let (mut app, dir) = live_doc("md-backspace-heading-after-prose", source);
+    let at = source.find("##").unwrap();
+    let rope = app.editor.active().unwrap().text().rope().unwrap();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(rope.byte_to_char(at));
+    backspace(&mut app);
+    assert_eq!(with_caret(&app), "测试|标题");
+    assert_eq!(doc_text(&app), "测试标题");
+    app.run(winc_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}

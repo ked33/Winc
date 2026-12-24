@@ -992,15 +992,15 @@ impl App {
     /// 两段正文合并为一段。有选区、有多个光标、位于代码块等块中、或光标前还有文字时返回
     /// `false`，按普通删除处理。
     pub(super) fn live_backspace(&mut self) -> bool {
-        self.live_preserve_block_marker_backspace()
+        self.live_hidden_prefix_backspace()
             || self.live_rule_backspace(true)
             || self.live_image_backspace()
             || self.live_backspace_from(None)
     }
 
-    /// 代码块、表格等非正文块后面的标题或列表在预览中隐藏行首标记。退格落在可见正文开头时，
-    /// 保留该标记并把光标放到当前可见行末，避免把块标记当作可见文字删除。
-    fn live_preserve_block_marker_backspace(&mut self) -> bool {
+    /// 预览隐藏块标记时按可见边界处理退格。标题紧接正文时移除标题标记和分隔并合并正文，
+    /// 标题位于文档开头或非正文块之后时保留标记并把光标移到当前行末。
+    fn live_hidden_prefix_backspace(&mut self) -> bool {
         if !self.markdown_live() {
             return false;
         }
@@ -1045,6 +1045,21 @@ impl App {
             self.request_redraw();
             return true;
         };
+        if let Some(prefix) = heading
+            && self.live_prose_at(rope.char_to_byte(line_end(rope, above))) == Some(true)
+        {
+            let from = rope.char_to_byte(line_end(rope, above));
+            let to = (start + prefix).min(rope.len_bytes());
+            if to >= from {
+                let after = winc_core::Selection::point(rope.byte_to_char(from));
+                if self.apply_live_edit(from..to, String::new(), after) {
+                    self.preview.markdown.goal = None;
+                    self.preview.markdown.line_end = None;
+                    self.start_live_editing();
+                }
+                return true;
+            }
+        }
         if heading.is_none()
             && (line == 0
                 || !line_is_blank(rope, line - 1)
