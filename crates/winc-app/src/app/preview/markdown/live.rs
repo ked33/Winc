@@ -1531,9 +1531,10 @@ impl App {
             return false;
         }
         if formats_changed && !selected_visible && expanded_links.is_none() {
+            let caret = rope.byte_to_char(range.start);
             if let Some(doc) = self.editor.active_mut() {
                 doc.collapse_selections();
-                doc.selection = winc_core::Selection::point(rope.byte_to_char(range.start));
+                doc.selection = winc_core::Selection::point(caret);
             }
             self.request_redraw();
             return true;
