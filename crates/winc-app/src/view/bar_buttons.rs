@@ -1,11 +1,13 @@
-//! 绘制各栏上的内置按钮和插件按钮，两者使用同样的底色和悬停效果。
+//! 各栏上的内置按钮和插件按钮共用所在栏的底色和悬停效果。
 
 use winc_config::plugin::ButtonLocation;
 
+use super::status::StatusButton;
 use super::*;
 use crate::app::BarButtonId;
 use crate::app::bar_buttons::{BuiltinButton, PLACED, STATUS};
 use crate::app::plugins::{ICON_EDGE, MORE_BUTTON, VisibleButton};
+use winc_theme::colors::ColorKey;
 
 pub(super) fn draw_placed_buttons(
     app: &App,
@@ -90,13 +92,20 @@ fn draw_builtin(app: &App, frame: &mut Frame<'_>, button: &BuiltinButton, rect: 
     let hovered = button.present(app) && app.pointer.hover == Hover::BarButton(id);
     let look = (button.look)(app);
     let pressed = look.pressed || hovered && app.bar_button_pressed(id);
-    let color = look.color.unwrap_or(match hovered {
-        true => p.text,
-        false => p.text_muted,
-    });
     let (share, opacity) = button.reveal(app);
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, rect, clip, hovered, pressed);
+        let color = if button.bar == ButtonLocation::StatusBar {
+            let state = if look.selected {
+                StatusButton::Panel
+            } else {
+                StatusButton::Normal
+            };
+            state.draw(frame, p, rect, clip, hovered, pressed)
+        } else {
+            draw_button(frame, p, rect, clip, hovered, pressed);
+            if hovered { p.text } else { p.text_muted }
+        };
+        let color = look.color.unwrap_or(color);
         let clip = rect.intersect(clip);
         (look.icon)(frame, center(rect), 0.6 + 0.4 * share, color, clip);
         if let Some(mark) = look.mark {
@@ -168,7 +177,13 @@ fn draw(
     let id = BarButtonId::Plugin(bar, content.index);
     let hovered = app.pointer.hover == Hover::BarButton(id);
     let pressed = hovered && app.bar_button_pressed(id);
-    draw_button(frame, p, rect, clip, hovered, pressed);
+    let status = bar == ButtonLocation::StatusBar;
+    let color = if status {
+        StatusButton::Normal.draw(frame, p, rect, clip, hovered, pressed)
+    } else {
+        draw_button(frame, p, rect, clip, hovered, pressed);
+        if hovered { p.text } else { p.text_muted }
+    };
     let clip = rect.intersect(clip);
     // 命令正在后台运行时显示转动的圆弧，悬停时显示停止图标，点击即停止。
     if app.plugin_button_running(bar, content.index) {
@@ -178,7 +193,6 @@ fn draw(
             icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), p.text, clip);
         }
     } else if let Some(icon) = content.builtin {
-        let color = if hovered { p.text } else { p.text_muted };
         icons::stroke(frame, icon, center(rect), color, clip);
     } else if let Some(pixels) = &content.pixels {
         let pixels = &pixels[usize::from(hovered)];
@@ -200,7 +214,11 @@ fn draw(
             (rect.w - TAB_GAP * 2.0).max(0.0),
         );
         let x = rect.x + (rect.w - frame.measure(Font::ui(size), &text)) / 2.0;
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if status && !hovered {
+            ColorKey::StatusText.get(p)
+        } else {
+            color
+        };
         label(frame, app, size, (x, rect), &text, color, clip);
     }
 }

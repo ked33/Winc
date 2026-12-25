@@ -111,6 +111,42 @@ fn center(rect: Rect) -> (f32, f32) {
 }
 
 #[test]
+fn status_lock_keeps_its_background_on_hover_and_clears_it_on_unlock() {
+    use crate::theme::colors::ColorKey;
+
+    let (mut app, dir) = markdown_app("markdown-status-lock-colors", true);
+    let bar = Color::hex(0x102030);
+    let hover = Color::hex(0x0088cc);
+    let locked = Color::hex(0xcc5500);
+    let selected = Color::hex(0x448822);
+    let palette = Arc::make_mut(&mut app.palette);
+    ColorKey::StatusBg.set(palette, bar);
+    ColorKey::StatusHoverBg.set(palette, hover);
+    ColorKey::StatusLockBg.set(palette, locked);
+    ColorKey::StatusSelectedBg.set(palette, selected);
+    let sample = |app: &App, item| {
+        let rect = status_rect(app, item);
+        pixel(app, (rect.x + 3.0, rect.bottom() - 5.0))
+    };
+    let lock = StatusItem::ReadOnly;
+    let (x, y) = center(status_rect(&app, lock));
+    app.on_mouse_move(x, y);
+    paint(&mut app);
+    assert!(near(sample(&app, lock), hover));
+    app.toggle_read_only();
+    paint(&mut app);
+    assert!(near(sample(&app, lock), locked));
+    app.on_mouse_move(app.layout.editor.x + 20.0, app.layout.editor.y + 20.0);
+    paint(&mut app);
+    assert!(near(sample(&app, lock), locked));
+    assert!(near(sample(&app, StatusItem::Preview(Source)), selected));
+    app.toggle_read_only();
+    paint(&mut app);
+    assert!(near(sample(&app, lock), bar));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn markdown_status_controls_follow_language_and_all_three_modes_are_clickable() {
     for wrapped in [false, true] {
         let name = if wrapped {

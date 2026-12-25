@@ -20,6 +20,8 @@ pub enum ColorGroup {
     Text,
     /// 强调色、选择与交互状态。
     Interaction,
+    /// 底部状态栏的文字、图标和按钮状态。
+    StatusBar,
     /// 编辑器、选区、光标与查找。
     Editor,
     /// Git 状态与差异。
@@ -45,6 +47,7 @@ impl ColorGroup {
         Self::Lines,
         Self::Text,
         Self::Interaction,
+        Self::StatusBar,
         Self::Editor,
         Self::Git,
         Self::Syntax,
@@ -164,7 +167,7 @@ color_keys! {
     (TextOnAccent, "text_on_accent", Text, (text_on_accent)),
     (Error, "error", Text, (error)),
     (Warning, "warning", Text, (warning)),
-    (StatusMessage, "status_message", Text, (status_message)),
+    (StatusMessage, "status_message", StatusBar, (status_message)),
     (Folder, "folder", Text, (folder)),
     (Accent, "accent", Interaction, (accent)),
     (AccentFill, "accent_fill", Interaction, (accent_fill)),
@@ -259,6 +262,19 @@ color_keys! {
     (AnsiBrightCyan, "ansi_bright_cyan", Terminal, (ansi[14])),
     (AnsiBrightWhite, "ansi_bright_white", Terminal, (ansi[15])),
     ;
+    (StatusLockBg, "status_lock_bg", StatusBar, |d| d.color(ColorKey::Hover)),
+    (StatusLockIcon, "status_lock_icon", StatusBar, |d| d.color(ColorKey::Text)),
+    (StatusSelectedBg, "status_selected_bg", StatusBar, |d| d.color(ColorKey::SelectedInactive)),
+    (StatusSelectedIcon, "status_selected_icon", StatusBar, |d| d.color(ColorKey::Text)),
+    (StatusBg, "status_bg", StatusBar, |d| d.color(ColorKey::FrameBg)),
+    (StatusHoverBg, "status_hover_bg", StatusBar, |d| d.color(ColorKey::Hover)),
+    (StatusPressedBg, "status_pressed_bg", StatusBar, |d| d.color(ColorKey::SelectedInactive)),
+    (StatusIcon, "status_icon", StatusBar, |d| d.color(ColorKey::TextMuted)),
+    (StatusHoverIcon, "status_hover_icon", StatusBar, |d| d.color(ColorKey::Text)),
+    (StatusText, "status_text", StatusBar, |d| d.color(ColorKey::TextMuted)),
+    (StatusCurrentFile, "status_current_file", StatusBar, |d| d.color(ColorKey::Text)),
+    (StatusSeparator, "status_separator", StatusBar, |d| d.color(ColorKey::TextDim)),
+    (StatusBadgeBg, "status_badge_bg", StatusBar, |d| d.color(ColorKey::SelectedInactive)),
     (SyntaxVariable, "syntax_variable", Syntax, |d| d.color(ColorKey::SyntaxProperty)),
     (SyntaxType, "syntax_type", Syntax, |d| d.color(ColorKey::SyntaxBuiltin)),
     (SyntaxEscape, "syntax_escape", Syntax, |d| d.color(ColorKey::SyntaxNumber)),

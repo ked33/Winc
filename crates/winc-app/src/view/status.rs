@@ -6,6 +6,7 @@
 
 use winc_core::Lines;
 use winc_i18n::t;
+use winc_theme::colors::ColorKey;
 
 use super::*;
 use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, indent_label};
@@ -86,6 +87,68 @@ const ERROR_MARK: char = '\u{E000}';
 const WARNING_MARK: char = '\u{E001}';
 /// 一个图标记号所占的宽度（逻辑像素）：与前文的间距 8、图标 11、图标与条数的间距 3。
 const MARK_ADVANCE: f32 = 22.0;
+
+/// 状态栏中持续生效的按钮状态，与鼠标悬停和菜单展开分别处理。
+#[derive(Clone, Copy)]
+pub(super) enum StatusButton {
+    Normal,
+    Locked,
+    Mode,
+    Panel,
+}
+
+struct ButtonColors {
+    base: Option<Color>,
+    overlay: Option<Color>,
+    icon: Color,
+}
+
+impl StatusButton {
+    fn colors(self, p: &Palette, hovered: bool, pressed: bool) -> ButtonColors {
+        let pressed_bg = pressed.then(|| ColorKey::StatusPressedBg.get(p));
+        // 锁定时始终只铺一层锁定色，避免悬停时重复叠加半透明底色。
+        if matches!(self, Self::Locked) {
+            return ButtonColors {
+                base: pressed_bg,
+                overlay: Some(ColorKey::StatusLockBg.get(p)),
+                icon: ColorKey::StatusLockIcon.get(p),
+            };
+        }
+        let selected = match self {
+            Self::Mode => Some(ColorKey::StatusSelectedBg.get(p)),
+            // 面板开关默认只改变图标，用户自定义选中底色后才铺底。
+            Self::Panel => ColorKey::StatusSelectedBg.override_color(p),
+            _ => None,
+        };
+        let icon = match self {
+            Self::Mode | Self::Panel => ColorKey::StatusSelectedIcon,
+            _ if hovered => ColorKey::StatusHoverIcon,
+            _ => ColorKey::StatusIcon,
+        };
+        ButtonColors {
+            base: pressed_bg.or(selected),
+            overlay: hovered.then(|| ColorKey::StatusHoverBg.get(p)),
+            icon: icon.get(p),
+        }
+    }
+
+    /// 依次绘制底色和叠加色，返回图标颜色。
+    pub(super) fn draw(
+        self,
+        frame: &mut Frame<'_>,
+        p: &Palette,
+        rect: Rect,
+        clip: Rect,
+        hovered: bool,
+        pressed: bool,
+    ) -> Color {
+        let colors = self.colors(p, hovered, pressed);
+        for color in [colors.base, colors.overlay].into_iter().flatten() {
+            frame.rect_clipped(rect, RADIUS_ROW, color, clip);
+        }
+        colors.icon
+    }
+}
 
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
 ///
@@ -190,7 +253,7 @@ fn draw_group(
             }
         } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
             // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
-            draw_button(
+            StatusButton::Normal.draw(
                 frame,
                 p,
                 pill,
@@ -254,7 +317,7 @@ fn draw_content(
     let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
     let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
         Some(button) => button.colors(p, hovered).1,
-        None => p.text_muted,
+        None => ColorKey::StatusText.get(p),
     };
     let picker = matches!(key, StatusKey::Branch | StatusKey::Worktree);
     let icon = match key {
@@ -265,13 +328,15 @@ fn draw_content(
     if picker {
         let cy = icon_center_y(app, bar, app.fonts.ui_small);
         let text_w = frame.measure(Font::ui(app.fonts.ui_small), text);
+        let icon_color = fade(ColorKey::StatusIcon.get(p));
         if key == StatusKey::Branch {
-            icons::branch_small(frame, (x + 4.0, cy), fade(p.text_muted), clip);
+            icons::branch_small(frame, (x + 4.0, cy), icon_color, clip);
         } else {
-            icons::folder_small(frame, (x + 4.0, cy), fade(p.text_muted), clip);
+            icons::folder_small(frame, (x + 4.0, cy), icon_color, clip);
         }
         let arrow = (x + icon + text_w + 7.0, cy);
-        icons::chevron(frame, arrow, 5.5, Direction::Down, fade(p.text_dim), clip);
+        let separator = fade(ColorKey::StatusSeparator.get(p));
+        icons::chevron(frame, arrow, 5.5, Direction::Down, separator, clip);
     }
     let mut x = x + icon;
     if key == StatusKey::Branch {
@@ -477,12 +542,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let bar = app.layout.status;
-    frame.surface(bar, p.frame_bg);
     // 隐藏时只剩窗口底边的边距；Vim 命令行临时占用这一行。
     let prompt = app.vim_prompt_open();
     if !prompt && !app.status_bar_shown() {
+        frame.surface(bar, p.frame_bg);
         return;
     }
+    frame.surface(bar, ColorKey::StatusBg.get(p));
     // 标识色只淡染状态栏内部，左右与卡片对齐，文字、图标和悬停态沿用主题配色。
     if let Some(&rgb) = app
         .editor
@@ -530,12 +596,12 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let locked = doc.readonly_reason().is_some();
         let hovered = app.pointer.hover == Hover::Status(item);
         let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
-        draw_button(frame, p, pill, bar, hovered || locked, pressed);
-        let color = if locked || hovered {
-            p.text
+        let button = if locked {
+            StatusButton::Locked
         } else {
-            p.text_muted
+            StatusButton::Normal
         };
+        let color = button.draw(frame, p, pill, bar, hovered, pressed);
         icons::status_lock(frame, center, !locked, color, bar);
         status_hits.push((pill.intersect(bar), item));
     }
@@ -780,15 +846,15 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             if chip.x < bar.x + MIN_RIGHT_X {
                 break;
             }
-            frame.rect_clipped(chip, chip.h / 2.0, p.selected_inactive, bar);
+            frame.rect_clipped(chip, chip.h / 2.0, ColorKey::StatusBadgeBg.get(p), bar);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
-                icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
+                icons::lock(frame, (chip.x + 13.0, cy), ColorKey::StatusIcon.get(p), bar);
             }
 
             let x = chip.x + 8.0 + icon_w;
-            ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
+            ui_text_small(frame, app, x, chip, text, ColorKey::StatusText.get(p), bar);
             chip_right = chip.x - ITEM_GAP;
             right = chip_right - CRUMB_PAD;
         }
@@ -814,6 +880,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     if doc.is_some() {
         let crumbs = app.crumbs();
+        let separator = ColorKey::StatusSeparator.get(p);
+        let path_color = ColorKey::StatusText.get(p);
         let budget = (left.right() - x - 24.0 - reserved).max(0.0);
         // 工作区以外的文件只有一段完整路径，最多占左侧的一半。
         let max = if crumbs.len() == 1 {
@@ -834,7 +902,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                     x + CRUMB_GAP / 2.0,
                     icon_center_y(app, bar, app.fonts.ui_small),
                 );
-                icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
+                icons::chevron(frame, arrow, 6.5, Direction::Right, separator, left);
                 x += CRUMB_GAP;
             }
 
@@ -843,7 +911,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 let w = frame.measure(Font::ui(app.fonts.ui_small), name);
                 let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, w + 2.0 * CRUMB_PAD, bar.h - 8.0);
                 let hovered = app.pointer.hover == Hover::Crumb(i);
-                draw_button(
+                StatusButton::Normal.draw(
                     frame,
                     p,
                     pill,
@@ -858,9 +926,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             }
 
             let color = if i.is_some_and(|i| i + 1 == crumbs.len()) {
-                p.text
+                ColorKey::StatusCurrentFile.get(p)
             } else {
-                p.text_muted
+                path_color
             };
             x = ui_text_small(frame, app, x, bar, name, color, left);
         }
@@ -873,10 +941,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 x + CRUMB_GAP / 2.0,
                 icon_center_y(app, bar, app.fonts.ui_small),
             );
-            icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
+            icons::chevron(frame, arrow, 6.5, Direction::Right, separator, left);
             x += CRUMB_GAP;
             let path = ellipsize(frame, &path, app.fonts.ui_small, room);
-            x = ui_text_small(frame, app, x, bar, &path, p.text_muted, left);
+            x = ui_text_small(frame, app, x, bar, &path, path_color, left);
         }
 
         x += 24.0;
@@ -1017,15 +1085,14 @@ fn draw_markdown_modes(
         };
         let item = StatusItem::Preview(mode);
         let hovered = interactive && app.pointer.hover == Hover::Status(item);
-        let selected = current == mode;
-        let color = if hovered || selected {
-            p.text
+        let button = if current == mode {
+            StatusButton::Mode
         } else {
-            p.text_muted
+            StatusButton::Normal
         };
         let clip = pill.intersect(bar);
         frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, selected);
+            let color = button.draw(frame, p, pill, bar, hovered, false);
             match mode {
                 Source => icons::code(frame, center, color, clip),
                 // 分栏框的原始尺寸为 SIDEBAR_WIDTH - 1.5，缩到与齿轮相同的 14px 墨迹。
@@ -1074,7 +1141,11 @@ fn draw_debug_status(
     *right = pill.x - 6.0;
     let item = StatusItem::Debug;
     let hovered = app.pointer.hover == Hover::Status(item);
-    let bg = if hovered { p.hover } else { tint };
+    let bg = if hovered {
+        ColorKey::StatusHoverBg.get(p)
+    } else {
+        tint
+    };
     frame.rect_clipped(pill, pill_h / 2.0, bg, bar);
     let (pad, size) = (super::terminal::STATUS_PAD, super::terminal::STATUS_DOT);
     let dot_r = Rect::new(pill.x + pad, pill.y + (pill.h - size) / 2.0, size, size);

@@ -10,6 +10,7 @@ pub fn theme_color_group_label(group: ColorGroup) -> &'static str {
         ColorGroup::Lines => t!("settings-color-group-lines"),
         ColorGroup::Text => t!("settings-color-group-text"),
         ColorGroup::Interaction => t!("settings-color-group-interaction"),
+        ColorGroup::StatusBar => t!("settings-color-group-status-bar"),
         ColorGroup::Editor => t!("settings-color-group-editor"),
         ColorGroup::Git => t!("settings-color-group-git"),
         ColorGroup::Syntax => t!("settings-color-group-syntax"),

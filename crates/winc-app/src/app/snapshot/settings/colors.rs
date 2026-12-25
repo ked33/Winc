@@ -140,6 +140,29 @@ fn categories_limit_rows_but_search_reaches_every_color() {
 }
 
 #[test]
+fn status_lock_inherits_global_hover_until_overridden_and_resets_independently() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_set_color_theme(Some("winc-day"));
+    let lock = ColorKey::StatusLockBg;
+    app.show_setting(Setting::ThemeColor(lock));
+    assert_eq!(app.settings_color_group(), ColorGroup::StatusBar);
+    assert_eq!(ColorKey::StatusMessage.group(), ColorGroup::StatusBar);
+    type_color(&mut app, ColorKey::Hover, "#12345640");
+    assert_eq!(app.settings_color_value(lock), 0x12345640);
+    type_color(&mut app, ColorKey::StatusHoverBg, "#22334455");
+    type_color(&mut app, lock, "#AA330080");
+    type_color(&mut app, ColorKey::Hover, "#55667722");
+    assert_eq!(app.settings_color_value(lock), 0xaa330080);
+    app.settings_reset(Setting::ThemeColor(lock));
+    assert_eq!(app.settings_color_value(lock), 0x55667722);
+    assert_eq!(
+        app.settings_color_value(ColorKey::StatusHoverBg),
+        0x22334455
+    );
+}
+
+#[test]
 fn markdown_colors_show_theme_inheritance_and_reset_to_the_saved_base() {
     let mut app = blank_app(false);
     app.open_settings();

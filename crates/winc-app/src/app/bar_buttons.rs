@@ -33,8 +33,10 @@ type DrawIcon = fn(&mut Frame<'_>, (f32, f32), f32, Color, Rect);
 pub(crate) struct ButtonLook {
     /// 绘制图标的函数。
     pub icon: DrawIcon,
-    /// 图标颜色，为 `None` 时悬停用正文色，其余时候用淡色。
+    /// 需要特别提示的图标颜色，为 `None` 时跟随所在栏的按钮状态。
     pub color: Option<Color>,
+    /// 对应面板是否打开，或远程连接是否正常。
+    pub selected: bool,
     /// 是否显示按下的底色。
     pub pressed: bool,
     /// 右上角圆点表示的终端状态，没有圆点时为 `None`。
@@ -47,15 +49,16 @@ impl ButtonLook {
         Self {
             icon,
             color: None,
+            selected: false,
             pressed: false,
             mark: None,
         }
     }
 
-    /// 图标为 `icon` 的开关，`on` 为真时图标使用正文色。
-    fn toggle(app: &App, icon: DrawIcon, on: bool) -> Self {
+    /// 图标为 `icon` 的开关，选中色由所在栏决定。
+    fn toggle(icon: DrawIcon, selected: bool) -> Self {
         Self {
-            color: on.then_some(app.palette.text),
+            selected,
             ..Self::plain(icon)
         }
     }
@@ -137,7 +140,7 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
             let icon: DrawIcon = |f, at, _, color, clip| icons::terminal(f, at, color, clip);
             ButtonLook {
                 mark: app.unseen_terminal_mark(),
-                ..ButtonLook::toggle(app, icon, app.terminal.primary.open)
+                ..ButtonLook::toggle(icon, app.terminal.primary.open)
             }
         },
         tip: |app| (app.aux_panel_label(Dock::Primary, app.terminal.primary.open)).into(),
@@ -153,7 +156,7 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
                 true => |f, at, _, color, clip| icons::panel(f, at, true, color, clip),
                 false => |f, at, _, color, clip| icons::panel(f, at, false, color, clip),
             };
-            ButtonLook::toggle(app, icon, app.terminal.other.open)
+            ButtonLook::toggle(icon, app.terminal.other.open)
         },
         tip: |app| (app.aux_panel_label(Dock::Other, app.terminal.other.open)).into(),
         press: Some(App::toggle_other_terminal_dock),
@@ -165,7 +168,7 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
         presence: Some(|fx| &fx.git_panel),
         look: |app| {
             let icon: DrawIcon = |f, at, _, color, clip| icons::history(f, at, color, clip);
-            ButtonLook::toggle(app, icon, app.git_panel_shown())
+            ButtonLook::toggle(icon, app.git_panel_shown())
         },
         tip: |app| match app.git_panel_shown() {
             true => t!("git-panel-hide").into(),
@@ -180,7 +183,7 @@ pub(crate) static STATUS: [BuiltinButton; 7] = [
         presence: Some(|fx| &fx.lsp),
         look: |app| {
             let icon: DrawIcon = |f, at, _, color, clip| icons::warning(f, at, color, clip);
-            ButtonLook::toggle(app, icon, app.problems_tab_shown())
+            ButtonLook::toggle(icon, app.problems_tab_shown())
         },
         tip: |_| t!("lsp-problems-title").into(),
         press: None,
@@ -346,7 +349,7 @@ impl App {
         }
     }
 
-    /// 返回远程按钮的外观：打开着远端目录时图标使用正文色，连接断开或没有响应时使用提醒色。
+    /// 返回远程按钮的外观：打开着远端目录时图标使用选中色，连接断开或没有响应时使用提醒色。
     fn remote_look(&self) -> ButtonLook {
         let location = self.editor.root().and_then(winc_backend::locate);
         let troubled = location.as_ref().is_some_and(|at| {
@@ -356,10 +359,8 @@ impl App {
         let p = &self.palette;
         let id = BarButtonId::Builtin(Action::RemoteConnect);
         ButtonLook {
-            color: match troubled {
-                true => Some(p.warning),
-                false => location.map(|_| p.text),
-            },
+            color: troubled.then_some(p.warning),
+            selected: location.is_some() && !troubled,
             pressed: self.overlays.menu_button == Some(MenuButton::Bar(id)),
             ..ButtonLook::plain(|f, at, _, color, clip| icons::remote(f, at, color, clip))
         }

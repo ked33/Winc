@@ -8,6 +8,7 @@ use super::overflow::{MORE_BUTTON, place_toolbar};
 use super::selection::SelectionKey;
 use super::*;
 use crate::app::bar_buttons::PLACED;
+use winc_theme::colors::ColorKey;
 use winc_theme::{BUTTON, BUTTON_SMALL, TAB_GAP};
 
 type ButtonId = (ButtonLocation, usize);
@@ -38,6 +39,16 @@ pub(crate) struct VisibleButton {
     pub(crate) pixels: Option<[Pixels; 2]>,
 }
 
+/// SVG 蒙版按所在栏着色，切换状态栏配色时也要使缓存失效。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ButtonAppearance {
+    icons: [Color; 2],
+    status_icons: [Color; 2],
+    ui: f32,
+    ui_small: f32,
+    font_revision: u64,
+}
+
 #[derive(Debug, Default)]
 pub(in crate::app) struct WindowInterface {
     pub(super) root: Option<RootEntries>,
@@ -61,7 +72,7 @@ pub(in crate::app) struct WindowInterface {
     scale: u32,
     icon_request: Option<Instant>,
     masks: [Vec<Option<Arc<Pixels>>>; ButtonLocation::COUNT],
-    appearance: Option<(Color, Color, f32, f32, u64)>,
+    appearance: Option<ButtonAppearance>,
 }
 
 impl WindowInterface {
@@ -132,13 +143,16 @@ impl App {
         self.request_plugin_icons(edge);
         let Some(plugins) = &self.plugins else { return };
         let all = &plugins.active.interface;
-        let appearance = (
-            self.palette.text_muted,
-            self.palette.text,
-            self.fonts.ui,
-            self.fonts.ui_small,
-            self.frame.fonts.revision(),
-        );
+        let appearance = ButtonAppearance {
+            icons: [self.palette.text_muted, self.palette.text],
+            status_icons: [
+                ColorKey::StatusIcon.get(&self.palette),
+                ColorKey::StatusHoverIcon.get(&self.palette),
+            ],
+            ui: self.fonts.ui,
+            ui_small: self.fonts.ui_small,
+            font_revision: self.frame.fonts.revision(),
+        };
         let modules = [
             self.terminal_enabled(),
             self.git_enabled(),
@@ -192,6 +206,11 @@ impl App {
                     true => usize::MAX,
                     false => super::BAR_BUTTONS,
                 };
+                let colors = if bar == ButtonLocation::StatusBar as usize {
+                    appearance.status_icons
+                } else {
+                    appearance.icons
+                };
                 all.buttons[bar]
                     .iter()
                     .enumerate()
@@ -210,9 +229,9 @@ impl App {
                             BUTTON
                         } else {
                             let size = if bar == ButtonLocation::TabBar as usize {
-                                self.fonts.ui
+                                appearance.ui
                             } else {
-                                self.fonts.ui_small
+                                appearance.ui_small
                             };
                             (self.fonts().measure(Font::ui(size), &title) + TAB_GAP * 2.0)
                                 .clamp(BUTTON, BUTTON * 5.0)
@@ -220,7 +239,7 @@ impl App {
                         let pixels = ui.masks[bar]
                             .get(index)
                             .and_then(Option::as_ref)
-                            .map(|mask| [tinted(mask, appearance.0), tinted(mask, appearance.1)]);
+                            .map(|mask| colors.map(|color| tinted(mask, color)));
                         Some(VisibleButton {
                             index,
                             title,

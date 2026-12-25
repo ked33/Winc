@@ -79,12 +79,15 @@ fn search_finds_settings_on_every_page() {
         [Setting::SmoothCaretEnabled, Setting::SmoothCaret]
     );
 
-    // 页名和颜色分类也参与匹配，同时搜到提及 Markdown 的源码词法色和编辑设置。
+    // 页名和颜色分类也参与匹配，同时搜到提及 Markdown 的状态栏颜色、源码词法色和编辑设置。
     search(&mut app, "markdown");
     let (rows, titles) = listed(&app);
     let page = SettingsPage::Markdown.sections(&Default::default());
     use crate::theme::colors::{ColorGroup, ColorKey};
     let mut all = [
+        ColorKey::StatusLockBg,
+        ColorKey::StatusSelectedBg,
+        ColorKey::StatusSelectedIcon,
         ColorKey::SyntaxHeading,
         ColorKey::SyntaxEmphasis,
         ColorKey::SyntaxStrong,
