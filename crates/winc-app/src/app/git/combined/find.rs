@@ -117,7 +117,6 @@ impl App {
         };
         if pos < scroll + covered || pos + 1.0 > scroll + visible {
             self.set_combined_scroll((pos - (visible / 3.0).max(covered)).max(0.0));
-            self.glide_scroll(scroll);
         }
         self.request_redraw();
     }

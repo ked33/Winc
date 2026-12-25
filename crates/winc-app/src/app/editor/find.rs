@@ -842,7 +842,7 @@ impl App {
         if self.reveal_live_find_match(start, end) {
             return;
         }
-        // 先展开折叠并处理横向滚动；纵向目标在下面统一计算，只启动一次跳转动画。
+        // 先展开折叠并处理横向滚动；纵向目标在下面统一计算，直接到位。
         self.reveal_caret();
         let (tab_width, cell) = (self.editor.active_tab_width(), self.metrics.cell);
         let Some(doc) = self.editor.active() else {
@@ -879,7 +879,6 @@ impl App {
         if let Some(doc) = self.editor.active_mut() {
             set_scroll_line(doc, (row + 0.5 - (top + visible) / 2.0).clamp(0.0, max));
         }
-        self.glide_scroll(before);
         if let Some(trace) = self.bars.find.trace() {
             trace.event(
                 "source_scroll",

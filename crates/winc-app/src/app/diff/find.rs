@@ -99,7 +99,6 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let before = doc.scroll_line;
         let Some(view) = doc.diff.as_deref_mut() else {
             return;
         };
@@ -167,7 +166,6 @@ impl App {
             doc.goal_cell = None;
         }
         self.clamp_scroll();
-        self.glide_scroll(before);
         self.request_redraw();
     }
 
