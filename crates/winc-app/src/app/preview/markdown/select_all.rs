@@ -1,11 +1,11 @@
-//! 可编辑预览中的分级全选：代码正文，或表格单元格与整张表格，最后是文档。
+//! 可编辑预览中的分级全选与整表拖选。
 
 use std::ops::Range;
 
 use super::line_end;
 use super::*;
 use winc_core::Selection;
-use winc_preview::markdown::{Block, LeafRange, Markdown};
+use winc_preview::markdown::{Block, LeafRange, Markdown, cells};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -15,7 +15,7 @@ enum Scope {
     Document,
 }
 
-/// 分级全选的选区与发起全选前的真实光标。
+/// 分级全选或整表拖选的选区与发起位置。
 #[derive(Clone, Copy)]
 pub(in crate::app) struct ScopedSelection {
     doc: DocumentId,
@@ -23,6 +23,29 @@ pub(in crate::app) struct ScopedSelection {
     selection: Selection,
     scope: Scope,
     caret: usize,
+}
+
+/// 在首格或末格按下时记住另一格的范围，拖动期间无需反复切分表格行。
+#[derive(Clone, Copy)]
+pub(super) struct TableDrag {
+    opposite: Selection,
+    whole: ScopedSelection,
+}
+
+impl TableDrag {
+    pub(super) fn apply(
+        self,
+        doc: &mut winc_editor::Document,
+        pos: usize,
+    ) -> Option<ScopedSelection> {
+        if (doc.id, doc.revision) != (self.whole.doc, self.whole.revision)
+            || !(self.opposite.from()..=self.opposite.to()).contains(&pos)
+        {
+            return None;
+        }
+        doc.selection = self.whole.selection;
+        Some(self.whole)
+    }
 }
 
 /// 两端都在同一叶子内，且光标没有停在该块之后的下一行。
@@ -46,6 +69,65 @@ fn selection_leaf<'a>(
     let after_newline =
         head == leaf.range.end && head > 0 && matches!(rope.byte(head - 1), b'\r' | b'\n');
     (source.end <= leaf.range.end && !after_newline).then_some((leaf, source))
+}
+
+/// 拖选和分级全选共用原文范围，包含分隔行，停在末行换行符之前。
+fn table_selection(rope: &ropey::Rope, leaf: &LeafRange) -> Selection {
+    let last = rope.byte_to_line(leaf.range.end.saturating_sub(1));
+    let end = leaf.range.end.min(rope.char_to_byte(line_end(rope, last)));
+    Selection::new(rope.byte_to_char(leaf.range.start), rope.byte_to_char(end))
+}
+
+/// 首尾可编辑单元格的内容范围（字符偏移）。只有表头时，末格也在表头。
+/// 鼠标按在中间行时不切分首尾两行。
+fn table_edges(
+    rope: &ropey::Rope,
+    table: Selection,
+    pressed: Option<usize>,
+) -> Option<(Selection, Selection)> {
+    let first = rope.char_to_line(table.from());
+    let last = rope.char_to_line(table.to());
+    if last <= first {
+        return None;
+    }
+    if let Some(pos) = pressed {
+        let line = rope.char_to_line(pos);
+        if line != first && line != last {
+            return None;
+        }
+        // YAML 元数据也可能渲染成表格，但源码中没有 GFM 分隔行。
+        let delimiter: std::borrow::Cow<'_, str> = rope.line(first + 1).into();
+        if !cells::is_delimiter(cells::unquote(&delimiter)) {
+            return None;
+        }
+    }
+    let row = |line| {
+        let start = rope.line_to_byte(line).max(rope.char_to_byte(table.from()));
+        let end = rope.char_to_byte(line_end(rope, line));
+        let physical: std::borrow::Cow<'_, str> = rope.byte_slice(start..end).into();
+        let text = if line == first {
+            physical.as_ref()
+        } else {
+            cells::unquote(&physical)
+        };
+        (end - text.len(), cells::cells(text))
+    };
+    let content = |base: usize, cell: &cells::Cell| {
+        Selection::new(
+            rope.byte_to_char(base + cell.content.start),
+            rope.byte_to_char(base + cell.content.end),
+        )
+    };
+    let (base, header) = row(first);
+    let left = content(base, header.first()?);
+    let right = if last == first + 1 {
+        content(base, header.last()?)
+    } else {
+        // 正文超出表头列数的部分在预览中不可见。
+        let (base, body) = row(last);
+        content(base, body.iter().take(header.len()).next_back()?)
+    };
+    Some((left, right))
 }
 
 /// 在顶层块内按真实代码的来源锚点找对应的子块，容器可以是嵌套的列表、引用或脚注。
@@ -120,10 +202,7 @@ impl App {
         let select = |range: Range<usize>| {
             Selection::new(rope.byte_to_char(range.start), rope.byte_to_char(range.end))
         };
-        // 选中表头、分隔行和表身，停在末行换行符之前，避免把下一块带入选区。
-        let last = rope.byte_to_line(leaf.range.end.saturating_sub(1));
-        let end = leaf.range.end.min(rope.char_to_byte(line_end(rope, last)));
-        let table = select(leaf.range.start..end);
+        let table = table_selection(rope, leaf);
         if already_selected(table, Scope::Table) {
             return None;
         }
@@ -136,6 +215,42 @@ impl App {
             }
         }
         Some((table, Scope::Table))
+    }
+
+    /// 仅普通左键按下时准备整表拖选。单格表保留格内逐字选择。
+    pub(super) fn live_table_drag(&self, caret: usize) -> Option<TableDrag> {
+        let doc = self.editor.active()?;
+        let md = &self.preview.markdown;
+        if md.doc != Some(doc.id) || md.checked != Some(doc.revision) {
+            return None;
+        }
+        let rope = doc.text().rope()?;
+        let (leaf, _) = selection_leaf(md.parsed.as_ref()?, rope, Selection::point(caret))?;
+        if !leaf.table {
+            return None;
+        }
+        let table = table_selection(rope, leaf);
+        let (first, last) = table_edges(rope, table, Some(caret))?;
+        if first == last {
+            return None;
+        }
+        let (opposite, selection) = if (first.from()..=first.to()).contains(&caret) {
+            (last, table)
+        } else if (last.from()..=last.to()).contains(&caret) {
+            (first, Selection::new(table.head, table.anchor))
+        } else {
+            return None;
+        };
+        Some(TableDrag {
+            opposite,
+            whole: ScopedSelection {
+                doc: doc.id,
+                revision: doc.revision,
+                selection,
+                scope: Scope::Table,
+                caret,
+            },
+        })
     }
 
     pub(in crate::app) fn live_select_scope(&mut self) -> bool {
@@ -253,31 +368,8 @@ impl App {
                 .filter(|s| s.scope == Scope::Table)?;
             let doc = self.editor.active()?;
             let rope = doc.text().rope()?;
-            let parsed = self.preview.markdown.parsed.as_ref()?;
-            let (leaf, source) = selection_leaf(parsed, rope, selected.selection)?;
-            let first = rope.byte_to_line(leaf.range.start);
-            let last = rope.byte_to_line(source.end);
-            // 表格没有正文行时，尾端仍在表头的最后一格。
-            let line = if right && last > first + 1 {
-                last
-            } else {
-                first
-            };
-            let start = rope.line_to_byte(line).max(leaf.range.start);
-            let end = rope.char_to_byte(line_end(rope, line));
-            let physical = rope.byte_slice(start..end).to_string();
-            let row = if line == first {
-                &physical
-            } else {
-                winc_preview::markdown::cells::unquote(&physical)
-            };
-            let cells = winc_preview::markdown::cells::cells(row);
-            let offset = if right {
-                cells.last()?.content.end
-            } else {
-                cells.first()?.content.start
-            };
-            Some(rope.byte_to_char(end - row.len() + offset))
+            let (first, last) = table_edges(rope, selected.selection, None)?;
+            Some(if right { last.to() } else { first.from() })
         })();
         let Some(caret) = caret else {
             return false;

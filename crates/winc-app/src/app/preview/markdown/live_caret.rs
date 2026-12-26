@@ -1065,6 +1065,7 @@ impl App {
                 self.preview.markdown.live_drag = Some(LiveDrag {
                     origin: (doc.selection.anchor, doc.selection.head),
                     mode: LiveDragMode::Character,
+                    table: None,
                     before,
                     layout_before,
                 });
@@ -1108,6 +1109,11 @@ impl App {
         self.preview.markdown.live_drag = Some(LiveDrag {
             origin,
             mode,
+            table: if count == 1 && !shift {
+                self.live_table_drag(pos)
+            } else {
+                None
+            },
             before,
             layout_before,
         });
@@ -1148,6 +1154,13 @@ impl App {
         let total = rope.len_chars();
         let origin = (origin.0.min(total), origin.1.min(total));
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
+        // 每次都从原始按下点计算；拖离对角格时立即恢复普通文字选区。
+        self.preview.markdown.scoped_selection = drag.table.and_then(|table| table.apply(doc, pos));
+        if self.preview.markdown.scoped_selection.is_some() {
+            self.preview.markdown.line_end = None;
+            self.reset_blink();
+            return;
+        }
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
         doc.selection = match drag.mode {
             // 从结构选区开始拖动时保留整条分隔线，普通点光标的两端相同。

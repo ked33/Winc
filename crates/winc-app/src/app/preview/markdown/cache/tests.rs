@@ -96,6 +96,7 @@ fn reset_clears_interactions_from_the_previous_document() {
         live_drag: Some(LiveDrag {
             origin: (2, 8),
             mode: LiveDragMode::Word,
+            table: None,
             before: Some(2),
             layout_before: Some(2),
         }),

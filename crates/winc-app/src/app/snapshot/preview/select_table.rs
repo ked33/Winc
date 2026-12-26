@@ -1,8 +1,9 @@
-//! 可编辑 Markdown 表格的分级全选。
+//! 可编辑 Markdown 表格的拖选和分级全选。
 
 use super::*;
 use crate::app::input::context_menu::MenuCommand;
 use crate::keymap::{Action, KeyCode, Mods, Stroke};
+use crate::view::preview::markdown::tests::table_cells;
 use winit::keyboard::NamedKey;
 
 fn select_all(app: &mut App) {
@@ -19,8 +20,109 @@ fn selected(app: &App) -> String {
 }
 
 fn assert_rendered(app: &App) {
-    let grid = crate::view::preview::markdown::tests::table_cells(app);
+    let grid = table_cells(app);
     assert_eq!(grid.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+}
+
+#[test]
+fn dragging_between_opposite_table_cells_selects_the_source_in_both_directions() {
+    let sample = "| 项目 | 内容 |\n|---|---|\n| 分析对象 | 同目录组件 |\n| 产品版本 | 7.1.0.1） |";
+    for (prefix, table, suffix) in [
+        ("前文\n\n", sample, "\n\n后文"),
+        (
+            "前文\r\n\r\n> ",
+            "| **甲** | 乙 |\r\n> |---|---|\r\n> | 丙 \\| 丁 |  |",
+            "\r\n\r\n后文",
+        ),
+        ("", "| 甲 | 乙 |\n|---|---|", ""),
+        ("前文\n\n", "甲 | 乙\n--- | ---\n丙 | 丁", ""),
+    ] {
+        let source = format!("{prefix}{table}{suffix}");
+        for reverse in [false, true] {
+            let (mut app, dir) = live_doc("md-drag-table", &source);
+            let grid = table_cells(&app);
+            let first = grid[0][0];
+            let last = grid.last().unwrap()[1];
+            let left = (first.x + 4.0, first.y + first.h / 2.0);
+            let right = (last.right() - 4.0, last.y + last.h / 2.0);
+            let (from, to) = if reverse {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            app.on_mouse_move(from.0, from.1);
+            app.on_mouse_down(MouseButton::Left);
+            assert!(selected(&app).is_empty());
+            app.on_mouse_move(to.0, to.1);
+            paint(&mut app);
+            assert_eq!(selected(&app), table);
+            app.on_mouse_up(MouseButton::Left);
+            settle(&mut app);
+            assert_eq!(selected(&app), table);
+            let selection = app.editor.active().unwrap().selection;
+            assert_eq!(selection.head < selection.anchor, reverse);
+            assert_eq!(table_cells(&app).len(), grid.len());
+            app.copy_source(false);
+            assert_eq!(app.clipboard.copied.as_deref(), Some(table));
+            assert_eq!(doc_text(&app), source);
+            app.press_editor_key(NamedKey::Delete);
+            assert_eq!(doc_text(&app), format!("{prefix}{suffix}"));
+            app.run(winc_editor::Command::Undo);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[test]
+fn dragging_from_the_inner_edges_copies_the_whole_table_and_escape_restores_the_caret() {
+    let table = "| 项目 | 内容 |\n|---|---|\n| 产品版本 | 7.1.0.1） |";
+    let (mut app, dir) = live_doc("md-drag-table-inner", &format!("前文\n\n{table}\n\n后文"));
+    let grid = table_cells(&app);
+    let (first, last) = (grid[0][0], grid[1][1]);
+    let from = (first.right() - 4.0, first.y + first.h / 2.0);
+    let to = (last.x + 4.0, last.y + last.h / 2.0);
+    app.on_mouse_move(from.0, from.1);
+    app.on_mouse_down(MouseButton::Left);
+    let caret = app.editor.active().unwrap().selection;
+    assert!(with_caret(&app).contains("项目| "));
+    app.on_mouse_move(to.0, to.1);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert_eq!(selected(&app), table);
+    assert!(app.run_action(Action::Copy));
+    assert_eq!(
+        app.clipboard.copied_markdown,
+        Some((table.to_owned(), true))
+    );
+    right_click(&mut app, to);
+    app.run_menu_command(MenuCommand::CopyMarkdown);
+    assert_eq!(app.clipboard.copied.as_deref(), Some(table));
+    app.press_editor_key(NamedKey::Escape);
+    assert_eq!(app.editor.active().unwrap().selection, caret);
+    assert_rendered(&app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn dragging_back_from_the_last_cell_restores_the_original_text_anchor() {
+    let table = "| 项目 | 内容 |\n|---|---|\n| 版本 | 说明 |";
+    let (mut app, dir) = live_doc("md-drag-table-back", table);
+    let grid = table_cells(&app);
+    let [first, middle, last] = [grid[0][0], grid[0][1], grid[1][1]];
+    app.on_mouse_move(first.x + 4.0, first.y + first.h / 2.0);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(first.right() - 4.0, first.y + first.h / 2.0);
+    assert_eq!(selected(&app), "项目");
+    app.on_mouse_move(last.x + last.w / 2.0, last.y + last.h / 2.0);
+    assert_eq!(selected(&app), table);
+    app.on_mouse_move(middle.right() - 4.0, middle.y + middle.h / 2.0);
+    app.on_mouse_up(MouseButton::Left);
+    settle(&mut app);
+    assert_eq!(selected(&app), "项目 | 内容");
+    assert_rendered(&app);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

@@ -176,6 +176,7 @@ struct LiveDrag {
     /// 按下时的选区（字符偏移）。
     origin: (usize, usize),
     mode: LiveDragMode,
+    table: Option<select_all::TableDrag>,
     /// 按下前真实选区端点和用于布局的端点（字节偏移）；尚未编辑时均为 None。
     before: Option<usize>,
     layout_before: Option<usize>,
