@@ -443,6 +443,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::Cut => t!("cmd-cut"),
         MenuCommand::Copy => t!("cmd-copy"),
         MenuCommand::CopyMarkdown => t!("menu-copy-markdown"),
+        MenuCommand::CopyPlain => t!("cmd-markdown-copy-plain"),
         MenuCommand::Paste => t!("cmd-paste"),
         MenuCommand::ForwardPort => t!("workspace-port-forward"),
         MenuCommand::PortOpen(_) => t!("workspace-port-open"),

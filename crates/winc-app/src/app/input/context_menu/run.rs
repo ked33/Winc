@@ -153,10 +153,15 @@ impl App {
                     }
                     MenuCommand::Cut => self.copy(true),
                     MenuCommand::Copy => self.copy(false),
+                    MenuCommand::CopyPlain => {
+                        self.copy_markdown_plain();
+                    }
                     MenuCommand::CopyMarkdown => {
                         if let Some(source) = self.markdown_selected_source() {
                             self.set_clipboard(source, false);
                             self.flash(winc_i18n::t!("editor-selection-copied"));
+                        } else if self.markdown_live() {
+                            self.copy_source(false);
                         }
                     }
                     MenuCommand::Paste => self.paste(),

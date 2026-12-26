@@ -1283,6 +1283,47 @@ impl Laid {
         out
     }
 
+    /// 只读预览选区对应的首尾原文位置。右端只需越过最后一个字的起点，
+    /// 用来测试原文位置是否在范围内，不能直接用作 UTF-8 切片边界。
+    pub(super) fn selected_bytes(
+        &self,
+        selected: std::ops::Range<usize>,
+    ) -> Option<std::ops::Range<usize>> {
+        let mut first = usize::MAX;
+        let mut last = 0;
+        for (i, entry) in self.blocks.iter().enumerate() {
+            let start = self.starts[i];
+            if start >= selected.end {
+                break;
+            }
+            if start + entry.block.chars <= selected.start {
+                continue;
+            }
+            if !self.resolved(i) || entry.block.is_shed() || entry.block.virtualized {
+                return None;
+            }
+            let base = self.ranges.get(i)?.start;
+            for item in &entry.block.items {
+                let Item::Text {
+                    text,
+                    span: Some(span),
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                let offset = start + span.start;
+                let lo = selected.start.saturating_sub(offset);
+                let hi = selected.end.saturating_sub(offset).min(span.advances.len());
+                if lo < hi && span.source.is_some() {
+                    first = first.min(base + span.source_of(text, lo)?);
+                    last = last.max(base + span.source_of(text, hi - 1)? + 1);
+                }
+            }
+        }
+        (first < last).then_some(first..last)
+    }
+
     /// 返回源码选区在排版结果中对应的可见纯文本：不含预览隐藏的 Markdown 标记，保留选中
     /// 文字之间的换行。选区内没有可见文字（例如只选了图片或格式标记），或相关块没有完整的
     /// 绘制项（已释放、仅排了目录视口或尚未精排）而无法准确映射时返回 `None`。

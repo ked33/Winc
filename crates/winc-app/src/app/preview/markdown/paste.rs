@@ -126,6 +126,16 @@ impl App {
         Some(winc_preview::markdown::paragraph::link(text, Some(url), image).0)
     }
 
+    /// 只在可插入 Markdown 的正文位置恢复复制时记录的结构，行内片段不另起段落。
+    pub(in crate::app) fn markdown_source_paste(&self, text: &str) -> Option<String> {
+        if self.editor.active()?.preview_kind() != Some(PreviewKind::Markdown) {
+            return None;
+        }
+        let (source, block) = self.clipboard.markdown(text)?;
+        let spot = self.prose_spot()?;
+        Some(if block { spot.block(&source) } else { source })
+    }
+
     /// 返回 Markdown 中粘贴剪贴板 HTML 时写成的 Markdown；不在 Markdown 正文位置、HTML 没有结构，
     /// 或不如同时放在剪贴板里的纯文本 `text` 完整时为 `None`。
     ///

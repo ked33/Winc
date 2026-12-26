@@ -154,11 +154,11 @@ impl App {
             self.paste_files(files);
         } else if let Some(text) = self.clipboard_text().filter(|text| !text.is_empty()) {
             // 截图工具可能同时提供空文本和位图；空文本不能截断图片粘贴。
-            // 网址和表格单元格的改写（`markdown_paste`）优先于可编辑的预览中 HTML 的转换。
-            let markdown = match self.markdown_paste(&text) {
-                Some(markdown) => Some(markdown),
-                None => self.markdown_html_paste(&text),
-            };
+            // 预览选区先用原文；外部文字仍然优先做网址和表格单元格的改写。
+            let markdown = self
+                .markdown_source_paste(&text)
+                .or_else(|| self.markdown_paste(&text))
+                .or_else(|| self.markdown_html_paste(&text));
             match markdown {
                 Some(markdown) => self.paste_with_markdown_preview(markdown, |app, text| {
                     app.run(Command::Insert(text));

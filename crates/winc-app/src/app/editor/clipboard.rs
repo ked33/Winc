@@ -13,6 +13,9 @@ use winc_preview::image::Pixels;
 #[cfg(any(windows, test))]
 mod dib;
 
+#[cfg(all(windows, not(test)))]
+mod rich;
+
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
     /// 已经是 PNG。
@@ -56,6 +59,9 @@ pub(crate) struct Clipboard {
     /// 测试中代替系统剪贴板的 HTML。
     #[cfg(test)]
     pub copied_html: Option<String>,
+    /// 测试用的 Markdown 片段和是否独立成块。
+    #[cfg(test)]
+    pub copied_markdown: Option<(String, bool)>,
     /// 测试中代替系统剪贴板的图片（PNG）。
     #[cfg(test)]
     pub copied_image: Option<Vec<u8>>,
@@ -179,6 +185,7 @@ impl Clipboard {
         {
             self.copied = None;
             self.copied_html = None;
+            self.copied_markdown = None;
             self.copied_files.clear();
             self.copied_image = Some(png);
             true
@@ -223,6 +230,60 @@ impl Clipboard {
         }
     }
 
+    /// 写入同一选区的不同表示。Windows 额外提供原文，以便跨窗口保留扩展语法。
+    pub(in crate::app) fn set_rich(
+        &mut self,
+        text: String,
+        html: String,
+        markdown: Option<(String, bool)>,
+    ) -> bool {
+        #[cfg(test)]
+        {
+            if !self.set_text(text, false) {
+                return false;
+            }
+            self.copied_html = Some(html);
+            self.copied_markdown = markdown;
+            true
+        }
+        #[cfg(not(test))]
+        {
+            self.wrote();
+            self.whole_line = None;
+            #[cfg(windows)]
+            {
+                rich::write(&text, &html, markdown)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = markdown;
+                self.system().is_some_and(|system| {
+                    system.set_html(html.as_str(), Some(text.as_str())).is_ok()
+                        || system.set_text(text).is_ok()
+                })
+            }
+        }
+    }
+
+    /// 与本次粘贴的纯文本对应的原文。剪贴板管理器可能只保留 HTML 或纯文本。
+    pub(in crate::app) fn markdown(&self, text: &str) -> Option<(String, bool)> {
+        #[cfg(test)]
+        {
+            self.copied_markdown
+                .clone()
+                .filter(|_| self.copied.as_deref() == Some(text))
+        }
+        #[cfg(all(windows, not(test)))]
+        {
+            rich::read(text)
+        }
+        #[cfg(not(any(windows, test)))]
+        {
+            let _ = text;
+            None
+        }
+    }
+
     /// 把 `text` 写入剪贴板，替换其中的文件和图片；返回是否写入了。
     ///
     /// `whole_line` 为 `true` 表示 `text` 是整行，见 [`Self::holds_line`]。
@@ -237,6 +298,7 @@ impl Clipboard {
         {
             self.copied = Some(text);
             self.copied_html = None;
+            self.copied_markdown = None;
             self.copied_files.clear();
             self.copied_image = None;
             true
@@ -293,6 +355,8 @@ impl Clipboard {
             }
             self.copied = None;
             self.copied_image = None;
+            self.copied_html = None;
+            self.copied_markdown = None;
             self.copied_files = paths.to_vec();
             true
         }

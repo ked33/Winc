@@ -562,6 +562,8 @@ impl App {
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
+                    MenuEntry::Item(MenuCommand::CopyPlain, selected),
+                    MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
                     MenuEntry::Separator,
@@ -622,6 +624,7 @@ impl App {
                 let mut menu = markdown_link_menu(link.as_ref());
                 let has_selection = self.markdown_selected_text().is_some();
                 menu.push(MenuEntry::Item(MenuCommand::Copy, has_selection));
+                menu.push(MenuEntry::Item(MenuCommand::CopyPlain, has_selection));
                 if self.markdown_selected_source().is_some() {
                     menu.push(MenuEntry::Item(MenuCommand::CopyMarkdown, true));
                 }

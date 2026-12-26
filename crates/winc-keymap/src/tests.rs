@@ -401,10 +401,9 @@ fn markdown_insert_commands_are_configurable_without_global_bindings() {
     }
 }
 
-/// Markdown 预览的纯文本复制默认与普通复制共用 Ctrl+C（macOS 为 ⌘C）：预览中先执行前者，
-/// 普通复制仍保留在同一按键的回退列表里，在其他上下文照常生效。
+/// 默认复制同时提供可见文字和格式；单独的纯文本复制仍可自行绑定。
 #[test]
-fn markdown_preview_plain_copy_shares_the_default_copy_shortcut() {
+fn markdown_preview_uses_copy_and_keeps_plain_copy_bindable() {
     let action = Action::MarkdownCopyPlain;
     assert!(action.markdown_only());
     assert!(!action.edits_in_diff());
@@ -424,11 +423,11 @@ fn markdown_preview_plain_copy_shares_the_default_copy_shortcut() {
                 .collect();
             assert_eq!(own.len(), 1, "{os:?} {preset:?}");
             assert_eq!(own[0].when, When::Markdown);
-            assert_eq!(own[0].keys, vec![stroke.label(os)]);
+            assert!(own[0].keys.is_empty());
             for context in [Context::Markdown, Context::MarkdownTable] {
                 assert_eq!(
                     lookup(&table, stroke, None, context),
-                    Lookup::Run(vec![action, Action::Copy]),
+                    Lookup::Run(vec![Action::Copy]),
                     "{os:?} {preset:?} {context:?}"
                 );
             }

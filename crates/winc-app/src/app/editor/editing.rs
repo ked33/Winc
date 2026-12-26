@@ -681,6 +681,14 @@ impl App {
 
     /// 复制选区（`cut` 为 `true` 时剪切）；没有选区时操作光标所在的整行。
     pub(in crate::app) fn copy(&mut self, cut: bool) {
+        if !cut && !self.lsp_renaming() && self.copy_markdown_rich() {
+            return;
+        }
+        self.copy_source(cut);
+    }
+
+    /// 原文复制与剪切，也用于可编辑预览的「复制为 Markdown」。
+    pub(in crate::app) fn copy_source(&mut self, cut: bool) {
         // 十六进制视图：复制选中的字节，写成十六进制；只读，不能剪切。
         if self.hex_active() {
             if !cut {

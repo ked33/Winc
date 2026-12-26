@@ -318,9 +318,6 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["alt+shift+cmd+v"],
         &["ctrl+alt+shift+v"],
     ),
-    // 预览里复制优先取渲染后的纯文本；无法这样复制时（例如没有选区）同一按键上的普通「复制」
-    // 继续处理。macOS 沿用普通「复制」的 ⌘C，其余系统是 Ctrl+C。
-    row(MarkdownCopyPlain, Markdown, &["cmd+c"], &["ctrl+c"]),
     // 两套方案在 macOS 上都用 ⌃⌘F，与菜单栏「窗口」菜单中的「进入全屏幕」相同。Windows、Linux
     // 上只有 VS Code 方案用 F11，IDEA 方案的 F11 是书签（见 `ToggleBookmark`）。
     row(ToggleFullScreen, Global, &["ctrl+cmd+f"], &[]),

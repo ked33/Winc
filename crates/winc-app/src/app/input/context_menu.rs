@@ -381,6 +381,8 @@ pub enum MenuCommand {
     LocationForget,
     Cut,
     Copy,
+    /// 只复制 Markdown 预览选区中可见的文字。
+    CopyPlain,
     /// Markdown 预览中复制选区对应的 Markdown 原文（保留标题、列表、粗体、公式等格式）。
     CopyMarkdown,
     Paste,
@@ -962,6 +964,7 @@ impl MenuCommand {
             MenuCommand::ForwardPort => Action::RemoteForwardPort,
             MenuCommand::Cut => Action::Cut,
             MenuCommand::Copy => Action::Copy,
+            MenuCommand::CopyPlain => Action::MarkdownCopyPlain,
             MenuCommand::Paste => Action::Paste,
             MenuCommand::PastePlain => Action::MarkdownPastePlain,
             MenuCommand::SelectAll => Action::SelectAll,

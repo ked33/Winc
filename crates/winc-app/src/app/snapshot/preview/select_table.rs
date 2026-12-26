@@ -35,6 +35,9 @@ fn select_all_expands_from_cell_to_table_to_document() {
         assert_eq!(selected(&app), expected);
         assert_rendered(&app);
         assert!(app.run_action(Action::Copy));
+        let visible = app.clipboard.copied.as_deref().unwrap();
+        assert!(visible.contains('甲') && !visible.contains("**") && !visible.contains("---"));
+        app.copy_source(false);
         assert_eq!(app.clipboard.copied.as_deref(), Some(expected));
     }
     select_all(&mut app);

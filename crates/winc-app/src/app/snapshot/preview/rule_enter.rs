@@ -1005,6 +1005,15 @@ fn dragging_across_a_rule_marks_it_without_changing_the_source_or_layout() {
             let selected = app.editor.active().unwrap().selection;
             assert_eq!(selected.anchor > selected.head, reverse);
             assert!(app.run_action(crate::keymap::Action::Copy));
+            assert!(
+                app.clipboard
+                    .copied_html
+                    .as_deref()
+                    .unwrap()
+                    .contains("<hr>")
+            );
+            assert!(!app.clipboard.copied.as_deref().unwrap().contains("---"));
+            app.copy_source(false);
             assert_eq!(
                 app.clipboard.copied.as_deref(),
                 Some(&source[..source.find("后文").unwrap()])

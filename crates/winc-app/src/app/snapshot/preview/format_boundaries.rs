@@ -326,14 +326,14 @@ fn typing_keeps_existing_heading_separators_and_ignores_titles_inside_code() {
 }
 
 #[test]
-fn mouse_selection_copies_plain_by_shortcut_and_inline_markdown_through_menu() {
+fn preview_shortcut_and_menu_copy_visible_text_and_restore_inline_formats() {
     use crate::app::input::context_menu::MenuCommand;
 
     let word = "萨达是来看待";
     for (format, start, end, reverse, menu, expected) in [
-        ("==", 0, 6, false, false, "萨达是来看待"),
+        ("==", 0, 6, false, false, "==萨达是来看待=="),
         ("==**", 0, 6, true, true, "==**萨达是来看待**=="),
-        ("==", 1, 4, false, false, "达是来"),
+        ("==", 1, 4, false, false, "==达是来=="),
     ] {
         let close = format.chars().rev().collect::<String>();
         let source = format!("{format}{word}{close}\n\n后文");
@@ -351,7 +351,15 @@ fn mouse_selection_copies_plain_by_shortcut_and_inline_markdown_through_menu() {
         } else {
             shortcut(&mut app, 'c');
         }
-        assert_eq!(app.clipboard.copied.as_deref(), Some(expected));
+        let visible: String = word.chars().skip(start).take(end - start).collect();
+        assert_eq!(app.clipboard.copied.as_deref(), Some(visible.as_str()));
+        assert!(
+            app.clipboard
+                .copied_html
+                .as_deref()
+                .unwrap()
+                .contains("<mark>")
+        );
         put_caret(&mut app, "后文", true);
         shortcut(&mut app, 'v');
         assert_eq!(doc_text(&app), format!("{source}{expected}"));

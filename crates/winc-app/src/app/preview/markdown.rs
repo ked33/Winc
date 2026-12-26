@@ -1850,51 +1850,6 @@ impl App {
         (!text.is_empty()).then_some(text)
     }
 
-    /// 返回选区覆盖的 Markdown 原文；无源码、解析过期或全文排版尚未完成时返回 `None`。
-    pub(crate) fn markdown_selected_source(&self) -> Option<String> {
-        if !self.markdown_selection_ready() {
-            return None;
-        }
-        let (a, b) = self.preview.markdown.selection?;
-        let (from, to) = (a.min(b), a.max(b));
-        if from == to {
-            return None;
-        }
-        let doc = self.editor.active()?;
-        if doc.unsupported.is_some()
-            || doc.reading.is_some()
-            || self.preview.markdown.lines.is_some()
-            || self.preview.markdown.doc != Some(doc.id)
-            || self.preview.markdown.checked != Some(doc.revision)
-        {
-            return None;
-        }
-        let layout = self.preview.markdown.layout.as_ref()?;
-        let parsed = self.preview.markdown.parsed.as_ref()?;
-        if layout.blocks.len() != parsed.blocks.len() || parsed.blocks.is_empty() {
-            return None;
-        }
-        let first = layout
-            .starts
-            .partition_point(|&start| start <= from)
-            .saturating_sub(1)
-            .min(parsed.blocks.len() - 1);
-        let last = layout
-            .starts
-            .partition_point(|&start| start < to)
-            .saturating_sub(1)
-            .min(parsed.blocks.len() - 1);
-        let byte_start = parsed.ranges[first].start;
-        let byte_end = parsed.ranges[last].end;
-        let rope = doc.text().rope()?;
-        if byte_start >= byte_end {
-            return None;
-        }
-        let source = rope.get_byte_slice(byte_start..byte_end)?.to_string();
-        let trimmed = source.trim_end_matches(['\r', '\n']);
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
-    }
-
     /// 全文的字符偏移是否已稳定；首次分帧排版期间不能保存渲染文字的偏移。
     fn markdown_selection_ready(&self) -> bool {
         self.preview

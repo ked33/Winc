@@ -76,6 +76,8 @@ fn triple_clicking_a_line_keeps_the_following_blocks_still() {
         assert_eq!(app.editor.active().unwrap().revision, revision);
         assert_eq!(doc_text(&app), source);
         assert!(app.run_action(Action::Copy));
+        assert_eq!(app.clipboard.copied.as_deref(), Some("当前行 中文🙂"));
+        app.copy_source(false);
         assert_eq!(app.clipboard.copied.as_deref(), Some(expected));
 
         // 再次单击时，按住期间也不能把旧选区的下一空行展开。

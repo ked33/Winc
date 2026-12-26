@@ -3362,6 +3362,7 @@ version = "0.0.0"
 dependencies = [
  "arboard",
  "block2 0.6.2",
+ "clipboard-win",
  "cpui-icons",
  "cpui-render",
  "ed25519-dalek",

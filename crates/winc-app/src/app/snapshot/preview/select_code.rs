@@ -53,12 +53,20 @@ fn select_all_expands_from_code_to_the_document_and_copies_just_the_code() {
         select_all(&mut app);
         assert_eq!(selection(&app), source);
         assert!(app.run_action(Action::Copy));
+        assert!(
+            app.clipboard
+                .copied_html
+                .as_deref()
+                .unwrap()
+                .contains("<pre>")
+        );
+        app.copy_source(false);
         assert_eq!(app.clipboard.copied.as_deref(), Some(source));
 
         // 手动选中原文仍按原文复制；反向选中代码全文后，下一次全选直接扩为全文。
         let from = source[..source.find(selected).unwrap()].chars().count();
         app.select(from + selected.chars().count(), from);
-        assert!(app.run_action(Action::Copy));
+        app.copy_source(false);
         assert_eq!(app.clipboard.copied.as_deref(), Some(selected));
         select_all(&mut app);
         assert_eq!(selection(&app), source);
