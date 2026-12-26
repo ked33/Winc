@@ -801,14 +801,17 @@ impl App {
             return;
         }
         let head = self.live_visible(sel.head, sel.head > before);
-        if head == sel.head {
-            return;
-        }
-        if let Some(doc) = self.editor.active_mut() {
+        if head != sel.head
+            && let Some(doc) = self.editor.active_mut()
+        {
             let anchor = if sel.is_empty() { head } else { sel.anchor };
             doc.selection = winc_core::Selection::new(anchor, head);
+            self.request_redraw();
         }
-        self.request_redraw();
+        // 普通逐字移动由编辑区处理，落点归一化后才能判断是否刚好覆盖整表。
+        if self.pointer.modifiers.shift_key() {
+            self.finish_live_table_extension();
+        }
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
@@ -1077,6 +1080,9 @@ impl App {
         let Some(line_span) = self.live_line_span(source) else {
             return;
         };
+        if shift && count == 1 {
+            self.resume_live_table_extension();
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -1106,19 +1112,24 @@ impl App {
         } else {
             winc_core::Selection::new(origin.0, origin.1)
         };
+        let table = if count == 1 {
+            self.live_table_extension(winc_core::Selection::point(origin.0))
+        } else {
+            None
+        };
         self.preview.markdown.live_drag = Some(LiveDrag {
             origin,
             mode,
-            table: if count == 1 && !shift {
-                self.live_table_drag(pos)
-            } else {
-                None
-            },
+            table,
             before,
             layout_before,
         });
         self.pointer.drag = crate::app::Drag::MarkdownText;
         self.start_live_editing();
+        // ⇧ 单击可能没有后续移动事件；按下时就从原锚点扩展，拖动继续复用它。
+        if shift && let Some(doc) = self.editor.active_mut() {
+            self.preview.markdown.extend_table(doc, table, pos);
+        }
         self.reset_blink();
     }
 
@@ -1155,9 +1166,7 @@ impl App {
         let origin = (origin.0.min(total), origin.1.min(total));
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
         // 每次都从原始按下点计算；拖离对角格时立即恢复普通文字选区。
-        self.preview.markdown.scoped_selection = drag.table.and_then(|table| table.apply(doc, pos));
-        if self.preview.markdown.scoped_selection.is_some() {
-            self.preview.markdown.line_end = None;
+        if self.preview.markdown.extend_table(doc, drag.table, pos) {
             self.reset_blink();
             return;
         }

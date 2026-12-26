@@ -1385,7 +1385,29 @@ impl App {
             return false;
         };
         if self.markdown_live() {
-            return self.live_key(key, cmd, area);
+            let extend = self.pointer.modifiers.shift_key()
+                && !self.pointer.modifiers.alt_key()
+                && matches!(
+                    key,
+                    Key::Named(
+                        NamedKey::ArrowLeft
+                            | NamedKey::ArrowRight
+                            | NamedKey::ArrowUp
+                            | NamedKey::ArrowDown
+                            | NamedKey::Home
+                            | NamedKey::End
+                            | NamedKey::PageUp
+                            | NamedKey::PageDown
+                    )
+                );
+            if extend {
+                self.resume_live_table_extension();
+            }
+            let handled = self.live_key(key, cmd, area);
+            if extend && handled {
+                self.finish_live_table_extension();
+            }
+            return handled;
         }
         if !self.markdown_focused() {
             return false;

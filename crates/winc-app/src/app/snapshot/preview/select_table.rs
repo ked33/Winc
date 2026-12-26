@@ -1,10 +1,10 @@
-//! 可编辑 Markdown 表格的拖选和分级全选。
+//! 可编辑 Markdown 表格的鼠标、键盘扩选和分级全选。
 
 use super::*;
 use crate::app::input::context_menu::MenuCommand;
 use crate::keymap::{Action, KeyCode, Mods, Stroke};
 use crate::view::preview::markdown::tests::table_cells;
-use winit::keyboard::NamedKey;
+use winit::keyboard::{ModifiersState, NamedKey};
 
 fn select_all(app: &mut App) {
     assert!(app.on_shortcut(Stroke {
@@ -24,6 +24,18 @@ fn assert_rendered(app: &App) {
     assert_eq!(grid.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
 }
 
+fn table_corners(grid: &[Vec<cpui_render::Rect>], reverse: bool) -> ((f32, f32), (f32, f32)) {
+    let first = grid[0][0];
+    let last = grid.last().unwrap().last().unwrap();
+    let left = (first.x + 4.0, first.y + first.h / 2.0);
+    let right = (last.right() - 4.0, last.y + last.h / 2.0);
+    if reverse {
+        (right, left)
+    } else {
+        (left, right)
+    }
+}
+
 #[test]
 fn dragging_between_opposite_table_cells_selects_the_source_in_both_directions() {
     let sample = "| 项目 | 内容 |\n|---|---|\n| 分析对象 | 同目录组件 |\n| 产品版本 | 7.1.0.1） |";
@@ -41,15 +53,7 @@ fn dragging_between_opposite_table_cells_selects_the_source_in_both_directions()
         for reverse in [false, true] {
             let (mut app, dir) = live_doc("md-drag-table", &source);
             let grid = table_cells(&app);
-            let first = grid[0][0];
-            let last = grid.last().unwrap()[1];
-            let left = (first.x + 4.0, first.y + first.h / 2.0);
-            let right = (last.right() - 4.0, last.y + last.h / 2.0);
-            let (from, to) = if reverse {
-                (right, left)
-            } else {
-                (left, right)
-            };
+            let (from, to) = table_corners(&grid, reverse);
             app.on_mouse_move(from.0, from.1);
             app.on_mouse_down(MouseButton::Left);
             assert!(selected(&app).is_empty());
@@ -72,6 +76,140 @@ fn dragging_between_opposite_table_cells_selects_the_source_in_both_directions()
             assert_eq!(app.editor.active().unwrap().selection, selection);
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+}
+
+#[test]
+fn shift_click_selects_the_whole_table_at_mouse_down_in_both_directions() {
+    for table in [
+        "| 项目 | 内容 |\n|---|---|\n| 分析对象 | 同目录组件 |\n| 产品版本 | 7.1.0.1） |",
+        "|  | 乙 |\r\n|---|---|\r\n| 丙 \\| 丁 |  |",
+        "| 甲 | 乙 |\n|---|---|",
+        "| 甲 |\n|---|\n| 乙 |",
+    ] {
+        let gap = if table.contains('\r') {
+            "\r\n\r\n"
+        } else {
+            "\n\n"
+        };
+        let source = format!("前文{gap}{table}{gap}后文");
+        for reverse in [false, true] {
+            let (mut app, dir) = live_doc("md-shift-table", &source);
+            let grid = table_cells(&app);
+            let (from, to) = table_corners(&grid, reverse);
+            click(&mut app, from);
+            settle(&mut app);
+            let caret = app.editor.active().unwrap().selection;
+            assert!(caret.is_empty());
+            app.pointer.modifiers = ModifiersState::SHIFT;
+            app.on_mouse_move(to.0, to.1);
+            app.on_mouse_down(MouseButton::Left);
+            assert_eq!(selected(&app), table);
+            app.on_mouse_up(MouseButton::Left);
+            app.pointer.modifiers = ModifiersState::empty();
+            settle(&mut app);
+            let selection = app.editor.active().unwrap().selection;
+            assert_eq!(selection.head < selection.anchor, reverse);
+            assert_eq!(table_cells(&app).len(), grid.len());
+            app.copy_source(false);
+            assert_eq!(app.clipboard.copied.as_deref(), Some(table));
+            app.press_editor_key(NamedKey::Escape);
+            assert_eq!(app.editor.active().unwrap().selection, caret);
+            assert_eq!(doc_text(&app), source);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[test]
+fn shift_click_and_drag_keep_the_original_anchor_when_adjusting_the_selection() {
+    let table = "| 项目 | 内容 |\n|---|---|\n| 版本 | 说明 |";
+    let (mut app, dir) = live_doc("md-shift-table-adjust", table);
+    put_caret(&mut app, "项目", false);
+    let grid = table_cells(&app);
+    let (middle, last) = (grid[0][1], grid[1][1]);
+    let middle = (middle.right() - 4.0, middle.y + middle.h / 2.0);
+    let last = (last.right() - 4.0, last.y + last.h / 2.0);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    click(&mut app, last);
+    settle(&mut app);
+    assert_eq!(selected(&app), table);
+    app.on_mouse_move(middle.0, middle.1);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(selected(&app), "项目 | 内容");
+    app.on_mouse_move(last.0, last.1);
+    assert_eq!(selected(&app), table);
+    app.on_mouse_move(middle.0, middle.1);
+    app.on_mouse_up(MouseButton::Left);
+    app.pointer.modifiers = ModifiersState::empty();
+    settle(&mut app);
+    assert_eq!(selected(&app), "项目 | 内容");
+    assert_rendered(&app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shift_click_does_not_join_the_corners_of_different_tables() {
+    let table = "| 甲 | 乙 |\n|---|---|\n| 丙 | 丁 |";
+    let source = format!("{table}\n\n| 戊 | 己 |\n|---|---|\n| 庚 | 辛 |");
+    let (mut app, dir) = live_doc("md-shift-two-tables", &source);
+    put_caret(&mut app, "辛", true);
+    let first = table_cells(&app)[0][0];
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    click(&mut app, (first.x + 4.0, first.y + first.h / 2.0));
+    app.pointer.modifiers = ModifiersState::empty();
+    assert_eq!(
+        selected(&app),
+        source
+            .strip_prefix("| ")
+            .unwrap()
+            .strip_suffix(" |")
+            .unwrap()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn shift_arrows_only_select_the_table_at_the_outer_text_boundaries() {
+    let table = "| 甲乙 | 丙丁 |\n|---|---|\n| 戊己 | 庚辛 |";
+    let source = format!("前文\n\n{table}\n\n后文");
+    let start = source.chars().position(|c| c == '甲').unwrap();
+    let end = source.chars().position(|c| c == '辛').unwrap() + 1;
+    for (anchor, head, expand, shrink, edge) in [
+        (
+            start,
+            end - 1,
+            NamedKey::ArrowRight,
+            NamedKey::ArrowLeft,
+            NamedKey::End,
+        ),
+        (
+            end,
+            start + 1,
+            NamedKey::ArrowLeft,
+            NamedKey::ArrowRight,
+            NamedKey::Home,
+        ),
+    ] {
+        let (mut app, dir) = live_doc("md-shift-table-keys", &source);
+        app.start_live_editing();
+        app.select(anchor, head);
+        settle(&mut app);
+        let partial = app.editor.active().unwrap().selection;
+        app.pointer.modifiers = ModifiersState::SHIFT;
+        app.press_editor_key(expand);
+        assert_eq!(selected(&app), table);
+        app.press_editor_key(shrink);
+        assert_eq!(app.editor.active().unwrap().selection, partial);
+        app.press_editor_key(edge);
+        assert_eq!(selected(&app), table);
+        app.pointer.modifiers = ModifiersState::empty();
+        app.press_editor_key(NamedKey::Escape);
+        assert_eq!(
+            app.editor.active().unwrap().selection,
+            winc_core::Selection::point(anchor)
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

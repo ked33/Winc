@@ -1,4 +1,4 @@
-//! 可编辑预览中的分级全选与整表拖选。
+//! 可编辑预览中的分级全选与整表扩选。
 
 use std::ops::Range;
 
@@ -15,14 +15,15 @@ enum Scope {
     Document,
 }
 
-/// 分级全选或整表拖选的选区与发起位置。
+/// 分级全选或整表扩选的选区与发起位置。
 #[derive(Clone, Copy)]
 pub(in crate::app) struct ScopedSelection {
     doc: DocumentId,
     revision: u64,
     selection: Selection,
     scope: Scope,
-    caret: usize,
+    /// 分级全选前的点光标，或整表扩选前实际命中的两个文字位置。
+    origin: Selection,
 }
 
 /// 在首格或末格按下时记住另一格的范围，拖动期间无需反复切分表格行。
@@ -32,19 +33,30 @@ pub(super) struct TableDrag {
     whole: ScopedSelection,
 }
 
-impl TableDrag {
-    pub(super) fn apply(
-        self,
+impl MarkdownPreview {
+    /// 点击、拖动和键盘扩选共用整表选区，离开对角格时撤销整表状态。
+    pub(super) fn extend_table(
+        &mut self,
         doc: &mut winc_editor::Document,
+        table: Option<TableDrag>,
         pos: usize,
-    ) -> Option<ScopedSelection> {
-        if (doc.id, doc.revision) != (self.whole.doc, self.whole.revision)
-            || !(self.opposite.from()..=self.opposite.to()).contains(&pos)
+    ) -> bool {
+        self.scoped_selection = None;
+        let Some(TableDrag { opposite, whole }) = table else {
+            return false;
+        };
+        if (doc.id, doc.revision) != (whole.doc, whole.revision)
+            || !(opposite.from()..=opposite.to()).contains(&pos)
         {
-            return None;
+            return false;
         }
-        doc.selection = self.whole.selection;
-        Some(self.whole)
+        doc.selection = whole.selection;
+        self.scoped_selection = Some(ScopedSelection {
+            origin: Selection::new(whole.origin.anchor, pos),
+            ..whole
+        });
+        self.line_end = None;
+        true
     }
 }
 
@@ -83,16 +95,23 @@ fn table_selection(rope: &ropey::Rope, leaf: &LeafRange) -> Selection {
 fn table_edges(
     rope: &ropey::Rope,
     table: Selection,
-    pressed: Option<usize>,
+    extending: Option<Selection>,
 ) -> Option<(Selection, Selection)> {
     let first = rope.char_to_line(table.from());
     let last = rope.char_to_line(table.to());
     if last <= first {
         return None;
     }
-    if let Some(pos) = pressed {
-        let line = rope.char_to_line(pos);
-        if line != first && line != last {
+    let tail = if last == first + 1 { first } else { last };
+    if let Some(range) = extending {
+        let line = rope.char_to_line(range.anchor);
+        if line != first && line != tail {
+            return None;
+        }
+        // 键盘逐字扩选经过中间行时，不解析首尾两行。
+        if !range.is_empty()
+            && (rope.char_to_line(range.from()) != first || rope.char_to_line(range.to()) != tail)
+        {
             return None;
         }
         // YAML 元数据也可能渲染成表格，但源码中没有 GFM 分隔行。
@@ -120,11 +139,11 @@ fn table_edges(
     };
     let (base, header) = row(first);
     let left = content(base, header.first()?);
-    let right = if last == first + 1 {
+    let right = if tail == first {
         content(base, header.last()?)
     } else {
         // 正文超出表头列数的部分在预览中不可见。
-        let (base, body) = row(last);
+        let (base, body) = row(tail);
         content(base, body.iter().take(header.len()).next_back()?)
     };
     Some((left, right))
@@ -217,30 +236,43 @@ impl App {
         Some((table, Scope::Table))
     }
 
-    /// 仅普通左键按下时准备整表拖选。单格表保留格内逐字选择。
-    pub(super) fn live_table_drag(&self, caret: usize) -> Option<TableDrag> {
+    /// 鼠标按下时只知道起点。键盘逐字扩选时，两端必须已覆盖首尾单元格的全部内容。
+    pub(super) fn live_table_extension(&self, range: Selection) -> Option<TableDrag> {
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
         if md.doc != Some(doc.id) || md.checked != Some(doc.revision) {
             return None;
         }
         let rope = doc.text().rope()?;
-        let (leaf, _) = selection_leaf(md.parsed.as_ref()?, rope, Selection::point(caret))?;
+        if range.to() > rope.len_chars() {
+            return None;
+        }
+        let anchor = range.anchor;
+        let (leaf, _) = selection_leaf(md.parsed.as_ref()?, rope, range)?;
         if !leaf.table {
             return None;
         }
         let table = table_selection(rope, leaf);
-        let (first, last) = table_edges(rope, table, Some(caret))?;
+        let (first, last) = table_edges(rope, table, Some(range))?;
         if first == last {
             return None;
         }
-        let (opposite, selection) = if (first.from()..=first.to()).contains(&caret) {
+        let (opposite, selection) = if (first.from()..=first.to()).contains(&anchor) {
             (last, table)
-        } else if (last.from()..=last.to()).contains(&caret) {
+        } else if (last.from()..=last.to()).contains(&anchor) {
             (first, Selection::new(table.head, table.anchor))
         } else {
             return None;
         };
+        // 首尾的加粗、行内代码等标记可能不可见。只在选到对角格后才查询排版。
+        let at_edge = |pos, edge, forward| pos == edge || pos == self.live_visible(edge, forward);
+        if !range.is_empty()
+            && (!(opposite.from()..=opposite.to()).contains(&range.head)
+                || !at_edge(range.from(), first.from(), true)
+                || !at_edge(range.to(), last.to(), false))
+        {
+            return None;
+        }
         Some(TableDrag {
             opposite,
             whole: ScopedSelection {
@@ -248,9 +280,39 @@ impl App {
                 revision: doc.revision,
                 selection,
                 scope: Scope::Table,
-                caret,
+                origin: Selection::point(anchor),
             },
         })
+    }
+
+    /// 再次按住 ⇧ 调整选区时，从上次的文字位置继续，不把隐藏的竖线当作光标。
+    pub(super) fn resume_live_table_extension(&mut self) {
+        if let Some(selected) = self.live_scoped_selection()
+            && selected.scope == Scope::Table
+            && !selected.origin.is_empty()
+            && let Some(doc) = self.editor.active_mut()
+        {
+            doc.selection = selected.origin;
+            self.preview.markdown.scoped_selection = None;
+        }
+    }
+
+    pub(super) fn finish_live_table_extension(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let selection = doc.selection;
+        if !selection.is_empty()
+            && !doc.has_cursors()
+            && let Some(table) = self.live_table_extension(selection)
+            && let Some(doc) = self.editor.active_mut()
+            && self
+                .preview
+                .markdown
+                .extend_table(doc, Some(table), selection.head)
+        {
+            self.request_redraw();
+        }
     }
 
     pub(in crate::app) fn live_select_scope(&mut self) -> bool {
@@ -265,7 +327,7 @@ impl App {
         }
         let (id, revision) = (doc.id, doc.revision);
         let previous = self.live_scoped_selection();
-        let caret = previous.map_or(doc.selection.head, |s| s.caret);
+        let caret = previous.map_or(doc.selection.head, |s| s.origin.anchor);
         let (selection, scope) = match previous.map(|s| s.scope) {
             Some(Scope::Document) => return true,
             Some(Scope::Table) => (Selection::new(0, doc.text().end_pos()), Scope::Document),
@@ -295,7 +357,7 @@ impl App {
             revision,
             selection,
             scope,
-            caret,
+            origin: Selection::point(caret),
         });
         true
     }
@@ -347,7 +409,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let caret = selected.caret.min(rope.len_chars());
+        let caret = selected.origin.anchor.min(rope.len_chars());
         let source = rope.char_to_byte(caret);
         doc.selection = Selection::point(caret);
         doc.goal_cell = None;
