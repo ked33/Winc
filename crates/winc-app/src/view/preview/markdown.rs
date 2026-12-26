@@ -22,6 +22,7 @@ use crate::theme::{PROSE_FONT, Palette, colors::ColorKey};
 use crate::view::draw_current_match_outline;
 
 mod code_buttons;
+mod find;
 mod layout;
 mod minimap;
 mod resize;
@@ -30,6 +31,7 @@ mod viewer;
 mod vim_caret;
 
 use code_buttons::{code_button, code_toggle_button, copied_pill, language_button};
+use find::Mark;
 use table::{draw_table_fades, draw_table_scrollbar, table_toolbar};
 
 pub(crate) use code_buttons::copy_button;
@@ -575,23 +577,31 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .filter(|(a, b)| a < b);
     // 查找条在查预览的文字时，标出匹配。
     let search = &app.bars.search;
-    let matches = (app.layout.search.h > 0.0
+    let search_preview = app.layout.search.h > 0.0
         && md.find_doc.is_some()
-        && search.document() == md.find_doc.as_ref().map(|d| d.id))
-    .then(|| (search, search.current_match()));
+        && search.document() == md.find_doc.as_ref().map(|d| d.id);
     // 可编辑的预览中查找对着文档：匹配是原文中的位置（字符偏移），换算到每段文字里的字。
-    let live_matches = (live_caret.is_some() && app.layout.search.h > 0.0)
+    let search_source = (live_caret.is_some() && app.layout.search.h > 0.0)
         .then(|| app.editor.active())
         .flatten()
         .filter(|d| search.document() == Some(d.id))
-        .and_then(|d| d.text().rope())
-        .map(|rope| (rope, search.current_match()));
-    let outlined_range = if trace_outlines {
-        live_matches
-            .and_then(|(_, range)| range)
-            .or_else(|| matches.and_then(|(_, range)| range))
-    } else {
-        None
+        .and_then(|d| d.text().rope());
+    let current_match = search
+        .current_match()
+        .filter(|_| search_preview || search_source.is_some());
+    let mut outlines = find::Outlines::default();
+    let mut draw_outline = |frame: &mut Frame<'_>, rect: Rect, clip: Rect| {
+        if trace_outlines {
+            outline_counts[0] += 1;
+            let visible = rect.intersect(clip);
+            if visible.w > 0.0 && visible.h > 0.0 {
+                outline_counts[1] += 1;
+                first_outline.get_or_insert(visible);
+                let covered = visible.intersect(find_bar);
+                outline_counts[2] += usize::from(covered.w > 0.0 && covered.h > 0.0);
+            }
+        }
+        draw_current_match_outline(frame, rect, current_match_outline, clip);
     };
     let mut wanted = Vec::new();
     // 这一帧绘制范围内的图片。
@@ -783,39 +793,62 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             }
                             _ => area,
                         };
-                        let mut current_match_rect = None;
                         if let Some(span) = span {
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
-                            let mut mark =
-                                |a: usize, b: usize, color: Color, current: bool, point: bool| {
-                                    let (a, b) = (a.max(from), b.min(to));
-                                    if a > b || (a == b && !point) {
-                                        return;
-                                    }
-                                    let (a, b) = (a - from, b - from);
-                                    let x0: f32 = span.advances[..a].iter().sum();
-                                    let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
-                                    let (y0, h) = line_box(top + baseline, font.size);
-                                    let width = if point { 2.0 } else { x1 - x0 };
-                                    let r = Rect::new(left + x + x0, y0, width, h);
-                                    frame.rect_clipped(r, 2.0, color, area);
-                                    if current {
-                                        current_match_rect = Some(r);
-                                    }
+                            let mut mark = |a: usize, b: usize, kind: Mark| {
+                                let (a, b) = (a.max(from), b.min(to));
+                                let point = kind.point();
+                                if a > b || (a == b && !point) {
+                                    return;
+                                }
+                                let x0: f32 = span.advances[..a - from].iter().sum();
+                                let width = if point {
+                                    2.0
+                                } else {
+                                    span.advances[a - from..b - from].iter().sum()
                                 };
-                            if let Some((search, current)) = matches {
-                                for &(a, b) in search.matches_in(from, to) {
-                                    let color = if current == Some((a, b)) {
-                                        current_match_color
-                                    } else {
-                                        match_color
-                                    };
-                                    mark(a, b, color, current == Some((a, b)), a == b);
+                                let (y0, h) = line_box(top + baseline, font.size);
+                                let r = Rect::new(left + x + x0, y0, width, h);
+                                match kind {
+                                    Mark::Selection(color) => {
+                                        frame.rect_clipped(r, 2.0, color, area);
+                                    }
+                                    Mark::Match { range, span } => {
+                                        if point && !outlines.show_point(range.0, r, area) {
+                                            return;
+                                        }
+                                        let (r, radii) = find::segment(
+                                            r,
+                                            range,
+                                            span,
+                                            left,
+                                            block.items[..k].last(),
+                                        );
+                                        let color = if current_match == Some(range) {
+                                            outlines.push(a..b, top + baseline, r, area);
+                                            current_match_color
+                                        } else {
+                                            match_color
+                                        };
+                                        frame.rect_clipped(r, radii, color, area);
+                                    }
+                                }
+                            };
+                            if search_preview {
+                                for &range in search.matches_in(from, to) {
+                                    mark(
+                                        range.0,
+                                        range.1,
+                                        Mark::Match {
+                                            range,
+                                            span: (from, to),
+                                        },
+                                    );
                                 }
                             }
                             if let Some((a, b)) = selection {
-                                mark(a, b, selection_color, false, false);
+                                mark(a, b, Mark::Selection(selection_color));
                             }
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
@@ -825,14 +858,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                         mark(
                                             from + local(a),
                                             from + local(b),
-                                            p.selection,
-                                            false,
-                                            false,
+                                            Mark::Selection(p.selection),
                                         );
                                     }
                                 }
                             }
-                            if let Some((rope, current)) = live_matches
+                            if let Some(rope) = search_source
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
                             {
@@ -840,17 +871,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 let byte = |c: usize| rope.char_to_byte(c.min(rope.len_chars()));
                                 let (c0, c1) = (chars(start + first), chars(start + last));
                                 for &(a, b) in search.matches_in(c0, c1) {
-                                    let color = if current == Some((a, b)) {
-                                        current_match_color
-                                    } else {
-                                        match_color
-                                    };
                                     mark(
                                         from + local(byte(a)),
                                         from + local(byte(b)),
-                                        color,
-                                        current == Some((a, b)),
-                                        a == b,
+                                        Mark::Match {
+                                            range: (a, b),
+                                            span: (c0, c1),
+                                        },
                                     );
                                 }
                             }
@@ -860,9 +887,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                         mark(
                                             from + local(a),
                                             from + local(b),
-                                            selection_color,
-                                            false,
-                                            false,
+                                            Mark::Selection(selection_color),
                                         );
                                     }
                                 }
@@ -874,20 +899,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             *color
                         };
                         text.draw(frame, *font, (left + x, top + baseline), color, area);
-                        if let Some(rect) = current_match_rect {
-                            if trace_outlines {
-                                outline_counts[0] += 1;
-                                let visible = rect.intersect(area);
-                                if visible.w > 0.0 && visible.h > 0.0 {
-                                    outline_counts[1] += 1;
-                                    first_outline.get_or_insert(visible);
-                                    let covered = visible.intersect(find_bar);
-                                    outline_counts[2] +=
-                                        usize::from(covered.w > 0.0 && covered.h > 0.0);
-                                }
-                            }
-                            draw_current_match_outline(frame, rect, current_match_outline, area);
-                        }
                     }
                     // 与页面同色的填充属于页面（连线文字的底色、收起的图下沿），背景图同样透出。
                     Item::Fill {
@@ -1226,6 +1237,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     }
                 }
             }
+            // 等文字和选区都已画完再描边。诊断也按最终提交的轮廓计数。
+            for (rect, clip) in outlines.drain() {
+                draw_outline(frame, rect, clip);
+            }
         });
         if let Some(head) = overlay {
             let line = Rect::new(head.rect.x, head.rect.bottom() - 1.0, head.rect.w, 1.0);
@@ -1260,16 +1275,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewBody);
     }
-    if let Some((search, current)) = matches {
+    if search_preview {
         let end = (laid.chars, laid.chars);
         if search.matches_in(end.0, end.1).contains(&end) && laid.has_trailing_empty_line() {
-            let color = if current == Some(end) {
+            let color = if current_match == Some(end) {
                 current_match_color
             } else {
                 match_color
             };
             let rect = Rect::new(left, origin_y + laid.height, 2.0, app.fonts.line_height);
             frame.rect_clipped(rect, 2.0, color, body);
+            if current_match == Some(end) {
+                draw_outline(frame, rect, body);
+            }
         }
     }
     // 显示滚动条的表格：鼠标所在的表格，其次是最近一次横向滚动的表格。
@@ -1382,7 +1400,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     md.motion = motion;
     app.finish_rendered_find_inset();
     if trace_outlines {
-        app.trace_find_outlines(outlined_range, outline_counts, first_outline);
+        app.trace_find_outlines(current_match, outline_counts, first_outline);
     }
     for (code, slot, left, clip, at) in languages {
         let Some(lang) = app.code_language_at(at) else {

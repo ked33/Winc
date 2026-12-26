@@ -610,6 +610,42 @@ fn set_padding_find_query(app: &mut App, text: &str) {
 }
 
 #[test]
+fn preview_find_draws_one_outline_across_powershell_tokens() {
+    let text = "```pwsh\nmagpie provider set pirten responses=http://127.0.0.1:18886/v1\n```\n";
+    let query = "sponses=http://127.";
+    let start = text.find(query).unwrap();
+    for locked in [false, true] {
+        let (mut app, _dir) = top_padding_markdown_with_text(PreviewMode::Preview, 1200.0, text);
+        if locked {
+            app.toggle_read_only();
+            settle(&mut app);
+        }
+        app.open_find(false, false);
+        set_padding_find_query(&mut app, query);
+        assert_eq!(app.bars.search.total_matches(), 1);
+        assert!(app.bars.search.current_match().is_some());
+
+        // 用实际排版求两端坐标，横扫文字中线。外侧必须有描边，等号、冒号等两侧不能有竖线。
+        let md = &app.preview.markdown;
+        let laid = md.layout.as_ref().unwrap();
+        let (x0, y, h) = laid.caret_point(start).unwrap();
+        let (x1, end_y, _) = laid.caret_point(start + query.len()).unwrap();
+        assert_eq!(y, end_y);
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let row = ((md.area.y + y + h * 0.5 - md.scroll()) * SCALE) as usize;
+        let yellow = Color::hex(0xffff00);
+        let has_border = |a: f32, b: f32| {
+            let left = ((laid.left + a) * SCALE) as usize;
+            let right = ((laid.left + b) * SCALE) as usize;
+            (left..right).any(|x| near(image.pixels[row * image.width as usize + x], yellow))
+        };
+        assert!(has_border(x0 - 3.0, x0 + 1.0), "locked={locked}");
+        assert!(has_border(x1 - 1.0, x1 + 3.0), "locked={locked}");
+        assert!(!has_border(x0 + 2.0, x1 - 2.0), "locked={locked}");
+    }
+}
+
+#[test]
 fn preview_starts_at_the_minimap_top_and_preserves_side_and_bottom_padding() {
     for (mode, width, side) in [
         (PreviewMode::Preview, 1000.0, 32.0),
