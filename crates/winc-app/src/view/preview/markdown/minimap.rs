@@ -37,7 +37,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             laid.pad,
             frame.scale(),
             UpdatePolicy {
-                initial_incomplete: laid.incomplete(),
+                // 图片等按需块可能长期保留占位。没有后续排版帧时，立即提交最后一批轮廓。
+                initial_incomplete: laid.incomplete()
+                    && (app.preview.markdown.catch_up.pending || laid.has_idle_work()),
                 force: active,
             },
         );

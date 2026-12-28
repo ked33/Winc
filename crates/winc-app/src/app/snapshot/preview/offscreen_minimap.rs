@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::app::preview::markdown::idle::INTERACTIVE;
 use crate::app::preview::markdown::laid::Laid;
 use crate::app::preview::markdown::minimap::Kind;
 use winc_config::MinimapMode;
@@ -45,7 +46,7 @@ fn pixels(app: &App) -> Vec<u8> {
         .clone()
 }
 
-fn open_full_preview(name: &str, text: &str) -> (App, PathBuf) {
+fn open_source(name: &str, text: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let path = dir.join("IDLE-MINIMAP.md");
     std::fs::write(&path, text).unwrap();
@@ -57,20 +58,29 @@ fn open_full_preview(name: &str, text: &str) -> (App, PathBuf) {
     paint(&mut app);
     app.config.markdown_minimap = Some(true);
     app.config.minimap_mode = Some(MinimapMode::Fit);
-    app.set_preview_mode(PreviewMode::Preview);
+    (app, dir)
+}
+
+fn settle_window(app: &mut App) {
     app.wait_for_markdown();
     app.preview.markdown.catch_up.budget = None;
     for _ in 0..16 {
-        draw_once(&mut app);
-        if !layout(&app).pending() && !app.preview.markdown.catch_up.pending {
+        draw_once(app);
+        if !layout(app).pending() && !app.preview.markdown.catch_up.pending {
             break;
         }
     }
-    assert!(!layout(&app).pending());
+    assert!(!layout(app).pending());
     assert!(!app.preview.markdown.catch_up.pending);
     assert!(app.layout.markdown_minimap.w > 0.0);
-    assert!(layout(&app).has_idle_work());
+    assert!(layout(app).has_idle_work());
     app.window.focused = true;
+}
+
+fn open_full_preview(name: &str, text: &str) -> (App, PathBuf) {
+    let (mut app, dir) = open_source(name, text);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle_window(&mut app);
     (app, dir)
 }
 
@@ -96,6 +106,94 @@ fn paragraphs(from: usize, count: usize) -> String {
             )
         })
         .collect()
+}
+
+fn finish_idle_text(app: &mut App, clock: &mut Instant) {
+    let before = pixels(app);
+    while layout(app).has_idle_work() {
+        let remaining = layout(app).remaining();
+        idle_once(app, clock);
+        assert!(layout(app).remaining() < remaining);
+        assert!(!app.preview.markdown.catch_up.pending);
+    }
+    let map = &app.preview.markdown.minimap;
+    assert!(!map.fit_work().deferred);
+    let builds = map.fit_revision();
+    assert_ne!(pixels(app), before);
+    assert_eq!(map.fit_revision(), builds, "最后一帧应已提交位图");
+    let laid = layout(app);
+    assert!(
+        map.scene()
+            .iter()
+            .any(|mark| mark.rect.y > laid.height * 0.95)
+    );
+    assert!(
+        app.markdown_idle_tick(*clock + Duration::from_secs(5))
+            .is_none()
+    );
+    assert!(!app.preview.markdown.idle.ready());
+}
+
+#[test]
+fn choosing_preview_from_source_keeps_offscreen_text_queued_across_caret_relayout() {
+    let mut text = paragraphs(0, 180);
+    let image = text.len();
+    text.push_str("![Deferred](https://example.invalid/deferred.png)\n\nVisible tail");
+    let (mut app, dir) = open_source("md-minimap-source-first", &text);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle_window(&mut app);
+    assert!(layout(&app).live.is_some());
+    let mut clock = Instant::now();
+    app.preview.markdown.idle.interrupt(clock);
+    let remaining = layout(&app).remaining();
+    idle_once(&mut app, &mut clock);
+    assert!((1..=INTERACTIVE.limit).contains(&(remaining - layout(&app).remaining())));
+
+    // 视口已稳定，移动光标会更换活动叶段的排版键，离屏占位仍须留在待办中。
+    app.select(1, 1);
+    settle_window(&mut app);
+    clock += Duration::from_secs(2);
+    finish_idle_text(&mut app, &mut clock);
+    let laid = layout(&app);
+    let image = laid.ranges.iter().position(|r| r.contains(&image)).unwrap();
+    assert!(!laid.resolved(image));
+    assert!(app.preview.markdown.images.is_empty());
+    let tail = &laid.blocks.last().unwrap().block;
+    assert!(tail.text.contains("Visible tail"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn returning_from_source_resumes_a_partly_built_preview_minimap() {
+    let (mut app, dir) = open_full_preview("md-minimap-source-return", &paragraphs(0, 240));
+    let mut clock = Instant::now();
+    idle_once(&mut app, &mut clock);
+    let laid = layout(&app);
+    assert!(laid.live.is_none() && !laid.pending() && laid.incomplete());
+    let remaining = laid.remaining();
+    let kept = std::sync::Arc::clone(&laid.blocks[1].block);
+    let id = app.editor.active().unwrap().id;
+    app.choose_preview_mode(PreviewMode::Source);
+    draw_once(&mut app);
+    assert!(app.preview.markdown_cache.contains(id));
+    assert!(app.markdown_idle_tick(clock).is_none());
+
+    // 从阅读状态切回可编辑预览，光标定位会触发一次同宽重排。
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle_window(&mut app);
+    let laid = layout(&app);
+    assert!(laid.live.is_some());
+    assert!(std::sync::Arc::ptr_eq(&kept, &laid.blocks[1].block));
+    assert!(laid.remaining() <= remaining);
+    ordinary_frames_keep_idle_progress(&mut app);
+    finish_idle_text(&mut app, &mut clock);
+    assert!(!layout(&app).incomplete());
+    assert_eq!(layout(&app).remaining(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

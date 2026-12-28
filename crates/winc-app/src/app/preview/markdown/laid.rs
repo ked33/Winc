@@ -1015,8 +1015,12 @@ impl Laid {
             .is_none_or(|entry| entry.block.text.ends_with('\n'))
     }
 
-    /// 返回已按当前条件排好的块。
+    /// 只复用已排好的块。按需排版时，即使视口已排完、`pending()` 为假，
+    /// 离屏占位和待更新的块仍在 `stale` 中，不能按内容哈希复用。
     pub(crate) fn fresh(&self) -> Vec<BlockEntry> {
+        if self.stale.is_empty() {
+            return self.blocks.clone();
+        }
         let fresh = |i: &usize| !self.stale.get(*i).copied().unwrap_or(false);
         let blocks = (0..self.blocks.len()).filter(fresh);
         blocks.map(|i| self.blocks[i].clone()).collect()
