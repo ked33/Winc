@@ -65,9 +65,8 @@ impl App {
         if !self.open_around_anchor(id, anchor) {
             return false;
         }
-        self.track_navigation();
-        let from = self.markdown_top_line();
-        self.preview.markdown.pending_anchor = Some((id, anchor.to_owned(), from));
+        self.preview.markdown.pending_anchor = Some((id, anchor.to_owned()));
+        self.preview.markdown.pending_anchor_jump = self.preview.markdown.pending_anchor.clone();
         true
     }
 

@@ -136,6 +136,11 @@ impl DataImage {
         &self.key
     }
 
+    /// 原始 data URI，供插件页面按自身的格式和大小限制解析。
+    pub fn uri(&self) -> &str {
+        &self.uri
+    }
+
     /// 解码压缩图片字节；应在后台线程调用。缓存命中时只增加 `Arc` 引用。
     ///
     /// # Errors

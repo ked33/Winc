@@ -558,7 +558,7 @@ impl App {
             self.preview.pdf.zoom_motion = None;
             self.preview.picture_view.zoom_motion = None;
             self.preview.pdf.strip_motion = None;
-            self.preview.latex.status_motion = None;
+            self.preview.pdf.status_motion = None;
             self.preview.pdf.tools.motion = None;
         }
         if master {

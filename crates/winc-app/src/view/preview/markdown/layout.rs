@@ -246,7 +246,11 @@ pub(super) fn resolve_layout(
             // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要重排；
             // 其余块沿用上次的结果。
             let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
-                let mut entries = if l.pending() { l.fresh() } else { l.blocks };
+                let mut entries = if l.pending() {
+                    l.fresh()
+                } else {
+                    l.blocks.clone()
+                };
                 if !loaded.is_empty() || toggled.is_some() {
                     entries.retain(|entry| {
                         !entry.block.uses_any(&loaded)

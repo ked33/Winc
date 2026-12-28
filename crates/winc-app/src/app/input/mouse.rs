@@ -179,9 +179,6 @@ impl App {
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_sidebar_visibility();
         }
-        if matches!(self.pointer.drag, Drag::OutlineDivider { .. }) {
-            self.remember_outline_height();
-        }
         if was_divider {
             self.remember_session();
         }

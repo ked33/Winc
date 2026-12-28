@@ -401,7 +401,7 @@ pub(crate) fn measure_tab_widths(
                     .max(96.0);
             }
             let folder = (counts[names[index].as_ref()] > 1)
-                .then(|| tab_folder(docs, index))
+                .then(|| app.tab_hint(index))
                 .flatten();
             let folder = folder.map(|text| fonts.measure(Font::ui(app.fonts.ui_small), &text));
             let locked = app

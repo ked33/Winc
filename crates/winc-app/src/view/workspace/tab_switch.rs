@@ -5,7 +5,7 @@ use std::path::Path;
 use super::top_bar::{MODIFIED_DOT_SIZE, draw_modified_dot, file_name_color};
 use super::*;
 use crate::app::plugins::page_input::is_page;
-use crate::app::{PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X};
+use crate::app::{PICKER_ICON_X, PICKER_TEXT_X};
 
 /// 绘制标签页切换列表；列表未打开时不绘制。
 ///

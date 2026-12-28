@@ -1091,6 +1091,9 @@ pub struct WindowState {
     /// 最近一次写入 PRIMARY 选区的选区（见 `App::share_primary_selection`）；尚未写入时为 `None`。
     #[cfg(target_os = "linux")]
     pub(in crate::app) primary: Option<crate::app::selected::Picked>,
+    /// 保持门户对话框的 Wayland 导出标识存活，防止重复打开对话框。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(in crate::app) file_dialog: Option<crate::portal::ParentWindow>,
     /// 窗口是否全屏，窗口大小改变时更新（见 `App::sync_fullscreen`）。全屏时应用绘制的标题栏
     /// 不显示窗口按钮，也不能拖动窗口或改变窗口大小。
     pub(in crate::app) fullscreen: bool,
@@ -1135,6 +1138,8 @@ impl Default for WindowState {
             published: None,
             #[cfg(target_os = "linux")]
             primary: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            file_dialog: None,
             fullscreen: false,
             #[cfg(windows)]
             fullscreen_was_maximized: false,

@@ -378,14 +378,11 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(windows)]
         {
-            let shown = window.clone();
             let redraw = window.clone();
-            self.frame.display_link = crate::windows::DisplayLink::new(
-                move || super::window::frame_interval(&shown),
-                move || {
+            self.frame.display_link =
+                crate::windows::DisplayLink::new(self.frame.frame_interval, move || {
                     redraw.request_redraw();
-                },
-            );
+                });
         }
 
         window.request_redraw();

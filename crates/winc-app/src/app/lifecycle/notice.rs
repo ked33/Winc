@@ -132,7 +132,10 @@ impl NoticeAction {
     pub fn in_progress(&self) -> bool {
         matches!(
             self,
-            NoticeAction::CancelConnect | NoticeAction::CancelCopy | NoticeAction::CancelClose
+            NoticeAction::CancelConnect
+                | NoticeAction::CancelCopy
+                | NoticeAction::CancelCommitGraph
+                | NoticeAction::CancelClose
         )
     }
 
@@ -174,7 +177,9 @@ impl NoticeAction {
             NoticeAction::Reconnect(_) => t!("workspace-notice-reconnect"),
             NoticeAction::ConnectionError(_) => t!("common-dialog-error-details"),
             NoticeAction::ImportRemoteServer(_) => t!("workspace-remote-import-action"),
-            NoticeAction::CancelConnect | NoticeAction::CancelCopy => {
+            NoticeAction::CancelConnect
+            | NoticeAction::CancelCopy
+            | NoticeAction::CancelCommitGraph => {
                 t!("workspace-notice-cancel")
             }
             NoticeAction::CancelClose => t!("close-wait-cancel"),

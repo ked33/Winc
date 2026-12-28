@@ -35,12 +35,12 @@ pub(super) fn collect(blocks: &[Block]) -> Vec<ImageRef> {
                 }
                 if let Some(key) = url.strip_prefix(KEY_SCHEME).filter(|key| valid_key(key)) {
                     refs.push(ImageRef {
-                        url: url.clone(),
+                        url: url.to_string(),
                         source: MediaSource::Key(Arc::from(key), false),
                     });
-                } else if let Some(blob) = data_uri(url) {
+                } else if let Some(blob) = url.data().and_then(|data| data_uri(data.uri())) {
                     refs.push(ImageRef {
-                        url: url.clone(),
+                        url: url.to_string(),
                         source: MediaSource::Blob(blob),
                     });
                 }

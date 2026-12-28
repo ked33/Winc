@@ -116,12 +116,12 @@ fn the_outline_open_state_and_height_survive_restarts() {
     app.on_mouse_move(start.0, start.1);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(start.0, start.1 - 48.0);
-    assert_eq!(State::load_from(&state_path).outline_height, None);
+    assert_eq!(State::load_from(&state_path).panel_sizes.outline, 0.0);
     app.on_mouse_up(MouseButton::Left);
     let height = app.panels.outline.height;
     assert_eq!(height, 12.0 * TREE_ROW);
     let state = State::load_from(&state_path);
-    assert_eq!(state.outline_height, Some(height));
+    assert_eq!(state.panel_sizes.outline, height);
 
     let mut again = blank_app(false);
     again.state = state;
@@ -140,7 +140,7 @@ fn the_outline_open_state_and_height_survive_restarts() {
     paint(&mut again);
     assert!(again.outline_list().h < height);
     assert_eq!(again.panels.outline.height, height);
-    assert_eq!(State::load_from(&state_path).outline_height, Some(height));
+    assert_eq!(State::load_from(&state_path).panel_sizes.outline, height);
     again.frame.renderer = Some(offscreen(&again, (SIZE.0, SIZE.1), SCALE));
     again.measure_fonts();
     paint(&mut again);
@@ -149,7 +149,7 @@ fn the_outline_open_state_and_height_survive_restarts() {
     again.toggle_outline_section();
     let state = State::load_from(&state_path);
     assert!(!state.outline_open);
-    assert_eq!(state.outline_height, Some(height));
+    assert_eq!(state.panel_sizes.outline, height);
     let mut closed = blank_app(false);
     closed.state = state;
     closed.restore_outline_layout();

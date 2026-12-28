@@ -743,6 +743,8 @@ fn draw_sticky(
 /// 终端工具栏：单行齐平设计；左侧按模式显示标签/会话胶囊/按需辅助页，右侧由单一竖线分隔「视图高频动作 │ 容器固定 3 键」。
 fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     app.note_stop_button();
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     let header = Rect::new(card.x, card.y, card.w, header_height(card));
     if p.terminal_bg != p.editor_bg {
         frame.surface(header.intersect(card), p.editor_bg);

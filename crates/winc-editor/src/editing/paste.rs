@@ -34,7 +34,7 @@ const DATE: &str = "${date}";
 /// 文件 `path` 粘贴到 Markdown 时是否写成图片（按扩展名判断，不区分大小写）。
 ///
 /// 此处也识别 SVG 和 TIFF，生成可供 Markdown 阅读器使用的图片引用。
-fn is_markdown_image(path: &Path) -> bool {
+pub fn is_markdown_image(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
@@ -233,7 +233,8 @@ pub fn save_markdown_image(
     let name = name
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid image file name"))?;
-    let folder = image_folder(doc, None, None).expect("default image folder");
+    let folder = image_folder(doc, None, None)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid image folder"))?;
     let path = save_image(&folder, name, bytes)?;
     let target = format!("./images/{}", link_segment(&file_name_of(&path)));
     Ok((path, target))

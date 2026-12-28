@@ -247,6 +247,7 @@ pub enum Setting {
     WheelScrollDistance,
     /// 按住 Alt 时鼠标滚轮加速，默认关闭。
     AltWheelAcceleration,
+    /// 鼠标滚轮每格滚动距离的倍数（`editor.mouseWheelScrollSensitivity`）。
     MouseWheelSpeed,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,

@@ -61,10 +61,7 @@ impl App {
             Drag::PluginPanelDivider { .. } => self.remember_plugin_panel_width(),
             Drag::MarkdownTocDivider { .. } => self.remember_markdown_toc_width(),
             Drag::SectionDivider { .. } => self.remember_section_heights(),
-            Drag::OutlineDivider { .. } => {
-                let height = self.panels.outline.height.round();
-                self.update_state(move |state| state.panel_sizes.outline = height);
-            }
+            Drag::OutlineDivider { .. } => self.remember_outline_height(),
             Drag::TerminalDivider { dock, .. } if self.dock_right(dock) => {
                 let width = self.terminal.width.round();
                 self.update_state(move |state| state.panel_sizes.terminal_width = width);

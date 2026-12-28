@@ -429,7 +429,7 @@ impl App {
             doc.reveal(doc.selection.anchor);
         }
         doc.reveal(caret);
-        let (line, col) = doc.text().pos_to_line_col(caret);
+        let (line, _) = doc.text().pos_to_line_col(caret);
         let row = doc.row_at(caret) as f64;
         let mut scroll = doc.scroll_line;
         let visible = self.visible_lines();

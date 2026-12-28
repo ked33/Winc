@@ -195,6 +195,8 @@ impl App {
                     | MenuCommand::RevealInTree => {
                         if let Some(path) = link.and_then(|link| link.path) {
                             self.run_link_file_command(command, &path);
+                        } else if command == MenuCommand::Reveal {
+                            self.reveal_document(id);
                         }
                     }
                     MenuCommand::MarkdownFormat(action) if self.markdown_live() => {
@@ -219,7 +221,6 @@ impl App {
                     }
                     MenuCommand::SelectAll => self.markdown_select_all(),
                     MenuCommand::RevealSource => self.reveal_markdown_source(),
-                    MenuCommand::Reveal => self.reveal_document(id),
                     MenuCommand::TextWidth(i) => {
                         if let Some(&width) = winc_config::TextWidth::ALL.get(i) {
                             self.set_text_width(width);
@@ -1116,7 +1117,6 @@ impl App {
             return;
         }
         match command {
-            MenuCommand::Reveal => self.reveal_document(id),
             MenuCommand::ToggleBlame => self.toggle_blame(),
             MenuCommand::MarkdownFormat(action) => self.run_markdown_format(action),
             MenuCommand::MergeBlame(part) => self.toggle_merge_blame(part),
@@ -1154,6 +1154,8 @@ impl App {
                     .and_then(|url| self.resolve_link_path(&url))
                 {
                     self.run_link_file_command(command, &path);
+                } else if command == MenuCommand::Reveal {
+                    self.reveal_document(id);
                 }
             }
             MenuCommand::FindReferences => self.find_references(),
