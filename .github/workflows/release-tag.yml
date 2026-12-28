@@ -1,0 +1,67 @@
+name: Release Tag
+
+# Every merge into main starts the Release workflow on `refs/heads/main`, which builds all six
+# platforms and assembles a draft GitHub Release whose `target_commitish` pins this commit.
+#
+# No public `v<version>` Git tag is pushed upfront: GitHub creates the tag atomically only when a
+# maintainer publishes the draft release. That avoids exposing an unbuilt or unsigned version tag
+# to downstream packagers (such as Arch Linux's nvchecker) while builds, signing, or release notes
+# are still in progress.
+#
+# A push whose version is already tagged fails, because the version was not raised; the "Release
+# version" check on pull requests into main stops that before the merge.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+# Pushes are handled one at a time so sequential merges cannot race on the same version.
+concurrency:
+  group: release-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Start release on main
+    # Only main of this repository is released: a manual run on another branch would build a
+    # commit that has not been merged, and a fork has no signing secrets.
+    if: github.repository == 'DEEIX-AI/Winc' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Check version is not yet tagged
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(node release/common/version.mjs)"
+          tag="v${version}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo "::error::${tag} is already released." \
+                "Raise the version in VERSION for a new release."
+              exit 1
+            fi
+            echo "${tag} is already released; nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "dispatch=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "dispatch=true" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Start release builds on main
+        if: steps.version.outputs.dispatch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh workflow run release.yml --ref refs/heads/main
+          echo "Dispatched Release for ${RELEASE_TAG} on main (${GITHUB_SHA:0:12}). Public tag will be created atomically when the draft release is published." >> "$GITHUB_STEP_SUMMARY"

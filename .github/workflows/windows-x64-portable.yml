@@ -53,7 +53,7 @@ jobs:
         run: |
           rustup toolchain install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add $env:TARGET x86_64-unknown-linux-musl
+          rustup target add $env:TARGET
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -114,7 +114,7 @@ jobs:
         run: |
           rustup toolchain install
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add $env:TARGET x86_64-unknown-linux-musl
+          rustup target add $env:TARGET
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -137,10 +137,17 @@ jobs:
           & "target/$env:TARGET/release/winc.exe" --version | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "winc startup failed: $LASTEXITCODE" }
 
-      - name: Compile bundled WSL watcher
-        env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p winc-watch
+      - name: Stage verified WSL server
+        run: |
+          $manifest = Get-Content -Raw release/windows/remote-servers.json | ConvertFrom-Json
+          $server = $manifest.servers | Where-Object system -CEQ 'Linux-x86_64'
+          $name = "winc-server-$($server.system)"
+          $dest = "target/remote-server/$name"
+          New-Item -ItemType Directory -Force target/remote-server | Out-Null
+          Invoke-WebRequest -Uri "$($manifest.base)/winc-server-$($manifest.version)-$($server.system)" -OutFile $dest -MaximumRetryCount 3
+          if ((Get-Item -LiteralPath $dest).Length -ne $server.size -or (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash -ne $server.sha256) {
+            throw "Invalid WSL server binary: $name"
+          }
 
       - name: Fetch the bundled console host
         run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
@@ -167,14 +174,15 @@ jobs:
             $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
             $required = @(
               'winc.exe', 'winc-pty.exe', 'conpty.dll', 'OpenConsole.exe',
-              'winc-watch',
+              'winc-server-Linux-x86_64',
               'bin/winc', 'bin/winc.cmd', 'data/README.txt', 'LICENSE', 'NOTICE', 'winc.ico'
             )
             foreach ($name in $required) {
               if ($entries -cnotcontains $name) { throw "portable ZIP is missing $name" }
             }
-            if ($entries -match '(^|/)winc-server-') {
-              throw 'SSH servers must be downloaded on demand, not bundled'
+            $servers = @($entries -match '(^|/)winc-server-')
+            if ($servers.Count -ne 1 -or $servers[0] -cne 'winc-server-Linux-x86_64') {
+              throw 'Only the verified WSL server may be bundled'
             }
             if ($entries -match '(^|/)(winc-installation|uninstall\.exe)$|\.msi$|-setup\.exe$') {
               throw 'installer files must not enter the portable ZIP'

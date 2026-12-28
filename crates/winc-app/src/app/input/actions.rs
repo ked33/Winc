@@ -42,7 +42,36 @@ impl App {
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
         }
+        if matches!(action, Copy | SelectAll)
+            && self.plugins.is_some()
+            && matches!(
+                self.focus,
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
+            )
+            && let Some(doc) = self.keyboard_page()
+        {
+            self.page_text_action(doc, action == SelectAll);
+            return true;
+        }
         if self.run_field_action(action) {
+            return true;
+        }
+        if matches!(action, Undo | Redo)
+            && self.plugins.is_some()
+            && matches!(
+                self.focus,
+                Focus::Editor
+                    | Focus::SidebarPage
+                    | Focus::PanelPage
+                    | Focus::DockPage
+                    | Focus::SectionPage(_)
+            )
+            && self.ink_history(action == Redo)
+        {
             return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
@@ -124,6 +153,7 @@ impl App {
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
             OpenConfigFile => self.open_global_config(),
+            OpenProjectConfigFile => self.open_project_config(),
             ImportSettings => self.pick(Pick::ImportSettings),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
             RecentNotices => self.open_notice_history(),
@@ -132,7 +162,8 @@ impl App {
             }
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
-            NewPlugin => self.open_new_plugin_dialog(),
+            NewPlugin => self.open_new_plugin_dialog(false),
+            NewCodePlugin => self.open_new_plugin_dialog(true),
             EditSnippets => self.edit_snippet_file(SnippetPlace::User),
             EditProjectSnippets => self.edit_snippet_file(SnippetPlace::Project),
 
@@ -141,12 +172,12 @@ impl App {
             NewFileInRoot => self.start_new_file_in_root(),
             NewWindow => self.new_window(None),
             ReloadFromDisk => self.reload_from_disk(),
-            OpenFile => self.pick(Pick::Open),
+            OpenFile => self.choose_remote_or_pick(Pick::Open),
             OpenFolder => self.choose_folder_to_open(),
             OpenWslFolder => self.open_wsl_folder(),
             AddFolder => self.ask_add_folder(),
             SaveProjectAs => self.ask_save_project(),
-            OpenProject => self.pick(Pick::OpenProject),
+            OpenProject => self.choose_remote_or_pick(Pick::OpenProject),
             RemoteConnect => self.open_remote_picker(),
             RemoteDisconnect => self.remote_disconnect(),
             RemoteForwardPort => self.open_forward_port_dialog(),
@@ -203,12 +234,15 @@ impl App {
             MoveToSplitRight => self.move_to_split(Axis::Row),
             MoveToSplitDown => self.move_to_split(Axis::Column),
             MoveToNewWindow => self.move_tabs_to_new_window(&self.tab_selection()),
+            CopyToNewWindow => self.copy_tabs_to_new_window(&self.tab_selection()),
             MoveToOtherWindow => self.move_tabs_to_other_window(&self.tab_selection()),
             Unsplit => self.unsplit_editor(),
             NextPane => self.cycle_pane(true),
             PreviousPane => self.cycle_pane(false),
             ToggleExpandedPane => self.toggle_expanded_pane(),
-            SplitTerminal => self.split_terminal(),
+            SplitTerminal => self.split_terminal(None),
+            SplitTerminalRight => self.split_terminal(Some(Axis::Row)),
+            SplitTerminalDown => self.split_terminal(Some(Axis::Column)),
             MoveTerminalToGroup => self.move_terminal_to_new_group(),
             MoveTerminalToOtherDock => self.move_terminal_to_other_dock(),
             MoveTerminalToEditor => self.move_terminal_to_editor(),
@@ -223,6 +257,7 @@ impl App {
                     self.focus_tab_number(index);
                 }
             }
+            SelectLastTab => self.focus_last_tab(),
             SwitchTab => self.switch_tab(true),
             SwitchTabBack => self.switch_tab(false),
             CloseFolder => self.close_folder(),
@@ -413,12 +448,18 @@ impl App {
             }
             ScrollToCenter => self.recenter_caret(),
             ScrollToTop | ScrollToBottom => self.scroll_document_to_edge(action == ScrollToBottom),
+            ScrollLineUp | ScrollLineDown => return self.scroll_one_line(action == ScrollLineDown),
             IndentLines => editing(self, Command::IndentLines),
             OutdentLines => editing(self, Command::Outdent),
             MoveLinesUp => editing(self, Command::MoveLines { down: false }),
             MoveLinesDown => editing(self, Command::MoveLines { down: true }),
             CopyLinesUp => editing(self, Command::CopyLines { down: false }),
             CopyLinesDown => editing(self, Command::CopyLines { down: true }),
+            // Vim 的行选择到达末行时不含换行符，按整行复制，副本才另起一行。
+            DuplicateLineOrSelection if self.vim_linewise_caret().is_some() => {
+                editing(self, Command::CopyLines { down: true });
+            }
+            DuplicateLineOrSelection => editing(self, Command::Duplicate),
             JoinLines => editing(self, Command::JoinLines),
             ExpandSelection => editing(self, Command::ExpandSelection),
             ShrinkSelection => editing(self, Command::ShrinkSelection),
@@ -557,7 +598,10 @@ impl App {
             ReplaceAll if self.bars.find.open => self.replace_all(),
             ReplaceOne | ReplaceAll => return false,
             ToggleCase | ToggleWord | ToggleRegex
-                if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) =>
+                if matches!(
+                    self.focus,
+                    Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                ) =>
             {
                 self.toggle_search_dialog_option(match action {
                     ToggleCase => PanelButton::Case,
@@ -625,7 +669,7 @@ impl App {
             ToggleSidebar => self.toggle_sidebar(),
             CollapseAllFolders => self.run_tree_tool(winc_layout::TreeTool::CollapseAll),
             FocusSidebar => self.focus_sidebar(),
-            ShowFiles => self.show_files(),
+            ShowFiles => self.toggle_files(),
             IncreaseFontSize => self.step_font_size(Some(true)),
             DecreaseFontSize => self.step_font_size(Some(false)),
             ResetFontSize => self.step_font_size(None),
@@ -639,6 +683,8 @@ impl App {
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
             ToggleStickyScroll => self.settings_toggle(winc_layout::Setting::StickyScroll),
             ToggleVimMode => self.settings_toggle(winc_layout::Setting::VimMode),
+            PreviewWith => self.preview_menu(),
+            GoToSource | RevealInPreview => self.preview_jump(action == RevealInPreview),
             TogglePreview => self.toggle_preview(),
             ShowPreviewSource => self.choose_preview_mode(winc_editor::PreviewMode::Source),
             ShowPreviewSplit => self.choose_preview_mode(winc_editor::PreviewMode::Split),
@@ -753,9 +799,9 @@ impl App {
             GitSwitchWorktree => self.switch_location(false),
             GitNewWorktree => self.open_worktree_dialog(),
             // 这几个命令要在仓库里：不在时说明，不弹空的选择器、不跑注定失败的 `git`。
-            GitSwitchBranch | GitNewBranch | GitStash | GitSync | GitFetch | GitPull
-            | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll | GitUnstageAll
-            | GitStageFile
+            GitSwitchBranch | GitNewBranch | GitMergeBranch | GitStash | GitSync | GitFetch
+            | GitPull | GitPullRebase | GitPullFrom | GitPush | GitPushTo | GitStageAll
+            | GitUnstageAll | GitStageFile
                 if self.git.root.is_none() =>
             {
                 self.flash(winc_i18n::t!("git-not-a-repository"));
@@ -766,6 +812,7 @@ impl App {
             }
             GitSwitchBranch => self.switch_branch_from_command(),
             GitNewBranch => self.open_branch_dialog(None, None),
+            GitMergeBranch => self.open_merge_branch_picker(),
             GitStash => self.open_stash_prompt(),
             GitSync => self.git_sync(),
             GitPullFrom => self.open_pull_dialog(),
@@ -879,6 +926,9 @@ impl App {
                 .collect()
         } else if self.focus == Focus::CommitList {
             self.commit_selection()
+        } else if self.focus == Focus::Tree {
+            let workspace = self.editor.workspace.as_ref();
+            workspace.map(|w| w.selection()).unwrap_or_default()
         } else {
             self.shortcut_target().into_iter().collect()
         };
@@ -973,6 +1023,13 @@ impl App {
         {
             return Some(t!("cmd-unavailable-folder"));
         }
+        if self.focus == Focus::Editor
+            && action.group() == Group::Edit
+            && !matches!(action, Action::Copy | Action::SelectAll)
+            && self.preview_has_focus()
+        {
+            return Some(t!("cmd-unavailable-text-document"));
+        }
         match action {
             Action::ToggleCase | Action::ToggleWord | Action::ToggleRegex
                 if !self.bars.find.open && self.key_context() != Context::Panel =>
@@ -1032,8 +1089,18 @@ impl App {
             Action::ToggleProblems if !self.lsp_problems_enabled() => {
                 return Some(t!("cmd-unavailable-lsp-problems"));
             }
+            // 对话框沿用搜索面板的键位，但它的结果不能替换，按键不作用于侧栏中的结果。
+            Action::ReplaceAllInFiles
+                if matches!(
+                    self.focus,
+                    Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude
+                ) =>
+            {
+                return Some(t!("cmd-unavailable-search-options"));
+            }
             Action::RunConfiguration
             | Action::EditProjectSnippets
+            | Action::OpenProjectConfigFile
             | Action::CollapseAllFolders
             | Action::NewFileInCurrentFolder
             | Action::NewFileInRoot
@@ -1063,19 +1130,23 @@ impl App {
                 return Some(t!("cmd-unavailable-text-document"));
             }
             Action::LspComplete
-                if self.focus != Focus::GitPanel && self.snippet_completion_available() =>
+                if self.focus != Focus::GitPanel
+                    && (self.snippet_completion_available()
+                        || self.completion_plugin_declared()) =>
             {
                 return None;
             }
             Action::OpenInBrowser if self.browser_page().is_none() => {
                 return Some(t!("cmd-unavailable-browser-page"));
             }
+            Action::PreviewWith if self.provider_width() <= 0. => {
+                return Some(t!("cmd-unavailable-preview"));
+            }
+            Action::GoToSource | Action::RevealInPreview if self.preview_page().is_none() => {
+                return Some(t!("cmd-unavailable-preview"));
+            }
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
-                return self
-                    .editor
-                    .active()
-                    .is_none_or(|doc| !doc.can_preview())
-                    .then(|| t!("cmd-unavailable-preview"));
+                return (!self.can_show_preview()).then(|| t!("cmd-unavailable-preview"));
             }
             Action::ToggleOtherTerminalPanel
                 if !self
@@ -1210,6 +1281,21 @@ impl App {
                 return Some(t!("cmd-unavailable-folder"));
             }
             // 只在 `.http` 请求文件中可用；其余文件中同一个键执行其他命令。
+            Action::StartDebugging if !self.can_start_debugging() => {
+                return Some(t!("cmd-unavailable-debug-state"));
+            }
+            Action::StopDebugging
+                if !self.debugging() && !self.debug_building() && !self.debug_waiting() =>
+            {
+                return Some(t!("cmd-unavailable-debug-state"));
+            }
+            Action::RestartDebugging
+                if !self.debugging()
+                    || self.debug_building()
+                    || self.debug.state() == Some(&crate::app::debug::State::Ending) =>
+            {
+                return Some(t!("cmd-unavailable-debug-state"));
+            }
             Action::SendHttpRequest if !self.active_is_http() => {
                 return Some(t!("cmd-unavailable-http"));
             }
@@ -1225,7 +1311,7 @@ impl App {
             Action::MoveToOtherWindow if !self.link.shared.others() => {
                 return Some(t!("cmd-unavailable-other-window"));
             }
-            Action::MoveToNewWindow | Action::MoveToOtherWindow
+            Action::MoveToNewWindow | Action::CopyToNewWindow | Action::MoveToOtherWindow
                 if !self
                     .editor
                     .active()
@@ -1291,7 +1377,8 @@ impl App {
     /// 打开文件树中选中的条目：目录切换展开状态，文件在编辑区打开，选中了多项时打开其中的
     /// 各个文件。
     ///
-    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项。
+    /// `keep_focus` 为真时焦点保留在文件树，便于继续用方向键选择下一项；启用预览标签时在
+    /// 预览标签中打开。
     fn open_selected(&mut self, keep_focus: bool) {
         let Some(ws) = &self.editor.workspace else {
             return;
@@ -1310,7 +1397,11 @@ impl App {
         }
         let path = entry.path.clone();
         self.editor.choose_spelling(&path);
-        self.open_path(&path);
+        if keep_focus && self.preview_on_click() {
+            self.preview_path(&path);
+        } else {
+            self.open_path(&path);
+        }
         // 预览后焦点留在文件树；文件树没有显示时（从命令面板执行）焦点留在打开的编辑区。
         if keep_focus
             && self.panels.sidebar.visible
@@ -1329,6 +1420,7 @@ impl App {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
             SidebarView::Commit => self.commit_view_focus(),
+            SidebarView::Plugin(_) => Focus::SidebarPage,
         };
         self.set_focus(focus);
     }

@@ -134,6 +134,7 @@ impl App {
         );
         let work = target.clone();
         self.file_work_in_background(
+            Some(Vec::new()),
             move || {
                 let (bytes, format) = original_image(&work)?;
                 let (path, url) = paste::save_markdown_image(&work.path, &name, format, &bytes)

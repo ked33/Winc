@@ -87,7 +87,7 @@ fn referenced_messages() -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     for (_, source) in catalog::sources(Locale::SOURCE) {
         let resource =
-            fluent_syntax::parser::parse(source).unwrap_or_else(|(_, e)| panic!("{e:?}"));
+            fluent_syntax::parser::parse(source.as_str()).unwrap_or_else(|(_, e)| panic!("{e:?}"));
         for entry in resource.body {
             if let ast::Entry::Message(message) = entry
                 && let Some(value) = &message.value
@@ -103,7 +103,7 @@ fn referenced_messages() -> BTreeSet<String> {
 fn messages(locale: Locale) -> BTreeMap<&'static str, Messages> {
     catalog::sources(locale)
         .map(|(file, source)| {
-            let resource = fluent_syntax::parser::parse(source)
+            let resource = fluent_syntax::parser::parse(source.as_str())
                 .unwrap_or_else(|(_, errors)| panic!("{}/{file}.ftl：{errors:?}", locale.tag()));
             // 每条消息记录默认值中引用的参数名，选择表达式各分支中的引用也算在内。
             let mut messages = Messages::new();

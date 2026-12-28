@@ -29,7 +29,7 @@ pub(super) mod title_bar;
 pub(super) mod wallpaper;
 pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(in crate::app) mod window_icon;
+mod window_icon;
 
 /// 下一帧画好以后执行的操作，见 [`App::paint_then`]。
 pub(in crate::app) type AfterPaint = Box<dyn FnOnce(&mut App)>;
@@ -180,7 +180,7 @@ pub(crate) struct Opening {
     #[cfg(all(unix, not(target_os = "macos")))]
     activation: Option<winit::window::ActivationToken>,
     /// 向合成器申请的激活令牌的编号，和令牌发来后要切到前台的窗口（见
-    /// [`App::focus_window_with`]）。
+    /// [`App::request_focus`]）。
     #[cfg(all(unix, not(target_os = "macos")))]
     pub(crate) handoff: Option<(
         winit::event_loop::AsyncRequestSerial,
@@ -192,7 +192,7 @@ pub(crate) struct Opening {
 pub(crate) struct AppLink {
     /// 后台线程和系统回调通过该代理把事件送回事件循环（附带本窗口的编号，见 [`crate::winc`]）；
     /// 测试中没有事件循环，为 `None`。
-    pub(in crate::app) proxy: Option<crate::winc::WindowProxy>,
+    pub(crate) proxy: Option<crate::winc::WindowProxy>,
     /// 窗口的红绿灯（见 [`crate::macos::TrafficLights`]），窗口创建后才有，随窗口一同释放。
     #[cfg(target_os = "macos")]
     traffic_lights: Option<crate::macos::TrafficLights>,

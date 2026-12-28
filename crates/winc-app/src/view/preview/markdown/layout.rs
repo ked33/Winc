@@ -225,6 +225,10 @@ pub(super) fn resolve_layout(
                         .map(|l| (Before::of(app, l, code_id), slide, reordered));
                 }
             }
+            let mut sections = match &mut old {
+                Some(l) if l.sections_source == source => std::mem::take(&mut l.sections),
+                _ => parsed.sections(),
+            };
             // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
             let same = (old.as_ref())
                 .filter(|l| l.source == source && l.blocks.len() == parsed.blocks.len());
@@ -242,15 +246,16 @@ pub(super) fn resolve_layout(
             // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要重排；
             // 其余块沿用上次的结果。
             let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
-                l.fresh()
-                    .into_iter()
-                    .filter(|entry| {
+                let mut entries = if l.pending() { l.fresh() } else { l.blocks };
+                if !loaded.is_empty() || toggled.is_some() {
+                    entries.retain(|entry| {
                         !entry.block.uses_any(&loaded)
                             && toggled
                                 .as_deref()
                                 .is_none_or(|url| !entry.block.links_to(url))
-                    })
-                    .collect()
+                    });
+                }
+                entries
             });
             let mut work = if resumed {
                 old.as_mut()
@@ -303,6 +308,7 @@ pub(super) fn resolve_layout(
                     parsed,
                     key,
                     source,
+                    sections,
                     live,
                     fresh,
                     later,
@@ -322,6 +328,7 @@ pub(super) fn resolve_layout(
                     break laid;
                 }
                 (reuse, window) = (Some(laid.fresh()), Some(seen));
+                sections = laid.sections;
                 unresolved = laid.unresolved.clone();
                 work = std::mem::take(&mut laid.work);
                 virtual_tocs = std::mem::take(&mut laid.virtual_tocs);

@@ -7,6 +7,37 @@ use super::{Block, Inline, Item, Style, sections, syntax};
 /// 把只有 `[TOC]`（或 `[[TOC]]`，不分大小写）的段落换成目录：按文中标题的层级嵌套的列表，每一项
 /// 链接到对应的标题（锚点见 [`sections::heading_keys`]）。`blocks` 是正文的顶层块，不含脚注。
 ///
+/// 目录随标题生成，标题改变时所在块的内容随之改变；没有标题时保留原段落。返回是否有这样的
+/// 段落，有时改动标题须重新解析全文。
+pub(super) fn budgeted_contents(
+    blocks: &mut [Block],
+    fits: impl FnOnce(&Block, usize) -> bool,
+) -> Option<bool> {
+    // `[[TOC]]` 解析为名字是 `toc` 的维基链接，必须整段只含该链接本身，不能吞掉同段正文。
+    let is_marker = |block: &Block| {
+        let Block::Paragraph(inline) = block else {
+            return false;
+        };
+        let text = inline.text.trim();
+        let wiki = matches!(&inline.links[..], [url] if url.strip_prefix(syntax::WIKI)
+            .is_some_and(|name| name.eq_ignore_ascii_case("toc")))
+            && text.eq_ignore_ascii_case("toc");
+        wiki || text.eq_ignore_ascii_case("[toc]")
+    };
+    if !blocks.iter().any(is_marker) {
+        return Some(false);
+    }
+    let Some(list) = contents_list(blocks, &[]) else {
+        return Some(true);
+    };
+    if !fits(&list, blocks.iter().filter(|b| is_marker(b)).count()) {
+        return None;
+    };
+    for block in blocks.iter_mut().filter(|block| is_marker(block)) {
+        *block = list.clone();
+    }
+    Some(true)
+}
 /// 返回占位块的下标，便于在标题变化后找到重排的目录。没有标题时目录为空。
 pub(super) fn contents(
     blocks: &mut [Block],

@@ -80,11 +80,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (RecordKeys, &[], &["keybindings.editor.recordSearchKeys"]),
     (Format, &["ReformatCode"], &["editor.action.formatDocument"]),
-    (
-        FormatSelection,
-        &["ReformatCode"],
-        &["editor.action.formatSelection"],
-    ),
+    (FormatSelection, &[], &["editor.action.formatSelection"]),
     (
         CompareWithClipboard,
         &["CompareClipboardWithSelection"],
@@ -167,11 +163,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
             "workbench.action.files.openFileFolder",
         ],
     ),
-    (
-        OpenFolder,
-        &["OpenFile"],
-        &["workbench.action.files.openFolder"],
-    ),
+    (OpenFolder, &[], &["workbench.action.files.openFolder"]),
     (
         OpenRecent,
         &["ManageRecentProjects"],
@@ -226,6 +218,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (FocusTab7, &[], &["workbench.action.openEditorAtIndex7"]),
     (FocusTab8, &[], &["workbench.action.openEditorAtIndex8"]),
     (FocusTab9, &[], &["workbench.action.openEditorAtIndex9"]),
+    (SelectLastTab, &[], &["workbench.action.lastEditorInGroup"]),
     (SendHttpRequest, &[], &["rest-client.request"]),
     (
         SwitchTab,
@@ -242,11 +235,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["CloseProject"],
         &["workbench.action.closeFolder"],
     ),
-    (
-        CloseWindow,
-        &["CloseProject"],
-        &["workbench.action.closeWindow"],
-    ),
+    (CloseWindow, &[], &["workbench.action.closeWindow"]),
     (
         CopyPath,
         &["CopyPaths", "CopyAbsolutePath"],
@@ -263,7 +252,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (RevealInFinder, &["RevealIn"], &["revealFileInOS"]),
     (
         CopyActivePath,
-        &["CopyPaths"],
+        &[],
         &["workbench.action.files.copyPathOfActiveFile"],
     ),
     (
@@ -370,6 +359,8 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (TransposeLetters, &[], &["editor.action.transposeLetters"]),
     (InsertLineBreak, &["EditorSplitLine"], &["lineBreakInsert"]),
     (ScrollToCenter, &["EditorScrollToCenter"], &[]),
+    (ScrollLineUp, &["EditorScrollUp"], &["scrollLineUp"]),
+    (ScrollLineDown, &["EditorScrollDown"], &["scrollLineDown"]),
     (
         IndentLines,
         &["EditorIndentSelection"],
@@ -393,8 +384,13 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (CopyLinesUp, &[], &["editor.action.copyLinesUpAction"]),
     (
         CopyLinesDown,
-        &["EditorDuplicate", "EditorDuplicateLines"],
+        &["EditorDuplicateLines"],
         &["editor.action.copyLinesDownAction"],
+    ),
+    (
+        DuplicateLineOrSelection,
+        &["EditorDuplicate"],
+        &["editor.action.duplicateSelection"],
     ),
     (
         JoinLines,
@@ -449,16 +445,8 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     ),
     (CursorUndo, &["UnselectPreviousOccurrence"], &["cursorUndo"]),
     (CursorRedo, &[], &["cursorRedo"]),
-    (
-        ColumnSelectUp,
-        &["EditorCloneCaretAbove"],
-        &["cursorColumnSelectUp"],
-    ),
-    (
-        ColumnSelectDown,
-        &["EditorCloneCaretBelow"],
-        &["cursorColumnSelectDown"],
-    ),
+    (ColumnSelectUp, &[], &["cursorColumnSelectUp"]),
+    (ColumnSelectDown, &[], &["cursorColumnSelectDown"]),
     (ColumnSelectLeft, &[], &["cursorColumnSelectLeft"]),
     (ColumnSelectRight, &[], &["cursorColumnSelectRight"]),
     (
@@ -995,6 +983,7 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
     (GitInit, &[], &["git.init"]),
     (GitSync, &[], &["git.sync"]),
     (GitNewBranch, &[], &["git.branch"]),
+    (GitMergeBranch, &["Git.Merge"], &["git.merge"]),
     (GitSwitchBranch, &[], &["git.checkout"]),
     (GitFetch, &[], &["git.fetch"]),
     (GitPull, &[], &["git.pull"]),

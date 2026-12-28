@@ -86,20 +86,32 @@ fn image_saving_rejects_paths_and_unknown_formats_before_creating_files() {
 #[test]
 fn image_folder_and_name_follow_the_settings() {
     let doc = Path::new("/p/docs/notes.md");
-    assert_eq!(image_folder(doc, None), Path::new("/p/docs/images"));
-    assert_eq!(image_folder(doc, Some(" ")), Path::new("/p/docs/images"));
     assert_eq!(
-        image_folder(doc, Some("assets")),
+        image_folder(doc, None, None).unwrap(),
+        Path::new("/p/docs/images")
+    );
+    assert_eq!(
+        image_folder(doc, None, Some(" ")).unwrap(),
+        Path::new("/p/docs/images")
+    );
+    assert_eq!(
+        image_folder(doc, None, Some("assets")).unwrap(),
         Path::new("/p/docs/assets")
     );
-    assert_eq!(image_folder(doc, Some(".")), Path::new("/p/docs/."));
-    let typora = image_folder(doc, Some("${filename}.assets"));
+    assert_eq!(
+        image_folder(doc, None, Some(".")).unwrap(),
+        Path::new("/p/docs/.")
+    );
+    let typora = image_folder(doc, None, Some("${filename}.assets")).unwrap();
     assert_eq!(typora, Path::new("/p/docs/notes.assets"));
     assert_eq!(
-        image_folder(doc, Some("../img")),
+        image_folder(doc, None, Some("../img")).unwrap(),
         Path::new("/p/docs/../img")
     );
-    assert_eq!(image_folder(doc, Some("/srv/img")), Path::new("/srv/img"));
+    assert_eq!(
+        image_folder(doc, None, Some("/srv/img")).unwrap(),
+        Path::new("/srv/img")
+    );
 
     let date = || "20261119-153012".to_owned();
     assert_eq!(image_name(doc, None, date), "image.png");
@@ -110,6 +122,64 @@ fn image_folder_and_name_follow_the_settings() {
     // 没有 `${date}` 时不读取时间；名字中的路径分隔符被替换。
     let name = image_name(doc, Some("a/b"), || unreachable!());
     assert_eq!(name, "a-b.png");
+}
+
+#[test]
+fn image_folder_resolves_project_root_and_rejects_missing_workspace() {
+    let root = Path::new("/repo");
+    let readme = Path::new("/repo/README.md");
+    let guide = Path::new("/repo/docs/guide.md");
+
+    assert_eq!(
+        image_folder(readme, Some(root), Some("${ProjectRoot}/.asset")),
+        Some(PathBuf::from("/repo/.asset"))
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("${ProjectRoot}/.asset/${filename}")),
+        Some(PathBuf::from("/repo/.asset/guide"))
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("${projectRoot}/.asset")),
+        Some(PathBuf::from("/repo/.asset"))
+    );
+    // 未打开项目目录或占位符写法无效时不能误落到其他路径。
+    assert_eq!(
+        image_folder(guide, None, Some("${ProjectRoot}/.asset")),
+        None
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("${ProjectRoot}extra")),
+        None
+    );
+    assert_eq!(
+        image_folder(guide, Some(root), Some("foo/${ProjectRoot}")),
+        None
+    );
+    // 未含项目根变量的相对目录仍相对文档目录解析。
+    assert_eq!(
+        image_folder(guide, None, Some("assets/${filename}")),
+        Some(PathBuf::from("/repo/docs/assets/guide"))
+    );
+
+    let saved = PathBuf::from("/repo/.asset/image.png");
+    assert_eq!(
+        markdown_links(
+            Some(Path::new("/repo")),
+            Some(root),
+            std::slice::from_ref(&saved)
+        )
+        .text,
+        "![image](.asset/image.png)"
+    );
+    assert_eq!(
+        markdown_links(
+            Some(Path::new("/repo/docs")),
+            Some(root),
+            std::slice::from_ref(&saved)
+        )
+        .text,
+        "![image](../.asset/image.png)"
+    );
 }
 
 #[test]

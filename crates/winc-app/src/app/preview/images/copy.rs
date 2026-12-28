@@ -26,6 +26,8 @@ enum Origin {
     Memory(Arc<DataImage>),
     /// 图片文件：位图或 SVG。
     File(PathBuf),
+    /// 插件页面上的图片字节及 SVG 着色前景色。
+    Blob(crate::app::plugins::pages::Blob, [u8; 4]),
 }
 
 /// 是否为可以复制图片的文件：位图或 SVG（按扩展名判断）。
@@ -60,6 +62,20 @@ impl App {
     /// 复制内存图片的原尺寸像素；来源和预览、独立查看器共用。
     pub(in crate::app) fn copy_memory_picture(&mut self, source: Arc<DataImage>) {
         self.copy_image(Origin::Memory(source));
+    }
+
+    /// 复制插件页面 `doc` 中的图片 `source`（位图原分辨率或 SVG 绘制结果）。
+    pub(in crate::app) fn copy_page_image(
+        &mut self,
+        doc: winc_editor::DocumentId,
+        source: &crate::app::plugins::pages::MediaSource,
+    ) {
+        let Some(blob) = self.page_image_blob(doc, source) else {
+            return;
+        };
+        let c = self.palette.text;
+        let tint = [c.r, c.g, c.b, c.a].map(|v| (v * 255.0).round() as u8);
+        self.copy_image(Origin::Blob(blob, tint));
     }
 
     /// 在后台线程取出 `origin` 的像素并写入剪贴板，完成后由 [`Self::poll_copied_images`] 收下。
@@ -149,6 +165,22 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
             Ok(render(&drawing))
         }
         Origin::File(path) => image::load_full(&path),
+        Origin::Blob(blob, tint) if blob.mime == "image/svg+xml" => {
+            let text = std::str::from_utf8(&blob.bytes).map_err(|e| e.to_string())?;
+            let picture = svg::load_tinted(text, None, Some(system_glyphs()), tint)?;
+            match &picture.source {
+                Source::Vector(drawing) => Ok(render(drawing)),
+                Source::Raster(pixels) => Ok(pixels.clone()),
+            }
+        }
+        Origin::Blob(blob, _) => {
+            let picture =
+                image::load_bytes_within(&blob.bytes, crate::app::plugins::pages::MAX_PIXELS)?;
+            match &picture.source {
+                Source::Raster(pixels) => Ok(pixels.clone()),
+                Source::Vector(drawing) => Ok(render(drawing)),
+            }
+        }
     }
 }
 

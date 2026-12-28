@@ -9,8 +9,8 @@ use winc_preview::svg;
 use super::diagnostics;
 use crate::app::preview::images::system_glyphs;
 
-/// 网址图片的下载缓存目录，文件名为网址的哈希。
-const REMOTE_CACHE: &str = "winc-markdown-images";
+/// 网址图片的下载缓存目录，位于用户缓存目录中，文件名为网址的哈希。
+const REMOTE_CACHE: &str = "markdown-images";
 
 /// 下载一张图片的最长等待时间（秒），传给 `curl` 的 `--max-time`。
 const REMOTE_TIMEOUT: &str = "20";
@@ -39,7 +39,7 @@ fn url_hash(url: &str) -> u64 {
 
 /// 返回文档 `doc`（未保存过的文档为 `None`）中图片地址 `url` 对应的文件：内联 `data:image/...`
 /// 映射为基于内容哈希的虚拟键（未保存文档和关闭远程图片时均可用）；本地图片见 [`local_target`]；
-/// 网址的图片为下载的缓存文件，`remote` 为假（不允许联网）时返回 `None`。
+/// 网址的图片为下载的缓存文件，`remote` 为假（不允许联网）或无法确定用户缓存目录时返回 `None`。
 pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<PathBuf> {
     if url.starts_with("winc-data-image:") {
         // 仅为现有排版缓存提供短键，不创建文件；读取必须同时持有 ImageUrl 的内存来源。
@@ -49,11 +49,10 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         // FNV-1a：同一网址在每次启动时都映射到同一个文件，已下载的图片无需重新下载。
         let hash = url_hash(url);
         // 扩展名统一按位图写，读取时按内容判断真实格式。
-        return remote.then(|| {
-            std::env::temp_dir()
-                .join(REMOTE_CACHE)
-                .join(format!("{hash:016x}.png"))
-        });
+        return remote
+            .then(winc_config::files::cache_dir)
+            .flatten()
+            .map(|dir| dir.join(REMOTE_CACHE).join(format!("{hash:016x}.png")));
     }
     local_target(doc?, url)
 }
@@ -114,17 +113,23 @@ pub(super) fn download_profiled(
         }
         return Err(error.to_string());
     }
-    let part = path.with_extension(format!("part{}", std::process::id()));
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    // `curl` 写到标准输出，由这里新建的临时文件接收，不按文件名打开，不会跟随预先放置的符号链接。
+    let (part, file) =
+        winc_config::files::create_temporary(dir, name, false).map_err(|e| e.to_string())?;
     let prepare_started = sample.as_deref().and_then(Sample::clock);
     let mut command = crate::web::curl();
     command
         .args(["-fsSL", "--proto", "=http,https"])
         .args(["--max-redirs", REMOTE_REDIRECTS])
         .args(["--max-time", REMOTE_TIMEOUT])
-        .args(["--max-filesize", REMOTE_MAX, "-o"])
-        .arg(&part)
+        .args(["--max-filesize", REMOTE_MAX])
         .arg(url)
         .stdin(std::process::Stdio::null())
+        .stdout(file)
         .stderr(std::process::Stdio::null());
     let started = sample.as_deref().and_then(Sample::clock);
     if let Some(sample) = sample.as_deref_mut() {
@@ -157,7 +162,11 @@ pub(super) fn download_profiled(
     if let Some(sample) = sample.as_deref_mut() {
         sample.finish_stage(Stage::Network, started);
     }
-    let status = status.map_err(|error| error.to_string())?;
+    drop(command);
+    let status = status.map_err(|error| {
+        let _ = std::fs::remove_file(&part);
+        error.to_string()
+    })?;
     if let Some(sample) = sample.as_deref_mut() {
         sample.exited(status.code());
     }
@@ -199,7 +208,7 @@ pub(in crate::app) fn clean_cache(dir: &Path, now: std::time::SystemTime) {
         let partial = path
             .extension()
             .and_then(|e| e.to_str())
-            .is_some_and(|e| e.starts_with("part"));
+            .is_some_and(|e| e == "tmp");
         let stale = if partial {
             age > std::time::Duration::from_secs(3600)
         } else {

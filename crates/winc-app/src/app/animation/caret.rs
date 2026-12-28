@@ -43,6 +43,8 @@ enum CaretSurface {
 struct CaretKey {
     surface: CaretSurface,
     doc: DocumentId,
+    /// 差异视图中光标所在的一侧和一段，其他视图中为 0。
+    pane: usize,
     pos: usize,
 }
 
@@ -62,6 +64,7 @@ impl CaretTarget {
         Self {
             key: CaretKey {
                 surface: CaretSurface::Editor,
+                pane: 0,
                 doc,
                 pos,
             },
@@ -75,6 +78,12 @@ impl CaretTarget {
         let mut target = Self::new(doc, pos, rect, follow_scroll);
         target.key.surface = CaretSurface::Preview;
         target
+    }
+
+    /// 光标位于差异视图的 `pane`（见 [`CaretKey`]）：换到另一处时直接跳到目标。
+    pub(crate) fn in_pane(mut self, pane: usize) -> Self {
+        self.key.pane = pane;
+        self
     }
 }
 
@@ -135,7 +144,10 @@ impl CaretMotion {
             *self = CaretMotion::at(target);
             return target.rect;
         }
-        if self.key.doc != target.key.doc || self.key.surface != target.key.surface {
+        if self.key.pane != target.key.pane
+            || self.key.doc != target.key.doc
+            || self.key.surface != target.key.surface
+        {
             // 换了文档或源码/预览视图：直接到新位置。
             *self = CaretMotion::at(target);
             return target.rect;

@@ -423,6 +423,29 @@ fn background_rereads_keep_only_the_latest_and_skip_edited_documents() {
 }
 
 #[test]
+fn keeping_mine_drops_a_disk_version_still_being_read() {
+    let dir = sample_folder("watch-keep-mine");
+    let dir = winc_config::files::canonicalize(&dir).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("short.rs"));
+    let index = app.editor.active.unwrap();
+    let id = app.editor.documents[index].id;
+    app.run(Command::Insert("mine ".into()));
+
+    let ticket = app.disk.rereads.reencodes.issue(id);
+    let take = app.editor.documents[index].begin_take_disk_version();
+    let taken = DiskBack::Taken(take.unwrap().read());
+    app.resolve_conflict(crate::app::ConflictAction::KeepMine);
+    let sender = app.disk.rereads.results.0.clone();
+    sender.send((id, ticket, taken)).unwrap();
+    app.poll_rereads();
+    let text = app.editor.documents[index].text().rope().unwrap();
+    assert!(text.to_string().starts_with("mine "));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn large_files_save_in_the_background_and_skip_their_own_write() {
     let dir = sample_folder("watch-large-save");
     let dir = winc_config::files::canonicalize(&dir).unwrap();
@@ -490,7 +513,10 @@ fn plain_folder_app(name: &str) -> (App, PathBuf) {
     app.settings_toggle(Setting::GitModule);
     let root = app.editor.root().unwrap().to_path_buf();
     assert!(app.git.root.is_none());
-    assert!(!app.sidebar_views().contains(&SidebarView::Commit));
+    assert!(
+        !app.sidebar_tabs()
+            .any(|(_, view)| view == SidebarView::Commit)
+    );
     (app, root)
 }
 
@@ -518,7 +544,10 @@ fn a_repository_created_after_opening_makes_the_commit_view_available() {
     app.apply_changes(git_changed());
     app.poll_git();
     assert_eq!(app.git.root.as_deref(), Some(root.as_path()));
-    assert!(app.sidebar_views().contains(&SidebarView::Commit));
+    assert!(
+        app.sidebar_tabs()
+            .any(|(_, view)| view == SidebarView::Commit)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -534,7 +563,10 @@ fn deleting_the_repository_removes_the_commit_view() {
     app.apply_changes(git_changed());
     assert!(app.git.root.is_none());
     assert!(app.git.repositories.is_empty());
-    assert!(!app.sidebar_views().contains(&SidebarView::Commit));
+    assert!(
+        !app.sidebar_tabs()
+            .any(|(_, view)| view == SidebarView::Commit)
+    );
     assert_eq!(app.panels.sidebar.view, SidebarView::Files);
     let _ = std::fs::remove_dir_all(&root);
 }

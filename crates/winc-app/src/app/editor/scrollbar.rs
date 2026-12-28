@@ -85,11 +85,14 @@ pub(crate) enum ScrollArea {
     SearchPreview,
     /// 插件输入与选择安装插件对话框的列表滚动条。
     PluginInput,
+    /// 窗口内提示框的正文滚动条。
+    Alert,
 }
 
 impl ScrollArea {
     /// 全部区域，遍历时用。浮在其他区域之上的选择面板和查找对话框排在前面，悬停时先匹配。
-    const ALL: [ScrollArea; 34] = [
+    const ALL: [ScrollArea; 35] = [
+        ScrollArea::Alert,
         ScrollArea::PluginInput,
         ScrollArea::Picker,
         ScrollArea::SearchResults,
@@ -162,7 +165,8 @@ impl ScrollArea {
             | ScrollArea::LspTip
             | ScrollArea::LspHint
             | ScrollArea::LspDoc
-            | ScrollArea::PluginInput => None,
+            | ScrollArea::PluginInput
+            | ScrollArea::Alert => None,
         }
     }
 
@@ -204,13 +208,22 @@ impl Tween {
 
 /// 一个区域的滚动条显示状态。
 #[derive(Debug, Clone, Copy, Default)]
-struct Reveal {
+pub(crate) struct Reveal {
     /// 上一帧显示的对象；切换文档或页面时不沿用旧滑块的颜色过渡。
     owner: Option<u64>,
     /// 本帧绘制的可滚动区域；内容放得下、没有滑块，或本帧没有绘制时为 `None`。
     area: Option<Rect>,
     /// 颜色加深程度的过渡。
     heat: Tween,
+}
+
+impl Reveal {
+    pub(crate) fn deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+    pub(crate) fn animating(&self) -> bool {
+        self.area.is_some() && self.heat.running()
+    }
 }
 
 /// 编辑区窗格里的滚动条：拆分后每个窗格各有一份显示状态。
@@ -305,18 +318,32 @@ impl App {
         _scroll: f32,
         rect: Option<Rect>,
     ) -> ThumbLook {
-        let hovered = self.scroll.bars.hovered == Some(area)
-            && rect.is_some_and(|r| r.contains(self.pointer.mouse.0, self.pointer.mouse.1));
-        let active =
-            rect.is_some() && (hovered || area.bar().is_some_and(|bar| self.scrollbar_active(bar)));
-        let reveal = &self.scroll.bars.reveals[area as usize];
+        let hovered = self.scroll.bars.hovered == Some(area);
+        let active = area.bar().is_some_and(|bar| self.scrollbar_active(bar));
+        let mut reveal = self.scroll.bars.reveals[area as usize];
+        let look = self.thumb_look(&mut reveal, owner, _scroll, rect, hovered, active);
+        self.scroll.bars.reveals[area as usize] = reveal;
+        look
+    }
+
+    pub(crate) fn thumb_look(
+        &mut self,
+        reveal: &mut Reveal,
+        owner: u64,
+        _scroll: f32,
+        rect: Option<Rect>,
+        hovered: bool,
+        pressed: bool,
+    ) -> ThumbLook {
+        let active = rect.is_some_and(|r| {
+            pressed || (hovered && r.contains(self.pointer.mouse.0, self.pointer.mouse.1))
+        });
         let heat = if reveal.owner == Some(owner) && rect.is_some() {
             reveal.heat
         } else {
             Tween::default()
         };
         let heat = self.retarget(heat, if active { 1.0 } else { 0.0 }, SCROLLBAR_HEAT);
-        let reveal = &mut self.scroll.bars.reveals[area as usize];
         reveal.owner = Some(owner);
         reveal.area = rect;
         reveal.heat = heat;
@@ -348,15 +375,15 @@ impl App {
     /// 设置浮层打开时只认设置页的滚动条，浮层下方的区域不响应。
     pub(in crate::app) fn update_scrollbar_hover(&mut self, x: f32, y: f32) {
         let settings = self.settings.open;
-        let covered = self.overlays.form_dialog.is_some() || self.modal_open();
+        let covered = self.overlays.has_dialog() || self.modal_open();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
             let in_settings = matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav);
-            // 插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。
-            let plugin_input =
-                area == ScrollArea::PluginInput && self.overlays.plugin_input.is_some();
+            // 窗口内提示框、插件输入/选择对话框与对话框基准面板盖在模态层之上，其滚动条照常响应。
+            let modal_dialog = (area == ScrollArea::Alert && self.overlays.alert.is_some())
+                || (area == ScrollArea::PluginInput && self.overlays.plugin_input.is_some());
             let above =
-                plugin_input || (area == ScrollArea::Picker && self.picker_chooses_form_base());
-            if (covered && !above) || (!plugin_input && settings != in_settings) {
+                modal_dialog || (area == ScrollArea::Picker && self.picker_chooses_form_base());
+            if (covered && !above) || (!modal_dialog && settings != in_settings) {
                 return false;
             }
             // 鼠标在展开了完整名称的一行上：不唤出文件树的滚动条。
@@ -416,11 +443,7 @@ impl App {
 
     /// 是否有可见滚动条正在变色；颜色稳定后不再请求动画帧。
     pub(in crate::app) fn scrollbars_animating(&self) -> bool {
-        self.scroll
-            .bars
-            .reveals
-            .iter()
-            .any(|reveal| reveal.area.is_some() && reveal.heat.running())
+        self.scroll.bars.reveals.iter().any(Reveal::animating)
     }
 }
 

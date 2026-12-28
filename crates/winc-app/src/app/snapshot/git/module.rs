@@ -192,7 +192,7 @@ fn shoot_context_bar() {
         app.on_mouse_move(project.x + 4.0, project.y + 4.0);
         shoot(&mut app, name);
         // 悬停提示：「名字 … 快捷键」两栏，快捷键是右边的淡色字。
-        let commit = app.sidebar_tabs()[2].0;
+        let commit = app.sidebar_tabs().nth(2).unwrap().0;
         app.on_mouse_move(commit.x + 4.0, commit.y + 4.0);
         app.overlays.tooltip.since = Some(
             std::time::Instant::now()

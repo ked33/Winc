@@ -23,10 +23,11 @@ mod plugins;
 mod required;
 pub use plugins::{
     CommunityAction, CommunityPluginRow, CommunityView, DETAIL_PAD_X, DETAIL_PAD_Y,
-    PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginInputsListed, PluginKeyLine, PluginKeysListed,
-    PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow, ProvidesLine, ProvidesValue,
-    plugin_check_rect, plugin_detail_lines, plugin_header_menu_rect, plugin_row_menu_rect,
-    plugin_search_rect, provides_layout, shown_lines,
+    PLUGIN_SETTING_INDENT, PROVIDES_GAP, PluginFilePageLine, PluginInputsListed, PluginKeyLine,
+    PluginKeysListed, PluginPageRow, PluginRunsListed, PluginShownLine, PluginValueRow,
+    ProvidesLine, ProvidesValue, plugin_category_label, plugin_check_rect, plugin_detail_lines,
+    plugin_header_menu_rect, plugin_row_menu_rect, plugin_search_rect, provides_layout,
+    shown_lines,
 };
 pub use plugins::{InstalledDetailTab, MarketDetailTab, PluginSplit, PluginTab};
 
@@ -66,8 +67,6 @@ pub enum Setting {
     ThemeColor(winc_theme::colors::ColorKey),
     /// 只恢复当前目标主题的颜色。
     ResetThemeColors,
-    /// 应用图标的款式（`appIcon`）。
-    AppIcon,
     /// 界面语言。
     #[default]
     Language,
@@ -89,6 +88,8 @@ pub enum Setting {
     WheelZoom,
     /// 在请求文件旁边的窗格里显示 HTTP 响应（`editor.httpResponseBeside`）。
     HttpResponseBeside,
+    /// 单击位置浮窗中的一项时在旁边的窗格打开（`editor.openPlacesBeside`）。
+    OpenPlacesBeside,
     /// Tab 宽度。
     TabWidth,
     /// 按 Tab 键时使用空格替代制表符（`editor.insertSpaces`）。
@@ -184,6 +185,8 @@ pub enum Setting {
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
+    /// 并排的差异中未更改的行左右始终在同一排（`editor.diffAlignUnchanged`）。
+    DiffAlign,
     /// 差异中折叠较长的未更改内容。
     DiffCollapse,
     /// 差异按缩进启发式切分纯新增/纯删除（`editor.diffIndentHeuristic`）。
@@ -192,6 +195,8 @@ pub enum Setting {
     RenderWhitespace,
     /// 按嵌套层级为括号对着色的彩虹括号（`editor.bracketPairColorization`）。
     BracketColorization,
+    /// 编辑区缩进参考线（`editor.indentGuides`）。
+    IndentGuides,
     /// 竖向括号对引导线（`editor.bracketPairGuides`）。
     BracketGuides,
     /// 横向括号对引导线（`editor.bracketPairGuidesHorizontal`）。
@@ -206,6 +211,10 @@ pub enum Setting {
     WrapTabs,
     /// 标签的最大宽度（`editor.tabMaxWidth`）；0 为不限制。
     TabMaxWidth,
+    /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
+    TabBarNavigation,
+    /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
+    TabActionCloseVisibility,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
     /// 单击当前标签时重命名其文件（`editor.renameOnTabClick`）。
@@ -238,6 +247,7 @@ pub enum Setting {
     WheelScrollDistance,
     /// 按住 Alt 时鼠标滚轮加速，默认关闭。
     AltWheelAcceleration,
+    MouseWheelSpeed,
     /// 窗口的背景图片（`ui.backgroundImage`）。
     BackgroundImage,
     /// 背景图片的显示方式（`ui.backgroundFit`）。
@@ -330,6 +340,8 @@ pub enum Setting {
     ProxyGit,
     /// 提交信息的 AI 请求是否使用代理（`network.proxyAi`）。
     ProxyAi,
+    /// 是否发送轻量匿名统计（`telemetry.enabled`）。
+    Telemetry,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「关于」页的更新状态和「检查更新」按钮。
@@ -366,6 +378,8 @@ pub enum Setting {
     FormatOnSave,
     /// 保存时修复问题。
     FixOnSave,
+    /// 保存时整理导入。
+    OrganizeImportsOnSave,
     /// 保存时跳过的语言。
     SkipOnSave,
     /// 某种语言（语言 id）的格式化命令。
@@ -380,8 +394,6 @@ pub enum Setting {
     LspInitializeTimeout,
     /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
     LspCommand(&'static str, usize),
-    /// 语言服务器一组下面的「添加语言…」。
-    AddLspLanguage,
     /// 某种语言（语言 id）的修复命令。
     FixCommand(&'static str),
     /// 格式化工具一组下面的「添加语言…」。
@@ -458,6 +470,8 @@ pub enum Setting {
     GitClearTrustedRepos,
     /// 光标所在行末尾的追溯提示（`git.inlineBlame`）。
     GitInlineBlame,
+    /// 行尾 Git Blame 悬浮卡片显示延迟（毫秒）。
+    GitInlineBlameHoverDelay,
     /// 提交视图中的提交历史（`git.commitHistory`）。
     GitCommitHistory,
     /// 提交视图中的增删行数（`git.lineCounts`）。
@@ -493,7 +507,7 @@ pub enum Setting {
     GitGenerateCommitMessage,
     /// 模型服务的地址（`ai.baseUrl`）；未设置时使用协议的官方地址。
     AiBaseUrl,
-    /// 模型服务的密钥（`ai.apiKey`）。
+    /// 模型服务的密钥，保存在系统凭据存储中；没有保存时使用配置文件中的 `ai.apiKey`。
     AiApiKey,
     /// 模型服务的接口协议（`ai.protocol`）。
     AiProtocol,
@@ -515,18 +529,16 @@ pub enum Setting {
     TerminalModule,
     /// 远程模块的开关。
     RemoteModule,
-    /// 语言服务器模块的开关（`lsp.enabled`）。
-    LspModule,
     /// 插件模块的开关。
     PluginsModule,
-    /// 调试模块的开关。
-    DebugModule,
     /// 一个内置调试适配器在本机的命令（`debug.adapters` 中的一项）。
     DebugAdapter(&'static str),
     /// 选择安装来源。
     InstallPlugin,
     /// 插件列表的筛选框，供键盘导航定位。
     PluginSearch,
+    /// 插件列表顶部的分类筛选按钮。
+    PluginCategory,
     /// 插件列表顶部的可用更新数与「全部更新」按钮。
     PluginUpdateAll,
     /// 定期检查从 Git 安装的插件有无更新（`plugins.checkUpdates`）。
@@ -545,6 +557,8 @@ pub enum Setting {
     PluginResetAll(usize),
     /// 插件全局设置的生效范围。
     PluginGlobalScope,
+    /// 当前项目是否使用单独的插件设置。
+    PluginOwnSettings(usize),
     /// 插件记住值所属的项目。
     PluginProject,
     /// 插件设置页中的一条问题说明。
@@ -561,8 +575,10 @@ pub enum Setting {
     PluginLog(usize),
     /// 插件设置页「按钮与命令」一组中的一行：插件与行的序号。
     PluginShown(usize, usize),
-    /// 插件设置所在的插件、设置序号与类型。
-    PluginValue(usize, usize, winc_config::plugin::SettingType),
+    /// 插件设置页「打开文件」一组的一行：插件序号，行号。开关控制是否用这个页面打开匹配的文件。
+    PluginFilePage(usize, usize),
+    /// 插件设置所在的插件、设置序号、类型与这一行所在的页：插件页或语言服务器页。
+    PluginValue(usize, usize, winc_config::plugin::SettingType, SettingsPage),
     /// 插件记住的运行时输入为空时的提示行。
     PluginRememberedEmpty(usize),
     /// 插件记住的一条运行时输入（插件序号与列表序号）。
@@ -617,8 +633,10 @@ pub enum Setting {
     FileAssociations,
     /// 登记 Winc 并打开 Windows 的「默认应用」设置页（Windows）。
     DefaultApps,
-    /// 把配置文件导出为一个文件。
+    /// 打开全局配置文件（`config.json`）。
     OpenConfig,
+    /// 打开或新建当前项目的配置文件（`.winc/config.json`）。
+    OpenProjectConfig,
     /// 导出设置。
     ExportSettings,
     /// 用导出的文件替换当前的配置。
@@ -691,12 +709,12 @@ pub struct SettingsView<'a> {
     pub git: f32,
     /// 分类栏中「远程」一项的显示比例，同 [`Self::terminal`]。
     pub remote: f32,
-    /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
-    pub lsp: f32,
-    /// 同上，分类栏中的「调试」一项。
-    pub debug: f32,
     /// 是否显示插件页。
     pub plugins: bool,
+    /// 是否显示语言服务器页。
+    pub lsp: bool,
+    /// 是否显示调试页，显示比例同 [`Self::terminal`]。
+    pub debug: bool,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
     pub editing: Option<Setting>,
     /// 分类列表的滚动量（像素）。
@@ -819,9 +837,9 @@ impl SettingsLayout {
             terminal,
             git,
             remote,
+            plugins,
             lsp,
             debug,
-            plugins,
             editing,
             nav_scroll,
             scroll,
@@ -841,7 +859,7 @@ impl SettingsLayout {
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         let right = Rect::new(nav.right(), card.y, (card.w - nav.w).max(0.0), card.h);
         let (header, close, search_x) = header::parts(card, right, close_on_left, view);
-        // 「语言服务器」「Git」「终端」「调试」「远程」五项的高度按显示比例收放，下方各项随之滑动。
+        // 「Git」「终端」「调试」「远程」四项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
             list: nav_body,
@@ -850,10 +868,10 @@ impl SettingsLayout {
             pages,
         } = nav::NavParts::compute(nav, search_x, nav_top, nav_scroll, |page| match page {
             SettingsPage::Terminal => terminal,
+            SettingsPage::Debug => terminal * f32::from(u8::from(debug)),
+            SettingsPage::LanguageServices => f32::from(u8::from(lsp)),
             SettingsPage::Git => git,
             SettingsPage::Remote => remote,
-            SettingsPage::LanguageServices => lsp,
-            SettingsPage::Debug => debug,
             SettingsPage::Plugins => f32::from(u8::from(plugins)),
             _ => 1.0,
         });
@@ -932,9 +950,9 @@ impl SettingsLayout {
                 git: git > 0.0,
                 terminal: terminal > 0.0,
                 remote: remote > 0.0,
-                lsp: lsp > 0.0,
-                debug: debug > 0.0,
                 plugins,
+                lsp,
+                debug,
             };
             search_sections(query, listed, modules)
         } else {

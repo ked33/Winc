@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cpui_render::{Color, Font, Frame, Rect, Stroke};
+use cpui_render::{Font, Frame, Rect};
 
 use super::body_size;
 use crate::app::App;

@@ -52,11 +52,13 @@ pub enum FileGlyph {
     Table,
     /// 数据库和 SQL：一个圆柱。
     Database,
-    /// 编程语言的缩写，用线条画的两三个字母（TS、ETS、JS、PY、GO、RS、C、C++、C#、KT、RB、SW、
+    /// 编程语言的缩写，用线条画的两三个字母（TS、ETS、JS、PY、GO、RS、C、C3、C++、C#、KT、RB、SW、
     /// TEX），扫描一列文件时可直接分辨语言；没有缩写的语言画 `Code`。
     Letters(&'static str),
     /// Java：一杯冒着热气的咖啡。
     Java,
+    /// Zig：闪电形 Z。
+    Zig,
     /// 项目文件（`.winc-project` 及其他编辑器的项目文件）：叠放的目录。
     Project,
     /// 未识别的类型：空白的纸。
@@ -67,7 +69,7 @@ impl FileGlyph {
     /// 全部记号（包括 `file_kind` 用到的每一个缩写）：目录菜单按它预先画好每种图标，漏掉的记号
     /// 在菜单里没有图标。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub const ALL: [FileGlyph; 38] = [
+    pub const ALL: [FileGlyph; 40] = [
         FileGlyph::Code,
         FileGlyph::Text,
         FileGlyph::Data,
@@ -97,6 +99,7 @@ impl FileGlyph {
         FileGlyph::Letters("GO"),
         FileGlyph::Letters("RS"),
         FileGlyph::Letters("C"),
+        FileGlyph::Letters("C3"),
         FileGlyph::Letters("C++"),
         FileGlyph::Letters("C#"),
         FileGlyph::Letters("KT"),
@@ -104,6 +107,7 @@ impl FileGlyph {
         FileGlyph::Letters("SW"),
         FileGlyph::Letters("TEX"),
         FileGlyph::Java,
+        FileGlyph::Zig,
         FileGlyph::Project,
         FileGlyph::Plain,
     ];
@@ -370,6 +374,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "scala" | "sc" | "groovy" | "gradle" => (Code, PURPLE),
         "swift" => (Letters("SW"), SWIFT),
         "c" | "h" => (Letters("C"), C),
+        "c3" | "c3i" => (Letters("C3"), C3),
         "cpp" | "cc" | "hpp" | "cxx" | "hh" | "hxx" | "ino" | "cu" => (Letters("C++"), C),
         "m" | "mm" => (Code, C),
         "cs" | "csx" => (Letters("C#"), DOTNET),
@@ -398,7 +403,8 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "ex" | "exs" | "heex" | "erl" | "hrl" | "gleam" => (Code, PURPLE),
         "hs" | "lhs" | "elm" | "purs" | "ml" | "mli" | "re" | "res" => (Code, PURPLE),
         "clj" | "cljs" | "cljc" | "edn" | "lisp" | "el" | "scm" | "rkt" => (Code, GREEN),
-        "zig" | "jai" | "nim" | "odin" | "d" | "di" | "cj" => (Code, YELLOW),
+        "zig" => (Zig, ZIG),
+        "jai" | "nim" | "odin" | "d" | "di" | "cj" => (Code, YELLOW),
         "pl" | "pm" | "tcl" | "awk" | "sed" => (Code, BLUE),
         "proto" | "thrift" | "capnp" | "fbs" => (Code, TEAL),
         "tf" | "tfvars" | "hcl" | "nix" | "dhall" | "bicep" => (Code, PURPLE),
@@ -423,7 +429,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
             (Shell, SHELL)
         }
         "ps1" | "psm1" | "psd1" | "bat" | "cmd" | "vbs" | "vbe" | "wsf" => (Shell, BLUE),
-        "applescript" | "scpt" | "ahk" => (Shell, GREY),
+        "applescript" | "scpt" | "ahk" | "ahk2" | "ah2" => (Shell, GREY),
 
         // 项目文件：Winc 及其他编辑器。
         "winc-project" | "code-workspace" | "sublime-project" | "ipr" => (Project, PROJECT),

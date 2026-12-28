@@ -8,6 +8,7 @@ use winc_i18n::t;
 use winit::keyboard::ModifiersState;
 
 use super::*;
+use crate::app::diff::SelectUnit;
 
 impl App {
     /// 是否按住用于添加光标或选区的鼠标修饰键。
@@ -138,8 +139,20 @@ impl App {
         true
     }
 
-    /// 从按下处 `origin`（字符偏移）选到鼠标所在处，作为新增的选区。
-    pub(in crate::app) fn drag_add_selection(&mut self, x: f32, y: f32, origin: usize) {
+    /// 按住 `⌥` 拖动是否进行列选择：只在 IDEA 方案中如此，其他方案中添加一个选区。
+    pub(in crate::app) fn alt_drag_selects_columns() -> bool {
+        winc_keymap::current_preset() == winc_keymap::Preset::Idea
+    }
+
+    /// `⌥` 拖动：从按下时选中的 `origin`（起点，终点）按 `unit` 选到鼠标所在处，作为新增的选区，
+    /// 其余选区不变。
+    pub(in crate::app) fn drag_add_selection(
+        &mut self,
+        x: f32,
+        y: f32,
+        unit: SelectUnit,
+        origin: (usize, usize),
+    ) {
         let t = self.layout.text;
         let scrolled = self.scroll_while_dragging(Some(x), y);
         if let Some(pos) = self.pos_at(
@@ -147,7 +160,8 @@ impl App {
             y.clamp(t.y, (t.bottom() - 1.0).max(t.y)),
         ) && let Some(doc) = self.editor.active_mut()
         {
-            doc.set_primary(Selection::new(origin, pos));
+            let (anchor, head) = unit.extend(doc.text(), origin, pos);
+            doc.set_primary(Selection::new(anchor, head));
         }
         if scrolled {
             self.clamp_scroll();
@@ -180,7 +194,18 @@ impl App {
         self.cursors_changed();
     }
 
-    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的（显示行，横向显示列），用于列选择。
+    /// `⌥` 双击、三击：把 `pos`（字符偏移）处的词或整行添加为选区，继续按住拖动时按 `unit` 扩展。
+    pub(in crate::app) fn add_selection_at(&mut self, pos: usize, unit: SelectUnit) {
+        let Some(doc) = self.text_document() else {
+            return;
+        };
+        let origin = unit.around(doc.text(), pos);
+        doc.add_selection(Selection::new(origin.0, origin.1));
+        self.cursors_changed();
+        self.start_text_drag(Drag::AddSelect { unit, origin });
+    }
+
+    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的（行，显示列），用于列选择。
     ///
     /// 列按鼠标横坐标计算，可以超过行尾；位置在最后一行之下时取最后一行。
     /// 自动换行时保留折行段号和横向列，不经普通光标的命中测试夹到行尾。

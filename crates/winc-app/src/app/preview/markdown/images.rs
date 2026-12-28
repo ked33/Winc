@@ -151,6 +151,7 @@ impl App {
             .image_diagnostics
             .as_mut()
             .map(|diagnostics| diagnostics.request(Kind::Load, md.images_version));
+        let version = md.images_version;
         let (sender, proxy, path) = (
             md.sender.clone(),
             self.link.proxy.clone(),
@@ -163,7 +164,9 @@ impl App {
             if let Some(sample) = &mut sample {
                 sample.finish_worker();
             }
-            if sender.send(Done::Loaded(path, result, sample)).is_ok()
+            if sender
+                .send(Done::Loaded(version, path, result, sample))
+                .is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -276,6 +279,7 @@ impl App {
             .image_diagnostics
             .as_mut()
             .map(|diagnostics| diagnostics.request(Kind::Draw, md.images_version));
+        let image_version = md.images_version;
         let url = self.preview.markdown.urls.get(path).cloned();
         let reread = picture.is_none().then(|| {
             let url = url.as_deref().unwrap_or_default();
@@ -306,16 +310,19 @@ impl App {
                         sample.finish_stage(Stage::Render, started);
                         sample.finish_worker();
                     }
-                    Done::Drawn(path, version, pixels, sample)
+                    Done::Drawn(image_version, path, version, pixels, sample)
                 }
                 Err(reason) => {
                     if let Some(sample) = &mut sample {
                         sample.finish_worker();
                     }
-                    Done::Undrawn(path, version, size, reason, sample)
+                    Done::Undrawn(image_version, path, version, size, reason, sample)
                 }
             };
+            // 拆分窗格时图片就绪事件总会重绘。读取失败时不发出，结果留到下一次重绘时处理。
+            let drawn = matches!(done, Done::Drawn(..));
             if sender.send(done).is_ok()
+                && drawn
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);

@@ -1,0 +1,357 @@
+name: Release
+
+# Coordinate shared inputs, native builds and publication in the source ref's
+# context. Tag code must never write caches in the default branch's scope.
+#
+# The macOS Rust builds and Darwin remote servers cross-compile on Ubuntu with macos-cross-action;
+# macOS packaging, signing, and verification run on GitHub's macOS runner unless an Avrea runner is
+# chosen, for when GitHub's macOS runners are backed up. A manual run can pick `github` or `avrea`;
+# with `auto`, and in runs started by a tag push or by "Release · Tag", the repository variable
+# RELEASE_MACOS_RUNNER decides: `avrea` selects the Avrea runner, anything else or unset keeps
+# GitHub's. The signing keys then reach the Avrea runner, so it is chosen only for a run that needs
+# it.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "v*.*.*-*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing tag to dispatch; leave empty to build the selected ref"
+        type: string
+        default: ""
+      macos_runner:
+        description: "Runner for the macOS jobs; auto follows RELEASE_MACOS_RUNNER"
+        type: choice
+        options: [auto, github, avrea]
+        default: auto
+      windows_signing:
+        description: "Windows signing provider; auto follows WINDOWS_SIGNING_PROVIDER or detected credentials"
+        type: choice
+        options: [auto, signpath, pfx, none]
+        default: auto
+      targets:
+        description: "Platforms to build on branch dry-run; tag releases always build all"
+        type: choice
+        options: [all, macos, linux, windows]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch release on its tag
+    if: >-
+      github.repository == 'DEEIX-AI/Winc'
+      && inputs.release_tag != '' && github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          MACOS_RUNNER: ${{ inputs.macos_runner }}
+          WINDOWS_SIGNING: ${{ inputs.windows_signing }}
+        run: |
+          gh workflow run release.yml --ref "refs/tags/$RELEASE_TAG" -f macos_runner="$MACOS_RUNNER" -f windows_signing="$WINDOWS_SIGNING"
+          echo "Release $RELEASE_TAG dispatched in its tag context." >> "$GITHUB_STEP_SUMMARY"
+
+  prepare:
+    name: Prepare shared inputs
+    # Forks have no signing secrets; the later jobs need this one and are skipped with it.
+    if: >-
+      github.repository == 'DEEIX-AI/Winc'
+      && (inputs.release_tag == '' || github.ref_type == 'tag')
+    uses: ./.github/workflows/release-prepare.yml
+    with:
+      release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      publish-main: ${{ github.ref == 'refs/heads/main' && (inputs.targets == '' || inputs.targets == 'all') }}
+
+  remote-servers:
+    name: Remote servers
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: ./.github/actions/build-setup
+        with:
+          target: x86_64-unknown-linux-musl
+          source-sha: ${{ needs.prepare.outputs.source-sha }}
+      - name: Setup macOS cross toolchain
+        uses: ShintoKosei/macos-cross-action/actions/setup@a4c4c3e84a9d6df1bd506a610ba6386792dfc956 # v1.2.0
+        with:
+          accept-apple-sdk-license: "true"
+          deployment-target: "11.0"
+          install-codesign-shim: "false"
+      # One Ubuntu job builds both Linux (static musl) and macOS (via macos-cross-action) remote
+      # servers; Darwin deployment-target and execution checks run on real macOS in macos-arm64.
+      - name: Compile remote servers
+        run: cargo xtask server
+      - name: Check the remote servers
+        run: |
+          for binary in target/remote-server/winc-server-Linux-x86_64 target/remote-server/winc-server-Linux-aarch64; do
+            # ELF: cross-built for Linux and only uploaded to hosts.
+            file -b "$binary" | grep -q '^ELF 64-bit'
+          done
+          darwin=target/remote-server/winc-server-Darwin
+          for arch in arm64 x86_64; do
+            desc="$(file -b "$darwin-$arch")"
+            echo "$(basename "$darwin-$arch"): $desc"
+            # Linux `file` prints "Mach-O 64-bit arm64 executable"; macOS prints "Mach-O 64-bit executable arm64".
+            echo "$desc" | grep -Eq "Mach-O 64-bit (executable $arch|$arch executable)"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remote-servers
+          path: target/remote-server/winc-server-*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  windows-servers:
+    name: Windows remote servers
+    needs: prepare
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: ./.github/actions/build-setup
+        with:
+          target: x86_64-pc-windows-msvc
+          source-sha: ${{ needs.prepare.outputs.source-sha }}
+      # The Windows servers need the MSVC linker, so only a Windows runner can build them.
+      - name: Compile remote servers
+        run: cargo xtask server windows
+      - name: Check the remote servers
+        run: |
+          for binary in target/remote-server/winc-server-Windows-x86_64 target/remote-server/winc-server-Windows-aarch64; do
+            # PE executables start with "MZ".
+            [ "$(head -c 2 "$binary")" = MZ ]
+          done
+          # Windows starts only files named .exe. An empty input ends the server at once; a killed
+          # or failed process would not exit 0.
+          cp target/remote-server/winc-server-Windows-x86_64 "$RUNNER_TEMP/winc-server.exe"
+          "$RUNNER_TEMP/winc-server.exe" </dev/null
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remote-servers-windows
+          path: target/remote-server/winc-server-*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  # The packages do not carry the remote servers: the app downloads the one an SSH host needs
+  # from the update channel. They become release assets here, deployed to winc.si with the rest.
+  server-assets:
+    name: Stage remote servers
+    needs: [prepare, remote-servers, windows-servers]
+    if: needs.prepare.outputs.release-tag != '' || inputs.targets == '' || inputs.targets == 'all'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Download remote servers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: remote-servers*
+          merge-multiple: true
+          path: target/remote-server
+      - name: Stage release assets
+        run: |
+          node release/common/servers.mjs stage --dir target/remote-server \
+            --out "$RUNNER_TEMP/release-assets"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-servers
+          path: ${{ runner.temp }}/release-assets
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  macos-arm64:
+    name: macOS arm64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'macos'
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: arm64
+      runner: >-
+        ${{ (inputs.macos_runner == 'avrea'
+        || (inputs.macos_runner != 'github' && vars.RELEASE_MACOS_RUNNER == 'avrea'))
+        && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  macos-x64:
+    name: macOS x64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'macos'
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: x64
+      runner: >-
+        ${{ (inputs.macos_runner == 'avrea'
+        || (inputs.macos_runner != 'github' && vars.RELEASE_MACOS_RUNNER == 'avrea'))
+        && 'avrea-macos-26-8-vcpu' || 'macos-26' }}
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  linux-x64:
+    name: Linux x64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'linux'
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: x64
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  linux-arm64:
+    name: Linux arm64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'linux'
+    uses: ./.github/workflows/release-linux.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: arm64
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  windows-x64:
+    name: Windows x64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'windows'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: x64
+      signing: >-
+        ${{ (inputs.windows_signing != '' && inputs.windows_signing != 'auto')
+        && inputs.windows_signing
+        || (needs.prepare.outputs.channel == 'nightly' && 'none' || 'auto') }}
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  windows-arm64:
+    name: Windows arm64
+    needs: [prepare, remote-servers, windows-servers]
+    if: >-
+      needs.prepare.outputs.release-tag != '' || inputs.targets == ''
+      || inputs.targets == 'all' || inputs.targets == 'windows'
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.source-sha }}
+      arch: arm64
+      signing: >-
+        ${{ (inputs.windows_signing != '' && inputs.windows_signing != 'auto')
+        && inputs.windows_signing
+        || (needs.prepare.outputs.channel == 'nightly' && 'none' || 'auto') }}
+      environment: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
+    secrets: inherit
+
+  publish:
+    name: Assemble draft release
+    needs: [prepare, server-assets, macos-arm64, macos-x64, linux-x64, linux-arm64, windows-x64, windows-arm64]
+    if: needs.prepare.outputs.release-tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - name: Verify publication source
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+        run: node release/common/source.mjs
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Download verified release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-assets-*
+          path: release-assets
+          merge-multiple: true
+      # One writer creates the draft (or publishes a nightly prerelease) and SHA256SUMS only after
+      # all six targets pass verification. Publishing stable/beta drafts remains a human step.
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          args=(--tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets)
+          if [[ "$CHANNEL" == nightly ]]; then
+            args+=(--publish --keep-nightly 14)
+          fi
+          node release/common/publish.mjs "${args[@]}"
+      - name: Notify Winc.si for nightly release
+        if: needs.prepare.outputs.channel == 'nightly'
+        env:
+          GH_TOKEN: ${{ secrets.WINC_SITE_DISPATCH_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release-tag }}
+        run: |
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::notice::WINC_SITE_DISPATCH_TOKEN is not set; skipping automatic Winc.si dispatch."
+            exit 0
+          fi
+          gh api --method POST repos/DEEIX-AI/Winc.si/dispatches \
+            -f event_type=winc-release \
+            -f "client_payload[tag]=$TAG"

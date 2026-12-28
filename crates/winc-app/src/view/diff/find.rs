@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 按是否为当前匹配选择颜色，空匹配保留两个逻辑像素的宽度。
+/// 绘制一处匹配，空匹配保留两个逻辑像素的宽度。
 pub(super) fn mark(
     app: &App,
     frame: &mut Frame<'_>,

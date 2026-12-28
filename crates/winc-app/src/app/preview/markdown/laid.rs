@@ -21,8 +21,9 @@ mod estimate;
 mod idle;
 mod progress;
 mod virtual_toc;
+pub(crate) use block::has_toggles;
 pub(super) use block::rebind_memo_images;
-use block::{has_toggles, lay_block, live_raw, with_cx};
+use block::{lay_block, live_raw, with_cx};
 use caret::hit_in;
 pub(crate) use caret::point_of;
 pub(crate) use progress::Progress;
@@ -127,6 +128,8 @@ pub(crate) struct Laid {
     pub(crate) near: Option<Near>,
     /// 各顶层块作为标题时下面可以收起的一节（见 `Markdown::sections`）。
     pub(crate) sections: Vec<Option<winc_preview::markdown::Section>>,
+    /// 分节信息适用的解析序号，局部编辑未改变标题和块数时随解析结果更新。
+    pub(crate) sections_source: usize,
 }
 
 /// 当前吸顶的表头；原位置和显示位置均为窗口坐标，内容与原表格共用。
@@ -694,6 +697,7 @@ pub(crate) fn lay_out(
     parsed: &winc_preview::markdown::Markdown,
     key: Key,
     source: usize,
+    sections: Vec<Option<winc_preview::markdown::Section>>,
     live: Option<&crate::app::preview::markdown::LiveLeaf>,
     reuse: Vec<BlockEntry>,
     later: Option<Later<'_>>,
@@ -716,7 +720,6 @@ pub(crate) fn lay_out(
     }
     // 光标所在顶层块现在的原文，和叶子块在其中的范围。
     let raw = live_raw(app, parsed, live);
-    let sections = parsed.sections();
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let numbers = key.headings.then(|| app.heading_numbers(parsed, source));
@@ -832,6 +835,7 @@ pub(crate) fn lay_out(
         progress,
         near,
         sections,
+        sections_source: source,
     }
 }
 
@@ -1766,16 +1770,11 @@ pub(crate) const FOLD: &str = "\u{1}fold:";
 /// 表格工具栏按钮链接的地址前缀，其后为操作名（见 [`table_tools`]）。
 pub(crate) const TABLE: &str = "\u{1}table:";
 
-/// 标题锚点 `anchor`（`[跳转](#标题)` 里 `#` 后面的部分）在内容里的高度（逻辑像素）；
-/// 找不到该标题时返回 `None`。
+/// 锚点 `anchor`（`[跳转](#标题)` 里 `#` 后面的部分）在内容里的上边缘和高度（逻辑像素），
+/// 找不到时返回 `None`。脚注引用是编号所在那一行，脚注是整条脚注，标题是标题自身，HTML 写的
+/// 锚点是所在的标题或段落。
 ///
 /// `anchor` 先做百分号解码再转小写；以 `fnref-` 开头的锚点指向引用脚注的编号。
-pub(crate) fn anchor_top(app: &App, anchor: &str) -> Option<f32> {
-    anchor_box(app, anchor).map(|(top, _)| top)
-}
-
-/// 锚点 `anchor` 的范围：上边缘（取法同 [`anchor_top`]）和高度。脚注引用是编号所在那一行，脚注是
-/// 整条脚注，标题是标题所在的块。
 pub(crate) fn anchor_box(app: &App, anchor: &str) -> Option<(f32, f32)> {
     let laid = app.preview.markdown.layout.as_ref()?;
     let anchor = crate::app::preview::markdown::percent_decode(anchor).to_lowercase();
@@ -1788,8 +1787,8 @@ pub(crate) fn anchor_box(app: &App, anchor: &str) -> Option<(f32, f32)> {
             None => block
                 .anchors
                 .iter()
-                .find(|(slug, _)| *slug == anchor)
-                .map(|(_, y)| (*y, block.height - y)),
+                .find(|(slug, ..)| *slug == anchor)
+                .map(|(_, y, h)| (*y, *h)),
         }?;
         Some((top + y, h))
     })

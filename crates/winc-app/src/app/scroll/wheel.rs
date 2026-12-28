@@ -168,7 +168,7 @@ impl WheelGlide {
 /// 滚轮与触控板滚动的状态。
 #[derive(Default)]
 pub struct Wheel {
-    /// 鼠标滚轮滚动的过渡状态；没有进行中的过渡时为 `None`。
+    /// 鼠标滚轮或触控板滚动的过渡状态，没有进行中的过渡时为 `None`。
     pub(crate) glide: Option<WheelGlide>,
     /// 调整字号时累计的滚动量（档），满一档调整一次。
     pub(in crate::app) zoom: f32,
@@ -258,12 +258,28 @@ impl App {
             && let Some(index) = self.lsp_tip_at(x, y)
         {
             if self.hits.lsp_tips[index].max_scroll() > 0.0 {
-                self.lsp_tip_wheel(index, delta);
+                self.lsp_tip_wheel(index, delta, false);
             }
             return;
         }
         self.dismiss_hover_card();
-        self.scroll_by_wheel(delta, false);
+        if let Some(pane) = self.background_pane_at(x, y) {
+            self.with_pane(pane, |app| app.scroll_by_wheel(delta, false));
+            self.request_redraw();
+            self.pace_wheel_frame();
+        } else if let Some(group) = self.terminal_group_at(x, y) {
+            self.with_terminal_group(group, |app| {
+                if let Some(at) = app.terminal_pane_at(x, y) {
+                    app.with_terminal_pane(at, |app| app.scroll_by_wheel(delta, false));
+                } else {
+                    app.scroll_by_wheel(delta, false);
+                }
+            });
+            self.request_redraw();
+            self.pace_wheel_frame();
+        } else {
+            self.scroll_by_wheel(delta, false);
+        }
     }
 
     /// 处理滚轮事件 `delta`：滚动鼠标所在区域对应的内容。
@@ -271,6 +287,25 @@ impl App {
     /// `gesture` 为 `true` 时触控板的滚动在整个手势中只沿手势开始时的主方向（见
     /// [`Self::note_wheel_gesture`]）；鼠标滚轮按每个事件的主方向。鼠标滚轮的整格滚动分多帧完成
     /// （[`WheelGlide`]），触控板的滚动量立即生效。
+    pub(in crate::app) fn wheel_distance(
+        &self,
+        delta: MouseScrollDelta,
+        continuous: bool,
+    ) -> (f32, f32) {
+        let (x, y) = self.pointer.mouse;
+        let target = self.scroll_target_at(x, y);
+        match delta {
+            MouseScrollDelta::LineDelta(dx, dy) => {
+                let (sx, sy) = self.wheel_step_for(target, continuous);
+                let speed = if continuous { 1. } else { self.wheel_speed() };
+                (dx * sx * speed, dy * sy * speed)
+            }
+            MouseScrollDelta::PixelDelta(p) => {
+                let scale = self.frame.renderer.as_ref().map_or(1., |r| r.scale());
+                (p.x as f32 / scale, p.y as f32 / scale)
+            }
+        }
+    }
     pub(in crate::app) fn scroll_by_wheel(&mut self, delta: MouseScrollDelta, gesture: bool) {
         self.dismiss_hint();
         self.dismiss_lsp_hover();
@@ -296,7 +331,10 @@ impl App {
                 && crate::windows::wheel_from_touchpad());
         #[cfg(not(windows))]
         let from_touchpad = continuous;
-        let continuous = continuous || from_touchpad;
+        let continuous = from_touchpad;
+        if gesture && let ScrollTarget::Page(doc) = target {
+            self.page_interaction(Some(doc));
+        }
 
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => {
@@ -397,26 +435,41 @@ impl App {
         self.pointer.modifiers.shift_key() && dx == 0.0 && line
     }
 
-    /// 鼠标滚轮每格滚动距离的倍数：启用加速且按住 `Alt`（`⌥`）时为 [`FAST_WHEEL`]，否则为 1。
-    ///
-    /// 只用于鼠标滚轮，触控板不加倍，原因同 [`Self::wheel_shift`]。终端中不加倍：滚轮可能上报给
-    /// 终端中的程序，修饰键的含义由程序决定。
-    fn wheel_speed(&self) -> f32 {
-        let (x, y) = self.pointer.mouse;
-        if self.config.alt_wheel_acceleration == Some(true)
-            && self.pointer.modifiers.alt_key()
-            && !self.terminal_contains(x, y)
-        {
-            FAST_WHEEL
-        } else {
+    /// 鼠标滚轮按设置调整滚动距离，触控板保持原有距离。
+    pub(in crate::app) fn wheel_sensitivity(&self, continuous: bool) -> f32 {
+        if continuous {
             1.0
+        } else {
+            self.config.mouse_wheel_scroll_sensitivity.unwrap_or(1.0)
         }
     }
 
-    /// 是否对滚动量 `delta` 使用过渡：仅限鼠标滚轮的整格滚动。
+    /// 鼠标滚轮每格滚动距离的倍数：设置的倍数，按住 `Alt`（`⌥`）时再乘 [`FAST_WHEEL`]。
     ///
     /// 不足一格的滚动来自高精度设备，例如 Windows 的高精度触控板，事件已足够密集。
     /// 仅文档及其预览使用过渡；侧栏、菜单和终端保持直接滚动。
+    fn wheel_speed(&self) -> f32 {
+        let (x, y) = self.pointer.mouse;
+        let speed = self.wheel_sensitivity(false);
+        if self.terminal_contains(x, y) {
+            let program = self.scroll_target_at(x, y) == ScrollTarget::Terminal
+                && (self.terminal_reports_mouse_at(x, y)
+                    || self.terminal_alternate_screen_at(x, y));
+            if program { 1.0 } else { speed }
+        } else if self.config.alt_wheel_acceleration == Some(true)
+            && self.pointer.modifiers.alt_key()
+        {
+            speed * FAST_WHEEL
+        } else {
+            speed
+        }
+    }
+
+    /// 是否对滚动量 `delta` 使用过渡：鼠标滚轮的整格滚动，以及以 `LineDelta` 上报的触控板滚动
+    /// （`continuous`）。
+    ///
+    /// Windows 的高精度触控板上报的事件与屏幕刷新不同步，立即生效时部分帧没有位移。鼠标位于终端时
+    /// 不使用过渡：终端把每格滚动转换为发给程序的按键，不可拆分。
     pub(in crate::app) fn wheel_glides(&self, delta: MouseScrollDelta) -> bool {
         let MouseScrollDelta::LineDelta(x, y) = delta else {
             return false;
@@ -563,6 +616,7 @@ impl App {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let shift = self.wheel_shift(delta.0, true);
+
         let now = Instant::now();
         let pane = self.editor.panes.focused;
         let document = self.editor.active().map(|doc| doc.id);
@@ -750,6 +804,40 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 连续滚动时速度在新的一格到达的时刻不突变，停下后滚完全部距离。
+    #[test]
+    fn repeated_notches_keep_the_speed_of_the_running_glide() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut glide = WheelGlide {
+            curve: ScrollCurve::new((0., 0.), (0., 60.), CurveStyle::wheel(), 1., Duration::ZERO),
+            committed: (0., 0.),
+            started: start,
+            document: None,
+            test_now: None,
+            target: ScrollTarget::Popup,
+            origin: (0.0, 0.0),
+            shift: false,
+            pane: winc_editor::panes::PaneId(0),
+        };
+        let mut moved = 0.0;
+        let mut steps = Vec::new();
+        for ms in (8..=1200).step_by(8) {
+            let ((_, dy), _) = glide.take_step(at(ms));
+            moved += dy;
+            if (240..=720).contains(&ms) {
+                steps.push(dy);
+            }
+            if ms % 80 == 0 && ms <= 720 {
+                assert!(glide.extend((0.0, 60.0), at(ms)));
+            }
+        }
+        assert!((moved - 600.0).abs() < 0.1, "{moved}");
+        let slowest = steps.iter().copied().fold(f32::MAX, f32::min);
+        let fastest = steps.iter().copied().fold(0.0, f32::max);
+        assert!(fastest < slowest * 1.3, "{slowest} {fastest}");
+    }
 
     #[test]
     fn fractional_line_deltas_are_tracked_as_continuous_touchpad_gestures() {

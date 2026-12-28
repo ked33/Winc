@@ -37,6 +37,12 @@ pub(crate) struct SwitchList {
     held: ModifiersState,
 }
 
+impl TabSwitch {
+    /// 返回各文档最近一次成为当前标签页的先后，最近的在前，其中可能有已关闭的文档。
+    pub(in crate::app) fn recent(&self) -> &[DocumentId] {
+        &self.recent
+    }
+}
 /// 绘制和鼠标命中使用同一份布局，连续关闭时不沿用上一帧的行号。
 pub(crate) struct SwitchLayout {
     pub(crate) card: Rect,

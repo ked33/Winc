@@ -7,6 +7,7 @@
 
 use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use winc_i18n::t;
+use winc_preview::markdown::syntax::WIKI;
 
 use crate::app::Hover;
 use crate::app::animation::CaretTarget;
@@ -20,13 +21,14 @@ use crate::icons;
 use crate::layout::drawn_scroll;
 use crate::theme::{PROSE_FONT, Palette, colors::ColorKey};
 use crate::view::draw_current_match_outline;
+use winc_theme::SCROLLBAR_HIT;
 
 mod code_buttons;
 mod find;
 mod layout;
 mod minimap;
 mod resize;
-mod table;
+pub(in crate::view) mod table;
 mod viewer;
 mod vim_caret;
 
@@ -127,8 +129,9 @@ fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 检查链接需要可变借用 `app`，检查期间暂时移出本帧的链接。
     let links = std::mem::take(&mut app.hits.markdown_links);
     for (rect, url, ..) in &links {
-        // 预览控件的地址以 `\u{1}` 开头，不检查。
-        if url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
+        // 预览控件的地址以 `\u{1}` 开头，不检查。维基链接的地址也以它开头，需要检查。
+        let control = url.starts_with('\u{1}') && !url.starts_with(WIKI);
+        if control || app.check_markdown_link(url).is_none() {
             continue;
         }
         let y = (rect.bottom() - 1.5).round();
@@ -212,24 +215,40 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 有标题列表时正文左侧为指示条留出位置，留白不足时正文右移并变窄。钉住的列表占一列，
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
+    let handles = drag::shows_handles(app);
+    let gutter_w = drag::left_gutter(app, numbers);
     let narrowed = |to: f32| (area.right() - horizontal_pad - to).floor();
     let outline = app.markdown_toc_on() && has_outline(&parsed);
     let bars = area.x + TOC_ROOM;
-    let pushed = area.x + TOC_PINNED_EDGE + TOC_PINNED_COLUMN;
-    let pinned =
-        outline && app.state.markdown_toc_pinned && narrowed(pushed + numbers) >= TOC_PINNED_BODY;
-    let (mut left, mut width) = match (outline, pinned) {
-        (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
-        (true, _) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
+    let max_toc = (area.w - horizontal_pad - TOC_PINNED_EDGE - gutter_w - TOC_PINNED_BODY).floor();
+    app.preview.markdown.toc_max_width = max_toc.clamp(0.0, TOC_PINNED_MAX);
+    let pinned_col = (outline && app.state.markdown_toc_pinned)
+        .then(|| match app.markdown_toc_width() {
+            Some(custom) if max_toc >= TOC_PINNED_MIN => {
+                Some(custom.clamp(TOC_PINNED_MIN, max_toc.min(TOC_PINNED_MAX)))
+            }
+            None if max_toc >= TOC_PINNED_COLUMN => Some(TOC_PINNED_COLUMN),
+            _ => None,
+        })
+        .flatten();
+    let (mut left, mut width) = match (outline, pinned_col) {
+        (true, Some(col)) => {
+            let pushed = area.x + TOC_PINNED_EDGE + col;
+            if left < pushed {
+                (pushed, width.min(narrowed(pushed)))
+            } else {
+                (left, width)
+            }
+        }
+        (true, None) if left < bars => (bars, width.min(narrowed(bars)).max(1.0)),
         _ => (left, width),
     };
-    let handles = drag::shows_handles(app);
-    // 行号只占用一次正文宽度预算；关闭时归还全部宽度，标准正文宽度也遵循同一规则。
-    let source_width = (width - numbers).max(1.0).floor();
+    // 可以拖动块时，正文左侧依次预留把手、折叠箭头和行号栏的位置；仅当居中后的左侧留白不足时右移。
+    let source_width = (width - numbers).max(1.).floor();
     if handles {
-        let floor = match (outline, pinned) {
-            (true, true) => pushed,
-            (true, false) => bars,
+        let floor = match (outline, pinned_col) {
+            (true, Some(col)) => area.x + TOC_PINNED_EDGE + col,
+            (true, None) => area.x + TOC_ROOM,
             (false, _) => area.x + horizontal_pad,
         };
         (left, width) =
@@ -245,7 +264,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let fit = app.config.markdown_fit_tables != Some(false);
     let bleed = match !fit && has_tables(&parsed) {
         true => {
-            let left_bleed = if numbers > 0.0 || handles || pinned {
+            let left_bleed = if numbers > 0.0 || handles || outline {
                 0.0
             } else {
                 (left - (area.x + horizontal_pad)).max(0.0)
@@ -443,6 +462,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.scroll_to_pending_target();
     app.scroll_to_pending_anchor();
+    app.scroll_to_pending_reading();
     app.hold_book_place();
     app.align_outline_heading(align_outline);
     app.apply_live_find_match();
@@ -1024,15 +1044,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         url,
                         text,
                         title,
+                        ..
                     } => {
                         let r = at(rect).intersect(area);
                         if r.w > 0.0 && r.h > 0.0 {
-                            app.hits.markdown_links.push((
-                                r,
-                                url.to_string(),
-                                text.clone(),
-                                title.clone(),
-                            ));
+                            let link = (r, url.to_string(), text.clone(), title.clone());
+                            app.hits.markdown_links.push(link);
                         }
                     }
                     Item::Check {
@@ -1140,11 +1157,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 app.hits.markdown_links.push((visible, url, None, None));
                             }
                         }
-                        let copied = copied_code
-                            .as_ref()
+                        let copied = (copied_code.as_ref())
                             .is_some_and(|copied| std::sync::Arc::ptr_eq(copied, text));
+                        // 图可能超出预览区域：按钮排在露出部分的右上角，避开竖向滚动条。
+                        let corner = if *diagram {
+                            let right = (r.right())
+                                .min(area.right())
+                                .min(whole.right() - SCROLLBAR_HIT);
+                            let y = r.y.max(area.y).min((r.bottom() - 40.0).max(r.y));
+                            Rect::new(r.x, y, right - r.x, r.bottom() - y)
+                        } else {
+                            r
+                        };
+                        // 刚复制过的代码块，鼠标移开后「已复制」仍留在原处，直到到时收起。
                         if !*diagram || hovered || copied {
-                            let button = copy_button(r);
+                            let button = copy_button(corner);
                             let slot = if copied {
                                 copied_pill(frame, p, button, pill_optical, area)
                             } else {
@@ -1310,7 +1337,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     let small = app.fonts.ui_small;
     resize::draw_image_resize(md, &app.hits.markdown_images, p, small, frame, area);
-    // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
+    // 跳转到的标题、脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
     if let Some(((y, h), clock)) = md.anchor_flash {
         let alpha = 0.14 * (1.0 - clock.linear());
         let band = Rect::new(left, origin_y + y, key.width, h);
@@ -1354,7 +1381,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 滑动过程中随所在的块移动。
     let live_point = live_caret
         .filter(|_| selected_rule.is_none())
-        .map(|source| {
+        .and_then(|source| {
             let in_preedit =
                 composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
             let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
@@ -1394,7 +1421,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 true => Composing::Inline(in_preedit.is_some()),
                 false => Composing::Over(font),
             };
-            (point, shape, pinned != 0.0)
+            Some((point, shape, pinned != 0.0))
         });
     md.layout = Some(laid);
     md.motion = motion;
@@ -1545,7 +1572,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(rows) = app.markdown_find_marks() {
         use winc_layout::{MARK_LANE, Ruler};
         let ruler = Ruler::new(area, content.round() as usize);
-        ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_current);
+        ruler.runs(frame, MARK_LANE, rows.iter().copied(), p.search_ruler);
     }
     crate::view::draw_scrollbar(
         app,
@@ -1616,16 +1643,21 @@ const TOC_INDENT: f32 = 12.0;
 const TOC_PIN: f32 = TOC_ROW;
 /// 钉住的标题列表最窄的宽度（逻辑像素）：放得下横线、图钉和约六个汉字；左侧留白比它还窄时
 /// 收成指示条。
-const TOC_PINNED_MIN: f32 = 140.0;
+pub(crate) const TOC_PINNED_MIN: f32 = 140.0;
+/// 钉住的标题列表拖动调宽的上限（逻辑像素）。
+pub(crate) const TOC_PINNED_MAX: f32 = 420.0;
 
 /// 展开的标题列表的最小和最大宽度（逻辑像素）；超出最大宽度的标题文字被省略。
 const TOC_WIDTHS: (f32, f32) = (180.0, 320.0);
 /// 正文为钉住的标题列表让出的列宽（逻辑像素），等于列表的最小宽度。取固定值，
 /// 使正文的位置不随标题长短变化；留白更宽时列表可以更宽，至多为 [`TOC_WIDTHS`] 的上限。
 const TOC_PINNED_COLUMN: f32 = TOC_WIDTHS.0;
-/// 钉住的标题列表两侧间距之和（逻辑像素）：左侧距预览区域 4，右侧为标题折叠列，与
-/// [`draw_toc`] 的布局一致。
-const TOC_PINNED_EDGE: f32 = 4.0 + FOLD_ROOM;
+/// 钉住的标题列表距预览区域左边的留白（逻辑像素）。
+const TOC_PINNED_LEFT: f32 = 4.0;
+/// 钉住的标题列表右边缘（分隔线）与正文/行号之间的留白（逻辑像素）：为标题折叠箭头和正文留出呼吸空间。
+const TOC_PINNED_GAP: f32 = 24.0;
+/// 钉住的标题列表两侧间距之和（逻辑像素），与 [`draw_toc`] 的布局一致。
+const TOC_PINNED_EDGE: f32 = TOC_PINNED_LEFT + TOC_PINNED_GAP;
 /// 让出一列后正文的最小宽度（逻辑像素），等于区域宽 600 逻辑像素、使用窄留白时的正文宽度；
 /// 不足时不让出，列表显示为指示条。
 const TOC_PINNED_BODY: f32 = 600.0 - 2.0 * PAD_NARROW;

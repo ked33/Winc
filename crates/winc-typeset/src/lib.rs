@@ -52,6 +52,7 @@ mod table;
 mod toc;
 mod words;
 
+pub use block::closed_around;
 pub use code::runs_in_terminal;
 pub use code::{code_copy_button, code_fold_button, token_font};
 pub use colors::Colors;
@@ -78,7 +79,7 @@ pub struct LaidBlock {
     /// 全部图片项序号，包含无原文位置和仍在加载的零尺寸图片；依赖检查不扫描文字项。
     images: Vec<u32>,
     /// 标题的锚点（小写、空格换成 `-`、去掉标点）和所在高度，`[跳转](#标题)` 用。
-    pub anchors: Vec<(String, f32)>,
+    pub anchors: Vec<(String, f32, f32)>,
     /// 块里能选中的文字连起来：段落、单元格、代码行之间是换行，折行处不加。
     ///
     /// 选中、复制、查找都按它，位置是字符偏移。
@@ -168,7 +169,7 @@ impl LaidBlock {
     pub fn new(
         height: f32,
         items: Vec<Item>,
-        anchors: Vec<(String, f32)>,
+        anchors: Vec<(String, f32, f32)>,
         text: Box<str>,
         chars: usize,
         memo: Box<[u64]>,
@@ -554,6 +555,8 @@ pub enum Item {
     Link {
         /// 范围。
         rect: Rect,
+        /// 同一链接的各行共用首次绘制时的项序号。
+        occurrence: usize,
         /// 链接的地址。
         url: Arc<str>,
         /// 跨越所有折行的链接文字。预览控件为 `None`。
@@ -909,6 +912,15 @@ impl Raw {
         }
         RawKind::Plain
     }
+
+    /// 叶子块是否包含表格本身：HTML 块，或者有表头下面那一行的表格原文。HTML 表格单元格里的
+    /// 标题、段落和代码块不包含。
+    fn has_table(&self) -> bool {
+        let text = self.block.get(self.leaf.clone()).unwrap_or_default();
+        self.kind == RawKind::Html
+            || (!matches!(self.guess(), RawKind::Fenced(_))
+                && (text.split('\n')).any(winc_preview::markdown::cells::is_delimiter))
+    }
 }
 
 /// 可编辑的预览中光标所在的单元格：第几行（解析出的行，不含表头下面那一行）、第几列，和这一格
@@ -1153,10 +1165,6 @@ impl Cx<'_, '_> {
             _ => self.drift(),
         };
         let first_item = out.items.len();
-        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            out.anchors
-                .extend(inline.ids.iter().map(|id| (id.clone(), y)));
-        }
         let mut flow = match block {
             Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
@@ -1218,11 +1226,11 @@ impl Cx<'_, '_> {
                     ..env
                 };
                 let indent = base * 2.0;
-                // 正文里的编号链到这里（见 `winc_preview::markdown` 的脚注引用）。
-                out.anchors.push((format!("fn-{label}"), y));
                 // 列比缩进还窄时宽度不能为负：其中的图表按宽度缩放字号。
                 let width = (width - indent).max(1.0);
                 let flow = self.blocks(blocks, x + indent, y, width, env, out);
+                // 正文里的编号链到这里（见 `winc_preview::markdown` 的脚注引用）。
+                out.anchors.push((format!("fn-{label}"), y, flow.height));
                 let marker = format!("{label}.");
                 self.marker(
                     &marker,
@@ -1243,6 +1251,15 @@ impl Cx<'_, '_> {
                 self.details(id, *open, summary, blocks, x, y, width, env, out)
             }
         };
+        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
+            let ids = inline.ids.iter();
+            out.anchors
+                .extend(ids.map(|id| (id.clone(), y, flow.height)));
+        } else if let Block::Table(_, rows, _) = block {
+            let ids = rows.iter().flatten().flat_map(|cell| &cell.ids);
+            out.anchors
+                .extend(ids.map(|id| (id.clone(), y, flow.height)));
+        }
         if drift != Drift::NONE {
             for item in &mut out.items[first_item..] {
                 item.shift_source(drift);
@@ -1480,8 +1497,9 @@ impl Cx<'_, '_> {
 pub struct Out {
     /// 要画的项，按绘制先后排列。
     pub items: Vec<Item>,
-    /// 锚点（标题、脚注和 HTML 写的锚点）和所在高度（逻辑像素，相对块的左上角）。
-    pub anchors: Vec<(String, f32)>,
+    /// 锚点（标题、脚注和 HTML 写的锚点）和所在标题、脚注、段落的上边缘与高度（逻辑像素，相对
+    /// 块的左上角）。
+    pub anchors: Vec<(String, f32, f32)>,
     /// 比正文宽、可以横向滚动的表格。
     pub scrolls: Vec<Scroller>,
     /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
@@ -1539,7 +1557,7 @@ fn toggle_key(base: u64, repeat: u32, occurrence: u32) -> u64 {
 }
 
 impl Cx<'_, '_> {
-    /// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号和块中的出现次数得出。
+    /// 返回当前顶层块中内容哈希为 `base` 的折叠块、高图的开合标识（见 [`toggle_key`]）。
     pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
         let repeat = self.repeat;
         let n = self.toggles.entry(base).or_default();

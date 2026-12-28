@@ -415,8 +415,10 @@ impl LineWindow {
     }
 }
 
-/// 行内窗口缓存的键：（行号，版本号，断行宽度，列宽规则，第一块，最后一块）。
-pub(crate) type WindowKey = (usize, u64, usize, CellRule, usize, usize);
+/// 行内窗口缓存的键：（行号，版本号，断行宽度，列宽规则，第一块，最后一块，索引的字符数）。
+///
+/// 预先断行时只索引长行的开头，与完整结果的字符数不同。没有行内索引的行，字符数为 0。
+pub(crate) type WindowKey = (usize, u64, usize, CellRule, usize, usize, usize);
 
 impl Document {
     /// 当前文档的全文断行是否改走后台任务（大文件或行数达到 [`WRAP_ASYNC_LINES`] 的 `Rope` 文档）。
@@ -567,6 +569,7 @@ impl Document {
             limit,
             extra: result.rows.extra.clone(),
             long: result.rows.long.clone(),
+            parked_rows: None,
             partial: false,
             revision: result.key.revision,
             epoch: result.key.epoch,
@@ -646,6 +649,7 @@ impl Document {
             rule: key.rule,
             limit: self.wrap_limit(),
             extra: preview.extra,
+            parked_rows: None,
             long: preview.long,
             partial: true,
             revision: key.revision,
@@ -679,7 +683,8 @@ impl Document {
         let blocks = stops.len();
         let last = (parts.end.max(parts.start + 1) - 1) / ROW_STRIDE;
         let (first, last) = ((parts.start / ROW_STRIDE).min(blocks), last.min(blocks));
-        let key = (line, self.revision, wrap.width, wrap.rule, first, last);
+        let len = long.map_or(0, |l| l.len);
+        let key = (line, self.revision, wrap.width, wrap.rule, first, last, len);
         let mut cache = self
             .windows
             .lock()
@@ -882,6 +887,10 @@ impl Document {
         let row = (self.folds.row_of(line) + part)
             .saturating_add_signed(delta)
             .min(last);
+        let row = self
+            .folds
+            .skip_ghost_row(row as isize, delta)
+            .clamp(0, last as isize) as usize;
         Some(self.row_hit(row, units, rule, false))
     }
 
@@ -988,6 +997,14 @@ impl Document {
     }
 
     fn row_hit(&self, row: usize, x: usize, rule: CellRule, under: bool) -> usize {
+        if self
+            .folds
+            .ghost_rows()
+            .is_some_and(|range| range.contains(&row))
+            && let Some(ghost) = self.ghost()
+        {
+            return ghost.at;
+        }
         let (line, part) = self.line_and_part(row);
         let window = self.window_at(line, part);
         let (range, indent) = window.row(part);
@@ -1037,7 +1054,10 @@ impl Document {
         let goal = self
             .goal_cell
             .unwrap_or_else(|| self.x_in_row_units(line, col, tab_width));
-        let row = self.folds.row_of(line) as isize + part as isize + delta;
+        let row = self.folds.skip_ghost_row(
+            self.folds.row_of(line) as isize + part as isize + delta,
+            delta,
+        );
         if row < 0 {
             return Some((0, goal));
         }

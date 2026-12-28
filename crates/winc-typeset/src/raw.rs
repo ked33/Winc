@@ -34,6 +34,8 @@ impl Cx<'_, '_> {
             Block::Code { map, .. } => map.source(0),
             Block::Math(_, source) => Some(*source),
             Block::Rule(at) => *at,
+            // 光标在 HTML 表格单元格里写的 Markdown 中：整张表显示原文。
+            Block::Table(..) if !raw.has_table() => None,
             Block::Table(_, rows, _) => rows
                 .iter()
                 .flatten()
@@ -92,10 +94,17 @@ impl Cx<'_, '_> {
                     if raw.pending && has_resources(block) {
                         return RawState::Laid;
                     }
-                    let Some((revealed, blanks, placed)) = reveal(raw, block) else {
+                    let Some((mut revealed, blanks, placed)) = reveal(raw, block) else {
                         return RawState::Laid;
                     };
                     self.preedit |= placed;
+                    // 外层 HTML 标签的对齐不在这一段原文里，取自解析结果。
+                    if let Block::Paragraph(from) | Block::Heading(_, from) = block
+                        && let Block::Paragraph(to) | Block::Heading(_, to) = &mut revealed
+                        && to.align == Align::None
+                    {
+                        to.align = from.align;
+                    }
                     return RawState::Reveal(Box::new(revealed), blanks);
                 }
                 if matches!(block, Block::Rule(_)) {
@@ -123,6 +132,46 @@ impl Cx<'_, '_> {
                 !prefix.contains(['\n', '\r'])
                     && winc_preview::markdown::enter::has_list_marker(prefix)
             })
+    }
+
+    /// 返回光标所在的表格（`rows` 是解析出的各行）里光标所在的单元格。
+    ///
+    /// 按现在的原文切分（见 `winc_preview::markdown::cells`）；光标在表头下面那一行上、原文的
+    /// 行数或列数与解析结果对不上（加了一行、一列还没解析）时为 `None`，整张表显示原文。
+    pub(super) fn live_cell(&self, rows: &[Vec<Inline>]) -> Option<LiveCell> {
+        use winc_preview::markdown::cells;
+        let raw = self.raw.as_ref()?;
+        let text = raw.block.get(raw.leaf.clone())?;
+        let delimiter = text
+            .split('\n')
+            .nth(1)
+            .filter(|line| cells::is_delimiter(line))?;
+        let table_cols = cells::raw_count(delimiter);
+        let mut start = raw.leaf.start;
+        let mut row = 0;
+        let mut found = None;
+        for (i, line) in text.split('\n').enumerate() {
+            let end = start + line.len();
+            let here = (start..=end).contains(&raw.caret);
+            if i == 1 {
+                if here {
+                    return None;
+                }
+            } else if !cells::is_blank(line) {
+                if here {
+                    let cells = cells::cells_for_cols(line, table_cols);
+                    let col = cells
+                        .iter()
+                        .position(|c| raw.caret - start <= c.segment.end)?;
+                    let segment = &cells[col].segment;
+                    found = Some((row, col, start + segment.start..start + segment.end));
+                }
+                row += 1;
+            }
+            start = end + 1;
+        }
+        let (r, c, range) = found?;
+        (row == rows.len() && c < rows[r].len()).then_some((r, c, range))
     }
 
     /// 排版光标所在叶子块的原文。

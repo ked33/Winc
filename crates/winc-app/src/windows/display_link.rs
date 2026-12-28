@@ -80,7 +80,8 @@ pub struct DisplayLink {
 }
 
 impl DisplayLink {
-    /// 创建一个处于暂停状态的显示链接，每次刷新调用 `tick`；`refresh` 为屏幕的刷新间隔。
+    /// 创建一个处于暂停状态的显示链接，每次刷新调用 `tick`。`refresh` 返回窗口所在屏幕的刷新
+    /// 间隔，在后台线程上调用。
     ///
     /// 无法启动后台线程时返回 `None`，由调用方按计时器安排动画帧。
     pub fn new(refresh: Duration, tick: impl Fn() + Send + 'static) -> Option<DisplayLink> {

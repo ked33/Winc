@@ -74,6 +74,7 @@ mod scroll;
 mod select_all;
 pub(crate) mod slash;
 pub(crate) mod suggest;
+mod table;
 pub(crate) mod table_insert;
 mod targets;
 mod viewer;
@@ -101,12 +102,14 @@ enum Done {
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、读取结果。
     Loaded(
+        u64,
         PathBuf,
         Result<Arc<Picture>, images::ImageFailure>,
         Option<Box<diagnostics::images::Sample>>,
     ),
     /// 图片、像素配置版本、按显示大小（物理像素）绘制的像素。
     Drawn(
+        u64,
         PathBuf,
         u64,
         Arc<Pixels>,
@@ -114,6 +117,7 @@ enum Done {
     ),
     /// 图片、像素配置版本、未能绘制的大小（物理像素）：重新读取图片失败。
     Undrawn(
+        u64,
         PathBuf,
         u64,
         (u32, u32),
@@ -210,6 +214,27 @@ pub enum TocTarget {
     Heading(usize),
     /// 标题列表右上角的图钉：钉住后列表一直展开，再点一次取消。
     Pin,
+    /// 钉住目录的右边缘分隔线：拖动调整目录宽度，双击恢复自动宽度。
+    Divider,
+}
+
+/// 标题列表中文字不为空的一个标题。
+#[derive(Debug)]
+pub(crate) struct TocTitle {
+    pub(crate) level: u8,
+    /// 显示的文字，含编号。
+    pub(crate) text: String,
+    /// 所在顶层块的序号。
+    pub(crate) block: usize,
+}
+
+/// 标题列表的内容，按解析结果的序号和是否编号缓存。
+pub(crate) struct TocTitles {
+    pub(crate) serial: usize,
+    pub(crate) numbered: bool,
+    pub(crate) titles: Arc<[TocTitle]>,
+    /// 量过的标题数、字号、缩放比例，以及各行缩进与文字宽度之和的最大值。换字体时清除。
+    pub(crate) widest: Option<((usize, f32, f32), f32)>,
 }
 
 /// 当前标签的 Markdown 预览。
@@ -251,6 +276,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 标题编号和它所依据的解析结果的序号，见 [`App::heading_numbers`]。
     numbers: Option<(usize, Arc<markdown::numbers::HeadingNumbers>)>,
+    /// 标题列表中的标题，文字或编号的设置变化后重新整理。
+    pub(crate) toc_titles: Option<TocTitles>,
     /// LaTeX 原文各行在转换出的 Markdown 中的位置；Markdown 为 `None`。
     pub lines: Option<Arc<LineMap>>,
     /// 最新解析过的文档版本号（`revision`）。
@@ -312,6 +339,7 @@ pub(crate) struct MarkdownPreview {
     pub pending_anchor: Option<(DocumentId, String)>,
     /// 分帧期间延后的文内跳转；与待跳转目标吻合时，完成后沿用脚注留白与定位提示。
     pending_anchor_jump: Option<(DocumentId, String)>,
+    reading: Option<(DocumentId, f32)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
@@ -348,6 +376,10 @@ pub(crate) struct MarkdownPreview {
     pub toc_current: Option<usize>,
     /// 展开的标题列表列出的一段，供滚轮滚动。
     pub toc_list: scroll::TocList,
+    /// 拖动钉住目录右边缘期间的临时宽度（逻辑像素）；未拖动时为 `None`，松开后写入状态文件。
+    pub toc_drag_width: Option<f32>,
+    /// 当前预览区域允许的钉住目录最大宽度（逻辑像素），由排版时按窗口与正文保底宽度算出。
+    pub toc_max_width: f32,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
     /// 离屏预排的交互和空闲两档调度。
@@ -358,8 +390,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) image_diagnostics: Option<diagnostics::images::ImageDiagnostics>,
     /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
     pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
-    /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
-    /// 淡出的时钟。
+    /// 跳转到的标题、脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）
+    /// 与淡出的时钟。
     pub anchor_flash: Option<((f32, f32), crate::app::animation::Clock)>,
     /// 全屏查看中的图；未打开全屏查看时为 `None`。
     pub diagram: Option<DiagramView>,
@@ -541,6 +573,7 @@ impl Default for MarkdownPreview {
             parsed: None,
             parse_serial: 0,
             numbers: None,
+            toc_titles: None,
             lines: None,
             checked: None,
             drift_progress: Default::default(),
@@ -570,6 +603,7 @@ impl Default for MarkdownPreview {
             code_fold_scroll: 0.0,
             pending_anchor: None,
             pending_anchor_jump: None,
+            reading: None,
             toc_fade: None,
             toc_rest: None,
             copied: None,
@@ -583,6 +617,8 @@ impl Default for MarkdownPreview {
             toc_picked: None,
             toc_current: None,
             toc_list: scroll::TocList::default(),
+            toc_drag_width: None,
+            toc_max_width: 0.0,
             catch_up: scroll::CatchUp::default(),
             idle: idle::IdleLayout::default(),
             diagnostics: None,
@@ -834,6 +870,7 @@ impl MarkdownPreview {
         self.parsed = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.numbers = None;
+        self.toc_titles = None;
         self.lines = None;
         self.checked = None;
         self.drift_progress.set(None);
@@ -1033,7 +1070,7 @@ impl App {
                     let fresh = !self.preview.markdown.scrolls.contains_key(&id)
                         && !matches!(
                             self.preview.markdown.pending_anchor,
-                            Some((target, _)) if target == id
+                            Some((target, ..)) if target == id
                         );
                     self.begin_book(path, fresh);
                 }
@@ -1146,14 +1183,27 @@ impl App {
         // 只重新解析改动所在的块。绘制之前没有其他地方持有 `parsed`，就地修改不复制。
         if let (Some(parsed), Some(checked), Some(cost)) = (md.parsed.as_mut(), md.checked, md.cost)
             && let Some(edit) = doc.byte_edit_since(checked)
-            && Arc::make_mut(parsed).reparse_local(
+            && let Some(keep_sections) = Arc::make_mut(parsed).reparse_local(
                 (edit.old, edit.new),
                 (rope.len_bytes(), inline_bytes(rope.len_bytes(), cost)),
                 |at| rope.byte_to_line(at),
                 |range| rope.byte_slice(range).to_string(),
             )
         {
-            md.parse_serial = md.parse_serial.wrapping_add(1);
+            let previous = md.parse_serial;
+            md.parse_serial = previous.wrapping_add(1);
+            if keep_sections {
+                if let Some(laid) = &mut md.layout
+                    && laid.sections_source == previous
+                {
+                    laid.sections_source = md.parse_serial;
+                }
+                if let Some(toc) = &mut md.toc_titles
+                    && toc.serial == previous
+                {
+                    toc.serial = md.parse_serial;
+                }
+            }
             md.pending = None;
             md.checked = Some(revision);
             md.prune_data_images();
@@ -1182,6 +1232,15 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
+                // 请求之后图片已作废（切换了文档、重新转换或联网设置变化），同一路径可能对应
+                // 另一张图片，丢弃结果。
+                Done::Loaded(version, ..)
+                | Done::Drawn(version, ..)
+                | Done::Undrawn(version, ..)
+                    if version != md.images_version =>
+                {
+                    continue;
+                }
                 Done::Parsed(id, revision, parsed, cost, lines) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
@@ -1246,7 +1305,7 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result, sample) => {
+                Done::Loaded(_, path, result, sample) => {
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
                     let applied = matches!(md.images.get(&path), Some(ImageSlot::Loading));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
@@ -1272,7 +1331,7 @@ impl App {
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
                 }
-                Done::Drawn(path, version, drawn, sample) => {
+                Done::Drawn(_, path, version, drawn, sample) => {
                     let applied = version == md.pixels_version
                         && matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
@@ -1292,7 +1351,7 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, version, size, reason, sample) => {
+                Done::Undrawn(_, path, version, size, reason, sample) => {
                     let applied = version == md.pixels_version
                         && matches!(md.images.get(&path), Some(ImageSlot::Ready { .. }));
                     if let Some(diagnostics) = &mut md.image_diagnostics {
@@ -1309,6 +1368,8 @@ impl App {
                         md.image_failures.insert(path.clone(), reason);
                         md.loaded.push(path);
                     }
+                    // 画面没有变化，等下一次重绘时再请求：为此重绘会立即再次请求，循环不止。
+                    continue;
                 }
             }
             changed = true;
@@ -2005,6 +2066,7 @@ impl App {
         if self.preview.markdown.doc == Some(doc.id) {
             let md = &mut self.preview.markdown;
             md.cancel_place();
+            md.reading = None;
             md.followed = None;
             md.editing = None;
             if center_caret {
@@ -2029,14 +2091,8 @@ impl App {
         if center_caret {
             return None;
         }
-        let laid = self.preview.markdown.layout.as_ref()?;
-        (old == PreviewMode::Preview && self.preview.markdown.doc == Some(doc.id)).then(|| {
-            let (scroll, lines) = (self.preview.markdown.scroll(), &self.preview.markdown.lines);
-            match lines {
-                Some(map) => map.source_of(f64::from(laid.line_of_y(scroll, map.count))) as f32,
-                None => laid.line_of_y(scroll, doc.text().line_count()),
-            }
-        })
+        self.markdown_top_line()
+            .filter(|_| old == PreviewMode::Preview)
     }
 }
 
@@ -2054,7 +2110,7 @@ pub(super) fn preview_line(
 }
 
 /// 返回显示行 `row` 对应的原文行号（小数：自动换行折成多段的行按段数等分）。
-pub(super) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
+pub(in crate::app) fn text_line(doc: &winc_editor::Document, row: f64) -> f32 {
     let row = row.max(0.0);
     let (line, part) = doc.line_and_part(row as usize);
     let rows = doc.rows_of(line).max(1) as f64;
