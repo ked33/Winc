@@ -139,7 +139,7 @@ fn handwritten_anchor_links_keep_their_tooltip_and_command_click_behavior() {
             .last
             .borrow()
             .as_ref()
-            .is_some_and(|(_, label, _)| label.contains("#目标标题"))
+            .is_some_and(|(_, label, ..)| label.contains("#目标标题"))
     );
 
     app.pointer.modifiers = command_modifiers();

@@ -97,7 +97,8 @@ fn batch_close_still_asks_for_whitespace_and_emptied_disk_files() {
     app.close_tabs(vec![file, whitespace, empty]);
     let dirty = &app.closing.prompt.as_ref().unwrap().dirty;
     assert_eq!(dirty.len(), 2);
-    assert!(dirty.contains(&file) && dirty.contains(&whitespace));
+    assert!(dirty.iter().any(|(id, _)| *id == file));
+    assert!(dirty.iter().any(|(id, _)| *id == whitespace));
     assert!(app.editor.document(empty).is_none());
     app.answer_save_prompt(SaveChoice::Cancel);
     assert_eq!(app.editor.documents.len(), 2);

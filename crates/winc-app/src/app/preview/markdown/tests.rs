@@ -106,7 +106,13 @@ fn live_leaf_clamps_stale_drag_caret_when_document_shrinks() {
     app.preview.markdown.checked = Some(app.editor.active().unwrap().revision);
     let before = initial.len();
     app.pointer.drag = crate::app::Drag::MarkdownText;
-    app.preview.markdown.live_drag = Some(((0, 0), false, Some(before)));
+    app.preview.markdown.live_drag = Some(LiveDrag {
+        origin: (0, 0),
+        mode: LiveDragMode::Character,
+        table: None,
+        before: Some(before),
+        layout_before: Some(before),
+    });
 
     // 拖动期间文档被大幅缩短，缓存的 `before` 超出当前字节长度。
     app.run(winc_editor::Command::SelectAll);

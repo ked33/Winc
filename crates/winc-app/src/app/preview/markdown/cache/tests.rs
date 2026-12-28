@@ -27,12 +27,23 @@ fn reset_releases_queued_decoded_and_rendered_pixels() {
     let drawn_weak = Arc::downgrade(&drawn);
     assert!(
         worker
-            .send(Done::Loaded("queued.png".into(), Ok(picture), None))
+            .send(Done::Loaded(
+                md.images_version,
+                "queued.png".into(),
+                Ok(picture),
+                None
+            ))
             .is_ok()
     );
     assert!(
         worker
-            .send(Done::Drawn("queued.png".into(), 0, drawn, None))
+            .send(Done::Drawn(
+                md.images_version,
+                "queued.png".into(),
+                0,
+                drawn,
+                None
+            ))
             .is_ok()
     );
     assert!(picture_weak.upgrade().is_some());
@@ -51,6 +62,7 @@ fn reset_releases_queued_decoded_and_rendered_pixels() {
 #[test]
 fn reset_isolates_new_preview_from_previous_workers() {
     let mut md = MarkdownPreview::default();
+    let old_version = md.images_version;
     let old_worker = md.sender.clone();
     let path = PathBuf::from("same-path.png");
 
@@ -59,6 +71,7 @@ fn reset_isolates_new_preview_from_previous_workers() {
     assert!(
         old_worker
             .send(Done::Undrawn(
+                old_version,
                 path.clone(),
                 0,
                 (10, 20),
@@ -74,6 +87,7 @@ fn reset_isolates_new_preview_from_previous_workers() {
     assert!(
         md.sender
             .send(Done::Undrawn(
+                md.images_version,
                 path.clone(),
                 0,
                 (30, 40),
@@ -84,7 +98,7 @@ fn reset_isolates_new_preview_from_previous_workers() {
     );
     assert!(matches!(
         md.receiver.try_recv(),
-        Ok(Done::Undrawn(received, 0, (30, 40), _, None)) if received == path
+        Ok(Done::Undrawn(version, received, 0, (30, 40), _, None)) if version == md.images_version && received == path
     ));
 }
 

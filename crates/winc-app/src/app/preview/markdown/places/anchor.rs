@@ -267,6 +267,7 @@ mod tests {
                 headings: false,
             },
             source: 0,
+            sections_source: 0,
             parsed_revision: None,
             toc: Vec::new(),
             blocks: vec![

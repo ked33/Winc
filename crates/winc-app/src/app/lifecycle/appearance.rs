@@ -288,6 +288,7 @@ impl App {
         self.preview.markdown_cache.clear_layouts();
         for markdown in self.markdown_previews_mut() {
             markdown.clear_colors();
+            markdown.toc_titles = None;
         }
 
         self.apply_font_sizes();

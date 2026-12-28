@@ -102,8 +102,6 @@ impl WatchFailure {
 /// 超出上限的外部文件仍会在窗口获焦或手动重新加载时同步。
 const MAX_DOC_WATCHERS: usize = 32;
 
-/// 后台启动好的监视：目录、是否仅非递归监视，以及监视器（启动失败时为 `None`）。
-
 /// 后台重读的一批目录：各目录的读取代号（按读取顺序）、目录内容和重读的原因。
 type ScanBack = (Vec<u64>, DirListing, Scanned);
 

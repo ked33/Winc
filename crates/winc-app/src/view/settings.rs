@@ -1499,22 +1499,7 @@ fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
         let thumb = theme_thumb(tile);
         let selected = chosen == i;
         let hovered = app.settings.hover == Some(SettingsPart::NamedTheme(dark, i));
-        let ring = if selected {
-            Some(p.accent)
-        } else if hovered {
-            Some(p.text_dim)
-        } else {
-            None
-        };
-        if let Some(ring) = ring {
-            frame.rect_clipped(thumb.inset(-2.5, -2.5), THUMB_RADIUS + 2.5, ring, clip);
-            frame.rect_clipped(
-                thumb.inset(-1.0, -1.0),
-                THUMB_RADIUS + 1.0,
-                p.group_bg,
-                clip,
-            );
-        }
+        draw_tile_ring(frame, p, thumb, THUMB_RADIUS, 2.5, selected, hovered, clip);
         mini_window(
             frame,
             &theme.palette,

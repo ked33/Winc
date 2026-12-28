@@ -156,6 +156,7 @@ fn search_results_follow_only_the_files_that_changed() {
         rescan: true,
         git: false,
         git_config: false,
+        git_dirs: Vec::new(),
         git_index_only: false,
         repository: false,
     });
@@ -527,6 +528,7 @@ fn git_changed() -> Changes {
         rescan: false,
         git: true,
         git_config: false,
+        git_dirs: Vec::new(),
         git_index_only: false,
         repository: true,
     }
@@ -649,6 +651,7 @@ fn watcher_failures_are_reported_once_and_old_workspaces_are_ignored() {
         app.disk.started.lock().unwrap().push((
             generation,
             root.clone(),
+            false,
             Err("test watcher failure".to_owned()),
         ));
         app.poll_watchers();

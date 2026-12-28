@@ -739,6 +739,13 @@ impl App {
             _ => false,
         };
         if keep && self.config.hot_exit != Some(false) {
+            if !discarded.is_empty() {
+                // 已确认放弃的版本不再备份。确认期间再次修改过的文档由 close_after_backup 重新询问。
+                let ids: Vec<_> = discarded.iter().map(|&(id, _)| id).collect();
+                let kept = self.recheck_kept_backups(&ids);
+                self.close_after_backup(request, discarded, &kept);
+                return;
+            }
             self.wait_to_close(CloseWait::Backup(request, discarded));
             if !self.start_closing_backup() {
                 self.resume_pending_close();
@@ -1173,9 +1180,19 @@ impl App {
         path: PathBuf,
     ) {
         // 尚在读取的标准输入带有输出标签的转换语义，沿用其已有保存入口。
-        if self.reading_stdin(id) {
+        if self.reading_stdin(id)
+            || self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.picture_memory.is_some())
+        {
             if self.save_picked(id, path) {
                 self.save_then_close(prompt);
+            } else {
+                if prompt.request == Some(CloseRequest::Quit) {
+                    quit_abandoned();
+                }
+                self.resume_page_close();
             }
             return;
         }

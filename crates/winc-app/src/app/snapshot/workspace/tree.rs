@@ -470,7 +470,7 @@ fn untitled_tabs_show_an_empty_sidebar_without_losing_the_workspace() {
     ] {
         assert!(!app.run_action(action));
     }
-    app.on_key_tree(&Key::Named(NamedKey::ArrowDown));
+    app.on_key_tree(&Key::Named(NamedKey::ArrowDown), false);
     assert_eq!(
         app.editor.workspace.as_ref().unwrap().selected,
         Some(selected)
@@ -550,7 +550,7 @@ fn find_in_the_tree_filters_it_by_name() {
 
     // 回到文件树后 `Esc` 关掉过滤框，文件树恢复原样。
     app.focus = Focus::Tree;
-    app.on_key_tree(&Key::Named(NamedKey::Escape));
+    app.on_key_tree(&Key::Named(NamedKey::Escape), false);
     assert!(app.panels.tree.filter.is_none());
     assert!(names(&app).len() > 2);
     assert_eq!(app.focus, Focus::Tree);

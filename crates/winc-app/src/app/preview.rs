@@ -30,6 +30,7 @@ impl App {
     /// 文档关闭后释放各窗格为它保留的预览。
     pub(in crate::app) fn forget_previews(&mut self, id: DocumentId) {
         self.preview.latex.forget(id);
+        self.preview.markdown_cache.forget(id);
         let forget = |markdown: &mut markdown::MarkdownPreview,
                       split: &mut images::SplitPreview,
                       cache: &mut Option<images::PictureCache>| {
@@ -198,11 +199,6 @@ impl PanePreview {
         self.picture_cache = None;
         self.markdown.release_bitmaps();
         self.pdf.release_bitmaps();
-    }
-
-    /// 丢掉标题列表量过的宽度，换字体后调用。
-    pub(crate) fn forget_title_widths(&mut self) {
-        self.markdown.toc_titles = None;
     }
 }
 

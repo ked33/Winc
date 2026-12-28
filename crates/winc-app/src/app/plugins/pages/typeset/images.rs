@@ -30,7 +30,7 @@ pub(super) fn collect(blocks: &[Block]) -> Vec<ImageRef> {
     each_inline(blocks, &mut |inline: &Inline| {
         for image in &inline.images {
             for url in std::iter::once(&image.url).chain(&image.dark) {
-                if !seen.insert(url.clone()) {
+                if !seen.insert(url.as_str().to_owned()) {
                     continue;
                 }
                 if let Some(key) = url.strip_prefix(KEY_SCHEME).filter(|key| valid_key(key)) {

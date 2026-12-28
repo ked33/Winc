@@ -174,7 +174,7 @@ impl App {
 
     /// 同 [`App::draw_page_tab_symbol`]，但 SVG 图标立即栅格化。用于 macOS 只绘制一次的系统菜单图片，
     /// 图标不超过 16 KB。
-    #[cfg(target_os = "macos")]
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn draw_menu_symbol(
         &self,
         frame: &mut cpui_render::Frame<'_>,

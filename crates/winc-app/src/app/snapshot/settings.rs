@@ -672,7 +672,6 @@ fn markdown_toc_is_listed_and_independent_of_the_sidebar_outline() {
 fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     use crate::app::StartAction;
     use crate::app::input::context_menu::MenuTarget;
-    use crate::keymap::Module;
     let has = |app: &App, wanted: StartAction| app.hits.start.iter().any(|(_, a)| *a == wanted);
     let mut app = blank_app(false);
     paint(&mut app);
@@ -687,9 +686,9 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
         click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
         paint(app);
     };
-    // 语言、外观三段、主题、五个模块的开关和「继续」，没有开始操作。
-    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 5 + 1);
-    assert!(has(&app, StartAction::Module(Module::Plugins)));
+    // 语言、外观三段、主题、四个模块的开关和「继续」，没有开始操作。
+    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 4 + 1);
+    assert!(has(&app, StartAction::Module(Setting::PluginsModule)));
     assert!(!has(&app, StartAction::Settings));
     // 各控件的右端对齐在同一条线上。
     let right = |app: &App, wanted: StartAction| {
@@ -701,7 +700,10 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     let past = crate::theme::SETTINGS_GLYPH_PAD - 1.0;
     assert_eq!(right(&app, StartAction::Language), edge + past);
     assert_eq!(right(&app, StartAction::Theme), edge + past);
-    assert_eq!(right(&app, StartAction::Module(Module::Git)) - 6.0, edge);
+    assert_eq!(
+        right(&app, StartAction::Module(Setting::GitModule)) - 6.0,
+        edge
+    );
     assert_eq!(
         right(&app, StartAction::Appearance(ThemeChoice::Dark)),
         edge - 2.0
@@ -737,17 +739,24 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     paint(&mut app);
 
     assert!(!app.git_enabled());
-    pick(&mut app, StartAction::Module(Module::Git));
+    pick(&mut app, StartAction::Module(Setting::GitModule));
     assert!(app.git_enabled());
-    pick(&mut app, StartAction::Module(Module::Git));
+    pick(&mut app, StartAction::Module(Setting::GitModule));
     assert!(!app.git_enabled());
-    // 语言服务器模块与其他模块一样默认关闭。
-    assert_eq!(right(&app, StartAction::Module(Module::Lsp)) - 6.0, edge);
-    assert!(!app.lsp_enabled());
-    pick(&mut app, StartAction::Module(Module::Lsp));
-    assert_eq!(app.config.lsp_enabled, Some(true));
-    pick(&mut app, StartAction::Module(Module::Lsp));
-    assert!(!app.lsp_enabled());
+    // 语言服务器由插件或配置提供，首次设置只切换独立模块。
+    for setting in [
+        Setting::TerminalModule,
+        Setting::RemoteModule,
+        Setting::PluginsModule,
+    ] {
+        assert_eq!(right(&app, StartAction::Module(setting)) - 6.0, edge);
+        let before = app.switch_on(setting);
+        pick(&mut app, StartAction::Module(setting));
+        assert_ne!(app.switch_on(setting), before);
+        pick(&mut app, StartAction::Module(setting));
+        assert_eq!(app.switch_on(setting), before);
+    }
+    assert_eq!(app.config.lsp_enabled, None);
 
     // 快捷键一页：各方案在前，默认选中 IDEA 方案；选 VS Code 后完成，写入配置。「返回」回到
     // 上一页，选择保留。

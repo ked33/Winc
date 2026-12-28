@@ -500,15 +500,10 @@ impl App {
             Pick::SaveAs(id) => {
                 if self.editable_page(id) {
                     self.save_page(id, Some(path), continuation);
-                } else if self.save_picked(id, path) {
-                    if let Some(prompt) = continuation {
-                        self.save_then_close(prompt);
-                    }
                 } else if let Some(prompt) = continuation {
-                    if prompt.request == Some(CloseRequest::Quit) {
-                        crate::app::lifecycle::closing::quit_abandoned();
-                    }
-                    self.resume_page_close();
+                    self.save_as_for_close(prompt, id, path);
+                } else {
+                    self.save_picked(id, path);
                 }
             }
         }

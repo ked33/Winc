@@ -387,7 +387,7 @@ fn unsupported_new_and_temporary_files_do_not_load_a_parent() {
         app.open_path(&path);
         assert!(app.editor.workspace.is_none());
     }
-    app.open_path_or_new(&dir.join("new.txt"));
+    app.open_path_or_new(&dir.join("new.txt"), None);
     assert!(app.editor.active().unwrap().is_new_file());
     assert!(app.editor.workspace.is_none());
 

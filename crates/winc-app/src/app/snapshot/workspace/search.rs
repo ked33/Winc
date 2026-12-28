@@ -336,7 +336,7 @@ fn sidebar_top_buttons_hover_in_both_views() {
         app.on_mouse_move(button.x + 4.0, button.y + 4.0);
         assert_eq!(app.pointer.hover, Hover::SidebarButton, "{view:?}");
 
-        for (rect, tab) in app.sidebar_tabs() {
+        for (rect, tab) in app.sidebar_tabs().collect::<Vec<_>>() {
             app.on_mouse_move(rect.x + 4.0, rect.y + 4.0);
             assert_eq!(app.pointer.hover, Hover::ViewTab(tab), "{view:?}");
         }

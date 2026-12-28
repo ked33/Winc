@@ -1664,12 +1664,13 @@ fn finishing_a_save_queue_rechecks_earlier_files_and_new_drafts() {
     // 后一个文件已写完，最初的待保存队列现在只剩这个已保存的文件。
     app.save_then_close(SavePrompt {
         request: Some(CloseRequest::Quit),
-        dirty: vec![last],
-        keep: Vec::new(),
+        dirty: vec![(last, app.close_revision(app.editor.document(last).unwrap()))],
+        confirmed: Vec::new(),
     });
     assert!(!app.closing.quit_requested);
     let prompt = app.closing.prompt.as_ref().unwrap();
-    assert!(prompt.dirty.contains(&first) && prompt.dirty.contains(&draft));
+    assert!(prompt.dirty.iter().any(|(id, _)| *id == first));
+    assert!(prompt.dirty.iter().any(|(id, _)| *id == draft));
     assert!(app.editor.document(first).unwrap().is_dirty());
     assert!(app.editor.document(draft).unwrap().is_dirty());
     let _ = std::fs::remove_dir_all(dir);

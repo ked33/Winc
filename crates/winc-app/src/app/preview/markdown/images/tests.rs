@@ -150,12 +150,13 @@ fn stale_render_results_cannot_replace_pixels_or_clear_new_requests() {
     });
     assert!(
         md.sender
-            .send(Done::Drawn(path.clone(), 6, old, None))
+            .send(Done::Drawn(md.images_version, path.clone(), 6, old, None))
             .is_ok()
     );
     assert!(
         md.sender
             .send(Done::Undrawn(
+                md.images_version,
                 path.clone(),
                 6,
                 (2, 2),
@@ -184,7 +185,13 @@ fn stale_render_results_cannot_replace_pixels_or_clear_new_requests() {
         app.preview
             .markdown
             .sender
-            .send(Done::Drawn(path.clone(), 7, Arc::clone(&replacement), None))
+            .send(Done::Drawn(
+                app.preview.markdown.images_version,
+                path.clone(),
+                7,
+                Arc::clone(&replacement),
+                None
+            ))
             .is_ok()
     );
     app.poll_markdown();
@@ -379,6 +386,7 @@ fn changed_data_sources_are_pruned_and_stale_loads_are_ignored() {
     assert!(
         md.sender
             .send(Done::Loaded(
+                md.images_version,
                 old_path.clone(),
                 Err(ImageFailure::ReadDecode),
                 None,

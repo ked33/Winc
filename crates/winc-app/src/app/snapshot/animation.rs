@@ -165,6 +165,7 @@ fn places_popup_slides_in_and_fades_out() {
         scroll: app.overlays.picker.scroll,
         filter: String::new(),
         rect: app.layout.picker,
+        preview: std::mem::take(&mut app.overlays.picker.preview),
         clock: at(10, POPUP_OUT),
     };
     app.close_picker();
