@@ -1,10 +1,44 @@
-//! 顶层列表的原文拆分：按顶层项切出字节范围，并为有序列表重编号。
+//! 列表正文定位、顶层列表的原文拆分和有序列表重编号。
 //!
 //! 解析结果中的 `Block::List` 有各列表项的结构，但不保留每项在原文中的范围；拖动列表项
 //! 需要按原文重排，因此由本模块的扫描器只处理顶层列表。扫描器与 Markdown 规则位于同一个
 //! crate，缩进、标记和围栏代码块的判断不分散到界面层。
 
 use std::ops::Range;
+
+use super::{Block, Item, blank::item_span};
+
+impl Block {
+    /// 定位列表项首段的可见正文，返回它所属的同级项和正文的原文字节范围。
+    /// 输入和输出都相对顶层块。只认有原文映射的正文，跳过目录、裸记号和代码块。
+    pub fn list_item_at(&self, at: usize) -> Option<(&[Item], Range<usize>)> {
+        let children = match self {
+            Block::List(_, items) => {
+                // 常见的长列表按第一段的起点二分，不在每次拖动时扫描所有项和子列表。
+                let next = items.partition_point(|item| match item.blocks.first() {
+                    Some(Block::Paragraph(body) | Block::Heading(_, body)) => body.source <= at,
+                    _ => item_span(item).is_some_and(|(start, _)| start <= at),
+                });
+                let item = items.get(next.checked_sub(1)?)?;
+                if !item.bare
+                    && let Some(Block::Paragraph(body) | Block::Heading(_, body)) =
+                        item.blocks.first()
+                    && let (Some(start), Some(end)) =
+                        (body.source_of(0), body.source_of(body.text.len()))
+                    && (start..=end).contains(&at)
+                {
+                    return Some((items, start..end));
+                }
+                &item.blocks
+            }
+            Block::Quote(_, blocks)
+            | Block::Footnote(_, blocks)
+            | Block::Details { blocks, .. } => blocks,
+            _ => return None,
+        };
+        children.iter().find_map(|child| child.list_item_at(at))
+    }
+}
 
 /// 顶层列表的项范围（相对顶层块，字节）和有序列表的编号信息。
 pub struct ListItems {

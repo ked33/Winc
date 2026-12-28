@@ -440,14 +440,27 @@ impl App {
 }
 
 impl MarkdownPreview {
-    pub(super) fn apply_live_drag(&mut self, doc: &mut Document, selection: Selection) {
+    pub(super) fn apply_live_drag(
+        &mut self,
+        doc: &mut Document,
+        selection: Selection,
+        drag: LiveDrag,
+    ) {
         if let Some(base) = self.multi.drag.as_ref().and_then(|drag| drag.base.as_ref()) {
             let mut all = base.clone();
             all.push(selection);
             doc.set_selections(all, base.len());
-        } else {
-            doc.selection = selection;
+            return;
         }
+        // 仅从单个点光标发起的普通拖选参与结构扩选，保留多光标、按词、按行和分隔线的语义。
+        if self.multi.drag.is_none()
+            && drag.mode == LiveDragMode::Character
+            && drag.origin.0 == drag.origin.1
+            && self.extend_selection(doc, drag.table, selection, true)
+        {
+            return;
+        }
+        doc.selection = selection;
     }
 }
 

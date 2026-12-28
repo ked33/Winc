@@ -449,7 +449,7 @@ fn blocks_span(blocks: &[Block]) -> Option<(usize, usize)> {
     blocks.iter().filter_map(block_span).reduce(merge_span)
 }
 
-fn item_span(item: &Item) -> Option<(usize, usize)> {
+pub(super) fn item_span(item: &Item) -> Option<(usize, usize)> {
     let task = item
         .task
         .is_some()

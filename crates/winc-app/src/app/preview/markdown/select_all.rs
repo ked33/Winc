@@ -1,4 +1,4 @@
-//! 可编辑预览中的分级全选与整表扩选。
+//! 可编辑预览中的分级全选、整表和列表扩选。
 
 use std::ops::Range;
 
@@ -7,22 +7,26 @@ use super::*;
 use winc_core::Selection;
 use winc_preview::markdown::{Block, LeafRange, Markdown, cells};
 
+mod list;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Code,
     Cell,
     Table,
+    /// 完整选中的列表项，记录首尾正文边界以便收起选区和保持排版。
+    List(Selection),
     Document,
 }
 
-/// 分级全选或整表扩选的选区与发起位置。
+/// 分级全选或结构扩选的选区与发起位置。
 #[derive(Clone, Copy)]
 pub(in crate::app) struct ScopedSelection {
     doc: DocumentId,
     revision: u64,
     selection: Selection,
     scope: Scope,
-    /// 分级全选前的点光标，或整表扩选前实际命中的两个文字位置。
+    /// 分级全选前的点光标，或结构扩选前实际命中的两个文字位置。
     origin: Selection,
 }
 
@@ -34,27 +38,29 @@ pub(super) struct TableDrag {
 }
 
 impl MarkdownPreview {
-    /// 点击、拖动和键盘扩选共用整表选区，离开对角格时撤销整表状态。
-    pub(super) fn extend_table(
+    /// 点击、拖动和键盘扩选共用原始文字位置。离开对角时恢复普通文字选区。
+    pub(super) fn extend_selection(
         &mut self,
         doc: &mut winc_editor::Document,
         table: Option<TableDrag>,
-        pos: usize,
+        origin: Selection,
+        pointer: bool,
     ) -> bool {
         self.scoped_selection = None;
-        let Some(TableDrag { opposite, whole }) = table else {
+        let selected = if let Some(TableDrag { opposite, whole }) = table {
+            if (doc.id, doc.revision) != (whole.doc, whole.revision)
+                || !(opposite.from()..=opposite.to()).contains(&origin.head)
+            {
+                return false;
+            }
+            ScopedSelection { origin, ..whole }
+        } else if let Some(list) = self.list_selection(doc, origin, pointer) {
+            list
+        } else {
             return false;
         };
-        if (doc.id, doc.revision) != (whole.doc, whole.revision)
-            || !(opposite.from()..=opposite.to()).contains(&pos)
-        {
-            return false;
-        }
-        doc.selection = whole.selection;
-        self.scoped_selection = Some(ScopedSelection {
-            origin: Selection::new(whole.origin.anchor, pos),
-            ..whole
-        });
+        doc.selection = selected.selection;
+        self.scoped_selection = Some(selected);
         self.line_end = None;
         true
     }
@@ -285,10 +291,10 @@ impl App {
         })
     }
 
-    /// 再次按住 ⇧ 调整选区时，从上次的文字位置继续，不把隐藏的竖线当作光标。
-    pub(super) fn resume_live_table_extension(&mut self) {
+    /// 再次按住 ⇧ 调整选区时，从上次的文字位置继续，不把隐藏的标记当作光标。
+    pub(super) fn resume_live_extension(&mut self) {
         if let Some(selected) = self.live_scoped_selection()
-            && selected.scope == Scope::Table
+            && matches!(selected.scope, Scope::Table | Scope::List(_))
             && !selected.origin.is_empty()
             && let Some(doc) = self.editor.active_mut()
         {
@@ -297,22 +303,34 @@ impl App {
         }
     }
 
-    pub(super) fn finish_live_table_extension(&mut self) {
+    pub(super) fn finish_live_extension(&mut self) {
         let Some(doc) = self.editor.active() else {
             return;
         };
         let selection = doc.selection;
-        if !selection.is_empty()
-            && !doc.has_cursors()
-            && let Some(table) = self.live_table_extension(selection)
-            && let Some(doc) = self.editor.active_mut()
-            && self
-                .preview
-                .markdown
-                .extend_table(doc, Some(table), selection.head)
-        {
-            self.request_redraw();
+        if selection.is_empty() || doc.has_cursors() {
+            return;
         }
+        let table = self.live_table_extension(selection);
+        if let Some(doc) = self.editor.active_mut() {
+            let md = &mut self.preview.markdown;
+            if md.extend_selection(doc, table, selection, false) {
+                self.request_redraw();
+            }
+        }
+    }
+
+    /// 反向扩选的真实终点在列表标记前。排版仍以可见正文为准，避免把记号展开成原文。
+    pub(super) fn live_list_layout_head(&self) -> Option<usize> {
+        let selected = self.live_scoped_selection()?;
+        let Scope::List(visible) = selected.scope else {
+            return None;
+        };
+        Some(if selected.selection.head < selected.selection.anchor {
+            visible.from()
+        } else {
+            visible.to()
+        })
     }
 
     pub(in crate::app) fn live_select_scope(&mut self) -> bool {
@@ -330,7 +348,9 @@ impl App {
         let caret = previous.map_or(doc.selection.head, |s| s.origin.anchor);
         let (selection, scope) = match previous.map(|s| s.scope) {
             Some(Scope::Document) => return true,
-            Some(Scope::Table) => (Selection::new(0, doc.text().end_pos()), Scope::Document),
+            Some(Scope::Table | Scope::List(_)) => {
+                (Selection::new(0, doc.text().end_pos()), Scope::Document)
+            }
             _ => {
                 if self.live_document_selected() || !self.refresh_live_parse(true) {
                     return false;
@@ -381,7 +401,7 @@ impl App {
             })
     }
 
-    /// 表格和文档全选的端点只定义范围，不跟随它滚动页面或表格。
+    /// 结构选区和文档全选的端点只定义范围，不跟随它滚动页面或表格。
     pub(crate) fn live_selection_keeps_scroll(&self) -> bool {
         self.live_scoped_selection()
             .is_some_and(|s| s.scope != Scope::Code)
@@ -395,8 +415,8 @@ impl App {
             || self.live_document_selected()
     }
 
-    /// Esc 退出表格的分级全选，回到开始全选前的光标。
-    pub(in crate::app) fn live_cancel_table_selection(&mut self) -> bool {
+    /// Esc 退出结构扩选或分级全选，回到开始全选前的光标。
+    pub(in crate::app) fn live_cancel_scoped_selection(&mut self) -> bool {
         let Some(selected) = self
             .live_scoped_selection()
             .filter(|s| s.scope != Scope::Code)
@@ -422,12 +442,17 @@ impl App {
         true
     }
 
-    /// 左右方向键收起整表选区时，将光标放在边缘单元格中。
-    pub(super) fn live_collapse_table_selection(&mut self, right: bool) -> bool {
+    /// 左右方向键收起结构选区时，将光标放在可见正文的边界。
+    pub(super) fn live_collapse_scoped_selection(&mut self, right: bool) -> bool {
         let caret = (|| {
-            let selected = self
-                .live_scoped_selection()
-                .filter(|s| s.scope == Scope::Table)?;
+            let selected = self.live_scoped_selection()?;
+            match selected.scope {
+                Scope::List(visible) => {
+                    return Some(if right { visible.to() } else { visible.from() });
+                }
+                Scope::Table => {}
+                _ => return None,
+            }
             let doc = self.editor.active()?;
             let rope = doc.text().rope()?;
             let (first, last) = table_edges(rope, selected.selection, None)?;

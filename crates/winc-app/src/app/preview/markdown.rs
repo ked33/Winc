@@ -1466,11 +1466,11 @@ impl App {
                     )
                 );
             if extend {
-                self.resume_live_table_extension();
+                self.resume_live_extension();
             }
             let handled = self.live_key(key, cmd, area);
             if extend && handled {
-                self.finish_live_table_extension();
+                self.finish_live_extension();
             }
             return handled;
         }

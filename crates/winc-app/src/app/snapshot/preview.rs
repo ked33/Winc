@@ -54,6 +54,7 @@ mod rule_complete;
 mod rule_enter;
 mod scrollbar;
 mod select_code;
+mod select_list;
 mod select_table;
 mod selection_layout;
 mod table_boundaries;

@@ -71,6 +71,12 @@ impl App {
     fn live_layout_position(&self) -> Option<LayoutPosition> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
+        if let Some(head) = self.live_list_layout_head() {
+            return Some(LayoutPosition {
+                source: rope.char_to_byte(head.min(rope.len_chars())),
+                reveal: false,
+            });
+        }
         let head = doc.selection.head.min(rope.len_chars());
         let line = rope.char_to_line(head);
         let line_start = head == rope.line_to_char(line);
@@ -464,7 +470,7 @@ impl App {
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.line_end = None;
         let extend = self.pointer.modifiers.shift_key();
-        if !extend && self.live_collapse_table_selection(right) {
+        if !extend && self.live_collapse_scoped_selection(right) {
             return true;
         }
         let Some(live) = self.live_leaf() else {
@@ -813,9 +819,9 @@ impl App {
             doc.selection = winc_core::Selection::new(anchor, head);
             self.request_redraw();
         }
-        // 普通逐字移动由编辑区处理，落点归一化后才能判断是否刚好覆盖整表。
+        // 普通逐字移动由编辑区处理，落点归一化后再判断是否刚好覆盖整表或列表项。
         if self.pointer.modifiers.shift_key() {
-            self.finish_live_table_extension();
+            self.finish_live_extension();
         }
     }
 
@@ -1098,7 +1104,7 @@ impl App {
             return;
         };
         if shift && count == 1 {
-            self.resume_live_table_extension();
+            self.resume_live_extension();
         }
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -1144,8 +1150,14 @@ impl App {
         self.pointer.drag = crate::app::Drag::MarkdownText;
         self.start_live_editing();
         // ⇧ 单击可能没有后续移动事件；按下时就从原锚点扩展，拖动继续复用它。
-        if shift && let Some(doc) = self.editor.active_mut() {
-            self.preview.markdown.extend_table(doc, table, pos);
+        if shift
+            && count == 1
+            && let Some(doc) = self.editor.active_mut()
+        {
+            let selection = doc.selection;
+            self.preview
+                .markdown
+                .extend_selection(doc, table, selection, true);
         }
         self.reset_blink();
     }
@@ -1185,11 +1197,6 @@ impl App {
         let total = rope.len_chars();
         let origin = (origin.0.min(total), origin.1.min(total));
         let pos = rope.byte_to_char(source.min(rope.len_bytes()));
-        // 每次都从原始按下点计算；拖离对角格时立即恢复普通文字选区。
-        if self.preview.markdown.extend_table(doc, drag.table, pos) {
-            self.reset_blink();
-            return;
-        }
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
         let selection = match drag.mode {
             // 从结构选区开始拖动时保留整条分隔线，普通点光标的两端相同。
@@ -1214,7 +1221,7 @@ impl App {
                 }
             }
         };
-        self.preview.markdown.apply_live_drag(doc, selection);
+        self.preview.markdown.apply_live_drag(doc, selection, drag);
         self.reset_blink();
     }
 

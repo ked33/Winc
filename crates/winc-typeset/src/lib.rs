@@ -1366,7 +1366,7 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
-        let indent = base * 2.0;
+        let indent = base * LIST_INDENT;
         let content_x = x + indent;
         let marker_right = content_x - base * LIST_MARKER_GAP;
         let room = (width - indent).max(1.0);
@@ -1507,6 +1507,9 @@ pub struct Out {
 
 /// 列表相邻两项之间的间距与正文字号之比。
 const LIST_GAP: f32 = 0.25;
+
+/// 列表项正文相对列表左边缘的缩进，以正文字号为单位。选区用同样的宽度覆盖标记栏。
+pub const LIST_INDENT: f32 = 2.0;
 
 /// 数字列表标记的右边缘到正文起点的距离与正文字号之比。
 const LIST_MARKER_GAP: f32 = 0.10;

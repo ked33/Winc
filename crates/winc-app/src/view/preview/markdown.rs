@@ -581,6 +581,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .flatten()
         .unwrap_or_default();
     let live_selection = live_marks[0].filter(|(a, b)| a < b);
+    let list_selection = live_selection.filter(|_| {
+        app.editor
+            .active()
+            .is_some_and(|doc| app.preview.markdown.cursor_layout_current(doc, &laid))
+    });
     let extras = app
         .editor
         .active()
@@ -841,6 +846,25 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             _ => area,
                         };
                         if let Some(span) = span {
+                            // 圆点、序号和任务框单独绘制。仅在选区包含首段前缀时为标记栏铺底，
+                            // 续行、折行和同一段中的其他样式段不重复绘制。
+                            if let Some((a, b)) = list_selection
+                                && let Some(rel) = span.source.map(|s| s as usize)
+                                && let Some(range) = laid.ranges.get(i)
+                                && a < range.start + rel
+                                && range.start + rel <= b
+                                && let Some((_, body)) = parsed
+                                    .blocks
+                                    .get(i)
+                                    .and_then(|block| block.list_item_at(rel))
+                                && body.start == rel
+                            {
+                                let (y, h) = line_box(top + baseline, font.size);
+                                let width = winc_typeset::LIST_INDENT * base;
+                                let r = Rect::new(left + x - width, y, width, h);
+                                frame.rect_clipped(r, 2.0, p.selection, area);
+                                frame.rect_clipped(r, 2.0, selection_color, area);
+                            }
                             let from = laid.starts[i] + span.start;
                             let to = from + span.advances.len();
                             let mut mark = |a: usize, b: usize, kind: Mark| {

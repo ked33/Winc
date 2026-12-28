@@ -652,7 +652,7 @@ impl ListWork {
                     let Block::List(start, items) = at_path(root, &state.path) else {
                         unreachable!("分帧列表只包含已检查过的列表");
                     };
-                    let indent = cx.base * 2.0;
+                    let indent = cx.base * LIST_INDENT;
                     let content_x = state.x + indent;
                     let marker_right = content_x - cx.base * LIST_MARKER_GAP;
                     if state.waiting {
