@@ -63,3 +63,18 @@ fn data_uri(url: &str) -> Option<Blob> {
     (mime == "image/svg+xml" && !payload.is_empty() && payload.len() <= super::super::MAX_SVG)
         .then(|| Blob::new(payload.into_bytes(), mime))
 }
+
+#[test]
+fn inline_images_decode_the_original_uri_once_per_resource_key() {
+    let uri = "data:image/svg+xml,%3Csvg%2F%3E";
+    let text = format!("![a]({uri}) ![b]({uri}) ![external](https://example.org/a.png)");
+    let parsed = winc_preview::markdown::parse(&text);
+    let refs = collect(&parsed.blocks);
+    assert_eq!(refs.len(), 1);
+    assert!(refs[0].url.starts_with("winc-data-image:"));
+    let MediaSource::Blob(blob) = &refs[0].source else {
+        panic!("内嵌图片应保留解码后的字节");
+    };
+    assert_eq!(blob.mime, "image/svg+xml");
+    assert_eq!(&*blob.bytes, b"<svg/>");
+}

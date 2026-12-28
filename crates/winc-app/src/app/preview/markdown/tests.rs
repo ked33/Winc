@@ -75,6 +75,8 @@ fn downloaded_svg_badges_draw_their_text() {
     assert!(light > 20, "{light}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
 fn backspace_keeps_the_content_of_fenced_blocks() {
     for (text, at) in [("~~~\n>\n~~~", 4), ("~~~~\n~~~", 5), ("$$x\n$$", 6)] {
         let mut editor = winc_editor::Editor::default();
