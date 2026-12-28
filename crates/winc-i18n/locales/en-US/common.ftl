@@ -18,7 +18,6 @@ common-key-enter = { $platform ->
    *[other] Enter
 }
 common-close = Close
-common-copy = Copy
 common-close-dialog-first = Close the open dialog first
 
 ## Move to Trash

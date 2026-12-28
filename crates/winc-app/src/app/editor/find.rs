@@ -612,8 +612,14 @@ impl App {
             return;
         };
         self.bars.search.update(doc);
-        let from = start.unwrap_or(doc.selection.from());
-        self.find_from_anchor(from);
+        // 首次定位用预填词首，之后修改查询仍从打开查找时的真实光标出发。
+        let from = doc.selection.from();
+        if let Some(start) = start {
+            self.sync_find_anchor(from);
+            self.perform_find_jump(start, FindJump::Anchor);
+        } else {
+            self.find_from_anchor(from);
+        }
         self.request_redraw();
     }
 

@@ -1054,12 +1054,14 @@ fn files_given_with_a_line_open_there() {
     let arg = format!("{}:3:5", main.display());
     let args = crate::cli::parse([arg.into()]).unwrap();
     let mut editor = Editor::default();
-    assert!(crate::open_targets(&mut editor, &args).problems.is_empty());
-    let doc = editor.active().unwrap();
+    let opened = crate::open_targets(&mut editor, &args);
+    assert!(opened.problems.is_empty());
+    let mut app = super::loading::unscoped_app(editor);
+    app.load_at_launch(opened.jumps);
+    let doc = app.editor.active().unwrap();
     let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
     assert_eq!((line, col), (2, 4));
-    // 命令行解析阶段尚未加载父目录；窗口初始化后才登记自动加载。
-    assert!(editor.workspace.is_none());
+    assert!(app.editor.workspace.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

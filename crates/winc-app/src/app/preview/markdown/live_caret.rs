@@ -154,6 +154,8 @@ impl App {
         let rope = doc.text().rope()?;
         let len = rope.len_bytes();
         let snap = |at: usize| rope.char_to_byte(rope.byte_to_char(at.min(len)));
+        // 拖动时保存的字节位置可能来自缩短前的版本。
+        let caret = snap(caret);
         // 解析结果中的范围先换算为当前文字中的位置，再与光标比较。
         let drift = self.markdown_drift();
         let start = |at: usize| drift.moved_start(at).min(len);

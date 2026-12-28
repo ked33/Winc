@@ -266,8 +266,8 @@ impl App {
         }
         match exact {
             Some(y) => {
-                let to = self.anchor_scroll(&anchor, y);
-                self.jump_markdown_from(None, y, |app| app.land_markdown_at(to));
+                // 外部请求定位到顶边，内部脚注跳转已在上面单独处理。
+                self.jump_markdown_from(None, y, |app| app.land_markdown_at(y));
                 if let Some((_, height)) = laid::anchor_box(self, &anchor) {
                     self.flash_anchor(y, height);
                 }

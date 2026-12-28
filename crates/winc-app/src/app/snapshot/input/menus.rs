@@ -223,6 +223,7 @@ fn delete_from_the_tree_closes_clean_tabs_and_keeps_dirty_ones() {
     let at = tree_row_center(&app, src);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Delete);
+    app.wait_for_file_work();
     assert!(!root.join("src").exists());
     let names: Vec<String> = app
         .editor

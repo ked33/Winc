@@ -793,6 +793,12 @@ impl Folds {
         inlays: Option<&Inlays>,
     ) {
         self.edit_wrap(text, (line, line, line), (whole, inlays));
+        // 即使行数没有变化，展开整行也会改变视口和缩略图的内容。
+        if let Some(wrap) = &mut self.wrap {
+            wrap.generation = next_generation();
+        } else {
+            self.generation = next_generation();
+        }
         self.refresh();
     }
 

@@ -43,7 +43,7 @@ fn numbered(lines: usize) -> String {
 }
 
 /// 没有目录的窗口；这些流程断言只检查应用状态，不需要离屏渲染器。
-fn unscoped_app(editor: Editor) -> App {
+pub(super) fn unscoped_app(editor: Editor) -> App {
     let config = Config::default();
     let fonts = FontSystem::new(&font_set(&config)).unwrap();
     App::new(
@@ -87,6 +87,7 @@ fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
         ..Default::default()
     });
 
+    app.load_at_launch(opened.jumps);
     app.open_file_parents_at_launch(&args.targets);
     assert!(app.editor.workspace.is_none());
     // 模拟建窗口时的恢复顺序：显式打开的文件不带回父目录旧终端与运行配置选择。

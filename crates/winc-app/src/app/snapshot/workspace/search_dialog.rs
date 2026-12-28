@@ -379,6 +379,8 @@ fn search_dialog_tracks_the_sidebar_directory_and_open_files_scope() {
         std::fs::write(dir.join(name), format!("needle {name}")).unwrap();
     }
     let mut app = app_with(&dir, false);
+    // 固定工作区根目录，使两个相对路径都以同一目录为基准。
+    app.disk.solo = true;
     app.open_path(&dir.join("src/open.txt"));
     app.open_path(&dir.join("other/open.txt"));
     app.panels.global.query.set_text("needle");
@@ -457,7 +459,8 @@ fn clicking_outside_floating_search_dialog_closes_it_but_keeps_docked_panel() {
     assert!(app.search_dialog.open);
 
     // 点击浮窗外部区域关闭浮窗并将焦点交还编辑区。
-    let outside = (card.x - 20.0, app.layout.editor.y + 20.0);
+    app.on_mouse_up(MouseButton::Left);
+    let outside = (app.layout.text.x + 4.0, app.layout.text.bottom() - 4.0);
     assert!(!card.contains(outside.0, outside.1));
     app.pointer.mouse = outside;
     app.on_mouse_down(MouseButton::Left);

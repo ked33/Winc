@@ -752,16 +752,15 @@ impl App {
             let breaks = edit.text.matches('\n').count();
             a + edit.text.chars().count() + breaks * (ending - 1)
         });
-        if let Some(doc) = self.editor.active_mut() {
-            doc.collapse_selections();
-            doc.selection = winc_core::Selection::new(a, b);
-        }
-        self.run(winc_editor::Command::Insert(text));
-        if let Some(caret) = caret
-            && let Some(doc) = self.editor.active_mut()
-        {
-            doc.selection = winc_core::Selection::point(caret);
-        }
+        self.run_in_range(
+            winc_core::Selection::new(a, b),
+            winc_editor::Command::Insert(text),
+            |doc| {
+                if let Some(caret) = caret {
+                    doc.selection = winc_core::Selection::point(caret);
+                }
+            },
+        );
         self.preview.markdown.goal = None;
         if source {
             self.ensure_caret_visible();

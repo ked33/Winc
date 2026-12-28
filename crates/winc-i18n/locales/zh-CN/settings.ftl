@@ -571,7 +571,6 @@ settings-markdown-number-headings-desc = 在预览、标题目录和 [TOC] 目�
 settings-markdown-focus-desc = 编辑 Markdown 时淡化当前段落以外的文字
 settings-latex-focus-desc = 编辑 LaTeX 时淡化当前段落以外的文字
 settings-markdown-typewriter-desc = 编辑 Markdown 时当前行保持在中间
-settings-markdown-selection-toolbar-desc = 选中文字后显示格式按钮
 settings-markdown-image-folder-desc = 相对于 Markdown 文件所在的目录，可用 { "${ProjectRoot}" } 代表项目根目录、{ "${filename}" } 代表文件名
 settings-markdown-image-name-desc = 不含扩展名，可用 { "${filename}" } 代表文件名、{ "${date}" } 代表粘贴时间
 settings-check-updates-desc = 启动时及每天检查一次，有新版本时在状态栏提示

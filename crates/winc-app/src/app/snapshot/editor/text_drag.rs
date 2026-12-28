@@ -139,13 +139,17 @@ fn holding_shift_alt_during_a_drag_switches_between_columns_and_a_plain_selectio
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 按住 `⌥` 连击：双击把词、三击把整行加入选区，原来的光标不变。
+/// 按住多光标修饰键连击：双击把词、三击把整行加入选区，原来的光标不变。
 #[test]
-fn alt_double_click_adds_the_word_as_a_selection() {
+fn multi_cursor_double_click_adds_the_word_as_a_selection() {
     let (mut app, dir) = drag_app("text-drag-alt-double", false);
     app.editor.active_mut().unwrap().selection = Selection::point(0);
     app.pointer.last_click = None;
-    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        winit::keyboard::ModifiersState::ALT
+    } else {
+        winit::keyboard::ModifiersState::CONTROL
+    };
     let at = over(&app, 1, 1);
     let mut seen = Vec::new();
     for _ in 0..3 {

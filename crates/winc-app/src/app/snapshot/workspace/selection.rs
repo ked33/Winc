@@ -84,6 +84,7 @@ fn delete_key_trashes_the_selection_and_a_selected_folder_covers_its_children() 
     assert_eq!(app.tree_targets(), [root.join("src"), root.join("a.txt")]);
 
     app.run_action(winc_keymap::Action::DeleteFile);
+    app.wait_for_file_work();
     assert!(!root.join("src").exists());
     assert!(!root.join("a.txt").exists());
     let moved = format!("已将 2 项移到{}", crate::app::snapshot::trash_name());

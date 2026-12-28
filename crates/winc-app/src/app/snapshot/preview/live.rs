@@ -786,7 +786,10 @@ fn clicking_math_block_does_not_jump_caret_to_document_start() {
     app.click_markdown(x, y);
     app.ime.cursor = None;
     paint(&mut app);
-    assert!(app.ime.cursor.is_none());
+    // 公式现在有独立的排版锚点，按下期间可以显示光标，但不能跳回首段。
+    if let Some(caret) = app.ime.cursor {
+        assert!(caret.y > first_y);
+    }
 
     app.pointer.drag = crate::app::Drag::None;
     paint(&mut app);

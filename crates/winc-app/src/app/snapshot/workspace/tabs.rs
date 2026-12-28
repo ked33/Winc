@@ -261,6 +261,7 @@ fn dropping_an_untitled_tab_on_a_folder_saves_it_there() {
     app.start_save_entry(id, src.clone());
     assert!(app.sidebar_has_folder());
     app.submit_name_input();
+    app.wait_for_saves();
     let path = src.join("untitled.txt");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
     let doc = app.editor.document(id).unwrap();

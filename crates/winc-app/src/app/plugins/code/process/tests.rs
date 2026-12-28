@@ -539,6 +539,7 @@ fn deleting_a_file_waits_for_queued_page_edits() {
         let message = if changed { dirty.as_str() } else { "{}" };
         let _writer = queued(&mut app, "{}", message);
         app.delete_entries(std::slice::from_ref(&file), true);
+        app.wait_for_file_work();
         assert!(!file.exists());
         for _ in 0..3 {
             app.code_wake(ID);
@@ -688,6 +689,7 @@ fn close_batch_with_saving_pages() {
         let extra = if mixed {
             let notes = root.join("notes.txt");
             std::fs::write(&notes, b"keep on disk\n").unwrap();
+            app.disk.solo = true; // 固定模拟插件所属的工作区。
             app.open_path(&notes);
             let text = app.editor.active().unwrap().id;
             app.run(winc_editor::Command::Insert("uncommitted ".into()));
@@ -768,6 +770,7 @@ fn discarded_text_is_not_autosaved_while_another_page_is_saving() {
     let a = file_page(&mut app, ID, "discard-a.py");
     let b = file_page(&mut app, ID, "saving-b.py");
     app.page_dirty(ID, "list", a, true, (None, None), None);
+    app.disk.solo = true; // 固定模拟插件所属的工作区。
     app.open_path(&text_path);
     let text = app.editor.active().unwrap().id;
     app.run(winc_editor::Command::Insert("explicitly discarded ".into()));

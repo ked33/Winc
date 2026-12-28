@@ -274,7 +274,7 @@ impl App {
     /// 未启用预览标签时，提交视图仍在预览标签中打开未跟踪的文件。修改过（有可撤销或重做的修改）
     /// 的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.tabs.preview?;
+        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
         let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)

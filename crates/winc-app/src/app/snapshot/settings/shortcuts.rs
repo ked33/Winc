@@ -79,7 +79,7 @@ fn shortcuts_are_edited_in_place() {
     // 单击一行展开，已有的键保留；按下的键不执行，与其他命令冲突时说明；保存后加在已有的键之后，
     // 其他命令让出该键。
     let d = key(KeyCode::Char('d'), command());
-    assert_eq!(runs(d), Some(Action::CopyLinesDown));
+    assert_eq!(runs(d), Some(Action::DuplicateLineOrSelection));
     show_row(&mut app, Action::AddNextOccurrence);
     click_part(
         &mut app,
@@ -88,7 +88,7 @@ fn shortcuts_are_edited_in_place() {
     let before = app.current_keys(Action::AddNextOccurrence);
     assert_eq!(app.settings.key_edit.as_ref().unwrap().keys, before);
     app.key_edit_stroke(d);
-    assert_eq!(app.key_edit_conflicts(), [Action::CopyLinesDown]);
+    assert_eq!(app.key_edit_conflicts(), [Action::DuplicateLineOrSelection]);
     paint(&mut app);
     click_part(&mut app, SettingsPart::KeySave);
     assert!(app.settings.key_edit.is_none());
@@ -166,7 +166,7 @@ fn shortcuts_are_edited_in_place() {
     click_part(&mut app, SettingsPart::Keymap);
     app.run_menu_command(MenuCommand::ResetAllShortcuts);
     assert!(app.config.shortcuts.is_empty());
-    assert_eq!(runs(d), Some(Action::CopyLinesDown));
+    assert_eq!(runs(d), Some(Action::DuplicateLineOrSelection));
 
     // 采用导入的结果：换方案，改过的键整组换成导入的。
     let mut custom = Custom::default();

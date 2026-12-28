@@ -57,13 +57,18 @@ pub(super) fn build(text: &str, options: Options, limit: usize) -> Option<Builde
         }
         let is_start = matches!(event, Event::Start(_));
         let is_task_marker = matches!(event, Event::TaskListMarker(_));
+        let is_inline_html = matches!(event, Event::InlineHtml(_));
         (builder.start, builder.cursor, builder.end) = (block_start, range.start, range.end);
         builder.event(event);
         if builder.placed > limit {
             return None;
         }
         if builder.inline.is_none() {
-            // 紧凑列表项开头的强调先于文字压入样式，不是 HTML 留下的。
+            // 紧凑列表没有 Paragraph 起始事件，首个样式标签可能早于第一个文本事件。
+            if is_inline_html && !builder.styles.is_empty() {
+                let leaf = builder.leaf.get_or_insert(range.clone());
+                *leaf = leaf.start.min(range.start)..leaf.end.max(range.end);
+            }
             if !is_start {
                 builder.link_open_html(range);
             }

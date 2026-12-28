@@ -42,7 +42,8 @@ fn extension_languages_cover_only_unrecognized_extensions() {
     assert_eq!(detect("page.ux").id, "vue");
     assert_eq!(detect("PAGE.UX").id, "vue");
     assert!(has_extension_language("PAGE.UX"));
-    assert!(!has_extension_language("page.tpl"));
+    // 非内置语言仍保留扩展名映射，缺少对应插件时回退到纯文本。
+    assert!(has_extension_language("page.tpl"));
     assert!(!has_extension_language(".ux"));
     assert_eq!(detect_with_first_line("run.ux", "#!/bin/sh").id, "vue");
     assert_eq!(detect("sample.pytest").id, "python");

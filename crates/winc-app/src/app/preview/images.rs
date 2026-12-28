@@ -464,13 +464,7 @@ impl App {
             self.offer_to_panes(done, Self::accept_split);
         }
         while let Ok(rendered) = self.preview.images.rendered.try_recv() {
-            if let Some(pane) = self.preview.images.drawing.take() {
-                self.with_pane(pane, |app| {
-                    if app.editor.panes.focused == pane {
-                        app.accept_rendered(rendered);
-                    }
-                });
-            }
+            self.receive_rendered(rendered);
             // 即使结果属于已经切走的标签，也要让新标签提交先前因后台繁忙而推迟的绘制。
             self.request_redraw();
         }
@@ -500,6 +494,16 @@ impl App {
                 Some(rest) => item = rest,
                 None => return,
             }
+        }
+    }
+
+    fn receive_rendered(&mut self, rendered: Rendered) {
+        if let Some(pane) = self.preview.images.drawing.take() {
+            self.with_pane(pane, |app| {
+                if app.editor.panes.focused == pane {
+                    app.accept_rendered(rendered);
+                }
+            });
         }
     }
 

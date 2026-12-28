@@ -574,7 +574,6 @@ settings-markdown-shortcuts-desc = Use writing shortcuts in Markdown source too
 settings-markdown-focus-desc = Fade all but the current paragraph while editing Markdown
 settings-latex-focus-desc = Fade all but the current paragraph while editing LaTeX
 settings-markdown-typewriter-desc = Keep the current line centered while editing Markdown
-settings-markdown-selection-toolbar-desc = Show formatting buttons after selecting text
 settings-markdown-image-folder-desc = Relative to the Markdown file’s folder; { "${ProjectRoot}" } is the project root and { "${filename}" } is the file name
 settings-markdown-image-name-desc = Without extension; { "${filename}" } is the file name, { "${date}" } the paste time
 settings-check-updates-desc = Check on launch and daily, and show new versions in the status bar

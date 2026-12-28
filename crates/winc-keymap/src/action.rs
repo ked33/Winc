@@ -836,6 +836,8 @@ impl Action {
                 | Action::LspCodeActions
                 | Action::ScrollToTop
                 | Action::ScrollToBottom
+                | Action::GoToDefinitionBeside
+                | Action::OpenLink
                 | Action::GoToSupertypes
                 | Action::GoToDeclaration
                 | Action::GoToTypeDefinition

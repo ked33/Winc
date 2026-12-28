@@ -15,8 +15,8 @@ fn rows_split_into_cells() {
     assert_eq!(contents("a | b"), ["a", "b"]);
     assert_eq!(contents("| a \\| b | `c` |"), ["a \\| b", "`c`"]);
     assert_eq!(cells("|  | x |")[0].content, 2..2);
-    // 只有 `|` 时没有单元格；空行是一个空单元格；末尾的 `\\|` 中 `|` 未被转义。
-    assert!(cells("|").is_empty());
+    // 单独的 `|` 和空行都保留一个可编辑的空单元格；末尾的 `\\|` 中 `|` 未被转义。
+    assert_eq!(contents("|"), [""]);
     assert_eq!(contents(""), [""]);
     assert_eq!(contents("| a \\\\|  "), ["a \\\\"]);
     assert!(is_delimiter("|---|:-:|"));

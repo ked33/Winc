@@ -59,7 +59,7 @@ fn idea_keymaps_follow_their_parents() {
     assert_eq!(keys(custom, Action::QuickOpen).unwrap(), ["cmd+p"]);
     assert_eq!(keys(custom, Action::Format).unwrap(), ["ctrl+alt+f"]);
     assert_eq!(
-        keys(custom, Action::CopyLinesDown).unwrap(),
+        keys(custom, Action::DuplicateLineOrSelection).unwrap(),
         Vec::<String>::new()
     );
     assert_eq!(keys(custom, Action::Settings).unwrap(), ["cmd+k cmd+["]);

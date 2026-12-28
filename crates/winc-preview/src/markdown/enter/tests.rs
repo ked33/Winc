@@ -206,7 +206,8 @@ fn list_separator_is_an_editing_rule_and_requires_the_expected_parent() {
     let Block::List(None, items) = &doc.blocks[1] else {
         panic!("{:?}", doc.blocks);
     };
-    assert!(matches!(&items[0].blocks[0], Block::Heading(2, text) if text.text == "键"));
+    assert!(matches!(&items[0].blocks[0], Block::Paragraph(text) if text.text == "键"));
+    assert!(matches!(&items[0].blocks[1], Block::List(None, children) if children.len() == 1));
     let gap = |child| nested_list_gap("- 父\n".to_owned(), 0..6, child);
     assert_eq!(gap("  - "), Some(""));
     assert_eq!(gap("- "), None);

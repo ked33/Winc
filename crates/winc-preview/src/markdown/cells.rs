@@ -389,7 +389,7 @@ pub fn change(text: &str, caret: usize, change: Change) -> Option<(String, usize
             if lines[0].1.ends_with('\r') {
                 out[if at < lines.len() { at } else { at - 1 }].1.push('\r');
             }
-            (at, col, 0)
+            (at, 0, 0)
         }
         Change::DeleteRow => {
             if here == 0 {

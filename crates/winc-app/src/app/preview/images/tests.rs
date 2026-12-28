@@ -32,7 +32,7 @@ impl App {
                 .split_done
                 .recv_timeout(wait)
                 .expect("分栏预览超时");
-            self.accept_split(done);
+            self.offer_to_panes(done, Self::accept_split);
             self.advance_split();
         }
     }
@@ -69,7 +69,7 @@ impl App {
         while self.preview.images.drawing.is_some() {
             match self.preview.images.rendered.recv_timeout(wait) {
                 Ok(rendered) => {
-                    self.accept_rendered(rendered);
+                    self.receive_rendered(rendered);
                 }
                 Err(_) => panic!("图片一直没画好"),
             }

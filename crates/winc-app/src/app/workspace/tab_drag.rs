@@ -237,7 +237,8 @@ impl App {
     /// 没有形成拖动（仍是单击）时不移动；按在多选的标签上时只选它。
     pub(in crate::app) fn release_tab(&mut self) {
         let rename = self.tabs.rename_pending.take();
-        let Some(drag) = self.tabs.drag.take() else {
+        // 先按拖动中的侧栏布局命中目标，再撤下拖动状态。
+        let Some(drag) = self.tabs.drag else {
             return;
         };
         // 未命名标签结束拖动后文件树会重新隐藏，先按仍显示的树计算另存目标。

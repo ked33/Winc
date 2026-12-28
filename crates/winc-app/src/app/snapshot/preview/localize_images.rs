@@ -23,7 +23,7 @@ fn localizing_a_data_image_changes_only_the_clicked_reference_and_undo_keeps_the
     image_menu(&mut app, 1);
     assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
     app.run_menu_command(MenuCommand::LocalizeImage);
-    app.wait_for_localized_image();
+    app.wait_for_file_work();
     settle(&mut app);
     let expected = format!(
         "![第一张|40]({DATA} \"第一标题\")\n\n![第二张|48](./images/image.png \"第二标题\")\n\n正文\n"
@@ -61,7 +61,7 @@ fn localizing_a_cached_remote_image_preserves_its_original_bytes() {
     image_menu(&mut app, 0);
     assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
     app.run_menu_command(MenuCommand::LocalizeImage);
-    app.wait_for_localized_image();
+    app.wait_for_file_work();
     assert_eq!(
         doc_text(&app),
         "![远程图片|48](./images/image.png \"说明\")\n\n正文\n"
@@ -91,7 +91,7 @@ fn localizing_from_split_preview_numbers_files_without_overwriting() {
         image_menu(&mut app, i);
         assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
         app.run_menu_command(MenuCommand::LocalizeImage);
-        app.wait_for_localized_image();
+        app.wait_for_file_work();
         settle(&mut app);
     }
     assert_eq!(
@@ -153,7 +153,7 @@ fn localizing_an_image_does_not_modify_the_source_after_write_failure() {
     image_menu(&mut app, 0);
     assert!(menu_commands(&app).contains(&(MenuCommand::LocalizeImage, true)));
     app.run_menu_command(MenuCommand::LocalizeImage);
-    app.wait_for_localized_image();
+    app.wait_for_file_work();
     assert_eq!(doc_text(&app), source);
     assert_eq!(
         std::fs::read_to_string(dir.join("images")).unwrap(),
@@ -173,7 +173,7 @@ fn editing_while_an_image_is_being_localized_does_not_apply_a_stale_replacement(
     app.editor.active_mut().unwrap().selection = winc_core::Selection::point(0);
     app.run(Command::Insert("新增文字\n\n".into()));
     let changed = doc_text(&app);
-    app.wait_for_localized_image();
+    app.wait_for_file_work();
     assert_eq!(doc_text(&app), changed);
     assert!(changed.contains(DATA));
     std::fs::remove_dir_all(dir).unwrap();

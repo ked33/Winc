@@ -1,27 +1,23 @@
-//! 可编辑预览中光标在表格内时的组合键：增删行、单元格内换行、离开表格另起一段。
+//! 可编辑预览中光标在表格内时的组合键：单元格内换行、离开表格另起一段。
 
 use winc_preview::markdown::cells;
 
 use super::*;
 
 impl App {
-    /// 处理光标在表格中时的回车和退格组合键，返回是否已处理。
-    ///
-    /// ⌘↩ 在下方插入一行，⌘⇧⌫ 删除当前行，⇧↩ 在单元格内换行，⌥↩ 在表格之后另起一段。表格的一行
-    /// 不能断开，后两个键按普通回车处理会把行尾的 `|` 推到下一行。
+    /// 增删行列由可配置的表格命令处理，避免解绑后仍被旧的固定组合键触发。
+    /// ⇧↩ 在单元格内换行，⌥↩ 在表格之后另起一段。
     pub(super) fn live_table_key(&mut self, key: &Key, cmd: bool) -> bool {
-        let Key::Named(key @ (NamedKey::Enter | NamedKey::Backspace)) = key else {
+        if cmd || *key != Key::Named(NamedKey::Enter) {
             return false;
-        };
+        }
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
         };
         let modifiers = self.pointer.modifiers;
-        match (key, cmd, modifiers.shift_key(), modifiers.alt_key()) {
-            (NamedKey::Enter, true, false, false) => self.live_table_tool("row"),
-            (NamedKey::Backspace, true, true, false) => self.live_table_tool("delete-row"),
-            (NamedKey::Enter, false, true, false) => self.live_break_cell(live.at, live.leaf.start),
-            (NamedKey::Enter, false, false, true) => self.live_leave_table(live.leaf),
+        match (modifiers.shift_key(), modifiers.alt_key()) {
+            (true, false) => self.live_break_cell(live.at, live.leaf.start),
+            (false, true) => self.live_leave_table(live.leaf),
             _ => false,
         }
     }

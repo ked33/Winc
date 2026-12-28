@@ -762,6 +762,7 @@ fn commands_leave_documents_in_the_git_folder_alone() {
     let dir = sample_folder("settings-plugin-command-git");
     let (mut app, ..) = editor_with_plugin(&dir);
     app.code_fake_grants("acme.a", &[Permission::AllFiles, Permission::Commands]);
+    app.disk.solo = true; // 保持插件工作区，避免切换到 .git 目录卸载测试插件。
     let file = dir.join(".git/COMMIT_EDITMSG");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "one\ntwo\n").unwrap();

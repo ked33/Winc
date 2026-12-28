@@ -309,15 +309,17 @@ fn narrow_sidebar_folds_tools_into_more() {
 
     // 侧栏足够宽时，五个工具按钮都显示，没有「⋯」。
     paint(&mut app);
-    assert_eq!(app.hits.tree_tools.len(), 5);
-    assert!(app.hits.tree_more.is_none());
+    // “更多”还包含视图开关，即使工具都放得下也保留。
+    let wide = app.hits.tree_tools.len();
+    assert!(wide > 0 && wide <= TreeTool::ALL.len());
+    assert!(app.hits.tree_more.is_some());
 
     // 缩到最窄：项目名仍然保留且可点击（只检查悬停，不实际点击，因为点击会弹出选择目录的
     // 系统对话框）。
     app.panels.sidebar.width = MIN_PANEL_WIDTH;
     paint(&mut app);
     let more = app.hits.tree_more.unwrap();
-    assert!(app.hits.tree_tools.len() < 5);
+    assert!(app.hits.tree_tools.len() < wide);
     let hit = app.hits.project;
     assert!(hit.w >= TREE_NAME_MIN);
     assert!(app.hits.tree_tools.iter().all(|(r, _)| r.x >= hit.right()));
@@ -333,10 +335,16 @@ fn narrow_sidebar_folds_tools_into_more() {
     let menu = app.overlays.context_menu.clone().unwrap();
     assert_eq!(menu.target, MenuTarget::TreeTools);
     let kept = app.hits.tree_tools.len();
-    assert_eq!(menu.entries.len(), TreeTool::ALL.len() - kept);
+    let folded = TreeTool::ALL.len() - kept;
+    assert_eq!(menu.entries.len(), folded + 2);
     assert_eq!(
-        menu.entries.last(),
-        Some(&MenuEntry::Item(MenuCommand::TreeLocate, true))
+        menu.entries[folded - 1],
+        MenuEntry::Item(MenuCommand::TreeLocate, true)
+    );
+    assert_eq!(menu.entries[folded], MenuEntry::Separator);
+    assert!(
+        matches!(menu.entries.last(), Some(MenuEntry::Submenu(_, views))
+        if views.contains(&MenuEntry::Item(MenuCommand::ToggleOpenEditors, true)))
     );
 
     // 选择「折叠所有目录」的效果与点击工具栏上的对应按钮相同。

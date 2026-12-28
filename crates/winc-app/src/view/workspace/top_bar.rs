@@ -362,7 +362,7 @@ fn tab_width_limit_for(app: &App, width: f32) -> f32 {
     } else {
         0.0
     };
-    let view = app.layout.tabs.w - nav - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
+    let view = width - nav - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
     view.floor().max(TAB_WIDTH_MAX)
 }
 

@@ -752,6 +752,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
         MoveLinesDown,
         CopyLinesUp,
         CopyLinesDown,
+        DuplicateLineOrSelection,
         JoinLines,
         ExpandSelection,
         ShrinkSelection,
@@ -856,7 +857,7 @@ fn a_key_taken_by_the_input_method_still_matches_with_ctrl() {
 }
 
 /// 非拉丁字母的键盘上，按住 Ctrl、Alt 或 ⌘ 时按键位取美式键盘上的字符，快捷键照常生效；
-/// 不按修饰键（打字）和 Windows 上按 Ctrl+Alt（`AltGr`）时不换，键面已是 ASCII 的不换。
+/// 不按修饰键（打字）时不换，Windows 上按 Ctrl+Alt 时只换字母键，键面已是 ASCII 的不换。
 #[test]
 fn shortcuts_follow_key_positions_on_non_latin_layouts() {
     use winit::keyboard::{Key, KeyCode as Code, ModifiersState as M, PhysicalKey};
@@ -868,8 +869,9 @@ fn shortcuts_follow_key_positions_on_non_latin_layouts() {
         assert_eq!(base("α", Code::KeyA, m), "a", "{m:?}");
     }
     assert_eq!(base("ф", Code::KeyA, M::empty()), "ф");
-    let altgr = if cfg!(windows) { "ф" } else { "a" };
-    assert_eq!(base("ф", Code::KeyA, M::CONTROL | M::ALT), altgr);
+    assert_eq!(base("ф", Code::KeyA, M::CONTROL | M::ALT), "a");
+    let altgr = if cfg!(windows) { "х" } else { "[" };
+    assert_eq!(base("х", Code::BracketLeft, M::CONTROL | M::ALT), altgr);
     // 标点键同样按键位；键面已是 ASCII 的按键面（德文键盘上 Y 键输入的是 z），没有对应字符的
     // 键原样保留。
     assert_eq!(base("х", Code::BracketLeft, M::CONTROL), "[");

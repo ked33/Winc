@@ -406,7 +406,7 @@ pub(super) fn draw_toc(
                 area,
             );
             hits.push((
-                Rect::new(card.right() - 4.0, area.y, 8.0, area.h),
+                Rect::new((card.right() - 4.0).min(edge - 8.0), area.y, 8.0, area.h),
                 TocTarget::Divider,
             ));
         }

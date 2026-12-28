@@ -140,6 +140,7 @@ fn a_deleted_dirty_page_can_recreate_only_a_missing_file() {
         app.page_dirty(plugin, "grid", tab, true, (None, None), None);
         let removed = if nested { &parent } else { &file };
         app.delete_entries(std::slice::from_ref(removed), true);
+        app.wait_for_file_work();
         assert!(!file.exists());
         assert!(app.editor.document(tab).unwrap().is_dirty());
         if replaced {

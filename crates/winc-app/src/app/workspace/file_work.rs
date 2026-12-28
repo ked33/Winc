@@ -124,7 +124,7 @@ impl App {
     ///
     /// 后台任务十秒内没有完成或结果通道关闭时 panic。
     #[cfg(test)]
-    pub(crate) fn wait_for_localized_image(&mut self) {
+    pub(crate) fn wait_for_file_work(&mut self) {
         while self.file_work_pending() {
             let done = self
                 .disk
@@ -132,7 +132,7 @@ impl App {
                 .results
                 .1
                 .recv_timeout(std::time::Duration::from_secs(10))
-                .expect("图片本地化超时");
+                .expect("等待后台文件操作超时");
             assert!(self.disk.file_work.results.0.send(done).is_ok());
             self.poll_file_work();
         }

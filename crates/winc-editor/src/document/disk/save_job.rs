@@ -134,8 +134,9 @@ impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
-        let found =
-            winc_backend::is_remote(&self.target).then(|| winc_backend::fs::metadata(&self.target));
+        // 本地普通保存也要核对后台任务开始前的外部改动。另存为允许覆盖用户选定的目标。
+        let found = (self.rename_from.is_none() || winc_backend::is_remote(&self.target))
+            .then(|| winc_backend::fs::metadata(&self.target));
         let expected = match &found {
             Some(Ok(metadata)) => Some(Some(*metadata)),
             Some(Err(e)) if winc_backend::fs::is_absent(e) => Some(None),
@@ -152,7 +153,7 @@ impl SaveJob {
         } else if changed.is_some() {
             Err(io::Error::other(t!("editor-original-changed")))
         } else {
-            // 传输内容期间文件又被修改时，远端以 `AlreadyExists` 拒绝写入。
+            // 写入期间文件又被修改时，后端以 `AlreadyExists` 拒绝写入。
             self.write(expected.as_ref()).map_err(|e| match e.kind() {
                 io::ErrorKind::AlreadyExists if expected.is_some() => {
                     io::Error::other(t!("editor-original-changed"))

@@ -94,20 +94,21 @@ fn a_reload_closes_the_more_menu_and_a_stale_entry_keeps_its_button() {
     delete_for_test(&dir).unwrap();
 }
 
-/// 插件工具栏胶囊位于标签栏最右端（预览切换右侧），既不挤掉 Markdown 预览按钮也不与其重叠，
+/// 插件工具栏胶囊位于标签栏最右端（预览切换右侧），既不挤掉 SVG 预览按钮也不与其重叠，
 /// 且整块纳入原生标题栏防误拖区域。
 #[test]
 fn toolbar_capsule_sits_right_of_preview_and_is_excluded_from_titlebar_drag() {
-    let dir = sample_folder("plugin-toolbar-markdown-coexist");
-    let md = dir.join("README.md");
-    std::fs::write(&md, "# Hello\n").unwrap();
+    let dir = sample_folder("plugin-toolbar-svg-coexist");
+    // Markdown 使用独立的预览入口。SVG 仍在标签栏显示预览切换按钮。
+    let svg = dir.join("sample.svg");
+    std::fs::write(&svg, "<svg/>").unwrap();
     let plugins = dir.join("plugins");
     manifest(
         &plugins,
         "a",
         &first_plugin(r#",{"command":"nextTab","where":"toolbar","title":"A4"}"#),
     );
-    let mut app = app_with(&md, false);
+    let mut app = app_with(&svg, false);
     app.config.plugins_enabled = Some(true);
     app.config.plugins_active.insert("a.tools".into(), true);
     app.state.approve_plugin("a.tools", "1.0.0", &[]);
