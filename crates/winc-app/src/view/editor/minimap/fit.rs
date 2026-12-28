@@ -50,6 +50,8 @@ struct Key {
     revision: u64,
     mapping: u64,
     language: &'static str,
+    syntax: u64,
+    lines: usize,
     rows: usize,
     tab: usize,
     width: f32,
@@ -57,13 +59,27 @@ struct Key {
     colors: [Color; 23],
 }
 
-/// 每个窗格各自保留一张位图；一次编辑废弃未完成的旧任务，不排队积压。
+/// 上一次完成的图保留原尺寸，插入和删除行时不会把旧图拉伸到新的高度。
+#[derive(Default)]
+struct Image {
+    width: usize,
+    height: usize,
+    logical_height: f32,
+    rgba: Vec<u8>,
+}
+
+/// 每个窗格只保留当前文档的完整图和一个可复用的更新缓冲区。
 pub(super) struct Overview {
     key: Key,
     width: usize,
     height: usize,
+    front: Image,
+    /// 从 `dirty.start` 开始连续写入。完成后局部覆盖，整图则交换缓冲区。
     rgba: Vec<u8>,
+    dirty: Range<usize>,
     next: usize,
+    /// 回头补画时，跳过本次改动之后已经完成的连续区间。
+    reuse: Range<usize>,
     last_row: Option<usize>,
     sample: Vec<u8>,
     sums: Vec<[u32; 4]>,
@@ -76,7 +92,7 @@ pub(super) struct Overview {
 impl Overview {
     #[cfg(test)]
     pub(super) fn stats(&self) -> (usize, bool) {
-        (self.builds, self.next == self.height)
+        (self.builds, self.next == self.dirty.end)
     }
 
     fn new(key: Key) -> Self {
@@ -86,8 +102,11 @@ impl Overview {
             key,
             width,
             height,
+            front: Image::default(),
             rgba: vec![0; width * height * 4],
+            dirty: 0..height,
             next: 0,
+            reuse: 0..0,
             last_row: None,
             sample: vec![0; width * 4],
             sums: vec![[0; 4]; width],
@@ -98,15 +117,54 @@ impl Overview {
         }
     }
 
-    fn reset(&mut self, key: Key) {
+    /// 只有行映射、配色等都没变且能确认高亮影响范围时，才沿用改动范围外的像素。
+    fn edited_pixels(&self, key: &Key, doc: &Document) -> Option<Range<usize>> {
+        let mut previous = self.key;
+        previous.revision = previous.revision.checked_add(1)?;
+        if previous != *key {
+            return None;
+        }
+        let edit = doc.byte_span_since(self.key.revision)?;
+        let rope = doc.text().rope()?;
+        let first = rope.try_byte_to_line(edit.new.start).ok()?;
+        let last = rope.try_byte_to_line(edit.new.end).ok()?;
+        let lines = doc.highlighter.repaired_lines(first..last + 1)?;
+        let start = doc.row_of(lines.start);
+        let end = doc.row_of(lines.end - 1) + doc.rows_of(lines.end - 1);
+        Some(pixel_rows(start..end.min(key.rows), key.rows, self.height))
+    }
+
+    fn reset(&mut self, key: Key, doc: &Document) {
+        let edited = self.edited_pixels(&key, doc);
+        if self.key.document != key.document {
+            // 同一窗格切换文档时，连尚未画完的首帧也不能带入新文档。
+            self.front.rgba.clear();
+            self.rgba.clear();
+        }
         self.key = key;
         self.width = (key.width.ceil() as usize).clamp(1, WIDTH_MAX);
         self.height = (key.height.ceil() as usize).clamp(1, HEIGHT_MAX);
-        self.rgba.resize(self.width * self.height * 4, 0);
-        self.rgba.fill(0);
+        self.reuse = 0..0;
+        if let Some(rows) = edited {
+            if self.next == self.dirty.end {
+                self.next = rows.start;
+                self.dirty = rows;
+            } else {
+                // 在文档开头连续输入也能推进后面的绘制。缓冲区起点前移时，原偏移失效。
+                if rows.start >= self.dirty.start && rows.end < self.next {
+                    self.reuse = rows.end..self.next;
+                }
+                self.dirty.start = self.dirty.start.min(rows.start);
+                self.dirty.end = self.dirty.end.max(rows.end);
+                self.next = self.next.min(rows.start);
+            }
+        } else {
+            self.dirty = 0..self.height;
+            self.next = 0;
+        }
+        self.rgba.resize(self.width * self.dirty.len() * 4, 0);
         self.sample.resize(self.width * 4, 0);
         self.sums.resize(self.width, [0; 4]);
-        self.next = 0;
         self.last_row = None;
         #[cfg(test)]
         {
@@ -115,50 +173,73 @@ impl Overview {
     }
 
     fn advance(&mut self, app: &App, doc: &Document) {
-        if self.next == self.height {
+        if self.next == self.dirty.end {
             return;
         }
         let started = Instant::now();
-        let stop = (self.next + ROWS_PER_SLICE).min(self.height);
-        while self.next < stop {
-            let y = self.next;
-            let total = self.key.rows;
-            let start = (y as u128 * total as u128 / self.height as u128) as usize;
-            let end = (((y + 1) as u128 * total as u128).div_ceil(self.height as u128) as usize)
-                .min(total);
-            let count = (end - start).min(SAMPLES);
-            self.sums.fill([0; 4]);
-            for i in 0..count {
-                let row = sample_row(start, end, i, count);
-                if self.last_row != Some(row) {
-                    self.read_row(app, doc, row);
-                    self.last_row = Some(row);
-                }
-                for (sum, pixel) in self.sums.iter_mut().zip(self.sample.as_chunks::<4>().0) {
-                    let alpha = u32::from(pixel[3]);
-                    for channel in 0..3 {
-                        sum[channel] += u32::from(pixel[channel]) * alpha;
-                    }
-                    sum[3] += alpha;
-                }
-            }
-            // 短文保持原来的行间空隙，不为填满概览而拉长每一行。
-            let row_at_center = (y as f64 + 0.5) * total as f64 / self.height as f64;
-            let gap =
-                total < self.height && row_at_center.fract() >= f64::from(STROKE / MINIMAP_ROW);
-            if !gap && count > 0 {
-                let output = &mut self.rgba[y * self.width * 4..(y + 1) * self.width * 4];
-                for (pixel, sum) in output.as_chunks_mut::<4>().0.iter_mut().zip(&self.sums) {
-                    for channel in 0..3 {
-                        pixel[channel] = sum[channel].checked_div(sum[3]).unwrap_or(0) as u8;
-                    }
-                    pixel[3] = (sum[3] / count as u32) as u8;
-                }
-            }
+        for _ in 0..ROWS_PER_SLICE {
+            self.paint_row(app, doc, self.next);
             self.next += 1;
-            if started.elapsed() >= SLICE {
+            if self.next == self.reuse.start {
+                self.next = self.reuse.end;
+            }
+            if self.next == self.dirty.end || started.elapsed() >= SLICE {
                 break;
             }
+        }
+        if self.next == self.dirty.end {
+            if self.dirty == (0..self.height) {
+                std::mem::swap(&mut self.front.rgba, &mut self.rgba);
+                self.front.width = self.width;
+                self.front.height = self.height;
+                self.front.logical_height = self.key.height;
+            } else {
+                let offset = self.dirty.start * self.width * 4;
+                self.front.rgba[offset..offset + self.rgba.len()].copy_from_slice(&self.rgba);
+            }
+        }
+    }
+
+    fn paint_row(&mut self, app: &App, doc: &Document, y: usize) {
+        let total = self.key.rows;
+        let offset = (y - self.dirty.start) * self.width * 4;
+        let output = offset..offset + self.width * 4;
+        // 短文的行间空隙直接写透明，不读文本、不执行高亮。
+        let center = (y as f64 + 0.5) * total as f64 / self.height as f64;
+        if total < self.height && center.fract() >= f64::from(STROKE / MINIMAP_ROW) {
+            self.rgba[output].fill(0);
+            return;
+        }
+        let start = (y as u128 * total as u128 / self.height as u128) as usize;
+        let end = ((y + 1) as u128 * total as u128).div_ceil(self.height as u128) as usize;
+        let count = (end - start).min(SAMPLES);
+        if count > 1 {
+            self.sums.fill([0; 4]);
+        }
+        for i in 0..count {
+            let row = sample_row(start, end, i, count);
+            if self.last_row != Some(row) {
+                self.read_row(app, doc, row);
+                self.last_row = Some(row);
+            }
+            if count == 1 {
+                self.rgba[output].copy_from_slice(&self.sample);
+                return;
+            }
+            for (sum, pixel) in self.sums.iter_mut().zip(self.sample.as_chunks::<4>().0) {
+                let alpha = u32::from(pixel[3]);
+                for channel in 0..3 {
+                    sum[channel] += u32::from(pixel[channel]) * alpha;
+                }
+                sum[3] += alpha;
+            }
+        }
+        let pixels = self.rgba[output].as_chunks_mut::<4>().0;
+        for (pixel, sum) in pixels.iter_mut().zip(&self.sums) {
+            for channel in 0..3 {
+                pixel[channel] = sum[channel].checked_div(sum[3]).unwrap_or(0) as u8;
+            }
+            pixel[3] = (sum[3] / count as u32) as u8;
         }
     }
 
@@ -245,6 +326,13 @@ impl Overview {
     }
 }
 
+/// 与绘制的取样区间互为反向映射，包含两端只覆盖部分显示行的像素。
+fn pixel_rows(rows: Range<usize>, total: usize, height: usize) -> Range<usize> {
+    let start = rows.start as u128 * height as u128 / total as u128;
+    let end = (rows.end as u128 * height as u128).div_ceil(total as u128);
+    start as usize..end as usize
+}
+
 fn sample_row(start: usize, end: usize, index: usize, count: usize) -> usize {
     if count <= 1 {
         start
@@ -263,6 +351,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         revision: doc.revision,
         mapping: doc.folds().generation(),
         language: doc.highlighter.language().id,
+        syntax: doc.highlighter.syntax_revision(),
+        lines: doc.text().line_count(),
         rows,
         tab: doc.tab_width(app.editor.tab_width),
         width: area.w,
@@ -278,7 +368,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         .retain(|id, _| *id == pane || app.editor.panes.others.iter().any(|p| p.id == *id));
     let overview = cache.fit.entry(pane).or_insert_with(|| Overview::new(key));
     if overview.key != key {
-        overview.reset(key);
+        overview.reset(key, doc);
     }
     overview.advance(app, doc);
     let (_, slider, active) = app.minimap_view();
@@ -297,14 +387,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         p.accent.alpha(p.accent.a * 0.5),
         area,
     );
+    // 首次打开仍逐帧显示，之后只合成最近一次完整的结果。
+    let front = &overview.front;
+    let (width, pixels, h, rgba) = if front.rgba.is_empty() {
+        (overview.width, overview.height, height, &overview.rgba)
+    } else {
+        (front.width, front.height, front.logical_height, &front.rgba)
+    };
     frame.pixels_scaled(
-        Rect::new(area.x, area.y, area.w, height),
-        overview.width as u32,
-        overview.height as u32,
-        &overview.rgba,
+        Rect::new(area.x, area.y, area.w, h),
+        width as u32,
+        pixels as u32,
+        rgba,
         area,
     );
-    let pending = overview.next < overview.height;
+    let pending = overview.next < overview.dirty.end;
     drop(cache);
     if pending {
         app.request_redraw();
@@ -360,6 +457,25 @@ fn strokes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirty_rows_cover_exactly_the_pixels_sampling_an_edited_line() {
+        for total in 1..=32 {
+            for height in 1..=32 {
+                for row in 0..total {
+                    let dirty = pixel_rows(row..row + 1, total, height);
+                    for y in 0..height {
+                        let sampled = y * total / height..((y + 1) * total).div_ceil(height);
+                        assert_eq!(dirty.contains(&y), sampled.contains(&row));
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            pixel_rows(usize::MAX - 1..usize::MAX, usize::MAX, 2048),
+            2047..2048
+        );
+    }
 
     #[test]
     fn sampling_covers_bucket_ends_and_does_not_overflow_large_documents() {

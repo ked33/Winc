@@ -44,6 +44,45 @@ fn filled_at(app: &App, map: Rect, y: f32) -> bool {
 }
 
 #[test]
+fn fit_updates_one_row_and_keeps_the_last_complete_image_during_rebuilds() {
+    let (mut app, dir) = minimap_app("minimap-fit-edit", &"content\n".repeat(1600));
+    app.config.word_wrap = Some(false);
+    let pane = app.editor.panes.focused;
+    finish(&mut app, &[pane]);
+    let map = app.layout.minimap;
+    let top = map.y + 16.0;
+    let bottom = map.bottom() - 16.0;
+    let builds = stats(&app, pane).unwrap().0;
+
+    // 第一行只影响一个输出像素行，一帧就能完成，不依赖机器速度。
+    app.select(0, 0);
+    app.run(Command::Insert("中文🎯".into()));
+    paint_once(&mut app);
+    assert_eq!(stats(&app, pane), Some((builds + 1, true)));
+    assert!(filled_at(&app, map, top) && filled_at(&app, map, bottom));
+
+    // 换行改变映射，重建未完成时再编辑。顶部不能先变空，底部不能闪烁。
+    app.select(0, 0);
+    for _ in 0..2 {
+        app.run(Command::Insert("\n".repeat(160)));
+        paint_once(&mut app);
+        assert!(!stats(&app, pane).unwrap().1);
+        assert!(filled_at(&app, map, top) && filled_at(&app, map, bottom));
+    }
+    finish(&mut app, &[pane]);
+    assert!(!filled_at(&app, map, top));
+    assert!(filled_at(&app, map, bottom));
+
+    // 新标签首帧不能露出旧文档底部，哪怕两张图尺寸相同。
+    let empty = dir.join("empty.txt");
+    std::fs::write(&empty, "\n".repeat(1600)).unwrap();
+    app.open_path(&empty);
+    paint_once(&mut app);
+    assert!(!filled_at(&app, map, bottom));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn fit_shows_both_ends_and_reuses_its_pixels_during_scroll_and_caret_moves() {
     // 中间大段为空，首尾都有内容；末尾不加换行，确保文档最后一行也有内容。
     let text = format!(

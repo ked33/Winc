@@ -231,6 +231,17 @@ impl Highlighter {
         Some(TokenContext(from, self.syntax_revision()))
     }
 
+    /// 上一次编辑未改变行数时，返回包含文本改动和跨行着色变化的行范围。
+    /// 调用方须确认只相差一次编辑。词法状态尚未收敛时返回 `None`，不推进分析。
+    pub fn repaired_lines(&self, edited: std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+        if self.cache.is_none() && self.runtime.is_none() {
+            return Some(edited);
+        }
+        self.current_cache()?
+            .repaired_range()
+            .filter(|range| range.start <= edited.start && range.end >= edited.end)
+    }
+
     /// 将已分析的行内着色范围写入 `out`，尚未分析时返回 `false`。
     pub fn known_tokens(&self, line: usize, out: &mut Vec<Token>) -> bool {
         self.known_tokens_for(line, out, limn_cache::Read::Color)

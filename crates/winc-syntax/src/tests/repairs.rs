@@ -10,6 +10,27 @@ fn read(highlighter: &mut Highlighter, text: &Rope, line: usize) -> Vec<Token> {
     tokens
 }
 
+#[test]
+fn javascript_repairs_distinguish_local_edits_from_unclosed_comments() {
+    let mut text = Rope::from_str(&"const value = 1; // 中文🎯\n".repeat(100));
+    let mut cache = Highlighter::new(detect("sample.js"));
+    let last = text.len_lines() - 1;
+    cache.prepare(&text, last);
+    text.insert(0, " ");
+    cache.invalidate_edit(&text, 0, 1, 1);
+    assert!(cache.repaired_lines(0..1).is_none());
+    cache.prepare(&text, last);
+    let repaired = cache.repaired_lines(0..1).unwrap();
+    assert!(repaired.contains(&0) && repaired.end < last);
+
+    // 注释一直延伸到文件末尾，此时不能沿用原来的后续行。
+    text.insert(0, "/*");
+    cache.invalidate_edit(&text, 0, 1, 1);
+    cache.prepare(&text, last);
+    assert!(cache.repaired_lines(0..1).is_none());
+    assert_eq!(cache.known_quoted(50), Some(true));
+}
+
 fn next(state: &mut u32) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 17;
