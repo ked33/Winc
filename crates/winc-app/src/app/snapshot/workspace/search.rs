@@ -1131,7 +1131,8 @@ fn search_results_open_in_the_preview_tab_until_double_clicked() {
     assert_eq!(app.preview_index(), app.editor.active);
 
     // 未启用预览标签时，单击在普通标签中打开。
-    app.config.preview_on_click = Some(false);
+    app.settings_toggle(Setting::PreviewOnClick);
+    assert_eq!(app.preview_index(), None);
     press(&mut app, ResultRow::Match(0, 0));
     assert_eq!(app.preview_index(), None);
     assert_eq!(name(&app), "Cargo.toml");

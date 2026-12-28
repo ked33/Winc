@@ -348,6 +348,23 @@ fn images_open_as_previews_decoded_in_the_background() {
 }
 
 #[test]
+fn explicit_previews_reuse_one_tab_with_preview_on_click_disabled() {
+    let dir = sample_folder("explicit-preview");
+    let mut app = app_with(&dir, false);
+    app.config.preview_on_click = Some(false);
+
+    app.preview_path(&dir.join("a.txt"));
+    let index = app.preview_index().unwrap();
+    let tabs = app.editor.documents.len();
+    app.preview_path(&dir.join("short.rs"));
+    assert_eq!(app.preview_index(), Some(index));
+    assert_eq!(app.editor.active, Some(index));
+    assert_eq!(app.editor.documents.len(), tabs);
+    assert_eq!(app.editor.documents[index].name(), "short.rs");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn svg_opens_as_source_and_toggles_to_a_preview() {
     use crate::keymap::Action;
 
@@ -429,7 +446,7 @@ fn svg_opens_as_source_and_toggles_to_a_preview() {
     app.run_action(Action::TogglePreview);
     assert_eq!(
         app.status.message.as_deref(),
-        Some("仅支持预览 SVG、Markdown、CSV 和 TSV 文件")
+        Some(winc_i18n::t!("preview-mode-unsupported"))
     );
 
     let _ = std::fs::remove_dir_all(&dir);

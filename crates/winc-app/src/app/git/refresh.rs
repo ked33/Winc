@@ -128,11 +128,7 @@ impl App {
     /// 获焦时仅补查未被可靠监视的仓库：当前仓库未被监视时完整刷新，其他仓库只重读未监视者，
     /// 以及有工作树不在仓库列表中的仓库。`reading` 为真时已开始重读全部仓库，不再重读其他仓库。
     pub(in crate::app) fn git_recheck_unwatched(&mut self, reading: bool) {
-        if self.git_watched() {
-            // 重新获得焦点时弥补监视器可能漏掉的更改，同时保留多仓库发现流程。
-            self.git.others_wanted = true;
-            self.git_refresh_status();
-        } else {
+        if !self.git_watched() {
             self.git_refresh();
         }
         if reading {

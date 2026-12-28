@@ -274,7 +274,7 @@ impl App {
     /// 未启用预览标签时，提交视图仍在预览标签中打开未跟踪的文件。修改过（有可撤销或重做的修改）
     /// 的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.tabs.preview.filter(|_| self.preview_on_click())?;
+        let id = self.tabs.preview?;
         let index = self.tab_index(id)?;
         let doc = &self.editor.documents[index];
         (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
@@ -1366,7 +1366,10 @@ impl App {
         self.restart_exited_watcher();
         self.check_user_config();
         self.check_user_snippets();
-        // `.git` 在可靠监视范围内时，获焦期间的变化已由监视实时报告，只补查未被监视的仓库。
+        // 获焦时补查当前仓库可能漏掉的状态变化。其他仓库仍按各自的监视范围处理。
+        if self.git_watched() {
+            self.git_refresh_status();
+        }
         self.git_recheck_unwatched(reading);
         let live = self
             .disk
