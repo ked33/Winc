@@ -388,9 +388,17 @@ impl App {
         &mut self,
         now: std::time::Instant,
     ) -> Option<std::time::Instant> {
-        let manifest = (self.manifest_tick(now).into_iter())
-            .chain(self.lsp_workspace_symbols_tick(now))
-            .min();
+        // 内置清单诊断、图片悬停和正在收尾的补全不依赖语言服务器。
+        let lsp = self.lsp_enabled() || !self.lsp.sessions.is_empty();
+        let manifest = self.manifest_tick(now);
+        let manifest = if lsp {
+            manifest
+                .into_iter()
+                .chain(self.lsp_workspace_symbols_tick(now))
+                .min()
+        } else {
+            manifest
+        };
         // 就地重命名期间不查询悬停说明、补全等：临时修改不发给服务器。
         if self.lsp_renaming() {
             return manifest;
@@ -398,26 +406,29 @@ impl App {
         let (mut hover, mut signature, mut completion) = (false, false, false);
         let (mut actions, mut semantic, mut symbols) = (false, false, false);
         let (mut inlays, mut linked, mut folding) = (false, false, false);
-        self.lsp_find(|_, caps| {
-            folding |= caps.interactive.folding;
-            inlays |= caps.interactive.inlay_hints.is_some();
-            hover |= caps.hover;
-            signature |= caps.interactive.signature.is_some();
-            completion |= caps.completion.is_some();
-            actions |= caps.interactive.code_actions;
-            semantic |= caps.interactive.semantic.is_some();
-            symbols |= caps.interactive.symbols;
-            linked |= caps.interactive.linked_editing;
-            None::<()>
-        });
+        if lsp {
+            self.lsp_find(|_, caps| {
+                folding |= caps.interactive.folding;
+                inlays |= caps.interactive.inlay_hints.is_some();
+                hover |= caps.hover;
+                signature |= caps.interactive.signature.is_some();
+                completion |= caps.completion.is_some();
+                actions |= caps.interactive.code_actions;
+                semantic |= caps.interactive.semantic.is_some();
+                symbols |= caps.interactive.symbols;
+                linked |= caps.interactive.linked_editing;
+                None::<()>
+            });
+        }
         if !linked && let Some(doc) = self.editor.active_mut() {
             doc.clear_linked();
         }
+        let plugins = self.plugins_enabled();
         let completion_active = completion
-            || self.snippet_completion_available()
+            || self.lsp.completion.active()
             || self.manifest_active()
-            || self.completion_plugin_declared()
-            || self.lsp.completion.active();
+            || plugins
+                && (self.snippet_completion_available() || self.completion_plugin_declared());
         let a = (hover || self.config.preview_images_on_hover == Some(true))
             .then(|| self.lsp_hover_tick(now, hover))
             .flatten();
@@ -428,8 +439,10 @@ impl App {
         let g = completion_active
             .then(|| self.lsp_completion_doc_tick(now))
             .flatten();
-        let j = self.lsp_completion_plugin_tick(now);
-        let d = (actions || self.lsp_enabled() && self.active_config_fix().is_some())
+        let j = completion_active
+            .then(|| self.lsp_completion_plugin_tick(now))
+            .flatten();
+        let d = (actions || lsp && self.active_config_fix().is_some())
             .then(|| self.lsp_action_tick(now))
             .flatten();
         let e = semantic.then(|| self.lsp_semantic_tick(now)).flatten();
@@ -437,7 +450,7 @@ impl App {
         let h = (inlays && self.lsp_inlays_enabled())
             .then(|| self.lsp_inlay_tick(now))
             .flatten();
-        let i = self.lsp_pull_tick(now);
+        let i = lsp.then(|| self.lsp_pull_tick(now)).flatten();
         let k = folding.then(|| self.lsp_folding_tick(now)).flatten();
         let l = linked.then(|| self.lsp_linked_tick(now)).flatten();
         a.into_iter()

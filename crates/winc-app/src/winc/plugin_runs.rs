@@ -109,8 +109,9 @@ impl Winc {
         result: Result<crate::app::plugins::PluginOperation, String>,
     ) {
         if let Some(plugin) = unlocked {
-            if let Some(watcher) = self.plugin_watcher.as_mut() {
-                let seq = watcher.request_refresh();
+            if let Some(seq) = self.refresh_plugin_watch()
+                && let Some(watcher) = self.plugin_watcher.as_mut()
+            {
                 watcher.deferred_unlocks.push((plugin.to_owned(), seq));
             } else {
                 self.shared.unlock_plugin_fs(plugin);

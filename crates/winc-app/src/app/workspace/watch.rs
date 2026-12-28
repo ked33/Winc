@@ -218,12 +218,13 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
-        if self.plugins_wanted() {
-            if self.plugins.is_none() {
-                self.plugins_config_changed();
-            } else {
-                self.load_project_plugins();
-            }
+        if self.plugins.is_some() && self.plugins_wanted() {
+            self.load_project_plugins();
+        } else if self.plugins_enabled() {
+            self.plugins_config_changed();
+        } else if self.plugins_wanted() {
+            // 可能需要迁移旧版用过的官方工具。清单到达前无需初始化插件界面。
+            self.install_used_plugins();
         }
         let root = self.editor.root().map(Path::to_path_buf);
         if self.disk.watch_recovery.root == root {
@@ -237,7 +238,9 @@ impl App {
         self.disk.changes_due = None;
         // 换了目录或关闭了目录：原来附加的目录不再监视。
         self.watch_extra_folders();
-        self.git_folder_changed();
+        if self.git_enabled() {
+            self.git_folder_changed();
+        }
         let Some(root) = root.filter(|_| self.link.proxy.is_some()) else {
             return;
         };
@@ -369,7 +372,7 @@ impl App {
                     self.disk.doc_watchers.push(watcher);
                 }
             } else if Some(folder.as_path()) == self.editor.root() {
-                if self.plugin_tracks_root() {
+                if self.plugins_enabled() && self.plugin_tracks_root() {
                     watcher.track_root_entries(true);
                 }
                 self.disk.watcher = Some(watcher);
@@ -391,7 +394,9 @@ impl App {
             );
         }
         if watching {
-            self.plugin_root_changed(true, &[]);
+            if self.plugins_enabled() {
+                self.plugin_root_changed(true, &[]);
+            }
             self.rescan_tree(|_| {});
             self.sync_documents(|_| true);
             // 启动时就超出监视数量的，由 `changes_tick` 告知用户。
@@ -519,7 +524,12 @@ impl App {
     fn waiting_changes_tick(&mut self, now: Instant) -> Option<Instant> {
         let eager = self.file_index_shown();
         let index = self.overlays.picker.index.apply_queued(now, eager);
-        [self.scan_waiting(now), index, self.plugin_root_tick(now)]
+        let plugins = if self.plugins_enabled() {
+            self.plugin_root_tick(now)
+        } else {
+            None
+        };
+        [self.scan_waiting(now), index, plugins]
             .into_iter()
             .flatten()
             .min()
@@ -665,11 +675,13 @@ impl App {
                     .root()
                     .is_some_and(|root| root.starts_with(dir) || dir.starts_with(root))
             });
-        let git_hosts = changes.git && self.plugin_tracks_git_hosts();
-        self.plugin_root_changed(
-            root_changed || root_rescan || changes.repository || git_hosts,
-            &changes.paths,
-        );
+        if self.plugins_enabled() {
+            let git_hosts = changes.git && self.plugin_tracks_git_hosts();
+            self.plugin_root_changed(
+                root_changed || root_rescan || changes.repository || git_hosts,
+                &changes.paths,
+            );
+        }
         if changes.is_empty() {
             return;
         }
@@ -695,11 +707,14 @@ impl App {
             self.scan_changed(scan);
         }
 
-        self.run_configs_changed(changes.rescan, &changes.paths);
+        if self.terminal_enabled() {
+            self.run_configs_changed(changes.rescan, &changes.paths);
+        }
         if self.lsp_enabled() {
             self.lsp_projects_changed(changes.rescan, &changes.paths);
         }
-        if self.plugins_wanted()
+        if self.plugins.is_some()
+            && self.plugins_wanted()
             && self.editor.root().is_some_and(|root| {
                 root_rescan
                     || changes
@@ -709,8 +724,10 @@ impl App {
         {
             self.load_project_plugins();
         }
-        self.snippet_paths_changed(root_rescan, &changes.paths);
-        self.code_files_changed(changes.rescan, &changes.paths, origin);
+        if self.plugins_enabled() {
+            self.snippet_paths_changed(root_rescan, &changes.paths);
+            self.code_files_changed(changes.rescan, &changes.paths, origin);
+        }
         let icon_changed = self.editor.root().is_some_and(|root| {
             root_rescan
                 || changes

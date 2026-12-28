@@ -394,7 +394,12 @@ impl App {
     ) -> Option<Instant> {
         let on = self.plugin_updates_on();
         let plugins = self.plugins.as_mut()?;
-        if !on || plugins.catalog.is_none() {
+        if !on
+            || plugins
+                .catalog
+                .as_ref()
+                .is_none_or(|catalog| catalog.plugins.is_empty())
+        {
             plugins.updates.due = None;
             return None;
         }
@@ -418,6 +423,14 @@ impl App {
 
     /// 打开插件页时距上次检查已超过 1 小时则检查。
     pub(in crate::app) fn plugin_updates_page_opened(&mut self) {
+        // 空目录没有常驻监视。重新打开插件页时也能发现从外部放入的首个插件。
+        if self.plugins_enabled()
+            && let Some(catalog) = self.plugins.as_ref().and_then(|p| p.catalog.as_ref())
+            && catalog.plugins.is_empty()
+            && let Some(proxy) = &self.link.proxy
+        {
+            let _ = proxy.send_event(UserEvent::RefreshPlugins);
+        }
         self.plugin_updates_page_opened_at(SystemTime::now());
     }
 

@@ -3,6 +3,18 @@
 use super::*;
 
 #[test]
+fn disabled_startup_skips_maintenance_until_first_enable() {
+    let started = std::sync::Once::new();
+    let runs = std::cell::Cell::new(0);
+    let prepare = |on| maintain_if_enabled(on, &started, || runs.set(runs.get() + 1));
+    prepare(false);
+    assert!(!started.is_completed());
+    prepare(true);
+    prepare(true);
+    assert_eq!(runs.get(), 1);
+}
+
+#[test]
 fn only_files_named_after_a_system_are_server_programs() {
     for name in ["Linux-x86_64", "Linux-aarch64", "Darwin-arm64"] {
         assert!(is_system(name), "{name}");

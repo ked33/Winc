@@ -273,9 +273,14 @@ pub(crate) struct CatalogScope {
 }
 
 impl CatalogScope {
+    /// 仅使用官方语言工具时按需读取。开发目录即使尚未创建也要监视。
+    pub(crate) fn watches(&self, catalog: &PluginCatalog) -> bool {
+        self.all && (!self.dev.is_empty() || !catalog.plugins.is_empty())
+    }
+
     /// 返回读取全部插件和开发插件 `dev` 的范围。
     #[cfg(test)]
-    pub(super) fn everything(dev: &[PathBuf]) -> Self {
+    pub(crate) fn everything(dev: &[PathBuf]) -> Self {
         Self {
             dev: dev.to_vec(),
             all: true,

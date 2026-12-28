@@ -325,16 +325,22 @@ fn describe_failure(failure: &crate::web::Failure) -> String {
     }
 }
 
-/// 在后台整理本机缓存的服务进程：删除其他版本的（见 [`prune`]）；`prefetch` 时（SSH 远程模块
-/// 打开着）预先取得 [`PREFETCH`] 的程序。没有清单的构建什么也不做。
-pub(crate) fn maintain(prefetch: bool) {
+/// 关闭时不读取清单和缓存目录，也不消耗本次进程首次启用的机会。
+pub(super) fn maintain_if_enabled(enabled: bool, started: &std::sync::Once, run: impl FnOnce()) {
+    if enabled {
+        started.call_once(run);
+    }
+}
+
+/// 后台清除旧版本并预取常用的服务程序。没有清单的构建什么也不做。
+pub(super) fn maintain() {
     let listed = parse_manifest(MANIFEST.unwrap_or_default());
     let Some(root) = cache_root().filter(|_| !listed.is_empty()) else {
         return;
     };
     std::thread::spawn(move || {
         prune(&root, &listed);
-        if let Some(common) = listed.iter().find(|l| prefetch && l.system == PREFETCH) {
+        if let Some(common) = listed.iter().find(|l| l.system == PREFETCH) {
             // 下载失败不提示：连接时还会再取。
             let _ = fetch(common, None, None);
         }

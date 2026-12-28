@@ -560,7 +560,7 @@ impl App {
         }
         if setting == Setting::RemoteModule {
             match on {
-                true => self.prepare_remote_servers(false),
+                true => self.prepare_remote_servers(),
                 false => self.stop_remote(),
             }
         }

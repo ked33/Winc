@@ -319,7 +319,7 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
-        app.prepare_remote_servers(true);
+        app.prepare_remote_servers();
         app.refresh_project_icon();
         app
     }

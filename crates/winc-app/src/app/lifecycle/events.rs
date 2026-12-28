@@ -756,7 +756,7 @@ impl App {
         self.window.focused = focused;
         // 其他窗口可能改过候选窗的位置，下一帧重新设置。
         self.ime.last_area = None;
-        if !focused && self.plugins.is_some() {
+        if !focused && self.plugins_enabled() && self.plugins.is_some() {
             self.page_interaction(None);
             self.report_page_focus();
         }
@@ -771,7 +771,9 @@ impl App {
         if focused {
             self.check_disk();
             self.reset_blink();
-            self.terminal_window_focused();
+            if self.terminal_enabled() {
+                self.terminal_window_focused();
+            }
             // 其他 winc 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
             self.reload_state();
             self.refresh_plugin_secrets();
@@ -1181,15 +1183,22 @@ impl App {
     /// [`crate::winc`]）。窗口何时退出由应用层决定，本窗口只设置 `Closing::quit_requested`。
     pub(crate) fn tick(&mut self) -> Option<Instant> {
         let now = Instant::now();
+        let terminal = self.terminal_enabled();
+        let git = self.git_enabled();
+        let plugins = self.plugins_enabled() && self.plugins.is_some();
         // 启动时系统交来的文件和目录在首次空闲之前打开，之后才能确定窗口仍然为空。
-        if self.window.handle.is_some() {
+        if terminal && self.window.handle.is_some() {
             self.open_startup_terminal();
         }
         self.track_navigation();
         self.enforce_tab_limit();
         self.check_lsp_rename();
-        self.sync_debug_breakpoints();
-        self.discover_tick();
+        if self.debug_enabled() {
+            self.sync_debug_breakpoints();
+        }
+        if plugins {
+            self.discover_tick();
+        }
 
         if self.status.until.is_some_and(|t| now >= t) {
             self.status.message = None;
@@ -1199,22 +1208,9 @@ impl App {
 
         let notice_due = self.notice_tick(now);
 
-        if self
-            .git
-            .commit
-            .committed
-            .as_ref()
-            .is_some_and(|(_, t)| now >= *t)
-        {
-            self.git.commit.committed = None;
-            self.request_redraw();
-        }
-
-        let committed = self.git.commit.committed.as_ref().map(|(_, t)| *t);
         let mut wake = [
             self.status.until,
             notice_due,
-            committed,
             self.hint_tick(now),
             self.touch_tick(now),
         ]
@@ -1224,12 +1220,11 @@ impl App {
 
         earliest(&mut wake, self.markdown_idle_tick(now));
 
-        let resize = self.terminal_resize_tick(now);
-        earliest(&mut wake, resize);
-        let find = self.terminal_find_wake(now);
-        earliest(&mut wake, find);
-        let held = self.terminal_held_input_tick(now);
-        earliest(&mut wake, held);
+        if terminal {
+            earliest(&mut wake, self.terminal_resize_tick(now));
+            earliest(&mut wake, self.terminal_find_wake(now));
+            earliest(&mut wake, self.terminal_held_input_tick(now));
+        }
         let mapping = self.vim_tick(now);
         earliest(&mut wake, mapping);
         earliest(&mut wake, self.gif_tick(now));
@@ -1250,14 +1245,30 @@ impl App {
             }
         }
         earliest(&mut wake, self.reading_tick(now));
-        earliest(&mut wake, self.terminal_settle_tick(now));
+        if terminal {
+            earliest(&mut wake, self.terminal_settle_tick(now));
+        }
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
-        earliest(&mut wake, self.code_tick(now));
+        if plugins {
+            earliest(&mut wake, self.code_tick(now));
+        } else {
+            earliest(&mut wake, self.finish_plugin_cleanup(now));
+        }
         earliest(&mut wake, self.picker_source_tick(now));
-        if self.git_trust_due() {
-            self.check_git_trust();
+        if git {
+            if let Some((_, until)) = &self.git.commit.committed {
+                if now >= *until {
+                    self.git.commit.committed = None;
+                    self.request_redraw();
+                } else {
+                    earliest(&mut wake, Some(*until));
+                }
+            }
+            if self.git_trust_due() {
+                self.check_git_trust();
+            }
         }
 
         // 鼠标在标题指示条上停留满 `TOC_HOVER_DELAY`：展开标题列表。
@@ -1360,7 +1371,9 @@ impl App {
         earliest(&mut wake, self.xim_tick(now));
 
         earliest(&mut wake, self.file_hover_tick(now));
-        self.flush_page_drop();
+        if plugins {
+            self.flush_page_drop();
+        }
 
         earliest(&mut wake, self.window_frame_tick(now));
         earliest(&mut wake, self.window_resize_tick(now));
@@ -1373,15 +1386,19 @@ impl App {
 
         earliest(&mut wake, self.watcher_retry_tick(now));
 
-        earliest(&mut wake, self.git_status_tick(now));
-        earliest(&mut wake, self.git_coalesce_tick(now));
+        if git {
+            earliest(&mut wake, self.git_status_tick(now));
+            earliest(&mut wake, self.git_coalesce_tick(now));
+            earliest(&mut wake, self.blame_tick(now));
+            earliest(&mut wake, self.auto_fetch_tick(now));
+            earliest(&mut wake, self.log_tick(now));
+        }
 
         earliest(&mut wake, self.sync_outline(now));
 
-        earliest(&mut wake, self.blame_tick(now));
-
-        earliest(&mut wake, self.auto_fetch_tick(now));
-        earliest(&mut wake, self.plugin_update_tick(now));
+        if plugins {
+            earliest(&mut wake, self.plugin_update_tick(now));
+        }
 
         // 停止绘制后处理空闲的呈现缓冲（每块与窗口大小相同）：
         // 标记为可清除或释放，无需等到下一次绘制。
@@ -1405,7 +1422,6 @@ impl App {
 
         earliest(&mut wake, self.format_progress_tick(now));
 
-        earliest(&mut wake, self.log_tick(now));
         earliest(&mut wake, self.definition_tick(now));
         earliest(&mut wake, self.lsp_feature_tick(now));
 
@@ -1450,4 +1466,73 @@ impl App {
 /// 将 `at` 并入下一次唤醒的时间，取两者中较早的一个；`at` 为 `None` 时不变。
 fn earliest(wake: &mut Option<Instant>, at: Option<Instant>) {
     *wake = (*wake).into_iter().chain(at).min();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_modules_do_not_schedule_or_run_git_and_terminal_timers() {
+        let mut app = App::for_test(Editor::default(), Config::default());
+        let due = Instant::now() + Duration::from_secs(30);
+        app.git.commit.committed = Some((String::new(), due));
+        app.terminal.resize_due = Some(due);
+        assert_eq!(app.tick(), None);
+
+        let expired = Instant::now();
+        app.git.commit.committed = Some((String::new(), expired));
+        app.terminal.resize_due = Some(expired);
+        app.tick();
+        assert!(app.git.commit.committed.is_some());
+        assert_eq!(app.terminal.resize_due, Some(expired));
+
+        app.config.git_enabled = Some(true);
+        app.tick();
+        assert!(app.git.commit.committed.is_none());
+        assert_eq!(app.terminal.resize_due, Some(expired));
+        app.config.terminal_enabled = Some(true);
+        app.tick();
+        assert!(app.terminal.resize_due.is_none());
+    }
+
+    #[test]
+    fn empty_catalog_needs_no_periodic_plugin_update() {
+        let mut app = App::for_test(
+            Editor::default(),
+            Config {
+                plugins_enabled: Some(true),
+                ..Default::default()
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let load = || Arc::new(plugins::PluginCatalog::load(root.into(), &[], || true));
+        app.receive_plugins(Some(load()));
+        let now = Instant::now();
+        assert_eq!(app.plugin_update_tick(now), None);
+        std::fs::create_dir(root.join("acme.foo")).unwrap();
+        app.receive_plugins(Some(load()));
+        assert!(app.plugin_update_tick(now).is_some());
+        std::fs::remove_dir(root.join("acme.foo")).unwrap();
+        app.receive_plugins(Some(load()));
+        assert_eq!(app.plugin_update_tick(now), None);
+    }
+
+    #[test]
+    fn disabled_plugins_still_finish_retiring_document_subscriptions() {
+        let mut app = App::for_test(Editor::default(), Config::default());
+        for _ in 0..65 {
+            app.editor.new_untitled();
+        }
+        app.editor.watch_plugin_documents(true);
+        app.editor.watch_plugin_documents(false);
+        let now = Instant::now();
+        assert!(
+            app.tick()
+                .is_some_and(|at| at >= now && at <= Instant::now())
+        );
+        app.tick();
+        assert!(!app.editor.retire_plugin_links());
+    }
 }

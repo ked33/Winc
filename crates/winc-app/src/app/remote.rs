@@ -808,15 +808,10 @@ impl App {
         self.config.remote_enabled.unwrap_or(false)
     }
 
-    /// 在后台整理本机缓存的远端服务进程，远程模块打开着时预先取得最常用的一个（见
-    /// [`programs::maintain`]）。`startup` 为真时在本进程中只做一次：每个窗口启动时都会调用。
-    pub(in crate::app) fn prepare_remote_servers(&self, startup: bool) {
+    /// 首次启用 SSH 远程模块时整理缓存并预取常用服务程序，各窗口共用一次维护。
+    pub(in crate::app) fn prepare_remote_servers(&self) {
         static STARTED: std::sync::Once = std::sync::Once::new();
-        let prefetch = self.remote_enabled();
-        match startup {
-            true => STARTED.call_once(|| programs::maintain(prefetch)),
-            false => programs::maintain(prefetch),
-        }
+        programs::maintain_if_enabled(self.remote_enabled(), &STARTED, programs::maintain);
     }
 
     /// 连接主机 `host`（项目名菜单中列出的主机），连接后在面板中浏览其上的目录。

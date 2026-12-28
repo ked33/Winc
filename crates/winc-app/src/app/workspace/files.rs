@@ -1362,15 +1362,19 @@ impl App {
     pub(in crate::app) fn check_disk(&mut self) {
         self.check_remote();
         self.sync_documents(|_| true);
-        let reading = self.git_rediscover();
+        let reading = self.git_enabled() && self.git_rediscover();
         self.restart_exited_watcher();
         self.check_user_config();
-        self.check_user_snippets();
-        // 获焦时补查当前仓库可能漏掉的状态变化。其他仓库仍按各自的监视范围处理。
-        if self.git_watched() {
-            self.git_refresh_status();
+        if self.plugins_enabled() {
+            self.check_user_snippets();
         }
-        self.git_recheck_unwatched(reading);
+        if self.git_enabled() {
+            // 获焦时补查当前仓库可能漏掉的状态变化。其他仓库仍按各自的监视范围处理。
+            if self.git_watched() {
+                self.git_refresh_status();
+            }
+            self.git_recheck_unwatched(reading);
+        }
         let live = self
             .disk
             .watcher

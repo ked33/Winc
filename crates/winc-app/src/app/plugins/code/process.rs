@@ -1217,24 +1217,29 @@ impl App {
         self.code_failed(plugin, &message);
     }
 
+    /// 模块关闭后仅继续分批回收订阅和恢复尚未完成的页面关闭步骤。
+    pub(in crate::app) fn finish_plugin_cleanup(&mut self, now: Instant) -> Option<Instant> {
+        let cleanup = self.editor.retire_plugin_links().then_some(now);
+        if !self.window.hidden && self.has_queued_page_closes() {
+            self.resume_page_close();
+            if self.has_queued_page_closes() {
+                return Some(cleanup.unwrap_or_else(|| now + Duration::from_millis(50)));
+            }
+        }
+        cleanup
+    }
+
     /// 发出页面输入框尚未发出的改动和当前文档的变化，回收没有页面、跟踪的文档和状态栏文字项
     /// 且久未往来的进程，返回下一次需要处理的时刻。没有进程时不做什么。
     pub(in crate::app) fn code_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.plugins.is_none() {
+            return self.finish_plugin_cleanup(now);
+        }
         let cleanup = self.editor.retire_plugin_links().then_some(now);
         let cleanup = cleanup
             .into_iter()
             .chain(self.code_language_tick(now))
             .min();
-        if self.plugins.is_none() {
-            if !self.window.hidden && self.has_queued_page_closes() {
-                self.resume_page_close();
-                if self.has_queued_page_closes() {
-                    let retry = now + Duration::from_millis(50);
-                    return Some(cleanup.map_or(retry, |at| at.min(retry)));
-                }
-            }
-            return cleanup;
-        }
         if self.window.hidden {
             return cleanup;
         }

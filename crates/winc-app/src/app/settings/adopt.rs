@@ -107,15 +107,15 @@ impl App {
             (old.telemetry_enabled != Some(false)) != (new.telemetry_enabled != Some(false));
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
         let stop_terminal =
-            old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
+            old.terminal_enabled == Some(true) && new.terminal_enabled != Some(true);
         let stop_outputs = (old.terminal_restore_output != new.terminal_restore_output
             && new.terminal_restore_output == Some(false))
             || (old.terminal_restore_session != new.terminal_restore_session
                 && new.terminal_restore_session == Some(false));
         let stop_problems =
             old.terminal_mark_errors == Some(true) && new.terminal_mark_errors != Some(true);
-        let stop_remote =
-            old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
+        let remote_changed =
+            (old.remote_enabled == Some(true)) != (new.remote_enabled == Some(true));
         let plugins = old.plugins_enabled != new.plugins_enabled
             || old.plugins_active != new.plugins_active
             || old.plugins_settings != new.plugins_settings
@@ -286,8 +286,12 @@ impl App {
         if stop_problems {
             self.clear_run_problems();
         }
-        if stop_remote {
-            self.stop_remote();
+        if remote_changed {
+            if self.remote_enabled() {
+                self.prepare_remote_servers();
+            } else {
+                self.stop_remote();
+            }
         }
         if plugins {
             self.plugins_config_changed();
@@ -327,7 +331,9 @@ impl App {
         }
         self.keep_one_aux_tab();
         self.leave_unlisted_settings_page();
-        self.reload_run_configs();
+        if self.terminal_enabled() || stop_terminal {
+            self.reload_run_configs();
+        }
         if title_bar {
             self.sync_title_bar();
         }

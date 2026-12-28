@@ -40,7 +40,13 @@ impl App {
     /// 窗口重新获得焦点时调用：打开的目录所在主机的连接已不可用时重新连接（见
     /// [`App::remote_closed`]）。连接是进程内各窗口共用的，中断的通知只送到发起连接的窗口。
     pub(in crate::app) fn check_remote(&mut self) {
-        self.code_watch_host();
+        if self.plugins_enabled() {
+            self.code_watch_host();
+        }
+        // WSL 不受 SSH 模块开关限制，仍要处理已打开的远端目录断线。
+        if !self.remote_enabled() && !self.editor.root().is_some_and(winc_backend::is_remote) {
+            return;
+        }
         let target = (self.editor.root())
             .and_then(winc_backend::locate)
             .map(|location| location.target);

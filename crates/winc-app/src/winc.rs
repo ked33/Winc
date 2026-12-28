@@ -533,6 +533,8 @@ pub struct Winc {
     theme_watcher: Option<theme_watch::ThemeWatcher>,
     /// 上一次读取主题目录时的问题，内容不变时不重复提示。
     theme_problems: Vec<String>,
+    /// 空清单和仅官方工具的清单读完后不保留监视线程，仍记住范围以免每次改设置都重读。
+    plugin_scope: Option<crate::app::plugins::CatalogScope>,
     plugin_watcher: Option<plugin_watch::PluginWatch>,
     plugin_catalog: Option<Arc<crate::app::plugins::PluginCatalog>>,
     /// 正在进行的退出：当前在问的窗口和还没问的窗口；没有在退出时为 `None`。
@@ -567,6 +569,7 @@ impl Winc {
             template,
             theme_watcher: None,
             theme_problems: Vec::new(),
+            plugin_scope: None,
             plugin_watcher: None,
             plugin_catalog: None,
             quitting: None,
@@ -1444,7 +1447,9 @@ impl ApplicationHandler<Envelope> for Winc {
             UserEvent::PluginsLoaded(started, seq, catalog) => {
                 self.apply_plugins(started, seq, catalog)
             }
-            UserEvent::RefreshPlugins => drop(self.refresh_plugin_watch()),
+            UserEvent::RefreshPlugins => {
+                self.refresh_plugin_watch();
+            }
             UserEvent::OfficialPlugin(id, outcome, notify) => {
                 self.official_plugin_checked(envelope.to, id, outcome, notify);
             }
