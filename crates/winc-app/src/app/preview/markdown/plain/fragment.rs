@@ -88,14 +88,27 @@ pub(super) fn fragment(
 #[derive(Default)]
 struct Render {
     plain: String,
+    pending_separator: Option<char>,
     html: String,
     clipped: bool,
 }
 
 impl Render {
-    fn newline(&mut self) {
-        if !self.plain.is_empty() && !self.plain.ends_with('\n') {
-            self.plain.push('\n');
+    /// 等下一段选中的文字出现再写分隔符。未选中的行、分隔线和无替代文字的图片
+    /// 都不应在纯文本末尾留下换行或制表符。
+    fn plain_mut(&mut self) -> &mut String {
+        if let Some(separator) = self.pending_separator.take()
+            && !self.plain.is_empty()
+            && (separator != '\n' || !self.plain.ends_with('\n'))
+        {
+            self.plain.push(separator);
+        }
+        &mut self.plain
+    }
+
+    fn push_plain(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.plain_mut().push_str(text);
         }
     }
 
@@ -110,8 +123,7 @@ impl Render {
             return;
         }
         let start = self.html.len();
-        let plain = self.plain.len();
-        self.newline();
+        self.pending_separator = Some('\n');
         match block {
             Block::Paragraph(line) | Block::Heading(_, line) => {
                 let full = self.inline(line, selected);
@@ -140,7 +152,7 @@ impl Render {
                     self.html.push('>');
                     escape(&mut self.html, &part);
                     self.html.push_str("</code></pre>");
-                    self.plain.push_str(&part);
+                    self.push_plain(&part);
                 }
             }
             Block::Quote(_, children) => {
@@ -181,17 +193,17 @@ impl Render {
                     let tag = if i == 0 && *header { "th" } else { "td" };
                     let row_start = self.html.len();
                     let before = cells;
-                    self.newline();
+                    self.pending_separator = Some('\n');
                     for cell in row {
                         let at = self.html.len();
                         let text = self.plain.len();
                         self.inline(cell, selected);
+                        if self.plain.len() > text {
+                            self.pending_separator = Some('\t');
+                        }
                         if at != self.html.len() {
                             if cells == 0 {
                                 single.push_str(&self.html[at..]);
-                            }
-                            if cells > before {
-                                self.plain.insert(text, '\t');
                             }
                             cells += 1;
                         }
@@ -214,7 +226,7 @@ impl Render {
                 }
             }
             Block::Math(tex, at) if selected.contains(at) => {
-                self.plain.push_str(tex);
+                self.push_plain(tex);
                 self.html
                     .push_str("<math display=\"block\"><semantics><mtext>");
                 escape(&mut self.html, tex);
@@ -237,9 +249,6 @@ impl Render {
                 }
             }
             Block::Math(..) | Block::Rule(_) => self.clipped = true,
-        }
-        if self.html.len() == start {
-            self.plain.truncate(plain);
         }
     }
 
@@ -302,7 +311,7 @@ impl Render {
                 match c {
                     IMAGE_MARK => {
                         if let Some(image) = selected_images.next() {
-                            self.plain.push_str(&image.alt);
+                            self.push_plain(&image.alt);
                             let url = image.url.as_str();
                             if is_url(url) {
                                 self.html.push_str("<img src=\"");
@@ -316,11 +325,11 @@ impl Render {
                         }
                     }
                     '\n' => {
-                        self.plain.push(c);
+                        self.plain_mut().push(c);
                         self.html.push_str("<br>");
                     }
                     _ => {
-                        self.plain.push(c);
+                        self.plain_mut().push(c);
                         escaped(&mut self.html, c);
                     }
                 }
@@ -394,5 +403,48 @@ mod tests {
         assert!(part.html.starts_with("<ul><li>"));
         assert!(part.html.contains("<strong>第二项</strong>"));
         assert_eq!(part.source, Some((list.to_owned(), true)));
+    }
+
+    #[test]
+    fn table_separators_only_join_selected_text() {
+        let table = "| 项目 | 内容 |\r\n|---|---|\r\n| **甲方** | 乙 |\r\n| | |\r\n| 丙 | 丁 |";
+        for (selected, expected) in [
+            ("项目", "项目"),
+            ("目 | 内", "目\t内"),
+            ("内容 |\r\n|---|---|\r\n| **甲", "内容\n甲"),
+            ("方** | 乙 |\r\n| | |", "方\t乙"),
+            ("丁", "丁"),
+            (table, "项目\t内容\n甲方\t乙\n丙\t丁"),
+        ] {
+            assert_eq!(copy(table, selected).plain, expected, "{selected:?}");
+        }
+        let part = copy(table, "甲方");
+        assert_eq!(part.html, "<strong>甲方</strong>");
+        assert!(part.source.is_none());
+        let source = format!("前文\r\n\r\n{table}\r\n\r\n后文");
+        let part = copy(&source, &source);
+        assert_eq!(part.plain, "前文\n项目\t内容\n甲方\t乙\n丙\t丁\n后文");
+    }
+
+    #[test]
+    fn table_copy_preserves_selected_spaces_and_explicit_breaks() {
+        let table = "> | 左 | 右 |\n> |---|---|\n> | 甲 乙<br>丙 | 丁 |\n> | 戊 | 己 |";
+        assert_eq!(copy(table, "甲 ").plain, "甲 ");
+        assert_eq!(copy(table, "乙<br>").plain, "乙\n");
+        assert_eq!(copy(table, "乙<br>丙").plain, "乙\n丙");
+    }
+
+    #[test]
+    fn html_without_plain_text_does_not_add_separators() {
+        let table =
+            "| ![](https://example.org/a) | 甲 | ![](https://example.org/b) |\n|---|---|---|";
+        let part = copy(table, table);
+        assert_eq!(part.plain, "甲");
+        assert_eq!(part.html.matches("<img ").count(), 2);
+        let source = "正文\n\n---\n\n后文";
+        let part = copy(source, "正文\n\n---");
+        assert_eq!(part.plain, "正文");
+        assert!(part.html.ends_with("<hr>"));
+        assert_eq!(copy(source, source).plain, "正文\n后文");
     }
 }

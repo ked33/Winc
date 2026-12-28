@@ -93,6 +93,47 @@ fn copy_plain_copies_the_rendered_selection_from_a_split_preview() {
 }
 
 #[test]
+fn copying_a_table_cell_stops_at_the_selection_in_both_previews() {
+    let source = "| 项目 | 内容 |\n|---|---|\n| **版本号** | 说明 |\n| 末行 | 结束 |";
+    let (mut app, dir) = live_doc("md-copy-table-cell", source);
+    for split in [false, true] {
+        let text = if split {
+            app.set_preview_mode(PreviewMode::Split);
+            settle(&mut app);
+            app.preview.markdown.focused = true;
+            crate::app::preview::markdown::laid::full_text(&app).unwrap()
+        } else {
+            source.to_owned()
+        };
+        for word in ["项目", "版本", "结束"] {
+            let start = text[..text.find(word).unwrap()].chars().count();
+            let end = start + word.chars().count();
+            if split {
+                app.preview.markdown.selection = Some((end, start));
+            } else {
+                app.select(end, start);
+            }
+            assert!(app.on_shortcut(Stroke {
+                key: KeyCode::Char('c'),
+                mods: Mods::from_winit(command_modifiers()),
+            }));
+            assert_eq!(app.clipboard.copied.as_deref(), Some(word));
+            assert!(app.clipboard.copied_markdown.is_none());
+            if word == "版本" {
+                assert_eq!(
+                    app.clipboard.copied_html.as_deref(),
+                    Some("<strong>版本</strong>")
+                );
+            }
+            assert!(app.run_action(Action::MarkdownCopyPlain));
+            assert_eq!(app.clipboard.copied.as_deref(), Some(word));
+        }
+    }
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn default_copy_shortcut_falls_back_to_the_editor_copy_in_markdown_source() {
     let source = "**粗体** `code`\n";
     let (mut app, dir) = live_doc("md-copy-plain-source", source);
