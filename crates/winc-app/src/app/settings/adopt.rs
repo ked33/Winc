@@ -20,6 +20,9 @@ impl App {
         }
         self.sync_markdown_diagnostics();
         self.sync_markdown_preview_cache();
+        if old.markdown_multi_cursor != self.config.markdown_multi_cursor {
+            self.sync_preview_cursors();
+        }
         if !self.markdown_toc_on() {
             self.clear_markdown_toc();
         }

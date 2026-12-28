@@ -307,6 +307,8 @@ pub enum Setting {
     MarkdownLineNumbers,
     /// Markdown 可编辑预览左侧原文行号（`markdown.sourceLineNumbers`）。
     MarkdownSourceLineNumbers,
+    /// Markdown 可编辑预览的多光标和列选择（`markdown.multiCursor`）。
+    MarkdownMultiCursor,
     /// Markdown 预览右侧的结构缩略图（`markdown.minimap`）。
     MarkdownMinimap,
     /// Markdown 预览左侧的浮动大纲（`markdown.toc`）。

@@ -23,6 +23,10 @@ impl App {
 
     /// 在最上方光标的上一行添加光标（`⌥⌘↑`）；`down` 为真时在最下方光标的下一行添加（`⌥⌘↓`）。
     pub(in crate::app) fn add_cursor_vertically(&mut self, down: bool) {
+        if self.markdown_live() {
+            self.add_live_cursor(down);
+            return;
+        }
         let tab_width = self.editor.active_tab_width();
         if let Some(doc) = self.text_document() {
             doc.add_cursor_vertically(down, tab_width);
@@ -74,6 +78,9 @@ impl App {
 
     /// 撤销光标操作（`⌘U`）；`redo` 为真时重做光标操作（`⇧⌘U`）。
     pub(in crate::app) fn step_cursors(&mut self, redo: bool) {
+        if self.markdown_live() {
+            self.reset_preview_columns();
+        }
         if let Some(doc) = self.text_document() {
             if redo {
                 doc.redo_cursors();
@@ -86,6 +93,10 @@ impl App {
 
     /// 执行键盘列选择（`⇧⌥⌘` 加方向键）：选择框的终点横向移动 `dx` 个字符、纵向移动 `dy` 行。
     pub(in crate::app) fn extend_columns(&mut self, dx: isize, dy: isize) {
+        if self.markdown_live() {
+            self.extend_live_columns(dx, dy);
+            return;
+        }
         let tab_width = self.editor.active_tab_width();
         if let Some(doc) = self.text_document() {
             doc.extend_columns(dx, dy, tab_width);
@@ -180,6 +191,9 @@ impl App {
             .active_mut()
             .is_some_and(|doc| doc.collapse_selections());
         if removed {
+            if self.markdown_live() {
+                self.reset_preview_columns();
+            }
             self.cursors_changed();
         }
         removed
@@ -264,6 +278,9 @@ impl App {
     /// 选区变化后滚动到主光标，并使光标重新开始闪烁。
     pub(in crate::app) fn cursors_changed(&mut self) {
         self.tell_cursors_capped();
+        if self.markdown_live() {
+            self.start_live_editing();
+        }
         self.ensure_caret_visible();
         self.reset_blink();
         self.request_redraw();

@@ -61,6 +61,7 @@ pub(crate) mod laid;
 pub(crate) mod links;
 mod live;
 mod live_caret;
+mod live_cursors;
 pub(in crate::app) mod live_find;
 mod localize;
 pub(crate) mod minimap;
@@ -432,6 +433,7 @@ pub(crate) struct MarkdownPreview {
     pub synced: Option<(DocumentId, f64, f32)>,
     /// 可编辑预览中拖动选择文字的范围、单位和按下前的位置。
     live_drag: Option<LiveDrag>,
+    multi: live_cursors::State,
     /// 可编辑的预览中 ↑↓ 移动的目标横坐标（相对内容左边）和移动后光标的位置（字符偏移）：
     /// 光标仍在该位置时继续按该横坐标移动，经过短行后仍能回到原来的列。
     pub(in crate::app) goal: Option<(f32, usize)>,
@@ -642,6 +644,7 @@ impl Default for MarkdownPreview {
             find_marks: None,
             synced: None,
             live_drag: None,
+            multi: Default::default(),
             goal: None,
             line_end: None,
             slide: false,
@@ -842,6 +845,7 @@ impl MarkdownPreview {
         self.scoped_selection = None;
         self.selection = None;
         self.live_drag = None;
+        self.multi = Default::default();
         self.goal = None;
         self.line_end = None;
         self.synced = None;
@@ -1182,7 +1186,7 @@ impl App {
         };
         // 只重新解析改动所在的块。绘制之前没有其他地方持有 `parsed`，就地修改不复制。
         if let (Some(parsed), Some(checked), Some(cost)) = (md.parsed.as_mut(), md.checked, md.cost)
-            && let Some(edit) = doc.byte_edit_since(checked)
+            && let Some(edit) = doc.byte_span_since(checked)
             && let Some(keep_sections) = Arc::make_mut(parsed).reparse_local(
                 (edit.old, edit.new),
                 (rope.len_bytes(), inline_bytes(rope.len_bytes(), cost)),
@@ -1806,7 +1810,11 @@ impl App {
                 && let Some(rope) = doc.text().rope()
             {
                 let pos = rope.byte_to_char(source.min(rope.len_bytes()));
-                if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
+                if !std::iter::once(&doc.selection)
+                    .chain(doc.extra_selections())
+                    .any(|s| (s.from()..=s.to()).contains(&pos))
+                {
+                    doc.collapse_selections();
                     doc.selection = winc_core::Selection::point(pos);
                     doc.goal_cell = None;
                     self.preview.markdown.scoped_selection = None;

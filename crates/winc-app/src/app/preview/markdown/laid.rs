@@ -20,13 +20,16 @@ mod caret;
 mod estimate;
 mod idle;
 mod progress;
+mod rows;
 mod virtual_toc;
 pub(crate) use block::has_toggles;
 pub(super) use block::rebind_memo_images;
 use block::{lay_block, live_raw, with_cx};
 use caret::hit_in;
 pub(crate) use caret::point_of;
+pub(super) use caret::point_with_affinity;
 pub(crate) use progress::Progress;
+pub(super) use rows::Row;
 
 /// 尚未提交的大块排版；只属于当前文档和排版条件，不跨模式保留。
 pub(crate) type Work = HashMap<usize, (u64, winc_typeset::StagedBlock)>;

@@ -67,6 +67,7 @@ impl Setting {
             Setting::MarkdownSourceLineNumbers => {
                 Some(t!("settings-markdown-source-line-numbers-desc"))
             }
+            Setting::MarkdownMultiCursor => Some(t!("settings-markdown-multi-cursor-desc")),
             Setting::MarkdownMinimap => Some(t!("settings-markdown-minimap-desc")),
             Setting::MarkdownToc => Some(t!("settings-markdown-toc-desc")),
             Setting::SystemTitleBar => Some(t!("settings-system-title-bar-desc")),

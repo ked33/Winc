@@ -1253,6 +1253,24 @@ impl App {
             Action::StopConfiguration if !self.run_config_running() => {
                 return Some(t!("cmd-unavailable-running-config"));
             }
+            // 预览开关也约束命令面板和自定义绑定。Esc 始终可以收起已有选区。
+            Action::AddCursorAbove
+            | Action::AddCursorBelow
+            | Action::AddCursorsToLineEnds
+            | Action::AddNextOccurrence
+            | Action::SkipToNextOccurrence
+            | Action::SelectAllOccurrences
+            | Action::SelectAllMatches
+            | Action::ColumnSelectUp
+            | Action::ColumnSelectDown
+            | Action::ColumnSelectLeft
+            | Action::ColumnSelectRight
+            | Action::CursorUndo
+            | Action::CursorRedo
+                if self.markdown_live() && !self.markdown_multi_cursor_on() =>
+            {
+                return Some(t!("cmd-unavailable-markdown-multi-cursor"));
+            }
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
             // 不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode | Action::MarkdownTypewriterMode => {

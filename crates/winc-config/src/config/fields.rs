@@ -414,6 +414,7 @@ const MARKDOWN: &[Field] = &[
     bool_field!("frontVertical", markdown_front_vertical),
     bool_field!("numberHeadings", markdown_number_headings),
     bool_field!("drag", markdown_drag),
+    bool_field!("multiCursor", markdown_multi_cursor),
     bool_field!("shortcuts", markdown_shortcuts),
     bool_field!("focusMode", markdown_focus),
     bool_field!("typewriterMode", markdown_typewriter),

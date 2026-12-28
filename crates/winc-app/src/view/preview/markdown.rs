@@ -24,6 +24,7 @@ use crate::view::draw_current_match_outline;
 use winc_theme::SCROLLBAR_HIT;
 
 mod code_buttons;
+mod cursors;
 mod find;
 mod layout;
 mod minimap;
@@ -376,6 +377,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             blocks: caret
                 .into_iter()
                 .chain(picked)
+                .chain(
+                    app.editor
+                        .active()
+                        .and_then(|doc| app.preview.markdown.column_blocks(doc)),
+                )
                 .chain(dragged)
                 .chain(target)
                 .chain(app.preview.markdown.place_blocks())
@@ -575,6 +581,23 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .flatten()
         .unwrap_or_default();
     let live_selection = live_marks[0].filter(|(a, b)| a < b);
+    let extras = app
+        .editor
+        .active()
+        .filter(|doc| {
+            live_caret.is_some()
+                && app.markdown_multi_cursor_on()
+                && app.preview.markdown.cursor_layout_current(doc, &laid)
+        })
+        .and_then(cursors::Extras::new);
+    let selected_bytes = |from: usize, to: usize| {
+        live_selection.is_some_and(|(a, b)| a < to && from < b)
+            || extras
+                .as_ref()
+                .is_some_and(|extra| extra.overlaps(from, to))
+    };
+    let mut extra_bars = cursors::Bars::default();
+    let show_bars = app.focus == Focus::Editor && app.blink.visible && app.vim_caret().is_none();
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
     // 组字中输入法光标之前的字数和组字的字数，用于定位正文中的组字光标。
     let composing = {
@@ -887,6 +910,46 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     }
                                 }
                             }
+                            let touching = extras.as_ref().and_then(|extra| {
+                                let a = start + span.source_of(text, 0)?;
+                                let b = start + span.source_of(text, span.advances.len())?;
+                                Some((extra, a, b, extra.touching(a, b)))
+                            });
+                            if let Some((extra, a, b, selections)) = touching {
+                                for s in selections {
+                                    if !s.is_empty() {
+                                        mark(
+                                            from + local(extra.byte(s.from())),
+                                            from + local(extra.byte(s.to())),
+                                            Mark::Selection(p.selection),
+                                        );
+                                    }
+                                    let head = extra.byte(s.head);
+                                    if show_bars && (a..=b).contains(&head) {
+                                        let k = local(head).min(span.advances.len());
+                                        let x = left + x + span.advances[..k].iter().sum::<f32>();
+                                        let (y, h) = line_box(top + baseline, font.size);
+                                        let clip = area.intersect(table::caret_clip(
+                                            body,
+                                            sticky.as_ref(),
+                                            x,
+                                            overlay.is_some(),
+                                        ));
+                                        let upstream = md.extra_upstream(s.head, extra.revision);
+                                        let preferred = if upstream {
+                                            head == b
+                                        } else {
+                                            head != b || a == b
+                                        };
+                                        extra_bars.note(
+                                            s.head,
+                                            preferred,
+                                            Rect::new(x - 1.0, y + 1.0, 2.0, h - 2.0),
+                                            clip,
+                                        );
+                                    }
+                                }
+                            }
                             if let Some(rope) = search_source
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
@@ -902,6 +965,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                             range: (a, b),
                                             span: (c0, c1),
                                         },
+                                    );
+                                }
+                            }
+                            if let Some((extra, _, _, selections)) = touching {
+                                for s in selections.iter().filter(|s| !s.is_empty()) {
+                                    mark(
+                                        from + local(extra.byte(s.from())),
+                                        from + local(extra.byte(s.to())),
+                                        Mark::Selection(selection_color),
                                     );
                                 }
                             }
@@ -1003,13 +1075,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             None => {}
                         }
                         // 图片不占预览文字字符，按原文范围绘制选中态，覆盖层保留图片细节。
-                        if let Some((a, b)) = live_selection
-                            && let Some((_, start)) = spot
+                        if let Some((_, start)) = spot
                             && let Some(end) = source_end
                             && let Some(range) = laid.ranges.get(i)
                             && start < end
-                            && a < range.start + *end as usize
-                            && range.start + (*start as usize) < b
+                            && selected_bytes(
+                                range.start + *start as usize,
+                                range.start + *end as usize,
+                            )
                             && visible.w > 0.0
                             && visible.h > 0.0
                         {
@@ -1108,7 +1181,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let selected = selected_rule
                             .as_ref()
                             .is_some_and(|rule| rule.start == source)
-                            || live_selection.is_some_and(|(a, b)| a <= source && source < b);
+                            || selected_bytes(source, source + 1);
                         if selected
                             && let Some(Item::Fill { rect: line, .. }) =
                                 k.checked_sub(1).and_then(|k| block.items.get(k))
@@ -1303,6 +1376,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             }
         }
     }
+    extra_bars.draw(frame, ColorKey::MarkdownCaret.get(p));
     if let Some(trace) = &mut trace {
         trace.mark(Phase::PreviewBody);
     }

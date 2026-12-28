@@ -455,6 +455,7 @@ impl SettingsPage {
                     t!("settings-group-writing"),
                     vec![
                         S::MarkdownDrag,
+                        S::MarkdownMultiCursor,
                         S::MarkdownShortcuts,
                         S::MarkdownFocus,
                         S::MarkdownTypewriter,
@@ -856,6 +857,7 @@ impl Setting {
             | S::MarkdownFrontVertical
             | S::MarkdownNumberHeadings
             | S::MarkdownSourceLineNumbers
+            | S::MarkdownMultiCursor
             | S::MarkdownDrag => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
                 SettingsPage::Markdown

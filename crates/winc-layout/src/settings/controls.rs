@@ -226,6 +226,7 @@ impl Setting {
             | Setting::MarkdownFitTables
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownSourceLineNumbers
+            | Setting::MarkdownMultiCursor
             | Setting::MarkdownStrictBreaks
             | Setting::MarkdownFrontVertical
             | Setting::MarkdownNumberHeadings

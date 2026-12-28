@@ -7,7 +7,7 @@ use winc_preview::markdown::Block;
 
 impl App {
     /// 当前源码行上的真实分隔线标记，排除换行以及引用、列表等外围标记。
-    fn markdown_rule_at(&self, source: usize) -> Option<Range<usize>> {
+    pub(super) fn markdown_rule_at(&self, source: usize) -> Option<Range<usize>> {
         if !self.markdown_live() {
             return None;
         }

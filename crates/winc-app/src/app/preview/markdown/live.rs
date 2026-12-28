@@ -50,6 +50,10 @@ impl App {
         // Windows 上以左 `Ctrl`+`Alt` 输入字符时 `cmd` 已为假，这时的 `Alt` 属于字符输入（见 `App::types_altgr`）。
         let alt = self.pointer.modifiers.alt_key()
             && !(cfg!(windows) && !cmd && self.pointer.modifiers.control_key());
+        // 多光标编辑只走整组事务，不能由单光标的表格、列表或分隔线命令接管。
+        if self.editor.active().is_some_and(|doc| doc.has_cursors()) {
+            return !cmd && !alt && self.live_cursor_key(key, area.h);
+        }
         // 刚打开预览尚未点击或输入进入编辑态时，方向键、翻页键与 Home/End 直接按当前视口滚动，
         // 不显示光标也不展开 Markdown 源码。
         if !self.live_editing()
@@ -129,7 +133,7 @@ impl App {
 
     /// 命令回车是否有 Markdown 专用含义，供通用插行快捷键让出给原有的按键处理。
     pub(in crate::app) fn live_command_enter_available(&self) -> bool {
-        if !self.markdown_live() {
+        if !self.markdown_live() || self.editor.active().is_some_and(|doc| doc.has_cursors()) {
             return false;
         }
         if self.live_fenced().is_some_and(|fenced| fenced.closed) {
@@ -189,6 +193,9 @@ impl App {
     pub(crate) fn live_table_tool(&mut self, op: &str) -> bool {
         use winc_preview::markdown::Align;
         use winc_preview::markdown::cells::{self, Change};
+        if self.editor.active().is_some_and(|doc| doc.has_cursors()) {
+            return false;
+        }
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
         };
@@ -1935,6 +1942,9 @@ impl App {
     /// 只处理一行之内的单个选区；选区跨行、有多个光标、或光标位于代码块、公式等按原文显示的
     /// 块中时不修改。只有光标时，取消格式可覆盖同一段落内跨行的完整格式片段。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
+        if self.editor.active().is_some_and(|doc| doc.has_cursors()) {
+            return;
+        }
         self.parse_markdown_inline();
         if let Some(gaps) = self.live_blank_gaps() {
             self.with_live_gaps(gaps, |app| {

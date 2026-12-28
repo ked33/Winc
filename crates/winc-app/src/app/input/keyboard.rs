@@ -404,7 +404,9 @@ impl App {
 
     /// 光标是否位于可直接编辑的 Markdown 表格中；其结构操作与普通文本插行互斥。
     pub(in crate::app) fn markdown_table_context(&self) -> bool {
-        self.markdown_live() && self.live_leaf().is_some_and(|leaf| leaf.table)
+        self.markdown_live()
+            && !self.editor.active().is_some_and(|doc| doc.has_cursors())
+            && self.live_leaf().is_some_and(|leaf| leaf.table)
     }
 
     /// 按键 `event` 不含修饰键时输入的字符，快捷键和输入框里的组合键（Ctrl+V 等）按它识别；

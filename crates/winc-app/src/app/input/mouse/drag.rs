@@ -945,6 +945,11 @@ impl App {
     /// 时结束拖动：拖动记下的偏移已不对应现在的文本，继续使用会选中无关的一段。
     /// 列选择还需检查可见行布局，窗口宽度或折叠变化时不沿用旧的显示行号。
     pub(in crate::app) fn end_stale_text_drag(&mut self) {
+        if self.pointer.drag == Drag::MarkdownText && self.live_drag_stale() {
+            self.end_pointer_drag();
+            self.update_cursor_icon();
+            return;
+        }
         let now = self.editor.active().map(|d| (d.id, d.revision));
         let same_layout = match self.pointer.drag {
             Drag::Columns { generation, .. } | Drag::ColumnClick { generation, .. } => self
@@ -979,6 +984,12 @@ impl App {
         }
         if self.pointer.drag == Drag::MarkdownBlock {
             return self.markdown_drag_autoscrolling();
+        }
+        if self.pointer.drag == Drag::MarkdownText && self.markdown_live() {
+            let md = &self.preview.markdown;
+            let y = self.pointer.mouse.1;
+            return (y < md.area.y && md.scroll() > 0.0)
+                || (y > md.area.bottom() && md.scroll() < md.max_scroll());
         }
         if self.diff_drag_autoscrolling() {
             return true;

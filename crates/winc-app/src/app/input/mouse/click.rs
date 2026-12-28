@@ -435,6 +435,15 @@ impl App {
             return;
         }
 
+        if button == MouseButton::Middle
+            && !self.middle_button_autoscroll()
+            && self.markdown_multi_cursor_on()
+            && self.markdown_live()
+            && matches!(self.target_at(x, y), Target::MarkdownText(_))
+        {
+            self.start_preview_columns(x, y);
+            return;
+        }
         // 关闭中键自动滚动时，文字上的中键拖动仍进行列选择，效果等同于 `⇧⌥` 拖动。
         if button == MouseButton::Middle
             && !self.middle_button_autoscroll()

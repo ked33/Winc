@@ -337,6 +337,8 @@ pub struct Config {
     pub markdown_line_numbers: Option<bool>,
     /// Markdown 可编辑预览左侧是否显示原文行号，默认为否。
     pub markdown_source_line_numbers: Option<bool>,
+    /// Markdown 可编辑预览是否支持多光标和列选择，默认开启。
+    pub markdown_multi_cursor: Option<bool>,
     /// Markdown 预览右侧是否显示结构缩略图，默认为否；与编辑区缩略图独立。
     pub markdown_minimap: Option<bool>,
     /// Markdown 预览左侧是否显示可悬停展开或固定的浮动大纲，默认为否；与侧栏大纲独立。

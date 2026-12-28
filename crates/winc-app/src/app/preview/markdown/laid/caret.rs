@@ -214,6 +214,15 @@ pub(super) fn hit_in(laid: &Laid, x: f32, y: f32) -> Option<Hit> {
 /// 取原文位置不超过 `source` 的最后一个字之前；落在标记里（`**`、链接地址）时就是标记前面
 /// 那个字之后。
 pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
+    point_with_affinity(laid, source, laid.upstream.get() == Some(source))
+}
+
+/// 副光标的折行方向独立于主光标的单点缓存。
+pub(in crate::app::preview::markdown) fn point_with_affinity(
+    laid: &Laid,
+    source: usize,
+    upstream: bool,
+) -> Option<Point> {
     // 脚注排在最后，原文范围不按先后，从后往前找第一个包含它的块。
     let block = laid
         .ranges
@@ -226,7 +235,6 @@ pub(crate) fn point_of(laid: &Laid, source: usize) -> Option<Point> {
         .live
         .as_ref()
         .filter(|key| key.0 == block && key.3 == Some(source));
-    let upstream = laid.upstream.get() == Some(source);
     let source = source - laid.ranges[block].start;
     // 隐藏的单元格前缀没有文字项，光标应停在该格开头，避免落在前一格的末尾。
     let source = live

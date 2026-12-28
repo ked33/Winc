@@ -634,6 +634,9 @@ impl App {
             && doc.preview_kind() == Some(PreviewKind::Markdown)
             && doc.edits_text()
             && doc.readonly_reason().is_none();
+        if old != mode {
+            self.reset_preview_columns();
+        }
         // 源码与排版预览使用不同坐标系，切换时不从旧视图的光标位置滑入。
         self.caret_hidden();
         // 换了显示方式，键盘先回到文字（只看预览时原本就对着预览）。

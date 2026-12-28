@@ -1042,6 +1042,10 @@ impl App {
     /// 处理可编辑预览上的鼠标按下：将文档的光标放到点中的字上；双击选中一个词，三击选中
     /// 原文的一行，按住 ⇧ 时将选区扩展到该处。
     pub(super) fn click_live(&mut self, x: f32, y: f32) {
+        self.click_live_button(x, y, false);
+    }
+
+    pub(super) fn click_live_button(&mut self, x: f32, y: f32, middle: bool) {
         if laid::contents_at(self, x, y) {
             return;
         }
@@ -1056,6 +1060,14 @@ impl App {
             .live_layout_leaf()
             .map(|leaf| leaf.at)
             .filter(|_| editing && !rendered_table);
+        let keys = self.pointer.modifiers;
+        if self.markdown_multi_cursor_on()
+            && (middle || self.multi_cursor_mouse_modifier() || keys.shift_key() && keys.alt_key())
+        {
+            self.press_live_cursors((x, y), middle, before, layout_before);
+            return;
+        }
+        self.preview.markdown.multi = Default::default();
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
         self.preview.markdown.goal = None;
@@ -1139,7 +1151,7 @@ impl App {
     }
 
     /// 一行可见正文的原文范围（字符偏移），保留行尾换行，跳过列表或引用的隐藏标记。
-    fn live_line_span(&self, source: usize) -> Option<(usize, usize)> {
+    pub(super) fn live_line_span(&self, source: usize) -> Option<(usize, usize)> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         let line = rope.byte_to_line(source.min(rope.len_bytes()));
@@ -1153,6 +1165,9 @@ impl App {
         let Some(drag) = self.preview.markdown.live_drag else {
             return;
         };
+        if self.drag_live_columns(x, y) {
+            return;
+        }
         let origin = drag.origin;
         let Some(source) = crate::app::preview::markdown::laid::source_at(self, x, y) else {
             return;
@@ -1176,7 +1191,7 @@ impl App {
             return;
         }
         self.preview.markdown.line_end = upstream.then_some((pos, doc.revision));
-        doc.selection = match drag.mode {
+        let selection = match drag.mode {
             // 从结构选区开始拖动时保留整条分隔线，普通点光标的两端相同。
             LiveDragMode::Character if pos < origin.0 => winc_core::Selection::new(origin.1, pos),
             LiveDragMode::Character => winc_core::Selection::new(origin.0, pos.max(origin.1)),
@@ -1199,6 +1214,7 @@ impl App {
                 }
             }
         };
+        self.preview.markdown.apply_live_drag(doc, selection);
         self.reset_blink();
     }
 
@@ -1210,12 +1226,18 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
+        if !self.markdown_multi_cursor_on()
+            && self.editor.active().is_some_and(|doc| doc.has_cursors())
+        {
+            self.sync_preview_cursors();
+        }
         let (Some(source), Some(doc)) = (self.live_caret_source(), self.editor.active()) else {
             return false;
         };
         let now = (doc.id, source, doc.revision);
         let md = &mut self.preview.markdown;
-        if md.align == Some((doc.id, ModeAlignment::Caret))
+        if doc.has_cursors()
+            || md.align == Some((doc.id, ModeAlignment::Caret))
             || md.followed.is_some_and(|f| f.0 == doc.id && f != now)
         {
             md.editing = Some(doc.id);

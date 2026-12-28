@@ -100,6 +100,7 @@ impl App {
             Setting::MarkdownFitTables => self.config.markdown_fit_tables != Some(false),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownSourceLineNumbers => self.markdown_source_line_numbers_on(),
+            Setting::MarkdownMultiCursor => self.markdown_multi_cursor_on(),
             Setting::MarkdownMinimap => self.config.markdown_minimap == Some(true),
             Setting::MarkdownToc => self.markdown_toc_on(),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
@@ -337,6 +338,10 @@ impl App {
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownSourceLineNumbers => {
                 self.config.markdown_source_line_numbers = Some(on)
+            }
+            Setting::MarkdownMultiCursor => {
+                self.config.markdown_multi_cursor = Some(on);
+                self.sync_preview_cursors();
             }
             Setting::MarkdownMinimap => self.config.markdown_minimap = Some(on),
             Setting::MarkdownToc => {

@@ -420,6 +420,25 @@ fn markdown_stop_offscreen_layout_is_opt_in_and_round_trips() {
     assert!(!problems.is_empty());
 }
 
+#[test]
+fn markdown_multi_cursor_round_trips_and_resets_to_default() {
+    let default = Config::default();
+    assert_eq!(default.markdown_multi_cursor, None);
+    assert!(!default.to_json().contains("multiCursor"));
+    for enabled in [true, false] {
+        let source = format!(r#"{{"markdown":{{"multiCursor":{enabled}}}}}"#);
+        let (mut config, problems) = Config::parse(&source);
+        assert!(problems.is_empty());
+        assert_eq!(config.markdown_multi_cursor, Some(enabled));
+        assert!(config.is_set("markdown.multiCursor"));
+        let (restored, problems) = Config::parse(&config.to_json());
+        assert!(problems.is_empty());
+        assert_eq!(restored, config);
+        config.unset("markdown.multiCursor");
+        assert_eq!(config.markdown_multi_cursor, None);
+    }
+}
+
 /// 预览诊断默认不保存，显式开关按布尔值校验，写回与恢复默认保留其语义。
 #[test]
 fn markdown_diagnostics_is_opt_in_and_round_trips() {
@@ -926,6 +945,7 @@ fn round_trips_through_json() {
         markdown_font_weight: Some(550),
         markdown_line_numbers: Some(false),
         markdown_source_line_numbers: Some(true),
+        markdown_multi_cursor: Some(false),
         markdown_minimap: Some(true),
         markdown_toc: Some(true),
         markdown_strict_breaks: Some(true),

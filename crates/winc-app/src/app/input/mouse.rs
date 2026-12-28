@@ -512,6 +512,9 @@ impl App {
 
     /// 同时结束指针和页面上的滑钮拖动。
     pub(in crate::app) fn end_pointer_drag(&mut self) {
+        if self.pointer.drag == Drag::MarkdownText && self.markdown_live() {
+            self.finish_live_drag();
+        }
         self.remember_dragged_size();
         if let Drag::PageSlider { doc, .. } = self.pointer.drag
             && let Some(page) = self.plugin_page_mut(doc)

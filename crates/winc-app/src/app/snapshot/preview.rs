@@ -21,6 +21,7 @@ mod cache;
 mod code_fold;
 mod code_language;
 mod copy_plain;
+mod cursors;
 mod data_images;
 mod drag;
 mod drag_drop;
