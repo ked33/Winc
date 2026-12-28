@@ -310,6 +310,7 @@ impl Document {
                 selection: v.selection,
                 goal_cell: v.goal_cell,
                 scroll: v.scroll,
+                word_wrap_override: v.word_wrap_override,
                 mapped: self.hex.as_ref().and(v.mapped),
                 scroll_x: v.scroll_x,
                 ..View::default()

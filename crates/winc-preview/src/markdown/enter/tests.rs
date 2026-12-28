@@ -156,7 +156,7 @@ fn enter_after_a_fence_closes_it() {
     assert_eq!(close("$$", &["x^2", "$$"]), None);
     assert_eq!(close("`` `a` ``", &[]), None);
     assert_eq!(close("正文", &[]), None);
-    assert_eq!(fence("```", "x", std::iter::empty()), None);
+    assert_eq!(fence("```", "x", std::iter::empty::<&str>()), None);
 }
 
 #[test]

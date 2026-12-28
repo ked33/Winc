@@ -248,6 +248,8 @@ impl Builder<'_> {
                             range: self.start..self.end,
                             prose: false,
                             table: false,
+                            code: true,
+                            html: false,
                         });
                         self.cursor = self.end;
                         let map = std::mem::take(&mut self.code_map);

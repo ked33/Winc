@@ -501,7 +501,7 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 /// 图片过大、无法识别格式或解码失败时返回原因。
 pub fn load_bytes_within(bytes: &[u8], max_pixels: u64) -> Result<Picture, String> {
     check_header(bytes, max_pixels)?;
-    load_bytes(bytes)
+    load_bytes(bytes).map_err(Into::into)
 }
 
 /// 在分配像素缓冲区前核对图片尺寸。

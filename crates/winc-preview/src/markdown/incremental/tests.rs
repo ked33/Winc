@@ -106,7 +106,11 @@ fn building_contents_also_counts_against_the_local_budget() {
     let slice = |range: Range<usize>| next[range].to_owned();
     let mut parsed = parse(doc);
     let window = "# 标题x\n\n".len();
-    assert!(!parsed.reparse_local((old, new), (next.len(), window), line_of_byte, slice));
+    assert!(
+        parsed
+            .reparse_local((old, new), (next.len(), window), line_of_byte, slice)
+            .is_none()
+    );
     assert_eq!(parsed, parse(doc));
 }
 

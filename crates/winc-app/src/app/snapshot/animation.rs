@@ -135,7 +135,7 @@ fn places_popup_slides_in_and_fades_out() {
     app.open_path(&dir.join("lib/util.py"));
     app.select(5, 5);
     app.go_to_definition();
-    assert!(app.overlays.picker.open && app.overlays.picker.places.is_some());
+    assert!(app.overlays.picker.open && app.overlays.picker.places().is_some());
     paint(&mut app);
     let card = app.layout.picker;
     let (popup_bg, editor_bg) = (app.palette.popup_bg, app.palette.editor_bg);
@@ -159,7 +159,7 @@ fn places_popup_slides_in_and_fades_out() {
 
     // 关闭后按关闭时刻的状态淡出：淡出一半时仍然可见，结束后清除。
     let ghost = PlacesGhost {
-        places: app.overlays.picker.places.clone().unwrap(),
+        places: app.overlays.picker.places().cloned().unwrap(),
         hits: app.overlays.picker.hits.clone(),
         selected: app.overlays.picker.selected,
         scroll: app.overlays.picker.scroll,

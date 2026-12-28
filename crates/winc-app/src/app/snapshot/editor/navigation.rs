@@ -99,7 +99,7 @@ fn go_to_definition_tries_this_file_then_the_project() {
     // 光标已在定义处：改为列出用法（全字匹配，不含定义本身），可以筛选，回车跳转并选中名字。
     app.go_to_definition();
     assert!(app.overlays.picker.open);
-    let places = app.overlays.picker.places.clone().unwrap();
+    let places = app.overlays.picker.places().cloned().unwrap();
     assert_eq!(places.kind, PlacesKind::Usages);
     let listed: Vec<(&str, usize)> = places
         .items
@@ -130,14 +130,14 @@ fn go_to_definition_tries_this_file_then_the_project() {
     caret_on(&mut app, "load", 0);
     app.go_to_definition();
     assert!(app.overlays.picker.open);
-    let places = app.overlays.picker.places.clone().unwrap();
+    let places = app.overlays.picker.places().cloned().unwrap();
     let listed: Vec<&str> = places.items.iter().map(|p| p.relative.as_str()).collect();
     assert_eq!(listed, ["lib/other.py", "lib/util.py"]);
     app.overlays.picker.input.set_text("util");
     app.picker_refresh();
     assert_eq!(app.overlays.picker.hits, [1]);
     app.picker_accept();
-    assert!(!app.overlays.picker.open && app.overlays.picker.places.is_none());
+    assert!(!app.overlays.picker.open && app.overlays.picker.places().is_none());
     assert_eq!(active_name(&app), "util.py");
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.text().pos_to_line_col(doc.selection.from()), (3, 4));
@@ -185,7 +185,7 @@ fn c_macro_calls_jump_to_the_header_and_remain_in_references() {
     assert_eq!(selected_text(&app), "each_index");
 
     app.go_to_definition();
-    let places = app.overlays.picker.places.as_ref().unwrap();
+    let places = app.overlays.picker.places().unwrap();
     assert_eq!(places.kind, PlacesKind::Usages);
     let listed: Vec<_> = places
         .items
@@ -261,7 +261,7 @@ fn usages_skip_other_definitions_comments_and_unrelated_files() {
     caret_on(&mut app, "Item0", 0);
     app.go_to_definition();
     assert!(app.overlays.picker.open);
-    let places = app.overlays.picker.places.clone().unwrap();
+    let places = app.overlays.picker.places().cloned().unwrap();
     assert_eq!(places.kind, PlacesKind::Usages);
     let listed: Vec<(&str, usize)> = places
         .items
@@ -1018,7 +1018,7 @@ fn places_popup_hangs_next_to_the_name() {
     caret_on(&mut app, "load", 0);
     app.go_to_definition();
     paint(&mut app);
-    assert!(app.overlays.picker.places.is_some());
+    assert!(app.overlays.picker.places().is_some());
     let line_h = app.fonts.line_height;
     let doc = app.editor.active().unwrap();
     let (line, _) = doc.text().pos_to_line_col(doc.selection.head);
@@ -1074,7 +1074,7 @@ fn places_popup_scrolls_by_whole_rows() {
     app.open_path(&dir.join("lib/util.py"));
     app.select(5, 5);
     app.go_to_definition();
-    assert!(app.overlays.picker.open && app.overlays.picker.places.is_some());
+    assert!(app.overlays.picker.open && app.overlays.picker.places().is_some());
     paint(&mut app);
     let card = app.layout.picker;
     app.on_mouse_move(card.x + 100.0, card.y + card.h / 2.0);

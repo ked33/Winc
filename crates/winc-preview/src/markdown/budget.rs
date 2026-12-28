@@ -141,7 +141,7 @@ fn inline(i: &Inline) -> usize {
                 image.url.capacity()
                     + image.alt.capacity()
                     + image.title.as_ref().map_or(0, String::capacity)
-                    + image.dark.as_ref().map_or(0, String::capacity)
+                    + image.dark.as_ref().map_or(0, |url| url.capacity())
             })
             .sum::<usize>()
 }

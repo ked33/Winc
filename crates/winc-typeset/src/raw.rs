@@ -134,46 +134,6 @@ impl Cx<'_, '_> {
             })
     }
 
-    /// 返回光标所在的表格（`rows` 是解析出的各行）里光标所在的单元格。
-    ///
-    /// 按现在的原文切分（见 `winc_preview::markdown::cells`）；光标在表头下面那一行上、原文的
-    /// 行数或列数与解析结果对不上（加了一行、一列还没解析）时为 `None`，整张表显示原文。
-    pub(super) fn live_cell(&self, rows: &[Vec<Inline>]) -> Option<LiveCell> {
-        use winc_preview::markdown::cells;
-        let raw = self.raw.as_ref()?;
-        let text = raw.block.get(raw.leaf.clone())?;
-        let delimiter = text
-            .split('\n')
-            .nth(1)
-            .filter(|line| cells::is_delimiter(line))?;
-        let table_cols = cells::raw_count(delimiter);
-        let mut start = raw.leaf.start;
-        let mut row = 0;
-        let mut found = None;
-        for (i, line) in text.split('\n').enumerate() {
-            let end = start + line.len();
-            let here = (start..=end).contains(&raw.caret);
-            if i == 1 {
-                if here {
-                    return None;
-                }
-            } else if !cells::is_blank(line) {
-                if here {
-                    let cells = cells::cells_for_cols(line, table_cols);
-                    let col = cells
-                        .iter()
-                        .position(|c| raw.caret - start <= c.segment.end)?;
-                    let segment = &cells[col].segment;
-                    found = Some((row, col, start + segment.start..start + segment.end));
-                }
-                row += 1;
-            }
-            start = end + 1;
-        }
-        let (r, c, range) = found?;
-        (row == rows.len() && c < rows[r].len()).then_some((r, c, range))
-    }
-
     /// 排版光标所在叶子块的原文。
     ///
     /// 公式和 mermaid 图的下方另外绘制渲染结果，编辑时可以直接查看效果。
@@ -495,6 +455,12 @@ impl Raw {
         let Some(text) = self.block.get(self.leaf.clone()) else {
             return CellState::Source;
         };
+        let table_cols = text
+            .split('\n')
+            .nth(1)
+            .map(cells::unquote)
+            .filter(|line| cells::is_delimiter(line))
+            .map_or(0, cells::raw_count);
         let mut start = self.leaf.start;
         let mut row = 0;
         let mut found = None;
@@ -531,7 +497,7 @@ impl Raw {
                 }
             } else if !line.trim().is_empty() {
                 if here {
-                    let cells = cells::cells(line);
+                    let cells = cells::cells_for_cols(line, table_cols);
                     let Some(col) = cells
                         .iter()
                         .position(|c| self.caret - content_start <= c.segment.end)
@@ -554,7 +520,7 @@ impl Raw {
             match (lines.next(), lines.next().map(cells::unquote)) {
                 (Some(header), Some(delimiter)) => {
                     cells::is_delimiter(delimiter)
-                        && cells::cells(header).len() == cells::cells(delimiter).len()
+                        && cells::cells_for_cols(header, table_cols).len() == table_cols
                 }
                 _ => false,
             }

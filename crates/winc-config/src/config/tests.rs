@@ -1016,6 +1016,7 @@ fn round_trips_through_json() {
         remote_hosts: BTreeMap::from([(
             "devbox".to_owned(),
             RemoteHost {
+                watch: Some(true),
                 lsp_commands: BTreeMap::from([
                     ("python".to_owned(), vec!["ty server".to_owned().into()]),
                     ("javascript".to_owned(), Vec::new()),

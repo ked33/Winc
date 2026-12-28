@@ -177,7 +177,6 @@ impl App {
             self.terminal_dragging(false);
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
-            self.remember_panel_width();
             self.remember_sidebar_visibility();
         }
         if matches!(self.pointer.drag, Drag::OutlineDivider { .. }) {

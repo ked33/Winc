@@ -494,8 +494,10 @@ fn strict_soft_breaks_join_lines() {
     let edited = (0..5, 0..3);
     let line_of = |b: usize| next[..b].matches('\n').count();
     assert!(
-        local.reparse_local(edited, (next.len(), usize::MAX), line_of, |r| next[r]
-            .to_owned())
+        local
+            .reparse_local(edited, (next.len(), usize::MAX), line_of, |r| next[r]
+                .to_owned())
+            .is_some()
     );
     assert_eq!(local, parse_with(&next, SoftBreaks::Joined));
 }

@@ -255,7 +255,7 @@ fn a_missing_worktree_is_cleaned_up_from_its_menu() {
     app.git_refresh();
     app.run_action(Action::ShowCommit);
     app.open_places(false);
-    let rows = app.overlays.picker.location_rows.clone().unwrap();
+    let rows = app.overlays.picker.location_rows().cloned().unwrap();
     app.overlays.picker.selected = rows.iter().position(|place| place.missing).unwrap();
     paint(&mut app);
     let more = PickerPart::More(app.overlays.picker.selected);
@@ -374,14 +374,14 @@ fn submodule_worktrees_are_listed_and_placed_beside_the_superproject() {
     // 工作树选择器列出两个，当前的是子模块的目录；仓库选择器里子模块一行也指向它。
     app.run_action(Action::ShowCommit);
     app.open_places(false);
-    let rows = app.overlays.picker.location_rows.clone().unwrap();
+    let rows = app.overlays.picker.location_rows().cloned().unwrap();
     let current: Vec<&Path> = (rows.iter().filter(|r| r.current))
         .map(|r| r.path.as_path())
         .collect();
     assert_eq!((rows.len(), current), (2, vec![s1.as_path()]));
     app.close_picker();
     app.open_places(true);
-    let rows = app.overlays.picker.location_rows.clone().unwrap();
+    let rows = app.overlays.picker.location_rows().cloned().unwrap();
     assert!(rows.iter().any(|r| r.current && r.path == s1));
     assert!(
         rows.iter()

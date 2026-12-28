@@ -1384,11 +1384,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .and_then(|source| {
             let in_preedit =
                 composing.and_then(|(k, count)| preedit_point(&laid, source, k, count));
-            let (x, y, h) = (in_preedit.or_else(|| laid.caret_point(source))).unwrap_or((
-                0.0,
-                pad,
-                (key.base * 0.85 * 1.4).round(),
-            ));
+            let (x, y, h) = in_preedit
+                .or_else(|| laid.caret_point(source))
+                .or_else(|| {
+                    laid.ranges
+                        .first()
+                        .is_none_or(|r| source < r.start)
+                        .then_some((0., pad, (key.base * 0.85 * 1.4).round()))
+                })?;
             let shift = motion.as_ref().map_or(0.0, |m| {
                 let Some(b) = laid
                     .ranges
@@ -1829,7 +1832,10 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, indica
             let title = heading_title(title.as_ref());
             depth(*level) * TOC_INDENT + frame.measure(Font::ui(size), &title)
         });
-        toc_natural_width(widths, inner)
+        app.markdown_toc_width().filter(|_| stays).map_or_else(
+            || toc_natural_width(widths, inner),
+            |w| w.clamp(TOC_PINNED_MIN, TOC_PINNED_MAX),
+        )
     });
     // 钉住的程度：0 是鼠标停留展开的样子（卡片盖在指示条上），1 是钉住常驻的样子（靠着正文、
     // 没有卡片的底色和边框）。钉住、取消钉住时在两者之间过渡。
@@ -2010,6 +2016,29 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, body: Rect, indica
             };
             let dash = Rect::new(card.x + dash_x, mid - thick / 2.0, len, thick);
             frame.rect_clipped(dash, thick / 2.0, color, area);
+        }
+        // 卡片的内边距也算在内：鼠标经过行与行之外的地方时列表不收起。
+        if stays && pinning >= 1.0 {
+            let dragging = app.dragging_markdown_toc();
+            let div_hover = app.pointer.hover == Hover::MarkdownToc(TocTarget::Divider);
+            let (line_w, line_color) = if dragging {
+                (2.0, p.accent.alpha(0.75))
+            } else if div_hover {
+                (1.5, p.accent.alpha(0.55))
+            } else {
+                (1.0, p.border.alpha(0.45))
+            };
+            let line_x = (card.right() - line_w / 2.0).round();
+            frame.rect_clipped(
+                Rect::new(line_x, area.y, line_w, area.h),
+                0.0,
+                line_color,
+                area,
+            );
+            hits.push((
+                Rect::new(card.right() - 4.0, area.y, 8.0, area.h),
+                TocTarget::Divider,
+            ));
         }
         // 卡片的内边距也算在内：鼠标经过行与行之外的地方时列表不收起。
         if live {

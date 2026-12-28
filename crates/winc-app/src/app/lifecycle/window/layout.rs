@@ -171,7 +171,6 @@ impl App {
         self.place_plugin_buttons();
         self.place_preview_button();
         self.place_bar_buttons();
-        self.place_plugin_buttons();
         self.place_wrapped_tabs(tab_area);
         self.place_split();
         self.place_preview_page();

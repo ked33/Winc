@@ -110,7 +110,6 @@ fn sample() -> State {
                 folder: PathBuf::from("/a/项目"),
                 pinned: vec![],
                 outline_open: true,
-                outline_height: 220.0,
                 tabs: vec![
                     Tab::File(PathBuf::from("/a/项目/main.rs")),
                     Tab::Untitled("untitled-1f".into()),
@@ -131,9 +130,6 @@ fn sample() -> State {
                     outputs: vec!["19a2f-3c-0".into(), String::new()],
                     active: 1,
                     open: true,
-                    height: 320.0,
-                    width: 0.0,
-                    list_width: 0.0,
                     maximized: true,
                     other_open: true,
                     other_maximized: false,
@@ -217,15 +213,12 @@ fn sample() -> State {
                         maximized: false,
                         shown: Some(AuxKind::Outline),
                     },
-                    height: 240.0,
-                    width: 380.0,
                 }),
             },
             Session {
                 folder: PathBuf::from("/b"),
                 pinned: vec![],
                 outline_open: false,
-                outline_height: 0.0,
                 tabs: vec![Tab::File(PathBuf::from("/b/x"))],
                 active: None,
                 bookmarks: Vec::new(),
@@ -285,7 +278,12 @@ fn sample() -> State {
         panel_width: Some(360.0),
         sidebar_visible: Some(false),
         outline_open: true,
-        outline_height: Some(288.0),
+        panel_sizes: PanelSizes {
+            outline: 288.,
+            terminal_height: 320.,
+            terminal_width: 380.,
+            terminal_list: 240.,
+        },
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),
@@ -338,18 +336,21 @@ fn sidebar_layout_defaults_and_invalid_sizes_are_tolerated() {
     let old = State::parse("{}");
     assert_eq!(old.sidebar_visible, None);
     assert!(!old.outline_open);
-    assert_eq!(old.outline_height, None);
+    assert_eq!(old.panel_sizes.outline, 0.);
     for value in ["null", "false", "\"wide\"", "0", "-12", "1e100"] {
         let json = format!("{{\"panelWidth\":{value},\"outlineHeight\":{value}}}");
         let state = State::parse(&json);
         assert_eq!(state.panel_width, None, "{json}");
-        assert_eq!(state.outline_height, None, "{json}");
+        assert_eq!(state.panel_sizes.outline, 0., "{json}");
     }
     for visible in [false, true] {
         let state = State {
             sidebar_visible: Some(visible),
             outline_open: visible,
-            outline_height: Some(300.5),
+            panel_sizes: PanelSizes {
+                outline: 300.5,
+                ..Default::default()
+            },
             ..State::default()
         };
         assert_eq!(State::parse(&state.to_json()), state);

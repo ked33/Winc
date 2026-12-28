@@ -28,6 +28,10 @@ pub struct ImageUrl {
 }
 
 impl ImageUrl {
+    pub(crate) fn capacity(&self) -> usize {
+        self.key.capacity() + self.data.as_ref().map_or(0, |source| source.uri.len())
+    }
+
     /// 文件路径、网络地址或内嵌图片的短资源键。
     pub fn as_str(&self) -> &str {
         &self.key
@@ -527,12 +531,16 @@ mod tests {
 
         let at = source.find("Zm9v").unwrap();
         let next = source.replacen("Zm9v", "YmFy", 1);
-        assert!(parsed.reparse_local(
-            (at..at + 4, at..at + 4),
-            (next.len(), usize::MAX),
-            |at| next[..at].bytes().filter(|b| *b == b'\n').count(),
-            |range| next[range].to_owned(),
-        ));
+        assert!(
+            parsed
+                .reparse_local(
+                    (at..at + 4, at..at + 4),
+                    (next.len(), usize::MAX),
+                    |at| next[..at].bytes().filter(|b| *b == b'\n').count(),
+                    |range| next[range].to_owned(),
+                )
+                .is_some()
+        );
         assert_eq!(parsed, markdown::parse(&next));
         parsed.visit_image_urls(|url| {
             assert_ne!(url, &original);
