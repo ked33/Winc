@@ -876,7 +876,7 @@ impl App {
             }
             // 添加光标可能滚动视图，按下处的行列在此之前换算。
             let columns = Self::alt_drag_selects_columns()
-                .then(|| self.line_at_units(x.max(l.text.x), y))
+                .then(|| self.visual_cell_at(x.max(l.text.x), y))
                 .flatten();
             let before = self.editor.active().map(|d| d.selections().0.len());
             self.toggle_cursor(pos);

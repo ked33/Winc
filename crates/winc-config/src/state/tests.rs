@@ -214,6 +214,7 @@ fn sample() -> State {
                         shown: Some(AuxKind::Outline),
                     },
                 }),
+                ..Session::default()
             },
             Session {
                 folder: PathBuf::from("/b"),
@@ -244,6 +245,7 @@ fn sample() -> State {
                     removed: vec![PathBuf::from("/a/项目/old")],
                 },
                 aux: None,
+                ..Session::default()
             },
         ],
         last: Some(PathBuf::from("/a/项目")),

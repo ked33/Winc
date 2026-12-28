@@ -545,10 +545,9 @@ impl App {
         self.reset_folder_browser();
         self.sync_terminal_labels();
         self.discard_debugging();
-        // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
-        self.panels.name_input = None;
-        self.bars.goto_input = None;
-        self.panels.tree.drag = None;
+        self.history.files.clear();
+        self.history.closed.clear();
+        self.jumps.navigation.clear();
         self.panels.global.engine.clear();
         self.panels.global.collapsed.clear();
         self.panels.global.selected = None;
@@ -556,6 +555,13 @@ impl App {
         self.panels.global.rebuild_rows();
         self.search_dialog.engine.clear();
         self.search_dialog.due = None;
+    }
+
+    /// 只清理与目录绑定的界面状态，跟随活动文件切换目录时保留搜索和导航历史。
+    pub(super) fn reset_folder_browser(&mut self) {
+        self.panels.name_input = None;
+        self.bars.goto_input = None;
+        self.panels.tree.drag = None;
         // Git 面板中的日志属于旧目录，与编辑区的标签一同关闭。
         self.close_panel_logs();
         // 提交视图的滚动位置、选中的文件、收起的目录是旧仓库的。
@@ -571,9 +577,6 @@ impl App {
         self.panels.tree.motion = None;
         self.panels.tree.scroll = 0.0;
         self.panels.tree.scroll_x = 0.0;
-        self.history.files.clear();
-        self.history.closed.clear();
-        self.jumps.navigation.clear();
         // 旧目录的标签都已关闭时立即解除本窗口对旧目录语言服务器的占用，不再等到空闲超时。
         if self.editor.documents.is_empty() {
             self.leave_lsp();

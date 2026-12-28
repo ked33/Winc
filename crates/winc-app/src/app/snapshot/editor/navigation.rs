@@ -1366,7 +1366,7 @@ fn searched_unavailable_commands_explain_their_requirements_without_running() {
     app.palette_accept();
     assert!(app.overlays.picker.open);
     assert_eq!(app.focus, Focus::Picker);
-    assert!(app.history.commands.is_empty());
+    assert!(app.state.recent_commands().is_empty());
     assert_eq!(app.editor.active().unwrap().id, document);
 
     app.overlays
@@ -1420,7 +1420,7 @@ fn searched_unavailable_commands_explain_their_requirements_without_running() {
     app.config.terminal_enabled = Some(true);
     app.palette_accept();
     assert!(app.overlays.picker.open);
-    assert!(app.history.commands.is_empty());
+    assert!(app.state.recent_commands().is_empty());
     assert_eq!(
         app.overlays.picker.command_reasons[app.overlays.picker.selected],
         Some(winc_i18n::t!("cmd-unavailable-terminal-enabled"))

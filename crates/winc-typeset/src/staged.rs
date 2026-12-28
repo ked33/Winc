@@ -519,7 +519,6 @@ impl ListWork {
                                 ..env
                             };
                             let indent = cx.base * 2.0;
-                            out.anchors.push((format!("fn-{label}"), y));
                             self.stack.push(Node::Finish(Finish::Footnote {
                                 label: label.clone(),
                                 x,
@@ -592,6 +591,7 @@ impl ListWork {
                         Finish::Quote(layout) => layout.finish(flow, out),
                         Finish::Details(layout) => layout.finish(flow),
                         Finish::Footnote { label, x, y, env } => {
+                            out.anchors.push((format!("fn-{label}"), y, flow.height));
                             cx.marker(
                                 &format!("{label}."),
                                 x + cx.base * 2.0 - cx.base * 0.40,

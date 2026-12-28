@@ -262,7 +262,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_linux_window_border(app: &App, frame: &mut Frame<'_>) {
     if !cfg!(target_os = "linux")
         || !app.window.controls
-        || app.is_maximized()
+        || app.window_maximized()
         || app.is_fullscreen()
     {
         return;

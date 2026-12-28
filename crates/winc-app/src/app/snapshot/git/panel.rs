@@ -115,7 +115,10 @@ fn command_palette_keeps_the_git_log_context() {
         app.palette_accept();
         assert_eq!(app.focus, origin);
         assert_ne!(app.log_view().unwrap().selected, before);
-        assert_eq!(app.history.commands[0], Action::GitGoToParentCommit);
+        assert_eq!(
+            app.state.recent_commands()[0],
+            Action::GitGoToParentCommit.id()
+        );
     }
     std::fs::remove_dir_all(root).unwrap();
 }

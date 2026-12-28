@@ -75,7 +75,7 @@ impl Cx<'_, '_> {
             line: 1.25,
             align: Align::None,
         };
-        let mut flow = match self.heading_number.take() {
+        let flow = match self.heading_number.take() {
             Some(number) => self.numbered_heading(&number, inline, x, y, width, para, out),
             None => self.flow(inline, x, y, width, para, &mut out.items),
         };
@@ -372,7 +372,7 @@ impl ClosedAround<'_> {
             Block::Quote(_, blocks) | Block::Footnote(_, blocks) => self.find_in(blocks),
             Block::List(_, items) => items.iter().any(|item| self.find_in(&item.blocks)),
             Block::Details { open, blocks, .. } => {
-                let id = toggle_key(details_id(block), self.repeat, &mut self.toggles);
+                let id = next_toggle_key(details_id(block), self.repeat, &mut self.toggles);
                 if *open == self.toggled.contains(&id) {
                     // 收起的折叠块没有排版，不含目标时其中的折叠块不计数。
                     if !block.any(self.wanted) {

@@ -226,6 +226,8 @@ impl App {
                 |session| !session.sidebar_hidden,
             )
         };
+        self.panels.tree.scans = Default::default();
+        self.code_watch_host();
         self.reset_folder_browser();
         self.apply_compact_folders();
         self.apply_tree_file_filter();

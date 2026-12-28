@@ -913,11 +913,10 @@ impl Raw {
         RawKind::Plain
     }
 
-    /// 叶子块是否包含表格本身：HTML 块，或者有表头下面那一行的表格原文。HTML 表格单元格里的
-    /// 标题、段落和代码块不包含。
+    /// 叶子块是否包含表格本身。HTML 块已在 `raw_state` 中处理，单元格内的代码块不算表格。
     fn has_table(&self) -> bool {
         let text = self.block.get(self.leaf.clone()).unwrap_or_default();
-        self.kind == RawKind::Html
+        self.table
             || (!matches!(self.guess(), RawKind::Fenced(_))
                 && (text.split('\n')).any(winc_preview::markdown::cells::is_delimiter))
     }
@@ -1556,14 +1555,18 @@ fn toggle_key(base: u64, repeat: u32, occurrence: u32) -> u64 {
     memo::key(|h| (base, repeat, occurrence).hash(h))
 }
 
+/// 排版和查找折叠块时，按相同的顺序为重复内容分配标识。
+fn next_toggle_key(base: u64, repeat: u32, toggles: &mut HashMap<u64, u32>) -> u64 {
+    let n = toggles.entry(base).or_default();
+    let id = toggle_key(base, repeat, *n);
+    *n += 1;
+    id
+}
+
 impl Cx<'_, '_> {
     /// 返回当前顶层块中内容哈希为 `base` 的折叠块、高图的开合标识（见 [`toggle_key`]）。
     pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
-        let repeat = self.repeat;
-        let n = self.toggles.entry(base).or_default();
-        let id = toggle_key(base, repeat, *n);
-        *n += 1;
-        id
+        next_toggle_key(base, self.repeat, &mut self.toggles)
     }
 }
 

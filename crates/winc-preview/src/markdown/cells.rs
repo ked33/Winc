@@ -77,6 +77,8 @@ fn cells_with(line: &str, formulas: &[Range<usize>]) -> Vec<Cell> {
         })
         .collect()
 }
+
+/// 返回行内字节偏移 `caret` 所在的单元格，光标可以紧贴分隔符。
 pub fn cell_at(line: &str, caret: usize) -> Option<Cell> {
     cells(line)
         .into_iter()
