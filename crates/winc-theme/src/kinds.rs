@@ -138,6 +138,8 @@ pub(super) const SWIFT: [u32; 2] = [0xF0845E, 0xC4441E];
 pub(super) const DART: [u32; 2] = [0x5CB8E6, 0x1A78A8];
 pub(super) const JULIA: [u32; 2] = [0x7FA8D8, 0x3B6AA0];
 pub(super) const C: [u32; 2] = [0x8FA6D6, 0x4A65A0];
+const C3: [u32; 2] = [0x8F97F0, 0x4A54C8];
+const ZIG: [u32; 2] = [0xF7A41D, 0xC4770B];
 pub(super) const DOTNET: [u32; 2] = [0x9B8BE0, 0x5A47B0];
 /// 项目文件的颜色：Winc 的蓝色。
 pub(super) const PROJECT: [u32; 2] = [0x6FA3FF, 0x1769FC];

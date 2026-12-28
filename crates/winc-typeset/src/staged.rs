@@ -1118,16 +1118,18 @@ mod tests {
                     rect: ar,
                     url: au,
                     title: atitle,
+                    occurrence: aocc,
                     text: at,
                 },
                 Item::Link {
                     rect: br,
                     url: bu,
                     title: btitle,
+                    occurrence: bocc,
                     text: bt,
                 },
             ) => {
-                assert_eq!((ar, au, at, atitle), (br, bu, bt, btitle));
+                assert_eq!((ar, au, at, atitle, aocc), (br, bu, bt, btitle, bocc));
             }
             (
                 Item::Check {

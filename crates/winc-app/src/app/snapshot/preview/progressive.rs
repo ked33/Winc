@@ -234,7 +234,7 @@ fn a_pending_anchor_survives_incomplete_layout_and_reaches_its_heading() {
     finish(&mut app);
     app.scroll_to_pending_anchor();
     assert!(app.preview.markdown.pending_anchor.is_none());
-    let top = laid::anchor_top(&app, "end-heading").unwrap();
+    let top = laid::anchor_box(&app, "end-heading").unwrap().0;
     let expected = top.min(app.preview.markdown.max_scroll());
     assert!((app.preview.markdown.scroll() - expected).abs() < 1.0);
     let _ = std::fs::remove_dir_all(&dir);
@@ -258,7 +258,7 @@ fn a_deferred_internal_footnote_jump_keeps_context_and_external_anchor_semantics
     assert!(app.preview.markdown.pending_anchor.is_some());
     finish(&mut app);
     assert!(app.preview.markdown.pending_anchor.is_none());
-    let top = laid::anchor_top(&app, "fnref-1").unwrap();
+    let top = laid::anchor_box(&app, "fnref-1").unwrap().0;
     let expected =
         (top - app.preview.markdown.area.h / 3.0).clamp(0.0, app.preview.markdown.max_scroll());
     assert!((app.preview.markdown.scroll() - expected).abs() < 1.0);

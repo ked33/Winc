@@ -1529,7 +1529,7 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
                 return None;
             }
             Some(DirEntry {
-                unsupported_text: !is_dir && !filter::supported_text_file(&name),
+                unsupported_text: kind != EntryKind::Dir && !filter::supported_text_file(&name),
                 path,
                 name,
                 kind,
@@ -1559,6 +1559,7 @@ pub fn list_dir_with(dir: &Path, listing: Listing) -> io::Result<Vec<DirEntry>> 
             }
             if is_dir {
                 entry.kind = EntryKind::Dir;
+                entry.unsupported_text = false;
             }
         }
         if let Some(meta) = meta.filter(|_| listing.metadata()) {

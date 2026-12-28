@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use cpui_render::{Color, FontKind};
 use winc_config::BADGE_COLORS;
+use winc_core::text;
 use winc_syntax::TokenKind;
 
 /// 语法色总数和十个基础色之外可单独指定的槽位数。
@@ -685,6 +686,20 @@ impl Palette {
             color_overrides: [None; colors::ColorKey::INHERITED_COUNT],
         }
     }
+}
+
+/// 徽章文字最多占用的显示列数。
+const BADGE_CELLS: usize = 2;
+
+/// 项目徽章包含项目名的首字母和最近列表为该目录选定的颜色。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectBadge {
+    /// 大写字母或数字，项目名中没有字母或数字时为「W」。
+    pub initials: String,
+    /// 徽章底色。
+    pub background: Color,
+    /// 徽章文字颜色。
+    pub text: Color,
 }
 
 impl Palette {

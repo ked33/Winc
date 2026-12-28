@@ -178,7 +178,7 @@ fn a_distant_heading_jump_finishes_without_laying_out_the_whole_document() {
     assert!(app.preview.markdown.pending_anchor.is_none());
     assert!(layout(&app).incomplete());
     assert!(layout(&app).remaining() > 0);
-    let top = laid::anchor_top(&app, "distant-heading").unwrap();
+    let top = laid::anchor_box(&app, "distant-heading").unwrap().0;
     let expected = top.min(app.preview.markdown.max_scroll());
     assert!((app.preview.markdown.scroll() - expected).abs() < 1.0);
     let _ = std::fs::remove_dir_all(&dir);

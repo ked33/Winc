@@ -50,6 +50,15 @@ fn step_font_size(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
 }
 
 /// 把字重 `current` 按 [`FONT_WEIGHT_STEP`] 调粗（`up` 为 `true`）或调细一档，限制在 `range` 内。
+fn step_weight(current: u16, up: bool, range: RangeInclusive<f32>) -> u16 {
+    let next = if up {
+        (current / FONT_WEIGHT_STEP + 1) * FONT_WEIGHT_STEP
+    } else {
+        current.saturating_sub(1) / FONT_WEIGHT_STEP * FONT_WEIGHT_STEP
+    };
+    next.clamp(*range.start() as u16, *range.end() as u16)
+}
+
 /// 按 `1 / divisions` 一档把 `current` 调大（`up` 为 `true`）或调小一档，限制在 `range` 内。
 ///
 /// 不在档位上的值移到该方向上最近的一档；按档位序号计算，避免浮点累加误差。

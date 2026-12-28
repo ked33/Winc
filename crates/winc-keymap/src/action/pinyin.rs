@@ -45,6 +45,7 @@ impl Action {
             NewFileInRoot => "zaigenmuluxinjianwenjian zgmlxjwj",
             NewWindow => "xinjianchuangkou xjck",
             ReloadFromDisk => "congcipanchongxinjiazai ccpcxjz",
+            OpenWithDefaultApp => "shiyongmorenyingyongdakai symryydk",
             OpenFile => "dakai dk",
             OpenFolder => "dakaimulu dkml",
             OpenWslFolder => "dakaiwslmulu dkwslml",
@@ -54,6 +55,9 @@ impl Action {
             RemoteConnect => "yuanchenglianjiedaosshzhuji ycljdsshzj lianjiedaosshzhuji ljdsshzj",
             RemoteDisconnect => "yuanchengduankailianjie ycdklj duankailianjie dklj",
             RemoteForwardPort => "yuanchengzhuanfaduankou yczfdk zhuanfaduankou zfdk",
+            OpenRecentFiles => {
+                "dakaizuijindewenjiansuoyougongzuoqu dkzjdwjsygzq dakaizuijindewenjian dkzjdwj"
+            }
             OpenRecent => "dakaizuijindexiangmu dkzjdxm",
             ClearRecent => "qingkongzuijinliebiao qkzjlb",
             OpenRecentFile => "dakaizuijindewenjian dkzjdwj",
@@ -62,6 +66,9 @@ impl Action {
             SaveAs => "lingcunwei lcw",
             SaveAll => "quanbubaocun qbbc",
             CloseTab => "guanbibiaoqianye gbbqy",
+            CloseTabsLeft => "guanbizuocebiaoqian gbzcbq",
+            CloseTabsRight => "guanbiyoucebiaoqian gbycbq",
+            CloseSavedTabs => "guanbiyibaocunbiaoqian gbybcbq",
             CloseOtherTabs => "guanbiqitabiaoqianye gbqtbqy",
             CloseAllTabs => "guanbisuoyoubiaoqianye gbsybqy",
             TogglePinTab => "qiehuangudingbiaoqianye qhgdbqy",
@@ -148,11 +155,33 @@ impl Action {
             MarkdownBulletList => {
                 "markdownqiehuanwuxuliebiao markdownqhwxlb qiehuanwuxuliebiao qhwxlb"
             }
+            MarkdownTaskList => {
+                "markdowncharuqiehuanrenwuliebiao markdowncrqhrwlb charuqiehuanrenwuliebiao crqhrwlb"
+            }
+            MarkdownContents => "markdowncharuwendangmulu markdowncrwdml charuwendangmulu crwdml",
+            MarkdownDivider => {
+                "markdowncharushuipingfengexian markdowncrspfgx charushuipingfengexian crspfgx"
+            }
             MarkdownToggleTask => {
                 "markdownqiehuanrenwugouxuankuang markdownqhrwgxk qiehuanrenwugouxuankuang qhrwgxk"
             }
             MarkdownCodeBlock => "markdowndaimakuai markdowndmk daimakuai dmk",
             MarkdownMathBlock => "markdowngongshikuai markdowngsk gongshikuai gsk",
+            MarkdownTableInsertRowAbove => {
+                "markdownbiaogezaishangfangcharuhang markdownbgzsfcrh zaishangfangcharuhang zsfcrh"
+            }
+            MarkdownTableInsertRowBelow => {
+                "markdownbiaogezaixiafangcharuhang markdownbgzxfcrh zaixiafangcharuhang zxfcrh"
+            }
+            MarkdownTableInsertColumnLeft => {
+                "markdownbiaogezaizuocecharulie markdownbgzzccrl zaizuocecharulie zzccrl"
+            }
+            MarkdownTableInsertColumnRight => {
+                "markdownbiaogezaiyoucecharulie markdownbgzyccrl zaiyoucecharulie zyccrl"
+            }
+            MarkdownTableDeleteRow => "markdownbiaogeshanchuhang markdownbgsch shanchuhang sch",
+            MarkdownTableDeleteColumn => "markdownbiaogeshanchulie markdownbgscl shanchulie scl",
+            MarkdownTableDelete => "markdownbiaogeshanchubiaoge markdownbgscbg shanchubiaoge scbg",
             MarkdownTable => "markdowncharubiaoge markdowncrbg charubiaoge crbg",
             MarkdownLink => "markdowncharulianjie markdowncrlj charulianjie crlj",
             MarkdownImage => "markdowncharutupian markdowncrtp charutupian crtp",
@@ -163,6 +192,7 @@ impl Action {
             MarkdownTypewriterMode => {
                 "markdownqiehuandazijimoshi markdownqhdzjms qiehuandazijimoshi qhdzjms"
             }
+            MarkdownCopyPlain => "markdownfuzhichunwenben markdownfzcwb fuzhichunwenben fzcwb",
             MarkdownPastePlain => {
                 "markdownzhantieweichunwenben markdownztwcwb zhantieweichunwenben ztwcwb"
             }
@@ -280,6 +310,12 @@ impl Action {
             ReplaceAllInFiles => "zaiwenjianzhongquanbutihuan zwjzqbth",
             NextResult => "xiayigesousuojieguo xygssjg",
             PreviousResult => "shangyigesousuojieguo sygssjg",
+            NewFolder => "wenjianshuxinjianwenjianjia wjsxjwjj xinjianwenjianjia xjwjj",
+            RefreshTree => "wenjianshushuaxin wjssx shuaxin sx",
+            CollapseTree => "wenjianshuquanbuzhedie wjsqbzd quanbuzhedie qbzd",
+            CompareSelectedFiles => {
+                "wenjianshubijiaoxuanzhongdelianggewenjian wjsbjxzdlgwj bijiaoxuanzhongdelianggewenjian bjxzdlgwj"
+            }
             RenameFile => "chongmingming cmm",
             DeleteFile => "shanchu sc",
             DeleteFilePermanently => "yongjiushanchu yjsc",
@@ -303,6 +339,8 @@ impl Action {
             ToggleAlwaysOnTop => "qiehuanchuangkouzhiding qhckzd",
             ThemeAuto => "zhutigensuixitong ztgsxt gensuixitong gsxt",
             ThemeLight => "zhutiqianse ztqs qianse qs",
+            ScrollToTop => "gundongdaodingbu gdddb",
+            ScrollToBottom => "gundongdaodibu gdddb",
             ThemeDark => "zhutishense ztss shense ss",
             ToggleStickyScroll => "qiehuannianzhigundong qhnzgd qiehuanzhanzhigundong qhzzgd",
             ToggleVimMode => "qiehuanvimmoshi qhvimms",
@@ -313,6 +351,8 @@ impl Action {
             ToggleWhitespace => "qiehuanxianshikongbaifu qhxskbf",
             LspStart => "qidongyuyanfuwuqi qdyyfwq",
             LspStop => "tingzhiyuyanfuwuqi tzyyfwq",
+            LspLog => "yuyanfuwuqichakanrizhi yyfwqckrz chakanrizhi ckrz",
+            LspProblems => "yuyanfuwuqixianshiwenti yyfwqxswt xianshiwenti xswt",
             LspRestart => "chongxinqidongyuyanfuwuqi cxqdyyfwq",
             LspNextProblem => "xiayichuwenti xycwt",
             LspPreviousProblem => "shangyichuwenti sycwt",
@@ -423,6 +463,9 @@ impl Action {
             TerminalCopy => "zhongduanfuzhi zdfz fuzhi fz",
             TerminalPaste => "zhongduanzhantie zdzt zhantie zt",
             NewTerminal => "xinjianzhongduan xjzd",
+            CloseOtherTerminals => {
+                "zhongduanguanbiqitazhongduan zdgbqtzd guanbiqitazhongduan gbqtzd"
+            }
             CloseTerminal => "zhongduanguanbibiaoqianye zdgbbqy guanbibiaoqianye gbbqy",
             NextTerminal => "zhongduanxiayigebiaoqianye zdxygbqy xiayigebiaoqianye xygbqy",
             PreviousTerminal => "zhongduanshangyigebiaoqianye zdsygbqy shangyigebiaoqianye sygbqy",

@@ -1223,7 +1223,7 @@ fn dragging_the_sidebar_closed_saves_visibility_and_the_original_width() {
 
     let mut restored = app_with(&dir, false);
     restored.state = state;
-    restored.restore_panel_width();
+    restored.restore_panel_sizes();
     restored.restore_sidebar_for_window();
     paint(&mut restored);
     assert!(!restored.panels.sidebar.visible);

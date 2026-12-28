@@ -270,19 +270,19 @@ fn typing_and_pasting_before_a_heading_adds_only_one_separator() {
 
 #[test]
 fn backspace_on_the_last_character_above_a_heading_keeps_its_position() {
-    use crate::app::preview::markdown::laid::anchor_top;
+    use crate::app::preview::markdown::laid::anchor_box;
 
     for (paragraph, ending) in [("测", "\n"), ("测", "\r\n"), ("==测==", "\n")] {
         let source = format!("{paragraph}{ending}{ending}## 标题");
         let (mut app, dir) = live_doc("md-clear-paragraph-before-heading", &source);
         put_caret(&mut app, "测", true);
         let old = with_caret(&app);
-        let top = anchor_top(&app, "标题").unwrap();
+        let bounds = anchor_box(&app, "标题").unwrap();
         press(&mut app, NamedKey::Backspace, None);
         settle(&mut app);
         let expected = format!("|{ending}## 标题");
         assert_eq!(with_caret(&app), expected);
-        assert_eq!(anchor_top(&app, "标题"), Some(top));
+        assert_eq!(anchor_box(&app, "标题"), Some(bounds));
         app.run(Command::Undo);
         assert_eq!(with_caret(&app), old);
         app.run(Command::Redo);
