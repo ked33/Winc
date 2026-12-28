@@ -79,8 +79,8 @@ fn recent_tabs_show_unsaved_dots_after_names_until_saved_or_undone() {
     app.run(Command::Insert("edit".into()));
     app.switch_tab(true);
     let layout = app.tab_switch_layout().unwrap();
-    let (hovered, _) = layout.rows().next().unwrap();
-    let (selected, _) = layout.rows().nth(1).unwrap();
+    let (selected, _) = layout.rows().next().unwrap();
+    let (hovered, _) = layout.rows().nth(1).unwrap();
     app.on_mouse_move(hovered.x + 24.0, hovered.y + hovered.h / 2.0);
     paint(&mut app);
 
@@ -117,6 +117,14 @@ fn recent_tab_hover_and_middle_close_preserve_keyboard_selection() {
     app.open_path(&dir.join("Cargo.toml"));
     app.pointer.modifiers = ModifiersState::CONTROL;
     app.switch_tab(true);
+    // 标签栏从左到右是 a、short、Cargo，快捷键仍按最近使用顺序从 Cargo 切到 short、a。
+    let rows: Vec<_> = app.editor.tabs().iter().map(|doc| doc.id).collect();
+    let list = app.tab_switch.list.as_ref().unwrap();
+    assert_eq!(list.rows, rows);
+    assert_eq!(list.selected, 1);
+    app.switch_tab(true);
+    assert_eq!(app.tab_switch.list.as_ref().unwrap().selected, 0);
+    app.switch_tab(false);
     paint(&mut app);
     let list = app.tab_switch.list.as_ref().unwrap();
     let selected = list.rows[list.selected];
@@ -141,6 +149,10 @@ fn recent_tab_hover_and_middle_close_preserve_keyboard_selection() {
     let list = app.tab_switch.list.as_ref().unwrap();
     assert_eq!(list.rows.len(), 2);
     assert_eq!(list.rows[list.selected], selected);
+    // 关闭的行也应退出快捷键循环。
+    app.switch_tab(true);
+    assert_eq!(app.tab_switch.list.as_ref().unwrap().selected, 1);
+    app.switch_tab(false);
     assert!(app.scroll.middle.is_none());
     app.pointer.modifiers = ModifiersState::empty();
     app.tab_switch_modifiers();
@@ -157,7 +169,7 @@ fn recent_tab_middle_closes_the_pointed_document_and_respects_cancel() {
     app.open_path(&dir.join("short.rs"));
     app.switch_tab(true);
     let layout = app.tab_switch_layout().unwrap();
-    let (row, _) = layout.rows().nth(1).unwrap();
+    let (row, _) = layout.rows().next().unwrap();
     app.on_mouse_move(row.x + 24.0, row.y + row.h / 2.0);
     app.on_mouse_down(MouseButton::Middle);
     app.on_mouse_up(MouseButton::Middle);
@@ -177,7 +189,7 @@ fn recent_tab_middle_close_keeps_a_shared_document_in_the_other_pane() {
     app.open_path(&dir.join("short.rs"));
     app.switch_tab(true);
     let layout = app.tab_switch_layout().unwrap();
-    let (row, _) = layout.rows().nth(1).unwrap();
+    let (row, _) = layout.rows().next().unwrap();
     app.on_mouse_move(row.x + 24.0, row.y + row.h / 2.0);
     app.on_mouse_down(MouseButton::Middle);
     app.on_mouse_up(MouseButton::Middle);
@@ -195,7 +207,9 @@ fn recent_tab_middle_close_tracks_scrolled_rows_until_empty() {
     for _ in 0..PICKER_MAX_ROWS + 2 {
         app.new_file();
     }
-    app.switch_tab(false);
+    // 从首个标签切回末尾，让列表滚动到最后一行。
+    app.activate_tab(0);
+    app.switch_tab(true);
     let layout = app.tab_switch_layout().unwrap();
     let (row, at) = layout.rows().next().unwrap();
     assert_eq!(at, 2);

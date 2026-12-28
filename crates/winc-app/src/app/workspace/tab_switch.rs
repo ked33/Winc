@@ -1,6 +1,6 @@
 //! 按最近使用的顺序切换标签页（`⌃Tab`）：按住修饰键期间显示列表，松开时切到选中的标签页。
 //!
-//! 列表只含前台窗格的标签页，按最近成为当前标签页的先后排列。从命令面板打开时没有按住的
+//! 列表只含前台窗格的标签页，按标签栏顺序排列。从命令面板打开时没有按住的
 //! 修饰键，按回车切换。
 
 use cpui_render::Rect;
@@ -29,8 +29,10 @@ pub(crate) struct TabSwitch {
 pub(crate) struct SwitchList {
     /// 打开时的顶部；连续关闭标签导致标签栏收起时，列表仍留在鼠标下面。
     top: f32,
-    /// 列出的文档，按最近使用的先后排列。
+    /// 列出的文档，按标签栏顺序排列。
     pub(crate) rows: Vec<DocumentId>,
+    /// 快捷键按最近使用顺序切换，独立于列表的显示顺序。
+    cycle: Vec<DocumentId>,
     /// 选中项在 `rows` 中的序号。
     pub(crate) selected: usize,
     /// 打开时按住的修饰键（不含 `Shift`）：全部松开时切换；没有时按回车切换。
@@ -156,34 +158,31 @@ impl App {
     /// 即切换到上一个标签页。
     pub(in crate::app) fn switch_tab(&mut self, forward: bool) {
         if let Some(list) = &mut self.tab_switch.list {
-            let n = list.rows.len();
-            list.selected = if forward {
-                (list.selected + 1) % n
-            } else {
-                (list.selected + n - 1) % n
-            };
+            let current = list.rows[list.selected];
+            let at = list.cycle.iter().position(|&id| id == current).unwrap();
+            let next = list.cycle[step(at, list.cycle.len(), forward)];
+            list.selected = list.rows.iter().position(|&id| id == next).unwrap();
             self.request_redraw();
             return;
         }
         self.track_recent_tabs();
         let recent = &self.tab_switch.recent;
         let rank = |id: &DocumentId| recent.iter().position(|r| r == id).unwrap_or(usize::MAX);
-        let mut rows: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        let rows: Vec<DocumentId> = self.editor.tabs().iter().map(|d| d.id).collect();
+        let mut cycle = rows.clone();
         // 稳定排序：没有记录的标签页保持标签栏中的顺序。
-        rows.sort_by_key(rank);
+        cycle.sort_by_key(rank);
         let n = rows.len();
         if n == 0 {
             return;
         }
-        let selected = match (forward, n) {
-            (_, 1) => 0,
-            (true, _) => 1,
-            (false, _) => n - 1,
-        };
+        let target = cycle[step(0, n, forward)];
+        let selected = rows.iter().position(|&id| id == target).unwrap();
         let held = self.pointer.modifiers - ModifiersState::SHIFT;
         self.tab_switch.list = Some(SwitchList {
             top: self.layout.editor.y + 8.0,
             rows,
+            cycle,
             selected,
             held,
         });
@@ -227,17 +226,19 @@ impl App {
 
     /// 列表打开时处理按键 `event`，返回是否已处理。
     ///
-    /// 回车切换，`Esc` 关闭；`Tab`、下方向键选向更早使用的，`Shift+Tab`、上方向键反向。其余
+    /// 回车切换，`Esc` 关闭；`Tab` 和 `Shift+Tab` 按最近使用顺序切换，上下方向键按显示顺序移动。其余
     /// 按键不交给下层，避免在选择期间改动文档。
     pub(in crate::app) fn tab_switch_key(&mut self, event: &winit::event::KeyEvent) -> bool {
-        if self.tab_switch.list.is_none() {
+        let Some(list) = &mut self.tab_switch.list else {
             return false;
-        }
+        };
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => self.close_tab_switch(),
             Key::Named(NamedKey::Enter) => self.accept_tab_switch(),
-            Key::Named(NamedKey::ArrowDown) => self.switch_tab(true),
-            Key::Named(NamedKey::ArrowUp) => self.switch_tab(false),
+            Key::Named(key @ (NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
+                list.selected = step(list.selected, list.rows.len(), *key == NamedKey::ArrowDown);
+                self.request_redraw();
+            }
             Key::Named(NamedKey::Tab) => self.switch_tab(!self.pointer.modifiers.shift_key()),
             key => {
                 if let Some(forward) = self.switch_key(key, event) {
@@ -311,6 +312,7 @@ impl App {
         }
         if let Some(list) = &mut self.tab_switch.list {
             list.rows.remove(row);
+            list.cycle.retain(|&other| other != id);
             if list.rows.is_empty() {
                 self.close_tab_switch();
                 return;
@@ -321,5 +323,13 @@ impl App {
             }
             self.request_redraw();
         }
+    }
+}
+
+fn step(index: usize, len: usize, forward: bool) -> usize {
+    if forward {
+        (index + 1) % len
+    } else {
+        (index + len - 1) % len
     }
 }
