@@ -179,7 +179,15 @@ impl App {
         } else {
             self.preview.markdown_cache.clear();
         }
+        // 源码模式会卸下预览。选区仍属于活动文档，独立于是否缓存排版；
+        // 只在同一标签的模式往返时保留，切换文档仍清空全部交互状态。
+        let list = self
+            .editor
+            .active()
+            .filter(|doc| next.or(md.doc) == Some(doc.id))
+            .and_then(|doc| md.list_scope_for(doc));
         md.reset(next);
+        md.scoped_selection = list;
         let mut outcome = if keep { "miss" } else { "disabled" };
         if keep
             && let Some(doc) = next.and_then(|id| self.editor.documents.iter().find(|d| d.id == id))

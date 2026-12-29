@@ -2080,7 +2080,7 @@ impl App {
             if center_caret {
                 md.goal = None;
                 md.line_end = None;
-                md.scoped_selection = None;
+                md.scoped_selection = md.list_scope_for(doc);
             }
         }
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {

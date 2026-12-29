@@ -30,6 +30,13 @@ pub(in crate::app) struct ScopedSelection {
     origin: Selection,
 }
 
+impl ScopedSelection {
+    fn matches(self, doc: &winc_editor::Document) -> bool {
+        (self.doc, self.revision, self.selection) == (doc.id, doc.revision, doc.selection)
+            && !doc.has_cursors()
+    }
+}
+
 /// 在首格或末格按下时记住另一格的范围，拖动期间无需反复切分表格行。
 #[derive(Clone, Copy)]
 pub(super) struct TableDrag {
@@ -38,6 +45,13 @@ pub(super) struct TableDrag {
 }
 
 impl MarkdownPreview {
+    /// 切换模式时只沿用同一文档、同一版本、同一方向的列表选区。
+    /// 反对角拖选与正对角的原文范围相同，不能只凭原文重建再次按 ⇧ 时的锚点。
+    pub(super) fn list_scope_for(&self, doc: &winc_editor::Document) -> Option<ScopedSelection> {
+        self.scoped_selection
+            .filter(|s| matches!(s.scope, Scope::List(_)) && s.matches(doc))
+    }
+
     /// 点击、拖动和键盘扩选共用原始文字位置。离开对角时恢复普通文字选区。
     pub(super) fn extend_selection(
         &mut self,
@@ -385,11 +399,7 @@ impl App {
     fn live_scoped_selection(&self) -> Option<ScopedSelection> {
         let selected = self.preview.markdown.scoped_selection?;
         let doc = self.editor.active()?;
-        ((selected.doc, selected.revision, selected.selection)
-            == (doc.id, doc.revision, doc.selection)
-            && !doc.has_cursors()
-            && self.markdown_live())
-        .then_some(selected)
+        (selected.matches(doc) && self.markdown_live()).then_some(selected)
     }
 
     fn live_document_selected(&self) -> bool {

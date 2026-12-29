@@ -1,4 +1,4 @@
-//! 把同一列表中两项之间的完整文字选区还原为带记号的原文。
+//! 把连续同级列表的完整文字选区还原为带记号的原文。
 
 use super::*;
 use winc_preview::markdown::enter;
@@ -21,31 +21,30 @@ impl MarkdownPreview {
         }
         let from = rope.char_to_byte(origin.from());
         let to = rope.char_to_byte(origin.to());
-        let line = rope.byte_to_line(from);
-        if line == rope.byte_to_line(to) {
+        let first_line = rope.byte_to_line(from);
+        let last_line = rope.byte_to_line(to);
+        if first_line == last_line {
             return None;
         }
-        // 先按行号定位顶层块。不同的列表、空行拆开的列表或生成的目录不能合并。
-        let index = parsed
-            .lines
-            .partition_point(|&n| n <= line)
-            .checked_sub(1)?;
-        let range = parsed.ranges.get(index)?;
-        if from < range.start || to > range.end {
+        // 两端分别定位顶层块。每个块里的正文映射都相对于自身的起点。
+        let block = |line| parsed.lines.partition_point(|&n| n <= line).checked_sub(1);
+        let first_block = block(first_line)?;
+        let last_block = block(last_line)?;
+        let Range { start, end } =
+            parsed.list_selection_body(first_block, last_block, from..to, pointer)?;
+        if end > rope.len_bytes() {
             return None;
         }
-        let block = parsed.blocks.get(index)?;
-        let (upper, first) = block.list_item_at(from - range.start)?;
-        let (lower, last) = block.list_item_at(to - range.start)?;
-        if !std::ptr::eq(upper, lower) || first.end >= last.start {
-            return None;
-        }
-        let start = range.start + first.start;
-        let end = range.start + last.end;
-        let outer = from == start && to == end;
-        let inner = from == range.start + first.end && to == range.start + last.start;
-        if !(outer || pointer && inner) || end > range.end || range.end > rope.len_bytes() {
-            return None;
+        // 引用定义等原文可能不生成排版块。只检查相邻块之间的缝隙，不扫描列表正文。
+        for pair in parsed.ranges.get(first_block..=last_block)?.windows(2) {
+            if pair[0].end < pair[1].start
+                && !rope
+                    .get_byte_slice(pair[0].end..pair[1].start)?
+                    .chars()
+                    .all(char::is_whitespace)
+            {
+                return None;
+            }
         }
         // HTML 块也能排成列表。只接受 Markdown 正文，避免扩到同一物理行上的下一块。
         let prose = |pos| {

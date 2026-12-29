@@ -6,37 +6,103 @@
 
 use std::ops::Range;
 
-use super::{Block, Item, blank::item_span};
+use super::{Block, Item, Markdown, blank::item_span};
+
+/// 同级关系由父容器和列表块的位置决定。不同类型的列表会生成独立的块。
+struct ItemHit<'a> {
+    siblings: &'a [Block],
+    index: usize,
+    items: &'a [Item],
+    body: Range<usize>,
+}
+
+fn item_at(blocks: &[Block], index: usize, at: usize) -> Option<ItemHit<'_>> {
+    let children = match blocks.get(index)? {
+        Block::List(_, items) => {
+            // 常见的长列表按第一段的起点二分，不在每次拖动时扫描所有项和子列表。
+            let next = items.partition_point(|item| match item.blocks.first() {
+                Some(Block::Paragraph(body) | Block::Heading(_, body)) => body.source <= at,
+                _ => item_span(item).is_some_and(|(start, _)| start <= at),
+            });
+            let item = items.get(next.checked_sub(1)?)?;
+            if !item.bare
+                && let Some(Block::Paragraph(body) | Block::Heading(_, body)) = item.blocks.first()
+                && let (Some(start), Some(end)) =
+                    (body.source_of(0), body.source_of(body.text.len()))
+                && (start..=end).contains(&at)
+            {
+                return Some(ItemHit {
+                    siblings: blocks,
+                    index,
+                    items,
+                    body: start..end,
+                });
+            }
+            &item.blocks
+        }
+        Block::Quote(_, blocks) | Block::Footnote(_, blocks) | Block::Details { blocks, .. } => {
+            blocks
+        }
+        _ => return None,
+    };
+    (0..children.len()).find_map(|i| item_at(children, i, at))
+}
 
 impl Block {
     /// 定位列表项首段的可见正文，返回它所属的同级项和正文的原文字节范围。
     /// 输入和输出都相对顶层块。只认有原文映射的正文，跳过目录、裸记号和代码块。
     pub fn list_item_at(&self, at: usize) -> Option<(&[Item], Range<usize>)> {
-        let children = match self {
-            Block::List(_, items) => {
-                // 常见的长列表按第一段的起点二分，不在每次拖动时扫描所有项和子列表。
-                let next = items.partition_point(|item| match item.blocks.first() {
-                    Some(Block::Paragraph(body) | Block::Heading(_, body)) => body.source <= at,
-                    _ => item_span(item).is_some_and(|(start, _)| start <= at),
-                });
-                let item = items.get(next.checked_sub(1)?)?;
-                if !item.bare
-                    && let Some(Block::Paragraph(body) | Block::Heading(_, body)) =
-                        item.blocks.first()
-                    && let (Some(start), Some(end)) =
-                        (body.source_of(0), body.source_of(body.text.len()))
-                    && (start..=end).contains(&at)
-                {
-                    return Some((items, start..end));
-                }
-                &item.blocks
+        let hit = item_at(std::slice::from_ref(self), 0, at)?;
+        Some((hit.items, hit.body))
+    }
+}
+
+impl Markdown {
+    /// 选区两端命中连续同级列表的首尾正文边界时，返回完整正文范围（全文字节位置）。
+    /// `first` 和 `last` 是端点所在的顶层块下标。`allow_inner` 另允许从上项末尾选到下项开头。
+    pub fn list_selection_body(
+        &self,
+        first: usize,
+        last: usize,
+        source: Range<usize>,
+        allow_inner: bool,
+    ) -> Option<Range<usize>> {
+        let hit = |index: usize, at: usize| {
+            let range = self.ranges.get(index)?;
+            if at < range.start || at > range.end {
+                return None;
             }
-            Block::Quote(_, blocks)
-            | Block::Footnote(_, blocks)
-            | Block::Details { blocks, .. } => blocks,
-            _ => return None,
+            let mut hit = item_at(&self.blocks, index, at - range.start)?;
+            if hit.body.end > range.len() {
+                return None;
+            }
+            hit.body = range.start + hit.body.start..range.start + hit.body.end;
+            Some(hit)
         };
-        children.iter().find_map(|child| child.list_item_at(at))
+        let a = hit(first, source.start)?;
+        let b = hit(last, source.end)?;
+        // 普通的局部拖选只检查两端，无需遍历经过的块。
+        let outer = source.start == a.body.start && source.end == b.body.end;
+        let inner = source.start == a.body.end && source.end == b.body.start;
+        if !(outer || allow_inner && inner)
+            || a.body.end >= b.body.start
+            || !std::ptr::eq(a.siblings, b.siblings)
+        {
+            return None;
+        }
+        // 仅跨过列表和为多余空行生成的空段落。虚拟目录的外形也是列表，但没有列表源码。
+        let toc = self.toc_blocks.partition_point(|&i| i < first);
+        let siblings = a.siblings.get(a.index..=b.index)?;
+        if self.toc_blocks.get(toc).is_some_and(|&i| i <= last)
+            || !siblings.iter().all(|block| match block {
+                Block::List(..) => true,
+                Block::Paragraph(body) => body.text.is_empty() && body.map.is_empty(),
+                _ => false,
+            })
+        {
+            return None;
+        }
+        Some(a.body.start..b.body.end)
     }
 }
 
