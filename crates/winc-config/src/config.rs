@@ -279,7 +279,7 @@ pub struct Config {
     ///
     /// 显式限制优先于「完整显示文件名」；过长的标题直接截断，不添加省略号。
     pub tab_max_width: Option<usize>,
-    /// 在标签栏最左侧显示后退和前进按钮，默认为是。
+    /// 在标签栏最左侧显示后退和前进按钮，默认为否。
     pub tab_bar_navigation: Option<bool>,
     /// 在编辑器标签页上显示关闭按钮，默认为是。
     pub tab_action_close_visibility: Option<bool>,

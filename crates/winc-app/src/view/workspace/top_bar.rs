@@ -329,10 +329,9 @@ const TAB_NAV_TAIL: f32 = 6.0;
 /// 「后退」「前进」按钮组在标签栏左端占用的宽度（逻辑像素）。
 const TAB_NAV_WIDTH: f32 = 2.0 * BUTTON + TAB_NAV_GAP + TAB_NAV_TAIL;
 
-/// 标签栏是否显示左端的「后退」「前进」按钮：未在设置中关闭且宽度足够不挤压标签与新建按钮。
+/// 单行标签栏仅在配置要求显示且能容纳一个标签和新建按钮时显示导航按钮。
 fn shows_tab_nav(app: &App) -> bool {
-    app.config.tab_bar_navigation != Some(false)
-        && app.layout.tabs.w >= TAB_NAV_WIDTH + TAB_WIDTH_MIN + BUTTON
+    app.tab_bar_navigation_enabled() && app.layout.tabs.w >= TAB_NAV_WIDTH + TAB_WIDTH_MIN + BUTTON
 }
 
 /// 一个标签最宽多少（逻辑像素）。

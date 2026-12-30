@@ -80,7 +80,7 @@ pub struct TabHit {
 pub struct TabBar {
     /// 当前窗格的预览标签，见 [`App::preview_index`]。
     pub(in crate::app) preview: Option<DocumentId>,
-    /// 标签栏最左端的「后退」「前进」按钮；在设置中关闭或标签栏过窄时为 `None`。
+    /// 标签栏最左端的「后退」「前进」按钮。隐藏、换行或宽度不足时为 `None`。
     pub nav: Option<[Rect; 2]>,
     /// 标签的可见范围；放不下全部标签时，右侧为新建按钮和「⌄」留出位置。
     pub view: Rect,
@@ -261,6 +261,11 @@ impl App {
     /// 设置中是否启用了双击关闭标签（`editor.closeTabOnDoubleClick`）。
     pub(in crate::app) fn close_tab_on_double_click(&self) -> bool {
         self.config.close_tab_on_double_click == Some(true)
+    }
+
+    /// 配置键沿用「显示」的含义，设置页的「隐藏后退和前进按钮」开关取反。
+    pub(crate) fn tab_bar_navigation_enabled(&self) -> bool {
+        self.config.tab_bar_navigation == Some(true)
     }
 
     /// 设置中是否显示编辑器标签页上的关闭按钮（`editor.tabActionCloseVisibility`，默认开启）。

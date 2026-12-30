@@ -63,7 +63,7 @@ impl App {
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::WrapTabs => self.config.wrap_tabs != Some(false),
-            Setting::TabBarNavigation => self.config.tab_bar_navigation != Some(false),
+            Setting::TabBarNavigation => !self.tab_bar_navigation_enabled(),
             Setting::TabActionCloseVisibility => self.tab_close_button_visible(),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click != Some(false),
@@ -287,7 +287,7 @@ impl App {
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::WrapTabs => self.config.wrap_tabs = Some(on),
-            Setting::TabBarNavigation => self.config.tab_bar_navigation = Some(on),
+            Setting::TabBarNavigation => self.config.tab_bar_navigation = Some(!on),
             Setting::TabActionCloseVisibility => self.config.tab_action_close_visibility = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click = Some(on),
@@ -494,6 +494,7 @@ impl App {
                 | Setting::LineNumbers
                 | Setting::StatusBar
                 | Setting::WrapTabs
+                | Setting::TabBarNavigation
                 | Setting::Outline
         ) {
             self.relayout();

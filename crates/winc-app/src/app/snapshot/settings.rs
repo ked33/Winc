@@ -103,6 +103,53 @@ fn wrap_tabs_is_listed_persisted_and_enabled_by_default() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 隐藏开关默认开启，旧配置仍以 true 表示显示，隐藏后首个标签接管原按钮区域。
+#[test]
+fn hiding_tab_navigation_reclaims_space_and_preserves_the_config_key() {
+    let dir = sample_folder("settings-tab-navigation");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let config_path = dir.join("config.json");
+    app.store.config_path = Some(config_path.clone());
+    let setting = Setting::TabBarNavigation;
+    assert_eq!(setting.page(), SettingsPage::Files);
+    assert_eq!(setting.key(), Some("editor.tabBarNavigation"));
+    assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+    assert!(app.switch_on(setting));
+    paint(&mut app);
+    assert!(app.tabs.nav.is_none());
+    assert_eq!(app.tabs.view, app.layout.tabs);
+
+    app.settings_toggle(setting);
+    paint(&mut app);
+    assert!(!app.switch_on(setting));
+    let (shown, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(shown.tab_bar_navigation, Some(true));
+    let [back, forward] = app.tabs.nav.unwrap();
+    assert!(app.tabs.view.x >= forward.right());
+    let x = back.x + back.w / 2.0;
+    let y = back.y + back.h / 2.0;
+    assert_eq!(app.hover_at(x, y), Hover::TabNav(false));
+
+    app.settings_toggle(setting);
+    paint(&mut app);
+    assert!(app.switch_on(setting));
+    let (hidden, problems) = Config::load_from(&config_path);
+    assert!(problems.is_empty());
+    assert_eq!(hidden.tab_bar_navigation, Some(false));
+    assert!(app.tabs.nav.is_none());
+    assert_eq!(app.tabs.view, app.layout.tabs);
+    assert_eq!(app.hover_at(x, y), Hover::Tab(0, false));
+
+    app.adopt_config(shown);
+    assert!(!app.switch_on(setting));
+    app.settings_reset(setting);
+    assert_eq!(app.config.tab_bar_navigation, None);
+    assert!(app.switch_on(setting));
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn settings_is_a_modal_over_the_whole_window() {
     let dir = search_folder("settings-modal");

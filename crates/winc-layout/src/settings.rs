@@ -211,7 +211,7 @@ pub enum Setting {
     WrapTabs,
     /// 标签的最大宽度（`editor.tabMaxWidth`）；0 为不限制。
     TabMaxWidth,
-    /// 在标签栏最左侧显示后退和前进按钮（`editor.tabBarNavigation`）。
+    /// 隐藏标签栏左侧的后退和前进按钮（与 `editor.tabBarNavigation` 取值相反）。
     TabBarNavigation,
     /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
     TabActionCloseVisibility,
