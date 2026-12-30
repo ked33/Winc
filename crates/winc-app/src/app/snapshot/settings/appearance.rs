@@ -27,7 +27,7 @@ fn click_appearance(app: &mut App, part: SettingsPart) {
     app.open_settings();
     app.settings.motion = None;
     app.settings_show_page(SettingsPage::Appearance);
-    if let SettingsPart::Action(setting) = part {
+    if let SettingsPart::Action(setting) | SettingsPart::Switch(setting) = part {
         let layout = app.settings_layout();
         let row = layout.row(setting).unwrap().row;
         app.settings.scroll = (row.y - layout.body.y).clamp(0.0, layout.max_scroll());
@@ -35,6 +35,65 @@ fn click_appearance(app: &mut App, part: SettingsPart) {
     paint(app);
     let point = settings_point(app, part);
     click(app, point);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn window_controls_preference_applies_to_the_editor_but_keeps_settings_buttons() {
+    let dir = sample_folder("settings-window-controls");
+    let path = dir.join("config.json");
+    let mut settings = blank_app(false);
+    settings.store.config_path = Some(path.clone());
+    settings.window.settings_only = true;
+    settings.sync_title_bar();
+    settings.relayout();
+    let setting = Setting::ShowWindowControls;
+    assert_eq!(setting.page(), SettingsPage::Appearance);
+    assert_eq!(setting.key(), Some("ui.showWindowControls"));
+    assert!(!settings.switch_on(setting));
+    assert_eq!(settings.window_control_rects().count(), 3);
+
+    let mut editor = blank_app(false);
+    editor.sync_title_bar();
+    editor.new_file();
+    paint(&mut editor);
+    let full = editor.layout.tabs.w;
+    assert_eq!(editor.window_control_rects().count(), 0);
+    assert!(editor.resize_border() > 0.0);
+
+    click_appearance(&mut settings, SettingsPart::Switch(setting));
+    let (shown, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(shown.ui_show_window_controls, Some(true));
+    editor.adopt_config(shown);
+    assert_eq!(editor.window_control_rects().count(), 3);
+    assert_eq!(editor.layout.tabs.w, full - 90.0);
+
+    // 系统标题栏接管按钮。切回自绘标题栏后恢复已保存的偏好。
+    editor.settings_toggle(Setting::SystemTitleBar);
+    assert!(editor.switch_on(setting));
+    assert_eq!(editor.window_control_rects().count(), 0);
+    assert_eq!(editor.layout.tabs.w, full);
+    editor.settings_toggle(Setting::SystemTitleBar);
+    assert_eq!(editor.window_control_rects().count(), 3);
+
+    settings.settings_toggle(setting);
+    let (hidden, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(hidden.ui_show_window_controls, Some(false));
+    assert_eq!(settings.window_control_rects().count(), 3);
+    editor.adopt_config(hidden);
+    assert_eq!(editor.layout.tabs.w, full);
+    assert_eq!(editor.window_control_rects().count(), 0);
+
+    settings.settings_toggle(setting);
+    settings.settings_reset(setting);
+    assert!(!settings.switch_on(setting));
+    let (reset, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(reset.ui_show_window_controls, None);
+    drop(settings);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

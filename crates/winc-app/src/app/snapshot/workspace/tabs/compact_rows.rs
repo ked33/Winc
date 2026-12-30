@@ -45,6 +45,7 @@ fn compact_tab_rows_keep_two_pixel_padding_and_four_pixel_gaps() {
 fn the_first_compact_row_keeps_window_controls_inside_the_title_bar() {
     let mut app = blank_app(false);
     app.window.controls = true;
+    app.config.ui_show_window_controls = Some(true);
     app.new_file();
     paint(&mut app);
     assert_eq!(app.layout.top_bar.h, 30.0);
@@ -53,8 +54,50 @@ fn the_first_compact_row_keeps_window_controls_inside_the_title_bar() {
     let tab = app.hits.tabs[0].tab;
     assert_eq!(tab.y - app.layout.tabs.y, 2.0);
     assert_eq!(app.layout.tabs.bottom() - tab.bottom(), 2.0);
+    assert_eq!(app.window_control_rects().count(), 3);
     for (button, _) in app.window_control_rects() {
         assert!(button.y >= app.layout.top_bar.y);
         assert!(button.bottom() <= app.layout.top_bar.bottom());
     }
+}
+
+#[test]
+fn hiding_window_controls_reclaims_wrapped_rows_and_clears_hit_areas() {
+    let mut app = blank_app(false);
+    app.window.controls = true;
+    app.config.ui_animations = Some(false);
+    app.config.ui_show_window_controls = Some(true);
+    for _ in 0..12 {
+        app.new_file();
+    }
+    app.frame.renderer = Some(offscreen(&app, (620.0, 640.0), SCALE));
+    paint(&mut app);
+    assert!(app.tabs.layout.wrapped);
+    let narrow = app.tabs.layout.width;
+    let (button, control) = app.window_control_rects().next().unwrap();
+    let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    assert_eq!(app.hover_at(x, y), Hover::WindowControl(control));
+
+    app.settings_toggle(Setting::ShowWindowControls);
+    assert_eq!(app.tabs.layout.width, narrow + 90.0);
+    paint(&mut app);
+    assert!(app.tabs.layout.wrapped);
+    assert!(app.tabs.view.contains(x, y));
+    assert_eq!(app.window_control_at(x, y), None);
+    assert_eq!(app.window_control_areas().count(), 0);
+
+    // 桌面把按钮移到左端时，隐藏的按钮也不能挤占侧栏开关和标签的位置。
+    app.set_window_controls(WindowControls {
+        left: WindowControl::ALL.to_vec(),
+        right: Vec::new(),
+    });
+    assert_eq!(app.left_controls_end(), 0.0);
+    assert_eq!(app.layout.controls_left.w, 0.0);
+    app.settings_toggle(Setting::ShowWindowControls);
+    assert!(app.left_controls_end() > 0.0);
+    assert_eq!(app.window_control_rects().count(), 3);
+    app.window.fullscreen = true;
+    app.relayout();
+    assert_eq!(app.left_controls_end(), 0.0);
+    assert_eq!(app.window_control_areas().count(), 0);
 }

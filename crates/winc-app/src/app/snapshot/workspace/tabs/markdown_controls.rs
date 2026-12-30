@@ -11,6 +11,7 @@ fn markdown_app(name: &str, controls: bool) -> (App, PathBuf) {
     std::fs::write(&path, "# Heading\n\nMarkdown text for mode controls.\n").unwrap();
     let mut app = app_with(&path, false);
     app.config.ui_animations = Some(false);
+    app.config.ui_show_window_controls = Some(true);
     app.window.controls = controls;
     app.set_window_controls(WindowControls::default());
     app.set_preview_mode(Source);

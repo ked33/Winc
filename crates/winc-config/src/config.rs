@@ -106,8 +106,10 @@ pub struct Config {
     pub ui_background_fit: Option<BackgroundFit>,
     /// 是否用系统的标题栏（配置中的 `"titleBarStyle": "native"`）。
     ///
-    /// 写成 `"custom"` 或没写时，窗口按钮在 winc 的顶栏中绘制。只影响 macOS 以外的平台。
+    /// 写成 `"custom"` 或没写时，由 winc 绘制标题栏。只影响 macOS 以外的平台。
     pub ui_native_title_bar: Option<bool>,
+    /// 在主窗口的自绘标题栏中显示窗口控制按钮，默认为否。独立设置窗口保留这些按钮。
+    pub ui_show_window_controls: Option<bool>,
     /// 是否播放界面的过渡动画（面板、弹出层、列表的变化）。
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。

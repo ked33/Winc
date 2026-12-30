@@ -852,6 +852,7 @@ fn round_trips_through_json() {
         ui_size: Some(12.5),
         ui_zoom: Some(150),
         ui_native_title_bar: Some(true),
+        ui_show_window_controls: Some(true),
         ui_animations: Some(false),
         ui_expand_long_names: Some(true),
         ui_layout_animations: Some(false),

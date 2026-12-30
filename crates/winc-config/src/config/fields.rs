@@ -237,6 +237,7 @@ const UI: &[Field] = &[
     bool_field!("popupAnimations", ui_popup_animations),
     bool_field!("previewAnimations", ui_preview_animations),
     bool_field!("expandLongNames", ui_expand_long_names),
+    bool_field!("showWindowControls", ui_show_window_controls),
     Field {
         key: "size",
         hint: Hint::Number,

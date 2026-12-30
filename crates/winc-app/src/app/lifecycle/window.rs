@@ -1041,7 +1041,7 @@ pub(in crate::app) enum UnseenReclaim {
     Reclaimed,
 }
 
-/// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
+/// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制标题栏、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
     /// 系统擦除客户区时的主题底色，与原生窗口的生命周期独立。
@@ -1050,7 +1050,7 @@ pub struct WindowState {
     /// 仅启动期间遮蔽原生窗口，首帧提交后释放。
     #[cfg(windows)]
     pub(in crate::app) first_frame: Option<crate::windows::FirstFrame>,
-    /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
+    /// 是否由应用绘制标题栏，窗口按钮的可见性另行判断（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 顶栏两端窗口按钮的排布：各按钮在哪一端、按什么顺序（见 `WindowControls`）。
     ///

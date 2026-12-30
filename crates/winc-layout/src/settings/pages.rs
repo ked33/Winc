@@ -221,10 +221,10 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Appearance => {
-                // 系统标题栏只在其他平台列出：macOS 上标题栏总是和内容融为一体。
+                // macOS 的标题栏与内容融为一体，窗口按钮由系统管理。
                 let mut interface = vec![S::Zoom, S::StatusBar, S::MinimapMode];
                 if !cfg!(target_os = "macos") {
-                    interface.push(S::SystemTitleBar);
+                    interface.extend([S::SystemTitleBar, S::ShowWindowControls]);
                 }
                 let mut sections = vec![
                     group(t!("settings-group-theme"), {
@@ -776,10 +776,13 @@ impl Setting {
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
             }
-            S::Zoom | S::StatusBar | S::Animations | S::SmoothScrolling | S::SystemTitleBar => {
-                SettingsPage::Appearance
-            }
-            S::MouseWheelSpeed
+            S::Zoom
+            | S::StatusBar
+            | S::Animations
+            | S::SmoothScrolling
+            | S::SystemTitleBar
+            | S::ShowWindowControls
+            | S::MouseWheelSpeed
             | S::BackgroundImage
             | S::BackgroundFit
             | S::BackgroundOpacity

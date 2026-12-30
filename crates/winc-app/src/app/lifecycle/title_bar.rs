@@ -1,6 +1,6 @@
 //! 应用自己绘制的标题栏（macOS 以外的平台，配置 `ui.titleBarStyle` 不是 `native` 时）：窗口
-//! 不要系统的边框和标题栏，顶栏两端放最小化、最大化（还原）、关闭三个按钮，各按钮在哪一端、按什么
-//! 顺序跟随桌面的设置（Linux 上见 `crate::gnome`），取不到设置时都在右端；顶栏空白处仍然可以拖动
+//! 不要系统的边框和标题栏，顶栏可显示最小化、最大化（还原）、关闭三个按钮。位置和顺序跟随桌面的
+//! 设置（Linux 上见 `crate::gnome`），取不到设置时都在右端。顶栏空白处仍然可以拖动
 //! 窗口、双击最大化；窗口没有最大化时，四边和四角各留一条细边，按下拖动改变窗口大小。全屏时窗口
 //! 占满屏幕：不显示窗口按钮，顶栏不拖动窗口，四边也不改变窗口大小。
 
@@ -96,10 +96,17 @@ impl App {
         self.sync_window_corners();
     }
 
+    /// 主窗口默认把空间留给标签。独立设置窗口保留按钮，隐藏按钮不改变自绘边框和标题栏的行为。
+    fn window_controls_shown(&self) -> bool {
+        self.window.controls
+            && !self.window.fullscreen
+            && (self.is_settings_window() || self.config.ui_show_window_controls == Some(true))
+    }
+
     /// 在顶栏两端放置窗口按钮：右端的一组让标签栏让出这一块，左端的一组让侧栏开关和标签让到它们
     /// 右边。
     ///
-    /// 不由应用绘制标题栏或窗口全屏时为空矩形。
+    /// 隐藏时清空两端的矩形，绘制和命中测试也随之跳过。
     pub(in crate::app) fn place_window_controls(&mut self) {
         let window = self.layout.window;
         let top = if self.is_settings_window() {
@@ -111,7 +118,7 @@ impl App {
         let group = |controls: &[WindowControl], x: f32| {
             Rect::new(x, top, controls_width(controls.len()), BUTTON)
         };
-        let shown = self.window.controls && !self.window.fullscreen;
+        let shown = self.window_controls_shown();
         let buttons = &self.window.buttons;
         let right = (shown && !buttons.right.is_empty()).then(|| {
             let x = window.right() - ISLAND_MARGIN - 6.0 - controls_width(buttons.right.len());
@@ -134,12 +141,12 @@ impl App {
     }
 
     /// 顶栏左端一组窗口按钮的右端距窗口左边缘的距离（逻辑像素），与 `place_window_controls`
-    /// 放置的位置一致。左端没有按钮、不由应用绘制标题栏或窗口全屏时为 0。
+    /// 放置的位置一致。左端没有按钮或按钮隐藏时为 0。
     ///
     /// 只取决于本窗口的状态，`Layout::compute` 据此让出侧栏开关和标签的位置。
     pub(in crate::app) fn left_controls_end(&self) -> f32 {
         let left = &self.window.buttons.left;
-        if !self.window.controls || self.window.fullscreen || left.is_empty() {
+        if !self.window_controls_shown() || left.is_empty() {
             return 0.0;
         }
         ISLAND_MARGIN + 6.0 + controls_width(left.len())

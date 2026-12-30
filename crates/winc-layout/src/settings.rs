@@ -369,8 +369,10 @@ pub enum Setting {
     FontWeight,
     /// 界面缩放（`ui.zoom`）：整个窗口按同一比例放大或缩小。
     Zoom,
-    /// 用系统的标题栏和边框，而不是由应用在顶栏中绘制窗口按钮（macOS 以外的平台）。
+    /// 使用系统的标题栏和边框（macOS 以外的平台）。
     SystemTitleBar,
+    /// 主窗口使用自绘标题栏时显示窗口控制按钮。
+    ShowWindowControls,
     /// 保存时删除行尾空白（`files.trimTrailingWhitespace`）。
     TrimTrailingWhitespace,
     /// 保存时在文件末尾补换行（`files.insertFinalNewline`）。

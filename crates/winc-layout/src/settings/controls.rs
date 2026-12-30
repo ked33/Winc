@@ -159,6 +159,7 @@ impl Setting {
             | Setting::HideNonTextFiles
             | Setting::MiddleButtonAutoScroll
             | Setting::SystemTitleBar
+            | Setting::ShowWindowControls
             | Setting::HotExit
             | Setting::CloseWithoutSaving
             | Setting::ConfirmClose

@@ -71,6 +71,7 @@ impl Setting {
             Setting::MarkdownMinimap => Some(t!("settings-markdown-minimap-desc")),
             Setting::MarkdownToc => Some(t!("settings-markdown-toc-desc")),
             Setting::SystemTitleBar => Some(t!("settings-system-title-bar-desc")),
+            Setting::ShowWindowControls => Some(t!("settings-show-window-controls-desc")),
             Setting::Zoom => Some(t!("settings-ui-zoom-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
