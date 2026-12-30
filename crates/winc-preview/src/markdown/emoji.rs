@@ -1,6 +1,6 @@
 //! GFM 的 emoji 短码：正文里写 `:tada:` 显示成 🎉。
 //!
-//! 名字表取自 gemoji 项目（MIT 许可）的 `db/emoji.json`，每行依次是名字、制表符和 emoji，
+//! 名字表取自 gemoji 项目的 `db/emoji.json`，每行依次是名字、制表符和 emoji，
 //! 按名字排序后用二分查找。只收有 Unicode 字符的，`:octocat:` 这类图标没有。
 
 use std::ops::Range;
