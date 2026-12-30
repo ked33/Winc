@@ -16,7 +16,6 @@
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
   <a href="https://discord.gg/6jd567tUkH"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865f2?logo=discord&logoColor=white" /></a>
   <a href="https://winc.si/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
@@ -279,8 +278,7 @@ The workspace is split into crates by responsibility:
 ## Contributing
 
 Open issues and pull requests in [ked33/Winc](https://github.com/ked33/Winc); pull requests target
-`dev`. This fork does not run the upstream CLA automation. The retained
-[contribution guide](.github/CONTRIBUTING.md), [CLA](.github/CLA.md), and
+`dev`. The retained [contribution guide](.github/CONTRIBUTING.md) and
 [security policy](.github/SECURITY.md) describe upstream policies; follow them when contributing
 to the upstream project.
 
@@ -331,6 +329,3 @@ original project's contacts:
 - [DEEIX AI](https://deeix.com)
 - [LINUX DO](https://linux.do)
 
-## License
-
-winc is licensed under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version. Versions before 0.2.0 were released under the Apache License, Version 2.0. See [NOTICE](NOTICE).

@@ -175,7 +175,7 @@ jobs:
             $required = @(
               'winc.exe', 'winc-pty.exe', 'conpty.dll', 'OpenConsole.exe',
               'winc-server-Linux-x86_64',
-              'bin/winc', 'bin/winc.cmd', 'data/README.txt', 'LICENSE', 'NOTICE', 'winc.ico'
+              'bin/winc', 'bin/winc.cmd', 'data/README.txt', 'winc.ico'
             )
             foreach ($name in $required) {
               if ($entries -cnotcontains $name) { throw "portable ZIP is missing $name" }

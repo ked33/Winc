@@ -715,7 +715,6 @@ impl SettingsPage {
                         S::Community,
                         S::Discord,
                         S::Sponsor,
-                        S::License,
                     ],
                 ),
             ],
@@ -986,7 +985,7 @@ impl Setting {
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }
-            S::Community | S::Discord | S::Sponsor | S::License => SettingsPage::About,
+            S::Community | S::Discord | S::Sponsor => SettingsPage::About,
             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }
     }

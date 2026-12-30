@@ -114,7 +114,6 @@ fn build_version_info(version: &str) -> Vec<u8> {
         ("FileDescription", "Winc"),
         ("FileVersion", version),
         ("InternalName", "winc"),
-        ("LegalCopyright", "DEEIX"),
         ("OriginalFilename", "winc.exe"),
         ("ProductName", "Winc"),
         ("ProductVersion", version),

@@ -384,8 +384,7 @@ impl Setting {
             | Setting::Repository
             | Setting::Community
             | Setting::Discord
-            | Setting::Sponsor
-            | Setting::License => SettingControl::Link,
+            | Setting::Sponsor => SettingControl::Link,
             Setting::Updates
             | Setting::KeyMatches
             | Setting::InstallPlugin

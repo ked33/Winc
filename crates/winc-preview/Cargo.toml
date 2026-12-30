@@ -4,7 +4,6 @@ description = "预览的解析和光栅化：图片解码（PNG、JPEG、GIF、W
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

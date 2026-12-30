@@ -4,7 +4,6 @@ description = "语言服务器客户端：进程、消息传输与文档同步�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

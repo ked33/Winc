@@ -61,17 +61,9 @@ pub fn version_line() -> String {
     t!("settings-version-line", version = version_label())
 }
 
-/// 返回「关于」页最下方的版权与许可声明，许可证取自 `Cargo.toml` 的 `license`。
-///
-/// 与「开源许可」一行的全文链接一起，构成交互界面应显示的法律声明（GPL 第 0 条）。
-pub fn legal_line() -> String {
-    t!("settings-legal", license = env!("CARGO_PKG_LICENSE"))
-}
-
 /// 返回「关于」页中链接的显示名（如「winc.si」）；不是链接时返回 `None`。
 ///
-/// 官网、仓库和许可证取自 `Cargo.toml` 的 `homepage`、`repository` 和 `license`；更新日志在
-/// 应用内打开，显示「查看」。
+/// 官网和仓库取自 `Cargo.toml` 的 `homepage` 和 `repository`；更新日志在应用内打开，显示「查看」。
 pub fn about_value(setting: Setting) -> Option<String> {
     let text = match setting {
         Setting::ReleaseNotes => return Some(t!("settings-release-notes-view").to_owned()),
@@ -80,14 +72,13 @@ pub fn about_value(setting: Setting) -> Option<String> {
         Setting::Community => COMMUNITY_URL,
         Setting::Discord => DISCORD_URL,
         Setting::Sponsor => SPONSOR_URL,
-        Setting::License => env!("CARGO_PKG_LICENSE"),
         _ => return None,
     };
     let text = text.trim_start_matches("https://");
     Some(text.strip_prefix("github.com/").unwrap_or(text).to_owned())
 }
 
-/// 返回「关于」页中链接的地址；不是链接时返回 `None`。许可证链接到仓库中的许可证全文。
+/// 返回「关于」页中链接的地址；不是链接时返回 `None`。
 pub fn about_link(setting: Setting) -> Option<String> {
     let repository = env!("CARGO_PKG_REPOSITORY");
     Some(match setting {
@@ -96,7 +87,6 @@ pub fn about_link(setting: Setting) -> Option<String> {
         Setting::Community => COMMUNITY_URL.to_owned(),
         Setting::Discord => DISCORD_URL.to_owned(),
         Setting::Sponsor => SPONSOR_URL.to_owned(),
-        Setting::License => format!("{repository}/blob/HEAD/LICENSE"),
         _ => return None,
     })
 }

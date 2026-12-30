@@ -4,7 +4,6 @@ description = "运行在远端主机上的服务进程：经标准输入输出�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

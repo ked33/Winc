@@ -1,6 +1,5 @@
 // Shared maintainer/owner privilege check for pull request automation scripts.
 //
-// Keep MAINTAINERS in sync with ALLOWED in cla.js.
 
 const MAINTAINERS = new Set(["chenyme"]);
 

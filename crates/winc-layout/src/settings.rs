@@ -361,8 +361,6 @@ pub enum Setting {
     Discord,
     /// 「关于」页的赞助页链接。
     Sponsor,
-    /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
-    License,
     /// 界面字体。
     UiFont,
     /// 界面字号。
@@ -795,8 +793,6 @@ pub struct SettingsLayout {
     pub rows: Vec<SettingRow>,
     /// 插件列表页的顶部标签与左右分栏几何；非插件列表页时为 `None`。
     pub plugin_split: Option<PluginSplit>,
-    /// 「关于」页最下方版权与许可声明所在的行；其他页和搜索时为 `None`。
-    pub footer: Option<Rect>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -934,7 +930,6 @@ impl SettingsLayout {
                     separators,
                     rows,
                     plugin_split: Some(res.split),
-                    footer: None,
                     content_h,
                 };
             }
@@ -1030,14 +1025,6 @@ impl SettingsLayout {
             }
         }
 
-        // 「关于」页最下方：版权与许可声明，不可点击。
-        let footer = (page == SettingsPage::About && !searching).then(|| {
-            y += SETTINGS_FOOTER_GAP;
-            let line = Rect::new(x, y, group_w, SETTINGS_DESC_LINE);
-            y += SETTINGS_DESC_LINE;
-            line
-        });
-
         SettingsLayout {
             card,
             nav,
@@ -1057,7 +1044,6 @@ impl SettingsLayout {
             separators,
             rows,
             plugin_split,
-            footer,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
         }
     }

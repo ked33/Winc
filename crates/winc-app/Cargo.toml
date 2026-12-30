@@ -4,7 +4,6 @@ description = "winc 桌面程序的实现：窗口、布局、圆润风格界面
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

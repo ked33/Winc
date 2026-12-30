@@ -4,7 +4,6 @@ Name:           winc
 Version:        %{winc_version}
 Release:        1
 Summary:        A lighter, faster desktop code editor
-License:        GPL-3.0-or-later
 URL:            https://winc.si
 ExclusiveArch:  x86_64 aarch64
 
@@ -48,7 +47,6 @@ install -Dm644 "$src/project.svg" \
 install -Dm644 "$src/winc-open-file.desktop" "$src/winc-open-folder.desktop" \
   -t %{buildroot}%{_datadir}/kio/servicemenus
 install -Dm644 "$src"/winc-open-*.nemo_action -t %{buildroot}%{_datadir}/nemo/actions
-install -Dm644 "$src/LICENSE" "$src/NOTICE" -t %{buildroot}%{_datadir}/licenses/winc
 
 %files
 %{_bindir}/winc
@@ -61,4 +59,3 @@ install -Dm644 "$src/LICENSE" "$src/NOTICE" -t %{buildroot}%{_datadir}/licenses/
 %{_datadir}/kio/servicemenus/winc-open-file.desktop
 %{_datadir}/kio/servicemenus/winc-open-folder.desktop
 %{_datadir}/nemo/actions/winc-open-*.nemo_action
-%{_datadir}/licenses/winc

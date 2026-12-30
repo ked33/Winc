@@ -36,7 +36,6 @@ desktop-file-validate "$deb/usr/share/applications/winc-url-handler.desktop"
 install -Dm644 release/linux/file-manager/winc-open-file.desktop release/linux/file-manager/winc-open-folder.desktop \
   -t "$deb/usr/share/kio/servicemenus"
 install -Dm644 release/linux/file-manager/*.nemo_action -t "$deb/usr/share/nemo/actions"
-install -m644 LICENSE NOTICE "$deb/usr/share/doc/winc/"
 cat > "$deb/DEBIAN/control" <<EOF
 Package: winc
 Version: $deb_version

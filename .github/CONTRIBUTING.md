@@ -11,8 +11,6 @@ request needs before it can be merged.
   before writing code.
 - Report security problems privately as described in [SECURITY.md](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/SECURITY.md), not in a public
   issue.
-- Read and sign the [Contributor License Agreement](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/CLA.md). On your first pull request, a bot asks
-  you to sign it by commenting on the pull request.
 
 ## Issues
 
@@ -140,18 +138,14 @@ your branch.
 ## Pull Request Review
 
 A maintainer reviews every pull request that is ready for review; drafts are not reviewed. The
-checks "CI", "Commit messages", and "CLA" must pass before a pull request is merged; a pull request
+checks "CI" and "Commit messages" must pass before a pull request is merged; a pull request
 into `main` must also pass "Source branch" and "Release version". Maintainers may ask for changes,
 or close a pull request that does not fit the project's direction.
 
-A pull request becomes a draft when either of these is missing:
+A pull request becomes a draft when it has no linked issue: write `Fixes #123` in the description,
+or link the issue under Development. Without one, the pull request becomes a draft at once.
 
-- A linked issue: write `Fixes #123` in the description, or link the issue under Development.
-  Without one, the pull request becomes a draft at once.
-- The CLA signatures of all commit authors. If any is still missing 30 minutes after the pull
-  request is opened, it becomes a draft.
-
-Once both are in place, a pull request made a draft this way is marked ready for review again.
+Once the issue is linked, a pull request made a draft this way is marked ready for review again.
 
 A draft, whoever made it one, is closed 7 days after it became a draft or was reopened. Reopen
 it when it is ready; it is closed again if it stays a draft for another 7 days.
@@ -161,7 +155,3 @@ open pull requests at the same time and open at most 3 pull requests within a ro
 window. Additional pull requests are closed automatically with a note explaining when they can be
 reopened or resubmitted.
 
-## License
-
-By contributing, you agree to the [Contributor License Agreement](https://github.com/DEEIX-AI/Winc/blob/HEAD/.github/CLA.md), and your contributions
-are licensed under the [GNU General Public License, version 3 or later](https://github.com/DEEIX-AI/Winc/blob/HEAD/LICENSE).

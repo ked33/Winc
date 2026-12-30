@@ -4,7 +4,6 @@ description = "开发自动化：生成测试样本、测量启动时间和内�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

@@ -214,7 +214,7 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
         seen,
         Setting::all(&app.settings.listed, app.settings_modules())
     );
-    assert_eq!(app.settings.selected, Setting::License);
+    assert_eq!(app.settings.selected, Setting::Sponsor);
     assert_eq!(app.settings_layout().page, SettingsPage::About);
     // 页面重组和平台选项会改变各页行数；按最终元数据逐项反向走，核对跨页和焦点。
     let all = Setting::all(&app.settings.listed, app.settings_modules());

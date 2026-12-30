@@ -4,7 +4,6 @@ description = "在文件所在的机器上监视目录（WSL 发行版内、远�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

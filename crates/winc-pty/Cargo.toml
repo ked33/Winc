@@ -4,7 +4,6 @@ description = "终端：VT 解析、屏幕网格、回滚缓冲、和主程序�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

@@ -4,7 +4,6 @@ description = "用户配置：各平台的配置路径、JSON 读写、字体设
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

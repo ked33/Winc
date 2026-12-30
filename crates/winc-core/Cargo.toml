@@ -4,7 +4,6 @@ description = "文本内核：位置换算、选区、编辑、撤销、光标�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

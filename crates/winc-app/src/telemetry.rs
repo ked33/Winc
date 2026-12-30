@@ -443,11 +443,11 @@ fn install_kind() -> &'static str {
                 let s = name.to_string_lossy();
                 s == "winc.list" || (s.starts_with("winc:") && s.ends_with(".list"))
             })
-        }) || Path::new("/usr/share/doc/winc/NOTICE").is_file()
+        }) || Path::new("/usr/share/doc/winc").is_dir()
         {
             return "deb";
         }
-        if Path::new("/usr/share/licenses/winc/NOTICE").is_file() {
+        if Path::new("/usr/share/applications/winc-url-handler.desktop").is_file() {
             "rpm"
         } else {
             "other"

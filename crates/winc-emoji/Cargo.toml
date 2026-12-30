@@ -4,7 +4,6 @@ description = "emoji 序列的规则：哪些字符合成一个图形、默认�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

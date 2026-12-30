@@ -17,7 +17,7 @@ trap 'rm -rf -- "$workdir" ${rootfs:+"$rootfs"}' EXIT
 install -m755 "$release_dir/winc" "$release_dir/winc-pty" -t "$workdir"
 install -m644 release/linux/arch/PKGBUILD release/linux/winc.desktop release/linux/winc-url-handler.desktop \
   release/linux/winc.xml crates/winc-app/assets/file-icons/project.svg \
-  "$release_dir/bundle/icons/winc.png" LICENSE NOTICE -t "$workdir"
+  "$release_dir/bundle/icons/winc.png" -t "$workdir"
 install -m644 release/linux/file-manager/* -t "$workdir"
 
 case "$machine" in

@@ -19,13 +19,11 @@ VIProductVersion "${VIVERSION}"
 VIAddVersionKey /LANG=1033 "ProductName" "Winc"
 VIAddVersionKey /LANG=1033 "FileDescription" "Winc installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=1033 "LegalCopyright" "DEEIX"
 !ifdef SIGN_SCRIPT
   !uninstfinalize 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${SIGN_SCRIPT}" -FilePath "%1"' = 0
 !endif
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "${SOURCE}\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -607,8 +605,6 @@ Section "Winc" SEC_MAIN
   Delete "$INSTDIR\winc-server-Windows-aarch64"
   !insertmacro InstallRetrying "${WSL_SERVER}"
   File "${SOURCE}\winc.ico"
-  File "${SOURCE}\LICENSE"
-  File "${SOURCE}\NOTICE"
   File "${SOURCE}\nsis\winc-installation"
   SetOutPath "$INSTDIR\bin"
   File "${SOURCE}\bin\winc"
@@ -719,8 +715,6 @@ Section "Uninstall"
   Delete "$INSTDIR\winc-watch"
   Delete "$INSTDIR\winc.ico"
   Delete "$INSTDIR\winc-installation"
-  Delete "$INSTDIR\LICENSE"
-  Delete "$INSTDIR\NOTICE"
   Delete "$INSTDIR\uninstall.exe"
   !insertmacro UpdateUserPath "Remove"
   Delete "$INSTDIR\bin\winc"

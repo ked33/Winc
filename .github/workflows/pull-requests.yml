@@ -2,9 +2,7 @@
 #
 # - "PR rate limit": non-maintainers may keep at most 2 open pull requests at once and open at most
 #   3 within 24 hours; excess pull requests are closed with an explanation.
-# - "CLA signatures": every commit author has signed the CLA; the result is the commit status "CLA".
-#   Scheduled runs check open pull requests that have none.
-# - "Drafts": a pull request into `dev` stays a draft until it links an issue and passes the CLA.
+# - "Drafts": a pull request into `dev` stays a draft until it links an issue.
 #
 # pull_request_target runs this workflow from the default branch with write access and secrets, and
 # without the approval that pull requests from forks need for CI. So no job here checks out or runs
@@ -24,9 +22,6 @@ name: Pull requests
 on:
   pull_request_target:
     types: [opened, edited, reopened, ready_for_review, synchronize]
-  # A CLA signature or `recheck` comment.
-  issue_comment:
-    types: [created]
   # An issue linked under Development raises no event, and drafts close after 7 days.
   schedule:
     - cron: "*/10 * * * *"
@@ -60,65 +55,23 @@ jobs:
         with:
           script: await require("./.github/scripts/pr-limit.js")({ github, context, core });
 
-  # The job is not named "CLA": that is the commit status the script sets, which the branch rules
-  # require, and a passing job of the same name would satisfy them for an unsigned pull request.
-  cla:
-    name: CLA signatures
-    # Forks copy this workflow but not the signatures, so it runs only in this repository.
-    if: >-
-      github.repository == 'DEEIX-AI/Winc'
-      && (github.event_name == 'schedule'
-          || github.event_name == 'workflow_dispatch'
-          || (github.event_name == 'pull_request_target'
-              && contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action))
-          || (github.event_name == 'issue_comment'
-              && github.event.issue.pull_request
-              && github.event.comment.user.type != 'Bot'
-              && (github.event.comment.body == 'recheck'
-                  || contains(github.event.comment.body,
-                              'I have read the CLA Document and I hereby sign the CLA'))))
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      pull-requests: write
-      statuses: write
-    # Runs for one pull request are handled one at a time, so an older run cannot overwrite the
-    # status of a newer one. GitHub keeps only the newest pending run of a group; every run records
-    # all signing comments on the pull request, so a signature whose run was dropped is recorded by
-    # the next one. Runs of different pull requests write the signature file concurrently; the
-    # script retries on a conflict.
-    concurrency:
-      group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-      - uses: actions/github-script@v9
-        with:
-          script: await require("./.github/scripts/cla.js")({ github, context, core });
-
-  # Runs after the cla and pr-limit jobs so that it sees the new "CLA" status and skips pull
-  # requests closed by rate limiting, and also when those jobs are skipped: on a schedule, by hand,
-  # and for every event of a pull request into `dev`.
+  # Runs after the pr-limit job so that it skips pull requests closed by rate limiting, and also
+  # on a schedule, by hand, and for every event of a pull request into `dev`.
   drafts:
     name: Drafts
-    needs: [cla, pr-limit]
+    needs: [pr-limit]
     if: >-
       always()
       && github.repository == 'DEEIX-AI/Winc'
       && (github.event_name == 'schedule'
           || github.event_name == 'workflow_dispatch'
           || (github.event_name == 'pull_request_target'
-              && github.event.pull_request.base.ref == 'dev')
-          || needs.cla.result != 'skipped')
+              && github.event.pull_request.base.ref == 'dev'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
       issues: write
       pull-requests: write
-      statuses: read
     # Every run looks at all open pull requests, so one pending run is enough.
     concurrency:
       group: drafts

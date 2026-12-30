@@ -16,7 +16,6 @@
   <a href="https://winc.si"><img alt="Website" src="https://img.shields.io/badge/Website-winc.si-black" /></a>
   <a href="https://discord.gg/6jd567tUkH"><img alt="Discord" src="https://img.shields.io/badge/Discord-Join-5865f2?logo=discord&logoColor=white" /></a>
   <a href="https://winc.si/zh-cn/sponsor"><img alt="Sponsor" src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa" /></a>
-  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue" /></a>
   <a href="https://github.com/DEEIX-AI/cpui"><img alt="Built with CPUI" src="https://img.shields.io/badge/Built%20with-CPUI-6e40c9" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-b7410e" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platform-Windows%20x64-555" />
@@ -253,8 +252,7 @@ Actions 构建。手动运行 **Windows performance baseline** 工作流并填�
 ## 参与贡献
 
 问题与合并请求请提交到 [ked33/Winc](https://github.com/ked33/Winc)，合并请求目标为 `dev` 分支。
-本分支不运行上游的 CLA 自动流程。仓库保留的[贡献指南](.github/CONTRIBUTING.md)、
-[贡献者许可协议](.github/CLA.md) 和[安全策略](.github/SECURITY.md) 描述上游约定，向上游贡献时请遵守其规则。
+仓库保留的[贡献指南](.github/CONTRIBUTING.md) 和[安全策略](.github/SECURITY.md) 描述上游约定，向上游贡献时请遵守其规则。
 
 ## 赞助上游
 
@@ -302,6 +300,3 @@ Windows 版本的签名由 [SignPath.io](https://signpath.io) 提供，证书由
 - [DEEIX AI](https://deeix.com)
 - [LINUX DO](https://linux.do)
 
-## 许可证
-
-winc 以 [GNU General Public License v3.0 or later](LICENSE)（GPL-3.0-or-later）授权；0.2.0 之前的版本以 Apache License 2.0 授权。另见 [NOTICE](NOTICE)。

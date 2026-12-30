@@ -4,7 +4,6 @@ pkgrel=1
 pkgdesc='A lighter, faster desktop code editor'
 arch=('x86_64' 'aarch64')
 url='https://winc.si'
-license=('GPL-3.0-or-later')
 depends=('glibc>=2.28' 'libgcc' 'fontconfig' 'ttf-font' 'libxkbcommon'
          'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
 optdepends=('poppler: PDF preview')
@@ -25,5 +24,4 @@ package() {
   install -Dm644 "$startdir/winc-open-file.desktop" "$startdir/winc-open-folder.desktop" \
     -t "$pkgdir/usr/share/kio/servicemenus"
   install -Dm644 "$startdir"/winc-open-*.nemo_action -t "$pkgdir/usr/share/nemo/actions"
-  install -Dm644 "$startdir/LICENSE" "$startdir/NOTICE" -t "$pkgdir/usr/share/licenses/winc"
 }

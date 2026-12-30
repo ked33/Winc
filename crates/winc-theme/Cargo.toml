@@ -4,7 +4,6 @@ description = "界面配色、文件类型图标记号、尺寸常量与 VS Code
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 

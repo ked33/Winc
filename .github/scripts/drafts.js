@@ -2,10 +2,8 @@
 //
 // - Linked issue: a pull request that closes no issue ("Fixes #123" in the description, or an issue
 //   linked under Development) becomes a draft at once.
-// - CLA: a pull request whose head commit has a failing "CLA" status 30 minutes or more after it
-//   was opened becomes a draft. A commit the CLA check has not seen yet counts as neither.
-// - A pull request this script made a draft is marked ready again once both are met. One that its
-//   author marks ready before that becomes a draft again.
+// - A pull request this script made a draft is marked ready again once the issue is linked. One
+//   that its author marks ready before that becomes a draft again.
 // - A draft is closed 7 days after it became a draft or was reopened, whoever made it a draft.
 //
 // Pull requests by owners, maintainers, and bots, pull requests manually marked ready or reopened
@@ -41,7 +39,6 @@ module.exports = async ({ github, context, core }) => {
   const MARKER = "<!-- drafts -->";
   // Present while the pull request waits as a draft that this workflow made.
   const WAITING = "<!-- drafts: waiting -->";
-  const CLA_WAIT = 30 * 60 * 1000;
   const DRAFT_DAYS = 7;
   const { owner, repo } = context.repo;
   const isPrivileged = createPrivilegeChecker(github, { owner, repo }, core);
@@ -56,7 +53,6 @@ module.exports = async ({ github, context, core }) => {
           id number isDraft createdAt authorAssociation
           author { login __typename }
           closingIssuesReferences(first: 1) { totalCount }
-          commits(last: 1) { nodes { commit { status { context(name: "CLA") { state } } } } }
           timelineItems(itemTypes: [CONVERT_TO_DRAFT_EVENT, REOPENED_EVENT], last: 1) {
             nodes {
               ... on ConvertToDraftEvent { createdAt }
@@ -91,15 +87,14 @@ module.exports = async ({ github, context, core }) => {
     if (previous) await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
     else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
   };
-  const waiting = (linked, signed) => [
+  const waiting = (linked) => [
     MARKER,
     WAITING,
-    "Thank you for your contribution. This pull request is a draft, and drafts are not reviewed, until both of these are done:",
+    "Thank you for your contribution. This pull request is a draft, and drafts are not reviewed, until this is done:",
     "",
     `- [${linked ? "x" : " "}] Link the issue it resolves: write \`Fixes #123\` in the description, or link the issue under Development. If there is no issue yet, open one first.`,
-    `- [${signed ? "x" : " "}] Every commit author signs the Contributor License Agreement, as the CLA comment explains.`,
     "",
-    `It is marked ready for review once both are done. A draft is closed ${DRAFT_DAYS} days after it became a draft or was reopened. See [Pull Request Review](${guide}).`,
+    `It is marked ready for review once it is done. A draft is closed ${DRAFT_DAYS} days after it became a draft or was reopened. See [Pull Request Review](${guide}).`,
   ].join("\n");
 
   const failed = [];
@@ -110,14 +105,9 @@ module.exports = async ({ github, context, core }) => {
         continue;
       }
       const linked = pr.closingIssuesReferences.totalCount > 0;
-      // Right after a push the CLA check has not reported on the new head commit yet.
-      const cla = pr.commits.nodes[0]?.commit.status?.context?.state;
-      const signed = cla === "SUCCESS";
-      const unsigned = cla === "FAILURE" || cla === "ERROR";
-      const late = now - Date.parse(pr.createdAt) >= CLA_WAIT;
 
       if (!pr.isDraft) {
-        if (linked && !(unsigned && late)) continue;
+        if (linked) continue;
         // Respect a maintainer who manually marked the pull request ready for review or reopened it.
         const actor = pr.manualOverride.nodes[0]?.actor?.login;
         if (actor && (await isPrivileged(actor))) {
@@ -132,7 +122,7 @@ module.exports = async ({ github, context, core }) => {
           continue;
         }
         await stage("convertPullRequestToDraft", pr.id);
-        await say(pr.number, await botComment(pr.number), waiting(linked, signed));
+        await say(pr.number, await botComment(pr.number), waiting(linked));
         core.info(`#${pr.number}: made a draft.`);
         continue;
       }
@@ -140,13 +130,13 @@ module.exports = async ({ github, context, core }) => {
       const previous = await botComment(pr.number);
       const ours = previous?.body.includes(WAITING);
       if (ours) {
-        if (linked && signed) {
+        if (linked) {
           await stage("markPullRequestReadyForReview", pr.id);
           await say(pr.number, previous, `${MARKER}\nThank you! This pull request is now ready for review.`);
           core.info(`#${pr.number}: marked ready for review.`);
           continue;
         }
-        await say(pr.number, previous, waiting(linked, signed));
+        await say(pr.number, previous, waiting(linked));
       }
 
       const since = Date.parse(pr.timelineItems.nodes[0]?.createdAt ?? pr.createdAt);

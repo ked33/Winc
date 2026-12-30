@@ -161,7 +161,7 @@ jobs:
               ".gitattributes",
               ".github/workflows/ci.yml",
           }
-          NON_CODE_FILES = {"LICENSE", "NOTICE", ".gitignore"}
+          NON_CODE_FILES = {".gitignore"}
           NON_CODE_PREFIXES = (".github/", "release/", ".winc/")
 
           all_workspace = False

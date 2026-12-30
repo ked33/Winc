@@ -4,7 +4,6 @@ description = "Markdown 预览的排版：把解析后的块排成带位置的�
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
