@@ -91,6 +91,20 @@ pub(crate) struct BackupJob {
 }
 
 impl BackupState {
+    /// 测试中延迟指定备份的写入回执，保留关闭时需要核对的实际路径。
+    #[cfg(test)]
+    pub(in crate::app) fn delay_write(
+        &mut self,
+        id: DocumentId,
+    ) -> mpsc::Sender<Vec<(DocumentId, String)>> {
+        let (send, done) = mpsc::channel();
+        self.job = Some(BackupJob {
+            done,
+            files: vec![(id, self.written[&id].file.clone())],
+        });
+        send
+    }
+
     /// 只安排时间，不在输入路径中等待锁或写文件。重复操作不向后推迟到期时刻。
     pub(in crate::app) fn prefix_changed(&mut self, id: DocumentId, immediate: bool) {
         if self.root.is_none() {

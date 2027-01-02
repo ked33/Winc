@@ -87,7 +87,7 @@ fn holding_alt_keeps_the_commit_and_push_action_at_the_width_boundary() {
 
     // 刚好能并排时，仍在过渡的旧宽度不能挤掉推送按钮，也不能和它重叠。
     app.layout.sidebar.w += 30.0;
-    app.git.commit.button_motion = Some((150.0, animation::Clock::new(animation::TREE_ANIMATION)));
+    app.git.commit.button_motion = Some((150.0, Clock::new(TREE_ANIMATION)));
     let parts = app.commit_parts();
     let push = parts.push.unwrap();
     assert!(parts.commit.right() <= push.x && push.right() <= parts.generate.unwrap().x);

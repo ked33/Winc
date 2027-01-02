@@ -1151,7 +1151,8 @@ impl Screen<'_> {
         shape: CaretShape,
     ) {
         let (app, lh, clip) = (self.app, self.lh, self.text_rect);
-        let (part, x, width) = self.char_box(row, pos - row.line_start);
+        let col = pos - row.line_start;
+        let (part, x, width) = self.char_box(row, col);
         let y = row.y + part as f32 * lh;
         let baseline = row.baseline + part as f32 * lh;
         let under = (col < row.chars.len()).then_some((row.chars, col));

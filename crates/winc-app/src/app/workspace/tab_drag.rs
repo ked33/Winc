@@ -310,7 +310,7 @@ impl App {
             self.panes.drop = None;
             self.tabs.save_into = None;
             self.tabs.page_into = None;
-            if let Some(dir) = self.tab_save_dir_at(&docs, self.pointer.mouse) {
+            if let Some(dir) = save_into {
                 self.start_save_entry(drag.id, dir);
             } else if let Some((doc, id)) = self.tab_page_drop_at(&docs, self.pointer.mouse) {
                 let paths = (docs.iter())

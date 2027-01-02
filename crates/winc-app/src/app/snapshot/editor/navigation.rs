@@ -9,7 +9,6 @@ fn selected_text(app: &App) -> String {
     let s = doc.selection;
     doc.text_range(s.from(), s.to()).unwrap()
 }
-use crate::app::editor::definition::PlacesKind;
 
 pub(in crate::app::snapshot) fn navigation_folder(name: &str) -> PathBuf {
     let dir = winc_config::files::canonicalize(sample_folder(name)).unwrap();

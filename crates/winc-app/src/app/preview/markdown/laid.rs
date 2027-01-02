@@ -63,7 +63,7 @@ pub(crate) struct BlockEntry {
 /// 目录索引与绘制它的布局版本一起保留，供命中测试和高度补偿共用。
 #[derive(PartialEq)]
 pub(super) struct TocLayout {
-    block: usize,
+    pub(super) block: usize,
     source: std::ops::Range<usize>,
     height: f32,
 }
@@ -1595,8 +1595,8 @@ pub(crate) fn scroll_table(app: &mut App, x: f32, y: f32, dx: f32) -> bool {
 /// 鼠标落在的字：在整份文字里的位置、所在的顶层块、在原文中的位置（相对顶层块）。
 pub(super) struct Hit {
     pub(super) offset: usize,
-    block: usize,
-    source: Option<usize>,
+    pub(super) block: usize,
+    pub(super) source: Option<usize>,
 }
 
 /// 返回鼠标位置（在块 `blocks` 中，内容坐标）下的表格单元格：所在的块及单元格范围（块内坐标）。

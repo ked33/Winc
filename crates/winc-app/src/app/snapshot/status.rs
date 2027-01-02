@@ -26,7 +26,7 @@ fn every_crumb_opens_the_folder_it_names() {
 
     // 路径由目录名、`src`、`main.rs` 三段组成，每段都可点击。
     let crumbs = app.crumbs();
-    let names: Vec<&str> = crumbs.iter().map(|c| c.name.as_str()).collect();
+    let names: Vec<&str> = crumbs.iter().map(|c| c.name.as_ref()).collect();
     assert_eq!(names[1..], ["src", "main.rs"]);
     assert_eq!(crumbs[0].path.as_deref(), Some(root.as_path()));
     assert_eq!(crumbs[2].path.as_deref(), Some(main.as_path()));

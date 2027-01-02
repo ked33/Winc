@@ -254,7 +254,9 @@ impl App {
                             self.copy_reference_from(false, Some(selection));
                         }
                     }
-                    MenuCommand::FindInFiles => self.run_action(Action::FindInFiles),
+                    MenuCommand::FindInFiles => {
+                        self.run_action(Action::FindInFiles);
+                    }
                     MenuCommand::CopyPlain => {
                         self.copy_markdown_plain();
                     }

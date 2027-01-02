@@ -591,10 +591,10 @@ fn large_csv_files_open_as_whole_tables() {
     app.drag_table_scrollbar(false, (body.right(), body.bottom() + 1.0e6), 0.0);
     paint(&mut app);
     assert!((app.table_scroll().1 - max.1).abs() < 1.0);
-    let hit =
-        app.preview
-            .table_layout
-            .hit(body.x + 8.0, body.bottom() - 4.0, app.table_scroll(), false);
+    let hit = app
+        .preview
+        .table_layout
+        .hit(body.x + 8.0, body.bottom() - 4.0, false);
     assert!(hit.is_some());
     std::fs::remove_dir_all(&dir).unwrap();
 }

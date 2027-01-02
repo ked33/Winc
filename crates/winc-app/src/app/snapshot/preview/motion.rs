@@ -93,7 +93,7 @@ fn preview_caret_switches_selection_and_ime_stop_motion_immediately() {
             "switch" => app.config.smooth_caret_enabled = Some(false),
             "selection" => app.select(4, end),
             "ime" => app.ime.preedit = "输入".into(),
-            "multiple" => app.toggle_cursor(4),
+            "multiple" => assert!(app.toggle_cursor(4)),
             _ => unreachable!(),
         }
         paint(&mut app);

@@ -267,8 +267,7 @@ fn prefix_backup_keeps_its_identity_across_cancel_close_and_inflight_handoff() {
         assert_ne!(id, draft);
         app.backup_tick(Instant::now());
         // 离屏窗口同步写入，用通道延迟完成通知，合入或转标签后必须覆盖同一份快照。
-        let (send, receive) = std::sync::mpsc::channel();
-        app.backup.job = Some(receive);
+        let send = app.backup.delay_write(draft);
         app.run(Command::Insert("B".into()));
         assert_eq!(
             app.backup_tick(Instant::now() + Duration::from_secs(2)),
@@ -376,8 +375,7 @@ fn prefix_failed_rewrite_keeps_old_snapshot_only_until_undo() {
     app.backup_tick(Instant::now());
     let id = app.prefix_draft().unwrap().id;
     app.run(Command::Insert("B".into()));
-    let (send, receive) = std::sync::mpsc::channel();
-    app.backup.job = Some(receive);
+    let send = app.backup.delay_write(id);
     send.send(vec![(id, "write failed".to_owned())]).unwrap();
     app.collect_backups(true);
     assert_eq!(backups.read_all().len(), 1);
@@ -404,8 +402,8 @@ fn prefix_discard_waits_for_the_last_write_when_closing_a_folderless_window() {
         .unwrap();
     app.request_close(CloseRequest::CloseWindow { discard: false });
     assert!(app.closing.prompt.is_some());
-    let (send, receive) = std::sync::mpsc::channel();
-    app.backup.job = Some(receive);
+    let draft = app.prefix_draft().unwrap().id;
+    let send = app.backup.delay_write(draft);
     let writer = std::thread::spawn(move || {
         // 模拟已排队、在确认放弃后才落盘的备份。
         std::thread::sleep(Duration::from_millis(20));

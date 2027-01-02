@@ -62,7 +62,7 @@ impl Screen<'_> {
             let col = pos
                 .saturating_sub(row.line_start)
                 .clamp(range.start, range.end);
-            return Some((part, self.boundary(row, part, col)));
+            return Some((part, self.boundary(row, part, col, 0)));
         }
         Some(self.place(row, pos))
     }

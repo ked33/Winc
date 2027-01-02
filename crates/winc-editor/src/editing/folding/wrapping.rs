@@ -983,7 +983,7 @@ impl Document {
     pub(crate) fn visual_line_cell(&self, pos: usize, tab_width: usize) -> (usize, usize) {
         let (line, col) = self.text.pos_to_line_col(pos);
         if !self.is_wrapping() {
-            return (self.row_of(line), self.x_in_row_units(line, col, tab_width));
+            return (self.row_of(line), self.col_to_x(line, col, tab_width));
         }
         let row = self.row_at(pos);
         (row, self.cell_in_display_row(row, pos, tab_width))

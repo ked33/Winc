@@ -44,7 +44,7 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
     let total = doc.row_count();
     let content = app.content_height();
     let track = app.scroll_track();
-    let ruler = Ruler::new(track, total, layout.scrollbar_extra);
+    let ruler = Ruler::new(track, total, app.layout.scrollbar_extra);
 
     // Git 改动：标记高度与改动所占的行数成比例，鼠标所指的一处向左加宽 1 逻辑像素。
     // 三栏合并中改动由连接带表示，不再标出与 `HEAD` 的差别。

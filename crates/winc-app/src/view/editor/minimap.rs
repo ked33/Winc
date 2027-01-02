@@ -95,6 +95,8 @@ struct MinimapRows {
     /// 按整行断开的超长行按（行号，段号）缓存的可见段位图，避免滚动和重绘时退化为逐字绘制。
     window_parts: HashMap<(usize, usize), (Option<TokenContext>, RowInk)>,
     last_bitmap: Option<(Vec<MinimapGlyph>, Rc<[u8]>)>,
+    #[cfg(test)]
+    prepared: usize,
 }
 
 /// 决定行内容的条件；任一项改变时缓存的行全部作废。
@@ -504,6 +506,10 @@ pub(super) fn draw_minimap(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                     None => RowInk::Glyphs(row_glyphs),
                     Some(_) if row_glyphs.is_empty() => RowInk::Blank,
                     Some(raster) => {
+                        #[cfg(test)]
+                        {
+                            rows.prepared += 1;
+                        }
                         // 相邻的相同行（例如重复的代码）共用一份位图。
                         let (previous, bitmap) =
                             rows.last_bitmap.get_or_insert_with(Default::default);
