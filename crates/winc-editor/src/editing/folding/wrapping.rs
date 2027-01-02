@@ -983,7 +983,7 @@ impl Document {
     pub(crate) fn visual_line_cell(&self, pos: usize, tab_width: usize) -> (usize, usize) {
         let (line, col) = self.text.pos_to_line_col(pos);
         if !self.is_wrapping() {
-            return (self.row_of(line), self.col_to_x(line, col, tab_width));
+            return (self.row_of(line), self.x_in_row_units(line, col, tab_width));
         }
         let row = self.row_at(pos);
         (row, self.cell_in_display_row(row, pos, tab_width))
@@ -996,7 +996,7 @@ impl Document {
         let (range, indent) = window.row(part);
         let start = self.text.line_start(line) + window.col;
         let col = pos.saturating_sub(start).clamp(range.start, range.end);
-        self.row_units(line, &window, range.start..col, indent, tab_width)
+        self.wrapped_x(line, &window, range, col, indent, self.cell_rule(tab_width))
     }
 
     /// 换算一段上的矩形选区两端，并返回该段文本的起止显示列。
@@ -1022,12 +1022,13 @@ impl Document {
         let start = self.text.line_start(line) + window.col;
         let gaps = self.inlay_gaps(line);
         let offset = window.col + range.start;
-        let layout = RowX::segment(
-            &window.chars[range.clone()],
+        let layout = self.row_layout(
+            line,
+            window,
+            range.clone(),
             indent,
             self.cell_rule(tab_width),
             gaps,
-            offset,
         );
         let at = |target: usize| {
             let col = range.start + layout.segment_col(target, gaps, offset);
@@ -1049,7 +1050,7 @@ impl Document {
             cell * SUB,
             self.cell_rule(tab_width)
                 .with_advance(winc_core::text::Advance::GRID),
-            false,
+            RowHit::Vertical,
         )
     }
 
@@ -1061,6 +1062,24 @@ impl Document {
     /// 返回显示行内覆盖定点位置的字符位置。
     pub fn pos_under_x(&self, row: usize, x: usize, tab_width: usize) -> usize {
         self.row_hit(row, x, self.cell_rule(tab_width), RowHit::Character)
+    }
+
+    /// 指针命中和矩形选区使用相同的显示顺序及虚拟间距。
+    fn row_layout(
+        &self,
+        line: usize,
+        window: &LineWindow,
+        range: std::ops::Range<usize>,
+        indent: usize,
+        rule: CellRule,
+        gaps: Gaps<'_>,
+    ) -> RowX {
+        if let Some(para) = self.bidi_paragraph(line, window, gaps) {
+            para.row(&window.chars, range, indent, rule)
+        } else {
+            let offset = window.col + range.start;
+            RowX::segment(&window.chars[range], indent, rule, gaps, offset)
+        }
     }
 
     fn row_hit(&self, row: usize, x: usize, rule: CellRule, hit: RowHit) -> usize {
@@ -1081,11 +1100,7 @@ impl Document {
         let (range, indent) = window.row(part);
         let gaps = self.inlay_gaps(line);
         let offset = window.col + range.start;
-        let layout = if let Some(para) = self.bidi_paragraph(line, &window, gaps) {
-            para.row(&window.chars, range.clone(), indent, rule)
-        } else {
-            RowX::segment(&window.chars[range.clone()], indent, rule, gaps, offset)
-        };
+        let layout = self.row_layout(line, &window, range.clone(), indent, rule, gaps);
         let mut col = range.start
             + match hit {
                 RowHit::Character => layout.col_under(x),
@@ -1208,6 +1223,9 @@ mod tests {
         assert_eq!(doc.pos_in_row_x(0, 8 * SUB, 4), 7);
         assert_eq!(doc.pos_in_row_x(1, 0, 4), 7);
         assert_eq!(doc.pos_under_x(0, 8 * SUB, 4), 6);
+        assert_eq!(doc.pos_in_row(0, 8, 4), 6);
+        assert_eq!(doc.cell_in_display_row(0, 7, 4), 7 * SUB);
+        assert_eq!(doc.cell_in_display_row(1, 7, 4), 0);
         doc.execute(crate::Command::DocEnd { extend: false }, 10, 4);
         doc.execute(crate::Command::MoveUp { extend: false }, 10, 4);
         assert_eq!(doc.selection.head, 6);
