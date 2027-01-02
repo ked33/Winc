@@ -82,11 +82,6 @@ pub(in crate::app) fn is_unsaved_untitled(doc: &Document) -> bool {
         && doc.is_dirty()
 }
 
-/// 关闭时需要询问的修改。未命名草稿删空后可以直接关闭；磁盘文件删空仍需保存。
-pub(super) fn needs_save_prompt(doc: &winc_editor::Document) -> bool {
-    doc.is_dirty() && (doc.path.is_some() || doc.title.is_some() || doc.text().end_pos() != 0)
-}
-
 impl App {
     /// 关闭确认同时约束文档版本和本地输入，合并发送不影响确认范围。
     pub(in crate::app) fn close_revision(&self, doc: &Document) -> (u64, u64) {

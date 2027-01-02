@@ -696,10 +696,6 @@ enum Drag {
         origin: (f32, f32),
         pos: usize,
         shift: bool,
-    },
-    ColumnClick {
-        origin: (f32, f32),
-        anchor: (usize, usize),
         generation: u64,
     },
     /// 在选中的文字上按下（见 `App::press_on_selection`）：`press` 是按下处的窗口坐标，`at` 是

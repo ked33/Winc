@@ -963,11 +963,12 @@ impl App {
         if (self.multi_cursor_mouse_modifier() || (shift && alt)) && !on_gutter {
             if count > 1 && !shift {
                 self.add_selection_at(pos, SelectUnit::of(count));
-            } else {
+            } else if let Some(doc) = self.editor.active() {
                 self.start_text_drag(Drag::AltClick {
                     origin: (x, y),
                     pos,
                     shift,
+                    generation: doc.folds().generation(),
                 });
             }
             return;

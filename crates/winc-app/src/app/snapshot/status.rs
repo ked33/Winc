@@ -28,8 +28,8 @@ fn every_crumb_opens_the_folder_it_names() {
     let crumbs = app.crumbs();
     let names: Vec<&str> = crumbs.iter().map(|c| c.name.as_ref()).collect();
     assert_eq!(names[1..], ["src", "main.rs"]);
-    assert_eq!(crumbs[0].path.as_deref(), Some(root.as_path()));
-    assert_eq!(crumbs[2].path.as_deref(), Some(main.as_path()));
+    assert_eq!(crumbs[0].path, Some(root.as_path()));
+    assert_eq!(crumbs[2].path, Some(main.as_path()));
     assert_eq!(app.hits.crumbs.len(), 3);
 
     // 鼠标位于某一段内时悬停该段；位于两段之间的箭头上时没有悬停项。

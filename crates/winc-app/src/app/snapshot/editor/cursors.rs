@@ -217,6 +217,27 @@ fn wrapped_column_drag_preserves_the_viewport_and_stops_after_rewrapping() {
 }
 
 #[test]
+fn rewrapping_before_mouse_up_cancels_a_pending_column_click() {
+    let (mut app, dir) = wrapped_cursors_app("column-click-rewrap", &"0123456789".repeat(300));
+    let before = app.editor.active().unwrap().selections();
+    let generation = app.editor.active().unwrap().folds().generation();
+    app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
+    let (x, y) = point(&app, 2, 3);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(matches!(app.pointer.drag, Drag::AltClick { .. }));
+    app.panels.sidebar.width += app.layout.text.w / 4.0;
+    paint(&mut app);
+    assert_ne!(
+        app.editor.active().unwrap().folds().generation(),
+        generation
+    );
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.editor.active().unwrap().selections(), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn wrapped_mixed_table_mouse_selection_matches_the_reported_text() {
     let content = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),

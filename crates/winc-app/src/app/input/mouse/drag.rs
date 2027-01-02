@@ -277,10 +277,10 @@ impl App {
                 }
             }
             Drag::SelectLine { line } => self.drag_select_line(x, y, line),
-            Drag::Columns { anchor, .. } | Drag::ColumnClick { anchor, .. } => {
-                self.drag_columns(x, y, anchor)
-            }
-            Drag::AltClick { origin, pos, shift } => {
+            Drag::Columns { anchor, .. } => self.drag_columns(x, y, anchor),
+            Drag::AltClick {
+                origin, pos, shift, ..
+            } => {
                 if !self.within_drag_slop(origin, x, y) {
                     if shift || Self::alt_drag_selects_columns() {
                         self.select_columns(origin, Some((x, y)));
@@ -874,8 +874,8 @@ impl App {
     }
 
     fn drag_column_modifiers(&self) -> bool {
-        self.pointer.modifiers.alt_key()
-            && (self.pointer.modifiers.shift_key() || Self::alt_drag_selects_columns())
+        (self.pointer.modifiers.alt_key() && self.pointer.modifiers.shift_key())
+            || (self.multi_cursor_mouse_modifier() && Self::alt_drag_selects_columns())
     }
 
     /// 修饰键变化时，无修饰键的单击拖选按新的修饰键状态在普通选区与列选择之间切换。
@@ -1017,7 +1017,7 @@ impl App {
         }
         let now = self.editor.active().map(|d| (d.id, d.revision));
         let same_layout = match self.pointer.drag {
-            Drag::Columns { generation, .. } | Drag::ColumnClick { generation, .. } => self
+            Drag::Columns { generation, .. } | Drag::AltClick { generation, .. } => self
                 .editor
                 .active()
                 .is_some_and(|doc| doc.folds().generation() == generation),

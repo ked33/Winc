@@ -223,7 +223,9 @@ impl App {
         let (text_drag, dropped) = (self.pointer.drag, self.text_drop());
         self.end_pointer_drag();
         if button == MouseButton::Left
-            && let Drag::AltClick { origin, pos, shift } = text_drag
+            && let Drag::AltClick {
+                origin, pos, shift, ..
+            } = text_drag
         {
             if shift {
                 self.select_columns(origin, None);
