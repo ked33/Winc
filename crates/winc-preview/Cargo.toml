@@ -10,7 +10,7 @@ homepage.workspace = true
 [dependencies]
 memchr.workspace = true
 # 内容键复用依赖树已有的 SHA-256，不用完整 base64 作为排版缓存键。
-sha2 = "0.11"
+sha2 = { version = "0.11", default-features = false }
 png.workspace = true
 zune-jpeg.workspace = true
 gif.workspace = true
