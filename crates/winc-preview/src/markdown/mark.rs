@@ -23,6 +23,41 @@ pub(super) fn apply(
     }
 }
 
+/// 直接在原文中查找高亮标记，供格式切换、选区和段落编辑使用。
+/// 调用方排除代码、公式等按字面显示的区域。
+pub(super) fn highlight_pairs(
+    text: &str,
+    literal: impl Fn(usize) -> bool,
+) -> Vec<[Range<usize>; 2]> {
+    let mut out = Vec::new();
+    let mut open: Option<Range<usize>> = None;
+    for (start, _) in text.match_indices("==") {
+        let end = start + 2;
+        if adjacent(text, start, end, b'=') || syntax::escaped(&text[..start]) || literal(start) {
+            continue;
+        }
+        if let Some(left) = open.take()
+            && valid_content(&text[left.end..start], "==")
+        {
+            out.push([left, start..end]);
+        } else {
+            open = Some(start..end);
+        }
+    }
+    out
+}
+
+fn adjacent(text: &str, start: usize, end: usize, byte: u8) -> bool {
+    text.as_bytes()[..start].last() == Some(&byte) || text.as_bytes().get(end) == Some(&byte)
+}
+
+fn valid_content(content: &str, marker: &str) -> bool {
+    !content.is_empty()
+        && !content.starts_with(char::is_whitespace)
+        && !content.ends_with(char::is_whitespace)
+        && (marker == "==" || !content.contains(char::is_whitespace))
+}
+
 /// 返回成对标记在显示文字中的范围。编辑时同时记录每一对在原文中的范围。
 fn pairs(
     inline: &Inline,
@@ -53,8 +88,7 @@ fn pairs(
                 continue;
             };
             // 连续的同类标记、转义和实体生成的字符均按文字处理。
-            if text.as_bytes()[..start].last() == Some(&byte)
-                || text.as_bytes().get(end) == Some(&byte)
+            if adjacent(text, start, end, byte)
                 || !source
                     .get(at..)
                     .is_some_and(|tail| tail.starts_with(marker))
@@ -64,11 +98,7 @@ fn pairs(
             }
             if let Some((left, from)) = open.take() {
                 let content = &text[left.end..start];
-                if !content.is_empty()
-                    && !content.starts_with(char::is_whitespace)
-                    && !content.ends_with(char::is_whitespace)
-                    && (marker == "==" || !content.contains(char::is_whitespace))
-                {
+                if valid_content(content, marker) {
                     out.extend([left, start..end]);
                     if let Some(ranges) = &mut elements {
                         ranges.push(from..at + marker.len());

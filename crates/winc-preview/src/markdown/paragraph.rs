@@ -235,9 +235,9 @@ fn standalone_word(line: &str, word: std::ops::Range<usize>) -> Option<std::ops:
             _ => {}
         }
     }
-    for [open, close] in super::mark::pairs(line, |at| {
-        literal.iter().any(|range| range.contains(&at)) || super::mark::escaped(line, at)
-    }) {
+    for [open, close] in
+        super::mark::highlight_pairs(line, |at| literal.iter().any(|range| range.contains(&at)))
+    {
         if open.start < word.end && word.start < close.end {
             let range = open.start..close.end;
             paired(&range)?;

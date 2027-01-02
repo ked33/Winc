@@ -56,23 +56,15 @@ fn extension_languages_cover_only_unrecognized_extensions() {
 
 #[test]
 fn dockerfile_directives_are_keywords_only_for_dockerfile() {
-    use crate::{Token, TokenKind};
+    use crate::TokenKind;
 
     assert!(has("Dockerfile", "FROM") && has("Dockerfile", "RUN"));
     assert_eq!(
-        line_tokens("Dockerfile", "RUN then"),
-        [
-            Token {
-                start: 0,
-                end: 3,
-                kind: TokenKind::Keyword
-            },
-            Token {
-                start: 4,
-                end: 8,
-                kind: TokenKind::Keyword
-            },
-        ],
+        line_tokens("Dockerfile", "RUN then")
+            .into_iter()
+            .map(|t| (t.start, t.end, t.kind))
+            .collect::<Vec<_>>(),
+        [(0, 3, TokenKind::Keyword), (4, 8, TokenKind::Keyword)],
     );
     for file in ["build.sh", "Makefile"] {
         assert!(!has(file, "FROM") && !has(file, "RUN"), "{file}");
@@ -114,10 +106,10 @@ fn contextual_keywords_are_recognized_in_declarations() {
     ] {
         let start = source.find(word).unwrap();
         assert!(
-            line_tokens(file, source).contains(&crate::Token {
-                start,
-                end: start + word.len(),
-                kind: crate::TokenKind::Keyword
+            line_tokens(file, source).iter().any(|t| {
+                t.start == start
+                    && t.end == start + word.len()
+                    && t.kind == crate::TokenKind::Keyword
             }),
             "{file}: {source}",
         );

@@ -1545,6 +1545,12 @@ fn alt_wheel_acceleration_is_opt_in_and_round_trips() {
 /// 上游目录键作为读取别名，显式 toc 优先；序列化统一采用本地 toc 键。
 #[test]
 fn markdown_outline_migrates_to_toc_without_overriding_it() {
+    let path = std::env::temp_dir().join(format!("winc-markdown-toc-{}.json", std::process::id()));
+    let save = |source: &str, config: &Config, base: &Config| {
+        std::fs::write(&path, source).unwrap();
+        config.save_to(&path, base).unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    };
     for enabled in [false, true] {
         let source = format!(r#"{{"markdown":{{"outline":{enabled}}}}}"#);
         let (config, problems) = Config::parse(&source);
@@ -1553,14 +1559,12 @@ fn markdown_outline_migrates_to_toc_without_overriding_it() {
         let written = config.to_json();
         assert!(written.contains("toc"));
         assert!(!written.contains("outline"));
-        let original = Json::parse_jsonc(&source).unwrap().0;
-        let original = original.as_object().unwrap();
-        let saved = config.render(Some((original, &config)), None);
+        let saved = save(&source, &config, &config);
         assert!(!saved.contains("outline"));
         assert_eq!(Config::parse(&saved).0.markdown_toc, Some(enabled));
         let mut reset = config.clone();
         reset.unset("markdown.toc");
-        let saved = reset.render(Some((original, &config)), None);
+        let saved = save(&source, &reset, &config);
         assert!(!saved.contains("outline") && !saved.contains("toc"));
         let source = format!(
             r#"{{"markdown":{{"outline":{enabled},"toc":{}}}}}"#,
@@ -1570,7 +1574,9 @@ fn markdown_outline_migrates_to_toc_without_overriding_it() {
         assert!(problems.is_empty());
         assert_eq!(config.markdown_toc, Some(!enabled));
     }
+    std::fs::remove_file(path).unwrap();
 }
+
 #[test]
 fn server_option_fix_preserves_conflicts_comments_and_other_servers() {
     let text = r#"{"lsp":{"servers":{

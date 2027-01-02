@@ -4,7 +4,7 @@
 //! LRU 保留，所有文档合计最多 64 MiB；查看器保留来源即可在淘汰后重新加载，不必写临时文件。
 
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
@@ -54,14 +54,19 @@ impl From<String> for ImageUrl {
                 data: None,
             };
         }
-        let hash = Sha256::digest(url.as_bytes());
-        let digest: DigestKey = hash.into();
+        let digest: DigestKey = Sha256::digest(url.as_bytes()).into();
         let mut sources = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
         let data = match sources.get(&digest).and_then(Weak::upgrade) {
             Some(data) => data,
             None => {
+                let prefix = "winc-data-image:";
+                let mut key = String::with_capacity(prefix.len() + digest.len() * 2);
+                key.push_str(prefix);
+                for byte in digest {
+                    let _ = write!(key, "{byte:02x}");
+                }
                 let data = Arc::new(DataImage {
-                    key: format!("winc-data-image:{hash:x}"),
+                    key,
                     digest,
                     uri: url.into(),
                     decode: Mutex::new(()),
@@ -474,7 +479,10 @@ mod tests {
     fn identical_sources_share_short_keys_and_decoded_bytes() {
         let a = ImageUrl::from("data:image/png;base64,Zm9v");
         let b = ImageUrl::from("data:image/png;base64,Zm9v");
-        assert!(a.as_str().starts_with("winc-data-image:"));
+        assert_eq!(
+            a.as_str(),
+            "winc-data-image:0e8e81cdd22bfb5c6f75b7baa9603806c0b24d555ab16d47386292a920db4709"
+        );
         assert!(Arc::ptr_eq(a.data().unwrap(), b.data().unwrap()));
         let first = a.data().unwrap().bytes().unwrap();
         let second = b.data().unwrap().bytes().unwrap();

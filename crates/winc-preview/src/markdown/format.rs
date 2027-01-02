@@ -86,9 +86,9 @@ fn pairs(text: &str, links: bool) -> Vec<[Range<usize>; 2]> {
             ]);
         }
     }
-    formats.extend(super::mark::pairs(text, |at| {
+    formats.extend(super::mark::highlight_pairs(text, |at| {
         let i = literal.partition_point(|range| range.end <= at);
-        literal.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(text, at)
+        literal.get(i).is_some_and(|range| range.contains(&at))
     }));
     formats
 }

@@ -108,12 +108,11 @@ pub fn inline_span_at(text: &str, caret: usize, marker: &str) -> Option<InlineSp
         for range in &visible {
             ends.push(range.end.max(ends.last().copied().unwrap_or(0)));
         }
-        for [open, close] in mark::pairs(&lines.plain, |at| {
+        for [open, close] in mark::highlight_pairs(&lines.plain, |at| {
             let i = text_ranges.partition_point(|range| range.end <= at);
             if !text_ranges
                 .get(i)
                 .is_some_and(|range| range.start <= at && at + 2 <= range.end)
-                || mark::escaped(&lines.plain, at)
             {
                 return true;
             }

@@ -76,16 +76,6 @@ pub(super) const MARKDOWN: &[Field] = &[
     bool_field!("lineNumbers", markdown_line_numbers),
     bool_field!("sourceLineNumbers", markdown_source_line_numbers),
     bool_field!("minimap", markdown_minimap),
-    Field {
-        key: "outline",
-        hint: Hint::Bool,
-        read: |config, value, _, _| {
-            if config.markdown_toc.is_none() {
-                config.markdown_toc = value.as_bool();
-            }
-        },
-        write: |_| None,
-    },
     bool_field!("toc", markdown_toc),
     bool_field!("strictLineBreaks", markdown_strict_breaks),
     bool_field!("frontVertical", markdown_front_vertical),
