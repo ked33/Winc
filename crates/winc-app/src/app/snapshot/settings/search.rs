@@ -56,6 +56,7 @@ fn search_finds_settings_on_every_page() {
     search(&mut app, "主题");
     let (rows, titles) = listed(&app);
     assert!(rows.contains(&Setting::LightTheme) && rows.contains(&Setting::DarkTheme));
+    assert!(rows.contains(&Setting::TerminalTheme));
     assert!(rows.contains(&Setting::PluginsModule));
     assert_eq!(titles, ["外观", "终端", "模块"]);
 
@@ -160,9 +161,8 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(
         terminal,
         [
-            Setting::TerminalTheme,
             Setting::TerminalCursorStyle,
-            Setting::TerminalCursorBlinking,
+            Setting::TerminalCursorBlinking
         ]
     );
     assert!(titles.iter().any(|t| t == SettingsPage::Terminal.title()));

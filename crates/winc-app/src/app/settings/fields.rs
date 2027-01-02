@@ -75,19 +75,19 @@ impl App {
         self.request_redraw();
     }
 
-    /// 失焦时提交。输入无效则一起撤下草稿和错误提示，返回 `false`，避免在原值上继续步进。
+    /// 失焦时提交。无效草稿返回 `false`，避免在原值上继续步进。仅颜色行保留校验提示。
     pub(in crate::app) fn settings_leave_field(&mut self) -> bool {
         if self.settings.editing.is_none() {
             return true;
         }
         self.settings_commit_field();
         let error = self.settings.error.take();
+        let accepted = error.is_none();
         self.settings_cancel_field();
-        if error.is_some() {
+        if matches!(error, Some((Setting::ThemeColor(_), _))) {
             self.settings.error = error;
-            return false;
         }
-        true
+        accepted
     }
 
     /// 结束编辑，释放草稿及其校验结果。输入框之外的菜单也可直接提交。
