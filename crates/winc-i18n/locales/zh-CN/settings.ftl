@@ -904,7 +904,6 @@ settings-imported-ignored = 已导入设置，{ $count } 项无法识别，已�
 settings-import-invalid = 「{ $name }」不是有效的设置文件
 settings-import-failed = 无法导入设置：{ $error }
 
-settings-group-animations = 动态效果
 settings-layout-animations = 布局与列表动画
 settings-popup-animations = 弹窗与提示动画
 settings-preview-animations = 文档预览动画

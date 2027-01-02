@@ -455,7 +455,8 @@ fn wheel_scroll_distance_adjusts_and_resets_independently() {
         .iter()
         .position(|row| row.setting == Setting::MiddleButtonScrollSensitivity)
         .unwrap();
-    assert_eq!(layout.rows[at + 1].setting, setting);
+    assert_eq!(layout.rows[at + 1].setting, Setting::AltWheelAcceleration);
+    assert_eq!(layout.rows[at + 2].setting, setting);
 
     app.settings_adjust(setting, true);
     assert_eq!(app.config.wheel_scroll_distance, Some(110));

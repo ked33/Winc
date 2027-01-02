@@ -87,6 +87,8 @@ fn opening_and_closing_a_folder_switches_the_search_scope() {
     assert_eq!(app.panel_parts().open_toggle.w, 0.0);
 
     app.on_picked(Pick::FolderOf(dir.clone()), Some(dir.clone()));
+    // 新目录恢复自己的搜索筛选，展开详情后检查仅搜索已打开文件的开关。
+    app.panels.global.details_open = true;
     paint(&mut app);
     assert_eq!(app.editor.root(), Some(dir.as_path()));
     assert_eq!(app.panels.sidebar.view, SidebarView::Search);

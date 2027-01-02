@@ -97,6 +97,19 @@ fn prefix_edits_merge_once_keep_crlf_and_bom_and_never_save_the_partial_file() {
 }
 
 #[test]
+fn pending_navigation_still_hides_the_prefix_while_following_the_parent() {
+    let (_dir, mut app) = first_block("start\n");
+    app.open_active_file_parent();
+    assert!(app.prefix_editable());
+    app.jump_to(42, 2, 0);
+    assert!(app.reading_lines().is_none());
+    assert!(!app.prefix_editable());
+    app.poll_loads();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head), (42, 2));
+}
+
+#[test]
 fn prefix_recovery_never_writes_to_a_changed_source() {
     for scenario in ["rename", "truncate", "replace"] {
         let (dir, mut app) = first_block("start\n");
@@ -281,8 +294,9 @@ fn prefix_backup_keeps_its_identity_across_cancel_close_and_inflight_handoff() {
             "lock" => app.editor.set_all_locked(true),
             _ => {}
         }
+        // 关闭需要等备份事件后才能转交草稿，不能让先到的读取结果抢走修改。
+        app.finished(crate::app::UserEvent::BackedUp);
         app.poll_loads();
-        app.collect_backups(true);
         let first = backups.read_all().pop().unwrap();
         app.backup_tick(Instant::now());
         app.collect_backups(true);
@@ -355,6 +369,7 @@ fn prefix_backup_obeys_the_folder_lock_and_does_not_accelerate_other_documents()
     app.run(Command::Insert("unsaved".into()));
     app.activate_tab(app.editor.index_of(id).unwrap());
     paint_once(&mut app);
+    assert!(app.prefix_editable(), "跟随父目录不应阻止继续编辑首段");
     app.run(Command::Insert("B".into()));
     assert!(now < due);
     app.backup_tick(now);
@@ -400,18 +415,17 @@ fn prefix_discard_waits_for_the_last_write_when_closing_a_folderless_window() {
             0,
         )
         .unwrap();
+    let draft = app.prefix_draft().unwrap().id;
     app.request_close(CloseRequest::CloseWindow { discard: false });
     assert!(app.closing.prompt.is_some());
-    let draft = app.prefix_draft().unwrap().id;
+    assert!(app.editor.document(draft).unwrap().is_dirty());
     let send = app.backup.delay_write(draft);
-    let writer = std::thread::spawn(move || {
-        // 模拟已排队、在确认放弃后才落盘的备份。
-        std::thread::sleep(Duration::from_millis(20));
-        snapshot.write().unwrap();
-        send.send(Vec::new()).unwrap();
-    });
     app.answer_save_prompt(SaveChoice::Discard);
-    writer.join().unwrap();
+    assert!(app.closing_pending() && file.exists());
+    // 在确认放弃后才交付最后一次写入，关闭流程必须等它完成再清理文件。
+    snapshot.write().unwrap();
+    send.send(Vec::new()).unwrap();
+    app.finished(crate::app::UserEvent::BackedUp);
     assert!(app.backup.job.is_none());
     assert!(!file.exists());
 }

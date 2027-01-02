@@ -307,7 +307,7 @@ impl App {
             self.motion.fold_motion = None;
             self.clamp_scroll();
             if let Some(range) = reveal {
-                self.scroll_to_match(range);
+                self.scroll_to_match(range, false);
             }
         }
         if redraw {

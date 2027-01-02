@@ -68,7 +68,7 @@ impl App {
         for Merged { doc, text } in merged {
             let write = move |app: &mut App| app.write_merged(doc, text);
             match self.editor.document(doc).filter(|d| d.is_pending()) {
-                Some(_) => self.disk.loads.then.push((doc, Box::new(write))),
+                Some(_) => self.disk.loads.after_load(doc, write),
                 None => write(self),
             }
         }

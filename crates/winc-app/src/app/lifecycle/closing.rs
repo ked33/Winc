@@ -407,6 +407,14 @@ impl App {
         mut discarded: Vec<(DocumentId, (u64, u64))>,
     ) {
         discarded.sort_unstable_by_key(|(id, _)| id.0);
+        // “全部保存”还在等待改名或写入时，保存成功后继续本次关闭，再核对文档版本。
+        if let Some(prompt) = &mut self.closing.writing
+            && prompt.request.is_none()
+        {
+            prompt.request = Some(request);
+            prompt.confirmed = discarded;
+            return;
+        }
         if self.closing.writing.is_some()
             || self.closing.waiting.is_some()
             || self.closing.prompt.is_some()

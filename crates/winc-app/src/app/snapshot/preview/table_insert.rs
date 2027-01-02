@@ -19,7 +19,7 @@ fn dimensions(app: &mut App, rows: &str, columns: &str) {
 
 fn cancel(app: &mut App) {
     let rect = app.dialog_layout().cancel;
-    app.click_form_dialog(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
 }
 
 fn table_shape(app: &App) -> (usize, usize) {

@@ -158,7 +158,6 @@ terminal-python-auto-detail = The project’s virtual environment, uv or Poetry;
 terminal-python-chosen = Python interpreter: { $name }
 terminal-run-plugin-dropped = “{ $name }” didn’t start because its plugin changed.
 terminal-run-create-failed = Couldn’t create run configurations: { $error }
-terminal-run-add = Add Run Configuration
 terminal-run-stopped = Stopped
 terminal-run-finished = Completed
 terminal-run-failed = “{ $name }” failed (exit code { $code })

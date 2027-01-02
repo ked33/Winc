@@ -374,6 +374,10 @@ impl App {
 
     /// 把 `setting` 恢复为默认：去掉配置文件中的这一项，效果与在设置页中改回默认相同。
     pub(in crate::app) fn settings_reset(&mut self, setting: Setting) {
+        if let Setting::ThemeColor(key) = setting {
+            self.settings_reset_color(key);
+            return;
+        }
         // 重置时不先提交当前行的草稿，尤其不能先写入即将清除的密钥或命令。
         if self
             .settings
@@ -384,10 +388,6 @@ impl App {
             self.settings_cancel_field();
         } else {
             self.settings_leave_field();
-        }
-        if let Setting::ThemeColor(key) = setting {
-            self.settings_reset_color(key);
-            return;
         }
         if let Setting::DebugLanguage(id) = setting {
             return self.settings_set_debugger(id, None);

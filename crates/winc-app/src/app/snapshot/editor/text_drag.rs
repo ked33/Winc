@@ -60,6 +60,9 @@ fn shift_click_and_double_click_at_a_soft_wrap_use_different_boundaries() {
     assert_eq!(selected(&app), (6, 9));
 
     app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    // 修饰键变化会重新计数，单独发出两次普通点击。
+    click(&mut app, at);
+    assert_eq!(selected(&app), (6, 6));
     app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
     click(&mut app, at);
     assert_eq!(selected(&app), (0, 5));

@@ -787,6 +787,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
         MinifyJson,
         Format,
         FormatSelection,
+        FormatSelectionWith,
         Fix,
     ];
     for &action in ACTIONS {

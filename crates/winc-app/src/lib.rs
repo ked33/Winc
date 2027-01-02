@@ -615,7 +615,7 @@ pub(crate) fn restore_previous(args: &cli::Args) -> bool {
     if args.one_off() || args.add || !args.merges.is_empty() {
         return false;
     }
-    // 无目标启动仍沿用已有行为，包括 --new-instance 和仅 --diff。
+    // 无目标启动仍沿用已有行为，包括 --new-instance。仅 --diff 已由 one_off 排除。
     if args.targets.is_empty() {
         return true;
     }

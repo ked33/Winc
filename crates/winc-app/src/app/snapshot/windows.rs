@@ -466,8 +466,8 @@ fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
     editor.open(&b);
     editor.active = Some(0);
     let mut app = App::for_test(editor, Config::default());
+    // editor.active 已指定标签，activate_tab 还会打开父目录，破坏无目录现场。
     assert!(app.editor.root().is_none());
-    app.activate_tab(0);
     app.panels.sidebar.visible = true;
     app.panels.open_editors.visible = true;
     let template = crate::winc::Template {

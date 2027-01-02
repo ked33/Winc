@@ -419,7 +419,9 @@ fn changed_or_interrupted_backups_cannot_authorize_closing() {
     });
     drop(send);
     app.collect_backups(false);
-    assert!(!app.backup.written.contains_key(&id));
+    // 失败的原子替换仍需保留旧文件的位置，以便用户放弃时能清理它。
+    assert_eq!(app.backup.written[&id].revision, None);
+    assert!(!app.kept_on_quit(app.editor.active().unwrap()));
     assert!(!app.completed_closing_backups().contains(&id));
     drop(app);
     let _ = std::fs::remove_dir_all(root);

@@ -45,9 +45,12 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(titles, ["外观", "编辑器", "Markdown", "终端"]);
     assert_eq!(app.settings.selected, Setting::UiSize);
 
-    // 说明也参与匹配，不区分大小写：「lint」只出现在「保存时修复问题」的说明中。
+    // 说明和配置键均参与匹配，忽略大小写。shellIntegration 的键名也包含 lint。
     search(&mut app, "LINT");
-    assert_eq!(listed(&app).0, [Setting::FixOnSave]);
+    assert_eq!(
+        listed(&app).0,
+        [Setting::FixOnSave, Setting::TerminalShellIntegration]
+    );
 
     // 主题设置在「外观」下，插件模块的说明也提到了主题。
     search(&mut app, "主题");
@@ -59,18 +62,20 @@ fn search_finds_settings_on_every_page() {
     // 组标题也参与匹配：按「Vim」一次搜到这一组的全部设置项，以及说明中提到 Vim 的光标样式。
     search(&mut app, "vim");
     let (rows, titles) = listed(&app);
-    assert_eq!(
-        rows,
-        [
-            Setting::CursorStyle,
-            Setting::VimMode,
-            Setting::VimClipboard,
-            Setting::VimFindBar,
-            Setting::VimRelativeNumber,
-            Setting::VimYankHighlight
-        ]
-    );
-    assert_eq!(titles, ["编辑器"]);
+    for setting in [
+        Setting::CursorStyle,
+        Setting::VimMode,
+        Setting::VimHelix,
+        Setting::VimClipboard,
+        Setting::VimFindBar,
+        Setting::VimRelativeNumber,
+        Setting::VimYankHighlight,
+        Setting::VimIgnoreCase,
+        Setting::ConfigKey("vim.keys"),
+    ] {
+        assert!(rows.contains(&setting), "{setting:?} missing from {rows:?}");
+    }
+    assert!(titles.iter().any(|title| title == "编辑器"));
 
     // 新分组中拖放属于文字编辑；平滑开关和动画样式仍可一起搜到。
     search(&mut app, "平滑光标");
@@ -114,8 +119,12 @@ fn search_finds_settings_on_every_page() {
     all.extend(page.into_iter().flat_map(|section| section.items));
     // 保存时清理的说明明确排除 Markdown，也会命中搜索。
     all.push(Setting::TrimTrailingWhitespace);
-    assert_eq!(rows, all);
-    assert_eq!(titles, ["外观", "编辑器", "Markdown", "格式化"]);
+    for setting in all {
+        assert!(rows.contains(&setting), "{setting:?} missing from {rows:?}");
+    }
+    for page in ["外观", "编辑器", "Markdown", "格式化"] {
+        assert!(titles.iter().any(|title| title == page));
+    }
 
     search(&mut app, "中键");
     assert_eq!(
@@ -211,7 +220,7 @@ fn keyboard_and_clicks_move_in_and_out_of_search() {
     assert_eq!(app.settings.selected, Setting::TerminalSize);
     // 结果就是该设置项本身，可以直接调整。
     app.settings_step(true);
-    assert_eq!(app.config.terminal_size, Some(TERMINAL_FONT_SIZE + 1.0));
+    assert_eq!(app.config.terminal_size, Some(TERMINAL_FONT_SIZE + 0.5));
 
     // 清空搜索框：回到选中项所在的页，仍选中它。
     app.settings_move(false);

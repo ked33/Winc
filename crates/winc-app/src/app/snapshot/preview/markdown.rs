@@ -1351,7 +1351,9 @@ fn preview_copy_writes_styled_html_for_readonly_and_live_preview() {
     let html = app.clipboard.copied_html.clone().expect("styled html");
     assert!(copied.contains("Heading") && copied.contains("bold") && copied.contains("item"));
     assert!(
-        html.contains("<h1 ") && html.contains("<strong>bold</strong>") && html.contains("<ul ")
+        html.contains("<h1>Heading</h1>")
+            && html.contains("<strong>bold</strong>")
+            && html.contains("<ul>")
     );
     assert!(!app.clipboard.holds_editor_html(&copied));
 
@@ -1363,14 +1365,19 @@ fn preview_copy_writes_styled_html_for_readonly_and_live_preview() {
     assert!(partial_html.contains("<strong>bold</strong>"));
     assert!(!partial_html.contains("Intro") && !partial_html.contains("end"));
 
-    // 可编辑预览：复制带格式 Markdown 源码时同时写入富文本 HTML，并保留源码 HTML 标记。
+    // 可编辑预览：复制带格式 Markdown 源码时同时写入富文本 HTML，并单独保留可回贴的 Markdown 源码。
     let (mut live, live_dir) = live_doc("md-live-rich-copy", md);
     live.editor.active_mut().unwrap().selection = winc_core::Selection::new(0, md.len());
     live.copy(false);
     let live_copied = live.clipboard.copied.clone().expect("live text copied");
     let live_html = live.clipboard.copied_html.clone().expect("live rich html");
-    assert!(live_html.contains("<h1 ") && live_html.contains("<strong>bold</strong>"));
-    assert!(live.clipboard.holds_editor_html(&live_copied));
+    assert!(live_html.contains("<h1>Heading</h1>") && live_html.contains("<strong>bold</strong>"));
+    assert!(live_copied.contains("Heading") && live_copied.contains("bold"));
+    assert_eq!(
+        live.clipboard.copied_markdown,
+        Some((md.trim_end().to_owned(), true))
+    );
+    assert!(!live.clipboard.holds_editor_html(&live_copied));
     let _ = std::fs::remove_dir_all(&live_dir);
 }
 

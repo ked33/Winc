@@ -152,8 +152,18 @@ fn session_is_saved_on_exit_and_restored_next_time() {
         .collect();
     assert_eq!(reopened, ["main.rs", "Cargo.toml", "config.rs"]);
     assert_eq!(editor.active().unwrap().name(), "Cargo.toml");
-    // 只读了当前标签，其余的切换过去时再读。
-    let pending: Vec<bool> = editor.documents.iter().map(|d| d.is_pending()).collect();
+    // 恢复现场时只建占位标签，启动读取随后加载当前标签。
+    assert!(editor.documents.iter().all(|d| d.is_pending()));
+    let mut restored = blank_app(false);
+    restored.editor = editor;
+    restored.load_at_launch(Vec::new(), None);
+    restored.poll_loads();
+    let pending: Vec<bool> = restored
+        .editor
+        .documents
+        .iter()
+        .map(|d| d.is_pending())
+        .collect();
     assert_eq!(pending, [true, false, true]);
     // 运行期间切换目录时恢复的标签都只占位，当前标签交给后台读取，不在事件循环中读文件。
     let mut switched = Editor::default();
@@ -162,8 +172,6 @@ fn session_is_saved_on_exit_and_restored_next_time() {
         crate::app::lifecycle::backup::prepare_restore(switched.root(), Some(&session), None);
     crate::app::lifecycle::backup::restore_prepared(&mut switched, Some(&session), prepared, true);
     assert!(switched.documents.iter().all(|d| d.is_pending()));
-    let mut restored = blank_app(false);
-    restored.editor = editor;
     restored.activate_tab(0);
     assert!(!restored.editor.documents[0].is_pending());
     assert!(restored.editor.documents[0].text().line_count() > 0);

@@ -107,8 +107,8 @@ fn the_terminal_font_settings_are_separate_from_the_editor() {
         terminal.to_string()
     );
     app.settings_adjust(Setting::TerminalSize, true);
-    assert_eq!(app.config.terminal_size, Some(terminal + 1.0));
-    assert_eq!((app.fonts.terminal, app.fonts.code), (terminal + 1.0, code));
+    assert_eq!(app.config.terminal_size, Some(terminal + 0.5));
+    assert_eq!((app.fonts.terminal, app.fonts.code), (terminal + 0.5, code));
     assert_eq!(app.config.editor_size, None);
 
     // 字重：调整前随编辑区字重，不随界面字重；调整后只改终端，调回与编辑区相同的值也不再随

@@ -476,7 +476,7 @@ impl App {
         let Some(row) = self.reveal_position(self.vim_scroll_caret()) else {
             return;
         };
-        let visible = self.visible_lines() as f64;
+        let visible = f64::from(self.layout.text.h) / f64::from(self.fonts.line_height);
         let max_scroll = self.max_scroll_line();
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -523,7 +523,7 @@ impl App {
     }
 
     /// 按匹配首尾的显示行居中。能放下时完整显示，过高时优先露出开头。
-    pub(in crate::app) fn scroll_to_match(&mut self, range: Selection) {
+    pub(in crate::app) fn scroll_to_match(&mut self, range: Selection, center: bool) {
         self.scroll_selection_x(range);
         let Some(doc) = self.editor.active() else {
             return;
@@ -535,7 +535,8 @@ impl App {
         let scroll = doc.scroll_line;
         let covered = self.match_overlap(doc, range.to(), first, last);
         let top = covered.max(self.sticky_depth(line) as f64);
-        if (first as f64) < scroll + top.max(1.0) || last as f64 > scroll + visible - 2.0 {
+        if center || (first as f64) < scroll + top.max(1.0) || last as f64 > scroll + visible - 2.0
+        {
             let spare = visible - top - (last - first + 1) as f64;
             let target = first as f64 - top - spare.max(0.0) * 0.5;
             self.set_active_scroll(target.clamp(0.0, self.max_scroll_line()));

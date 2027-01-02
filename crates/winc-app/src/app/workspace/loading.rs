@@ -29,8 +29,12 @@ const HOLD: Duration = Duration::from_millis(100);
 /// 显示「正在读取」期间查看读取进度的间隔，进度条用同样的时长匀速移到新读到的位置。
 const PROGRESS_STEP: Duration = Duration::from_millis(100);
 
-/// 文件读好之后要执行的回调。
-type Then = Box<dyn FnOnce(&mut App)>;
+/// 只有操作正文的回调需要在读取期间隐藏首段。跟随目录和记录标签不改变光标。
+pub(in crate::app) enum Then {
+    Document(Box<dyn FnOnce(&mut App)>),
+    FollowParent { checkpoint: bool },
+    Checkpoint,
+}
 
 /// 后台读取完成的结果：标签、读取代号、文件内容。
 type LoadBack = (DocumentId, u64, LoadedFile);
@@ -149,6 +153,14 @@ impl Default for Loads {
 }
 
 impl Loads {
+    pub(in crate::app) fn after_load(
+        &mut self,
+        id: DocumentId,
+        action: impl FnOnce(&mut App) + 'static,
+    ) {
+        self.then.push((id, Then::Document(Box::new(action))));
+    }
+
     fn finish(&mut self, id: DocumentId) -> Option<ReadProgress> {
         self.launch_prefix.take_if(|key| *key == id);
         self.bar.take_if(|bar| bar.id == id);
@@ -198,14 +210,10 @@ impl App {
             if doc.path.as_ref().is_some_and(|path| paths.contains(path)) {
                 let id = doc.id;
                 if self.disk.loads.parents.insert(id) {
-                    self.disk.loads.then.push((
-                        id,
-                        Box::new(move |app| {
-                            app.disk.loads.parents.remove(&id);
-                            app.open_active_file_parent();
-                            app.checkpoint_open_tabs();
-                        }),
-                    ));
+                    self.disk
+                        .loads
+                        .then
+                        .push((id, Then::FollowParent { checkpoint: true }));
                 }
             }
         }
@@ -216,10 +224,7 @@ impl App {
         if self.store.state_path.is_none() || self.one_off.enabled {
             return;
         }
-        self.disk
-            .loads
-            .then
-            .push((id, Box::new(Self::checkpoint_open_tabs)));
+        self.disk.loads.then.push((id, Then::Checkpoint));
         self.run_when_loaded();
     }
 
@@ -238,10 +243,10 @@ impl App {
         if doc.is_pending() {
             let id = doc.id;
             if self.disk.loads.parents.insert(id) {
-                self.when_loaded(move |app| {
-                    app.disk.loads.parents.remove(&id);
-                    app.open_active_file_parent();
-                });
+                self.disk
+                    .loads
+                    .then
+                    .push((id, Then::FollowParent { checkpoint: false }));
             }
             return;
         }
@@ -437,8 +442,9 @@ impl App {
             }
         }
         for (id, pos) in jumps {
-            let then: Then = Box::new(move |app| app.jump_to_target(pos));
-            self.disk.loads.then.push((id, then));
+            self.disk
+                .loads
+                .after_load(id, move |app| app.jump_to_target(pos));
         }
         self.load_active_in_background();
         self.watch_document_dirs();
@@ -534,6 +540,7 @@ impl App {
         self.finish_prefix(id, None);
         let loads = &mut self.disk.loads;
         loads.tickets.cancel(&id);
+        loads.parents.remove(&id);
         loads.then.retain(|(key, _)| *key != id);
         if let Some(progress) = loads.finish(id) {
             progress.cancel();
@@ -668,7 +675,7 @@ impl App {
             .filter(|d| d.is_pending())
             .map(|d| d.id)
         {
-            Some(id) => self.disk.loads.then.push((id, Box::new(then))),
+            Some(id) => self.disk.loads.after_load(id, then),
             None => {
                 self.run_when_loaded();
                 then(self);
@@ -693,7 +700,17 @@ impl App {
             return;
         };
         for (_, then) in extract(&mut self.disk.loads.then, |(i, _)| *i == id) {
-            then(self);
+            match then {
+                Then::Document(action) => action(self),
+                Then::FollowParent { checkpoint } => {
+                    self.disk.loads.parents.remove(&id);
+                    self.open_active_file_parent();
+                    if checkpoint {
+                        self.checkpoint_open_tabs();
+                    }
+                }
+                Then::Checkpoint => self.checkpoint_open_tabs(),
+            }
         }
     }
 
@@ -769,7 +786,10 @@ impl App {
         let lines = loads.progress.get(&doc.id)?.first_lines(path)?;
         if doc.scroll_line != 0.0
             || !loads.tickets.is_waiting(&doc.id)
-            || loads.then.iter().any(|(id, _)| *id == doc.id)
+            || loads
+                .then
+                .iter()
+                .any(|(id, then)| *id == doc.id && matches!(then, Then::Document(_)))
             || self
                 .state
                 .place_of(path)

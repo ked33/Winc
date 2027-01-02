@@ -81,9 +81,13 @@ impl App {
             return true;
         }
         self.settings_commit_field();
-        let accepted = self.settings.error.is_none();
+        let error = self.settings.error.take();
         self.settings_cancel_field();
-        accepted
+        if error.is_some() {
+            self.settings.error = error;
+            return false;
+        }
+        true
     }
 
     /// 结束编辑，释放草稿及其校验结果。输入框之外的菜单也可直接提交。

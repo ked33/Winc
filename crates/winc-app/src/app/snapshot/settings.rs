@@ -976,6 +976,7 @@ fn settings_search_locates_config_keys_without_writing_files() {
     let mut app = app_with(&dir, false);
     app.store.config_path = Some(path.clone());
     app.run_editor_request(crate::winc::EditorRequest::OpenGlobalConfigKey("vim.keys"));
+    app.wait_for_file_work();
     assert!(!path.parent().unwrap().exists());
     app.run(Command::Insert("{}".into()));
     app.save_active();
@@ -993,6 +994,7 @@ fn settings_search_locates_config_keys_without_writing_files() {
         &mut app,
         SettingsPart::Action(Setting::ConfigKey("vim.keys")),
     );
+    app.wait_for_file_work();
     let doc = app.editor.active().unwrap();
     let rope = doc.text().rope().unwrap();
     assert_eq!(rope.slice(doc.selection.range()), r#""keys""#);
@@ -1007,6 +1009,7 @@ fn settings_search_locates_config_keys_without_writing_files() {
         &mut app,
         SettingsPart::Action(Setting::ProjectConfigKey("window.color")),
     );
+    app.wait_for_file_work();
     let project = winc_config::project_config_path(&dir);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_ref(), Some(&project));
@@ -1021,6 +1024,7 @@ fn settings_search_locates_config_keys_without_writing_files() {
     let other = dir.join("config.json");
     app.store.config_path = Some(other.clone());
     app.open_global_config_key("terminal.shells");
+    app.wait_for_file_work();
     app.run(Command::Insert("{}".into()));
     let external = r#"{"theme":"dark"}"#;
     std::fs::write(&other, external).unwrap();

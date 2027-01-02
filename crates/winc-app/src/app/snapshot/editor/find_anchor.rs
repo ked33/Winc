@@ -298,9 +298,10 @@ fn changing_documents_does_not_reuse_the_previous_find_anchor() {
     std::fs::write(&other, "apple apricot apple\n").unwrap();
     app.open_path(&other);
     app.select(3, 3);
-    // 查找条保持打开，只恢复输入框焦点；不能通过再次 open_search 掩盖跨文档的旧起点。
-    assert!(app.bars.find.open);
-    app.focus = Focus::Search;
+    // 查找会话按文档隔离，新标签从自身光标开始，不沿用旧查询或起点。
+    assert!(!app.bars.find.open);
+    assert!(app.bars.search.query.is_empty());
+    app.open_find(false, false);
     query(&mut app, "a");
     assert_match(&app, 6, 7);
     query(&mut app, "apple");

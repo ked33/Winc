@@ -228,7 +228,8 @@ fn startup_restore_is_limited_to_normal_local_file_launches() {
         left: file.clone(),
         right: dir.join("short.rs"),
     };
-    assert!(crate::restore_previous(&Args {
+    // 只有 --diff 时是独立的临时窗口，不恢复其他文档。
+    assert!(!crate::restore_previous(&Args {
         diffs: vec![diff.clone()],
         ..Args::default()
     }));

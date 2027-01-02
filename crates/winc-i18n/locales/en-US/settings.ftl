@@ -913,7 +913,6 @@ settings-imported-ignored = { $count ->
 settings-import-invalid = “{ $name }” isn’t a valid settings file
 settings-import-failed = Couldn’t import settings: { $error }
 
-settings-group-animations = Motion
 settings-layout-animations = Layout and List Animations
 settings-popup-animations = Popup and Hint Animations
 settings-preview-animations = Document Preview Animations

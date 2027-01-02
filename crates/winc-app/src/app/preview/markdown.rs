@@ -1851,7 +1851,7 @@ impl App {
             .markdown
             .selection
             .zip(at)
-            .is_some_and(|((a, b), at)| (a.min(b)..=a.max(b)).contains(&at));
+            .is_some_and(|((a, b), at)| (a.min(b)..a.max(b)).contains(&at));
         if !inside {
             self.preview.markdown.selection = None;
         }

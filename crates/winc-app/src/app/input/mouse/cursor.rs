@@ -209,7 +209,7 @@ impl App {
                     | Drag::DiffColumns { .. }
             )
             || matches!(target, Target::Table) && self.preview.table_layout.over_text(x, y)
-            || matches!(target, Target::MarkdownText(None))
+            || matches!(target, Target::MarkdownText(_))
             || (matches!(target, Target::LogText)
                 && self.log_text_at(x, y, false).is_some()
                 && self.log_link_at(x, y).is_none());
@@ -352,6 +352,7 @@ impl App {
                     crate::app::DiffTarget::Sticky(..) | crate::app::DiffTarget::ImageZoom
                 )
                 | Hover::MarkdownLink(_)
+                | Hover::MarkdownPicture
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownToc(
                     crate::app::preview::markdown::TocTarget::Heading(_)

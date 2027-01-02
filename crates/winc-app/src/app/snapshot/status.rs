@@ -439,6 +439,8 @@ fn the_folder_menu_is_drawn_in_the_window_without_a_system_menu() {
     );
 
     // 键盘：↓ 移到下一项，→ 展开目录，↩ 打开文件。
+    // 打开新文件后先绘制当前路径，旧路径的命中已失效。
+    paint(&mut app);
     let (crumb, _) = app.hits.crumbs[0];
     click(&mut app, (crumb.x + 4.0, crumb.y + crumb.h / 2.0));
     paint(&mut app);
@@ -588,7 +590,8 @@ fn long_crumbs_fold_to_keep_the_message() {
     paint(&mut app);
     let (during, moved) = shown(&app);
     assert!(during.len() < before.len(), "{during:?}");
-    assert_eq!((during[0], *during.last().unwrap()), (0, last));
+    // 空间紧张时先保留文件和它的直接父目录。
+    assert_eq!(during, [last - 1, last]);
     let right = (app.hits.status.iter()).fold(f32::MAX, |x, (rect, _)| x.min(rect.x));
     assert!(moved <= right / 2.0, "{moved} {right}");
     app.clear_flash();

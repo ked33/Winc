@@ -158,9 +158,10 @@ fn wrapped_column_drag_can_select_the_last_character_of_a_display_row() {
     let end = doc.line_breaks(0).start_of(1);
     assert!(end > 4 && end < content.len());
 
-    // 普通光标仍停在折行内；矩形右边界则必须能越过该段最后一个字符。
+    // 光标和矩形右边界都能停在折行末端，字符命中仍属于上一段。
     let (x, y) = point(&app, 0, end);
-    assert_eq!(app.pos_at(x, y), Some(end - 1));
+    assert_eq!(app.pos_at(x, y), Some(end));
+    assert_eq!(app.pos_under(x, y), Some(end - 1));
     for button in [MouseButton::Left, MouseButton::Middle] {
         column_drag(&mut app, (0, 0), (0, end), button);
         assert_eq!(

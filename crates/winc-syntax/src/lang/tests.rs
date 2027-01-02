@@ -175,7 +175,7 @@ fn detects_common_languages_and_names() {
         (".env.staging", "Dotenv"),
         ("BUILD.bazel", "Python"),
         ("kernel.cu", "C++"),
-        ("tsconfig.json", "JSON"),
+        ("tsconfig.json", "JSONC"),
         ("App.xaml", "XML"),
         ("App.axaml", "XML"),
     ] {

@@ -1171,7 +1171,8 @@ impl App {
             return false;
         }
         self.start_backup_job(writes, removes);
-        true
+        // 无事件代理时任务和完成通知就地执行，不能再等待一个已经收到的通知。
+        self.backup.job.is_some()
     }
 
     /// 只保留已经成功写入、版本和路径仍与当前文档一致的备份。

@@ -329,6 +329,9 @@ fn narrow_sidebar_folds_tools_into_more() {
     // 点击「⋯」弹出系统菜单，列出被收起的按钮，顺序与工具栏中的顺序相同；
     // 悬停提示为「更多操作」。
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+    // 菜单在弹出时按目录状态选择“全部展开”或“全部折叠”。
+    let src = row_of(&app, "src");
+    app.editor.workspace.as_mut().unwrap().toggle(src);
     app.on_mouse_move(more.x + 4.0, more.y + 4.0);
     assert_eq!(app.pointer.hover, Hover::TreeMore);
     app.on_mouse_down(MouseButton::Left);
@@ -348,8 +351,6 @@ fn narrow_sidebar_folds_tools_into_more() {
     );
 
     // 选择「折叠所有目录」的效果与点击工具栏上的对应按钮相同。
-    let src = row_of(&app, "src");
-    app.editor.workspace.as_mut().unwrap().toggle(src);
     app.run_menu_command(MenuCommand::TreeCollapseAll);
     let ws = app.editor.workspace.as_ref().unwrap();
     assert!(ws.rows().iter().all(|e| !e.expanded));

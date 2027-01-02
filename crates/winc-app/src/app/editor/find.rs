@@ -182,6 +182,10 @@ impl App {
             self.preview.table_layout.filter_popover = None;
         }
         self.finish_name_input();
+        let inset_match = self
+            .find_top_inset_active()
+            .then(|| self.bars.search.current_match())
+            .flatten();
         self.bars.find.top_inset = None;
         self.bars.find.anchor = None;
         self.bars.find.loading_jump = None;
@@ -229,6 +233,13 @@ impl App {
         self.set_focus(focus);
         self.relayout();
         self.search_changed_from(range, true);
+        // 展开替换栏时，同一匹配仍在首行。按新的工具栏高度重算正文与预览的留白。
+        if let Some((start, end)) = inset_match
+            && self.bars.search.current_match() == inset_match
+            && !self.markdown_focused()
+        {
+            self.reveal_match(start, end, MatchSource::Find);
+        }
         self.reset_blink();
     }
 
@@ -1243,7 +1254,7 @@ impl App {
             self.bars.find.top_inset = Some((hit.doc, self.editor.panes.focused));
             self.relayout();
         }
-        self.scroll_to_match(range);
+        self.scroll_to_match(range, source == MatchSource::Find);
         self.glide_scroll(before);
         let doc = self.editor.active()?;
         self.caches.wrap_match = doc.wrap_pending().then_some((hit, doc.scroll_line));

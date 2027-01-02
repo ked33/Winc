@@ -136,7 +136,6 @@ terminal-python-auto-detail = 项目的虚拟环境、uv 或 Poetry，否则为�
 terminal-python-chosen = Python 解释器：{ $name }
 terminal-run-plugin-dropped = 插件已变化，「{ $name }」未运行。
 terminal-run-create-failed = 无法创建运行配置：{ $error }
-terminal-run-add = 添加运行配置
 terminal-run-stopped = 已停止
 terminal-run-finished = 已完成
 terminal-run-failed = 「{ $name }」运行失败（退出码 { $code }）

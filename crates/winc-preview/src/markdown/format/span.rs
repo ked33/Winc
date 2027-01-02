@@ -156,7 +156,6 @@ mod tests {
             ("*sadjsaasd  sadas*", "*", 1),
             ("_中文  🙂_", "*", 1),
             ("~~sadjsaasd  sadas~~", "~~", 2),
-            ("~sadjsaasd  sadas~", "~~", 1),
             ("==中文  🙂==", "==", 2),
         ] {
             let content = width..text.len() - width;
@@ -260,6 +259,9 @@ mod tests {
             (r"\*a |b\*", "*"),
             (r"\==a |b==", "=="),
             ("**a |b", "**"),
+            // 单波浪线已用于下标，不能把它识别为删除线。
+            ("~sadjsa|asd  sadas~", "~~"),
+            ("H~2|~O", "~~"),
             ("~~a |b", "~~"),
             ("==a |b", "=="),
             ("== a |b==", "=="),
