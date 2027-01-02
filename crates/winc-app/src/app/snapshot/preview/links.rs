@@ -44,7 +44,7 @@ fn preview_offers_to_reveal_only_documents_with_a_path() {
         right_click(app, at);
         let id = app.editor.active().unwrap().id;
         assert!(
-            matches!(app.overlays.context_menu.as_ref().unwrap().target, MenuTarget::Markdown { stamp, .. } if stamp.is_current(&app) && app.editor.active().unwrap().id == id)
+            matches!(app.overlays.context_menu.as_ref().unwrap().target, MenuTarget::Markdown { stamp, .. } if stamp.is_current(app) && app.editor.active().unwrap().id == id)
         );
         menu_commands(app)
             .into_iter()
