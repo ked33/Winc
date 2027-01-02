@@ -889,9 +889,9 @@ impl Columns {
 
     /// 计算 `line` 前 `limit` 个字符的排布，写入调用方给出的缓冲区（先清空）。
     ///
-    /// `cells` 依次是每个字符起始处的显示列，末尾多一项，为这些字符绘制结束处的显示列；`fields`
-    /// 依次是每个字符所属的字段序号（从 0 起）。分隔符属于其前面的字段，其后的字符从下一列的
-    /// 起始显示列开始。`open` 见 [`Fields::new`]，不为 `None` 时这一行从该字段所在的列开始。
+    /// `cells` 依次是每个字符起始处的显示列，末尾多一项，为这些字符绘制结束处的显示列。
+    /// 分隔符后的字符从下一列的起始显示列开始。`open` 见 [`Fields::new`]，不为 `None` 时这一行
+    /// 从该字段所在的列开始。
     ///
     /// 缓冲区由调用方复用：每帧绘制都要为每个可见行计算一次，复用后无需逐行分配内存。
     pub fn layout(
@@ -900,21 +900,14 @@ impl Columns {
         rule: impl Into<CellRule>,
         limit: usize,
         cells: &mut Vec<usize>,
-        mut fields: Option<&mut Vec<usize>>,
     ) {
         let rule = rule.into();
         cells.clear();
-        if let Some(fields) = fields.as_deref_mut() {
-            fields.clear();
-        }
         let mut at = Fields::new(open);
         let mut cell = open.map_or(0, |field| self.starts.get(field).copied().unwrap_or(0));
         let mut behind = Behind::default();
         for c in line.chars().take(limit) {
             cells.push(cell);
-            if let Some(fields) = fields.as_deref_mut() {
-                fields.push(at.field);
-            }
             if at.separates(c, self.separator) {
                 cell += 1;
                 if let Some(&start) = self.starts.get(at.field) {
@@ -1099,14 +1092,14 @@ impl CellLayout for Aligned<'_> {
     fn col_to_cell(&self, line: RopeSlice<'_>, col: usize) -> usize {
         let mut cells = Vec::new();
         self.columns
-            .layout((line, self.open), self.rule, col, &mut cells, None);
+            .layout((line, self.open), self.rule, col, &mut cells);
         cells[cells.len() - 1]
     }
 
     fn cell_to_col(&self, line: RopeSlice<'_>, cell: usize) -> usize {
         let mut cells = Vec::new();
         self.columns
-            .layout((line, self.open), self.rule, usize::MAX, &mut cells, None);
+            .layout((line, self.open), self.rule, usize::MAX, &mut cells);
         nearest_col(&cells, cell)
     }
 }

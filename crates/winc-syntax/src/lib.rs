@@ -6,7 +6,7 @@ pub mod brackets;
 
 pub use brackets::{BracketPosition, Brackets, Guide, ParseContext, ParsedBracket};
 
-pub mod columns;
+mod columns;
 
 /// 语言定义中与编辑和词法分析共用的类型和解析函数。
 #[doc(hidden)]
@@ -18,6 +18,7 @@ mod limn_tokens;
 
 /// 注册和管理运行时语言。
 pub mod runtime;
+mod scope;
 pub use runtime::{LanguageRegistry, LanguageStatus};
 
 pub use limn_cache::{highlight_block, highlight_typst_code};
@@ -31,15 +32,17 @@ pub use winc_core::text::MAX_LINE_CHARS;
 
 pub use lang::{
     FileAssociations, FileNames, Language, LanguageDefinition, by_id, detect,
-    detect_with_first_line, fence, fence_language, fence_name, find, has_extension_language,
-    languages, set_extension_languages, unrecognized_extension,
+    detect_with_first_line, fence, fence_language, fence_name, find, glob_matches,
+    has_extension_language, languages, set_extension_languages, unrecognized_extension,
 };
 pub use lexer::{Token, TokenKind};
+pub use scope::{LanguageKey, TokenScope, semantic_kind, token_class};
 
 /// 一个文档的词法缓存。
 #[derive(Debug, Clone)]
 pub struct Highlighter {
     language: &'static Language,
+    key: LanguageKey,
     rules: &'static Language,
     cache: Option<Box<limn_cache::Cache>>,
     runtime: Option<Box<Runtime>>,
@@ -58,45 +61,56 @@ impl TokenContext {
 
 #[derive(Debug, Clone)]
 struct Runtime {
-    registry: LanguageRegistry,
-    id: String,
+    plugin: Option<(LanguageRegistry, String)>,
+    builtin: Option<&'static LanguageRegistry>,
     generation: Option<u64>,
     pending: bool,
+    using_plugin: bool,
+}
+
+impl Runtime {
+    /// 两个注册表的版本都只增不减，任一方完成编译都会让当前缓存失效。
+    fn revision(&self) -> u64 {
+        let plugin = self
+            .plugin
+            .as_ref()
+            .map_or(0, |(registry, _)| registry.generation());
+        plugin.wrapping_add(self.builtin.map_or(0, LanguageRegistry::generation))
+    }
 }
 
 impl Highlighter {
     /// 创建指定语言的文档词法缓存。
     pub fn new(language: &'static Language) -> Self {
-        let rules = language.rules();
-        let cache = rules.limn.map(|_| Box::default());
-        let runtime = runtime::has_builtin_rules(rules.id).then(|| {
-            Box::new(Runtime {
-                registry: runtime::builtin().clone(),
-                id: rules.id.to_owned(),
-                generation: None,
-                pending: false,
-            })
-        });
-        Self {
-            language,
-            rules,
-            cache,
-            runtime,
-        }
+        Self::for_language(language, None)
     }
 
     /// 选用由调用方持有的运行时语言。传入的语言元数据继续用于编辑功能。
     pub fn with_runtime(language: &'static Language, registry: LanguageRegistry, id: &str) -> Self {
-        Self {
-            language,
-            rules: language,
-            cache: None,
-            runtime: Some(Box::new(Runtime {
-                registry,
-                id: id.to_owned(),
+        Self::for_language(language, Some((registry, id.to_owned())))
+    }
+
+    fn for_language(
+        language: &'static Language,
+        plugin: Option<(LanguageRegistry, String)>,
+    ) -> Self {
+        let rules = language.rules();
+        let builtin = runtime::has_builtin_rules(rules.id).then(runtime::builtin);
+        let runtime = (plugin.is_some() || builtin.is_some()).then(|| {
+            Box::new(Runtime {
+                plugin,
+                builtin,
                 generation: None,
                 pending: false,
-            })),
+                using_plugin: false,
+            })
+        });
+        Self {
+            language,
+            key: LanguageKey::of(language.id),
+            rules,
+            cache: (runtime.is_none() && rules.limn.is_some()).then(Box::default),
+            runtime,
         }
     }
 
@@ -104,28 +118,48 @@ impl Highlighter {
         let Some(runtime) = &mut self.runtime else {
             return false;
         };
-        let generation = runtime.registry.generation();
+        let generation = runtime.revision();
         if runtime.generation == Some(generation) {
             return false;
         }
-        let (source, pending) = runtime.registry.select(&runtime.id);
-        self.cache = source.map(|source| Box::new(limn_cache::Cache::with_runtime(source)));
+        let (mut source, mut pending) = runtime
+            .plugin
+            .as_ref()
+            .map_or((None, false), |(registry, id)| registry.select(id));
+        runtime.using_plugin = source.is_some();
+        // 插件规则还不可用时，D 等语言的内嵌规则也需要后台编译。
+        if source.is_none()
+            && let Some(builtin) = runtime.builtin
+        {
+            let (embedded, compiling) = builtin.select(self.rules.id);
+            source = embedded;
+            pending |= compiling;
+        }
+        self.cache = match source {
+            Some(source) => Some(Box::new(limn_cache::Cache::with_runtime(source))),
+            None => self.rules.limn.map(|_| Box::default()),
+        };
         runtime.generation = Some(generation);
         runtime.pending = pending;
         true
     }
 
     fn runtime_pending(&self) -> bool {
-        self.runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.pending || runtime.registry.pending())
+        self.runtime.as_ref().is_some_and(|runtime| {
+            runtime.pending
+                || runtime
+                    .plugin
+                    .as_ref()
+                    .is_some_and(|(registry, _)| registry.pending())
+                || runtime.builtin.is_some_and(LanguageRegistry::pending)
+        })
     }
 
     fn current_cache(&self) -> Option<&limn_cache::Cache> {
         if self
             .runtime
             .as_ref()
-            .is_some_and(|runtime| runtime.generation != Some(runtime.registry.generation()))
+            .is_some_and(|runtime| runtime.generation != Some(runtime.revision()))
         {
             return None;
         }
@@ -137,16 +171,30 @@ impl Highlighter {
         self.language
     }
 
-    /// 检查词法缓存是否已使用指定的运行时注册表。
+    /// 返回语言的编号，供其他来源的记号按同一语言着色。
+    pub fn language_key(&self) -> LanguageKey {
+        self.key
+    }
+
+    /// 检查词法缓存是否已使用指定的运行时注册表。使用内嵌规则的语言视为没有指定。
     pub fn uses_runtime(&self, registry: Option<&LanguageRegistry>) -> bool {
-        self.runtime.as_ref().map(|runtime| &runtime.registry) == registry
+        self.runtime
+            .as_ref()
+            .and_then(|runtime| runtime.plugin.as_ref().map(|(registry, _)| registry))
+            == registry
+    }
+
+    /// 当前词法缓存是否使用已编译的插件规则。编译中或失败后仍按内置规则着色。
+    pub fn has_runtime_grammar(&self) -> bool {
+        self.runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.using_plugin)
+            && self.current_cache().is_some()
     }
 
     /// 返回影响词法范围的运行时定义版本。
     pub fn syntax_revision(&self) -> u64 {
-        self.runtime
-            .as_ref()
-            .map_or(0, |runtime| runtime.registry.generation())
+        self.runtime.as_deref().map_or(0, Runtime::revision)
     }
 
     /// 将词法分析推进到第 `line` 行。运行时语言仍在编译、高亮暂不可用时返回 `false`。
@@ -247,7 +295,7 @@ impl Highlighter {
         self.known_tokens_for(line, out, limn_cache::Read::Color)
     }
 
-    /// 读取已分析的范围，正则字面量按字符串返回。
+    /// 读取已分析的范围，正则字面量和 heredoc 中的嵌入代码按字符串返回。
     pub fn known_code_tokens(&self, line: usize, out: &mut Vec<Token>) -> bool {
         self.known_tokens_for(line, out, limn_cache::Read::Code)
     }
@@ -255,7 +303,7 @@ impl Highlighter {
     fn known_tokens_for(&self, line: usize, out: &mut Vec<Token>, read: limn_cache::Read) -> bool {
         out.clear();
         self.current_cache()
-            .is_none_or(|cache| cache.read(line, out, read).is_some())
+            .is_none_or(|cache| cache.read(line, out, read, self.key).is_some())
     }
 
     /// 按需分析第 `line` 行，将行内着色范围写入 `out`。
@@ -263,7 +311,7 @@ impl Highlighter {
         self.tokens_for(text, line, out, limn_cache::Read::Color);
     }
 
-    /// 按需分析一行，正则字面量按字符串返回，供定义和用法识别使用。
+    /// 按需分析一行，正则字面量和 heredoc 中的嵌入代码按字符串返回，供定义和用法识别使用。
     pub fn code_tokens(&mut self, text: &impl Lines, line: usize, out: &mut Vec<Token>) {
         self.tokens_for(text, line, out, limn_cache::Read::Code);
     }
@@ -283,7 +331,7 @@ impl Highlighter {
         // 直接读取 prepare 刚补齐的缓存。分析中遇到的嵌入语言会在后台开始编译，编译完成时注册表
         // 版本号增加，此时缓存仍是本次分析的结果，下次分析时再按新版本重建。
         if let Some(cache) = &self.cache {
-            cache.read(line, out, read);
+            cache.read(line, out, read, self.key);
         }
     }
 

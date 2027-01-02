@@ -3,6 +3,28 @@
 use std::collections::VecDeque;
 
 use super::*;
+use crate::app::plugins::inputs::paths::relative_to_folder;
+
+/// 相对路径始终以命令的基准目录 `folder` 为准。绝对路径还可指向工作目录 `dir` 内的产物。
+pub(super) fn destination(folder: &Path, dir: PathBuf, output: String) -> Option<Destination> {
+    let (base, relative, working) = if let Some(relative) = relative_to_folder(folder, &output) {
+        (folder.to_owned(), relative, (dir != folder).then_some(dir))
+    } else if dir != folder
+        && let Some(relative) = relative_to_folder(&dir, &output)
+    {
+        (dir, relative, None)
+    } else {
+        (folder.to_owned(), output, None)
+    };
+    winc_config::plugin::relative_path(&relative)?;
+    let path = winc_backend::join(&base, &relative);
+    let working = working.filter(|dir| fs::path_inside(&path, dir));
+    Some(Destination::Open {
+        path,
+        base,
+        working,
+    })
+}
 
 pub(super) enum OutputFile {
     Editor(PathBuf, Box<winc_editor::Opened>),
@@ -11,10 +33,9 @@ pub(super) enum OutputFile {
 }
 
 impl OutputFile {
-    pub(super) fn read(base: &Path, relative: &str) -> Self {
-        let path = winc_backend::join(base, relative);
+    pub(super) fn read(path: PathBuf, base: &Path, working: Option<&Path>) -> Self {
         let display = || winc_backend::display(&path).unwrap_or_else(|| path.display().to_string());
-        let resolved = match output_path(base, relative) {
+        let resolved = match output_path(&path, base, working) {
             Ok(resolved) => resolved,
             Err(error) if fs::is_absent(&error) => {
                 return Self::Error(t!(
@@ -164,38 +185,18 @@ pub(super) fn output_folder(dir: &Path, text: &str, mask: &[String]) -> Result<P
 
 /// 检查 `path` 是 `dir` 本身或其中的文件夹，解析符号链接后也不出 `dir`。
 fn folder_path(dir: &Path, path: &Path) -> io::Result<()> {
-    let relative = match winc_backend::locate(dir) {
-        Some(base) => {
-            let at = winc_backend::locate(path)
-                .filter(|at| at.target == base.target)
-                .ok_or_else(outside)?;
-            let root = std::str::from_utf8(&base.path).map_err(|_| outside())?;
-            let full = std::str::from_utf8(&at.path).map_err(|_| outside())?;
-            posix_relative(full, root).ok_or_else(outside)?.to_owned()
-        }
-        None => String::new(),
-    };
-    if fs::metadata(&contained(dir, path, &relative)?)?
-        .kind
-        .is_dir()
-    {
+    if fs::metadata(&contained(dir, path)?)?.kind.is_dir() {
         Ok(())
     } else {
         Err(io::ErrorKind::NotFound.into())
     }
 }
 
-/// 返回远程路径 `full` 相对于 `root` 的部分，两者相同时为空。
-fn posix_relative<'a>(full: &'a str, root: &str) -> Option<&'a str> {
-    let root = root.trim_end_matches('/');
-    if full == root {
-        return Some("");
-    }
-    full.strip_prefix(root)?.strip_prefix('/')
-}
-
-fn output_path(base: &Path, relative: &str) -> io::Result<PathBuf> {
-    let resolved = contained(base, &winc_backend::join(base, relative), relative)?;
+fn output_path(path: &Path, base: &Path, working: Option<&Path>) -> io::Result<PathBuf> {
+    let resolved = match (contained(base, path), working) {
+        (Err(error), Some(dir)) if is_outside(&error) => contained(dir, path)?,
+        (result, _) => result?,
+    };
     if fs::metadata(&resolved)?.kind.is_file() {
         Ok(resolved)
     } else {
@@ -203,11 +204,13 @@ fn output_path(base: &Path, relative: &str) -> io::Result<PathBuf> {
     }
 }
 
-/// 返回 `path` 解析符号链接后的路径，不在 `base` 以内时返回 [`outside`] 的错误。`relative` 是
-/// `path` 相对于 `base` 的写法，远程目录按它逐段解析。
-fn contained(base: &Path, path: &Path, relative: &str) -> io::Result<PathBuf> {
-    if let Some(at) = winc_backend::locate(base) {
-        let root = std::str::from_utf8(&at.path).map_err(|_| outside())?;
+/// 返回 `path` 解析符号链接后的路径，不在 `base` 以内时返回 [`outside`] 的错误。
+fn contained(base: &Path, path: &Path) -> io::Result<PathBuf> {
+    if let Some(root) = winc_backend::locate(base) {
+        let at = winc_backend::locate(path).ok_or_else(outside)?;
+        let relative = at.relative_to(&root).ok_or_else(outside)?;
+        let relative = std::str::from_utf8(relative).map_err(|_| outside())?;
+        let root = std::str::from_utf8(&root.path).map_err(|_| outside())?;
         return remote_contained(base, root, relative, &|| Ok(()));
     }
     let resolved = winc_config::files::canonicalize(path)?;
@@ -312,22 +315,55 @@ pub(in crate::app::plugins) fn remote_contained_with(
     Ok(resolved)
 }
 
+/// 基准目录里有同名旧产物时，相对路径仍指向它，绝对路径则可指向链接到项目外的工作目录。
+#[cfg(all(test, unix))]
+#[test]
+fn command_outputs_keep_their_target_with_a_linked_working_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = winc_config::files::canonicalize(temp.path()).unwrap();
+    let project = root.join("project");
+    let exports = root.join("exports");
+    let dir = project.join("out");
+    for folder in [&project, &exports] {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join("report.pdf"), b"pdf").unwrap();
+    }
+    std::os::unix::fs::symlink(&exports, &dir).unwrap();
+    let resolve = |output: &Path| {
+        let target = destination(&project, dir.clone(), output.to_str().unwrap().to_owned());
+        let Some(Destination::Open {
+            path,
+            base,
+            working,
+        }) = target
+        else {
+            panic!()
+        };
+        output_path(&path, &base, working.as_deref())
+    };
+    let file = Path::new("report.pdf");
+    assert_eq!(resolve(file).unwrap(), project.join(file));
+    assert_eq!(resolve(&dir.join(file)).unwrap(), exports.join(file));
+    let outside = root.join(file);
+    std::fs::write(&outside, b"other").unwrap();
+    std::os::unix::fs::symlink(outside, dir.join("other.pdf")).unwrap();
+    assert!(is_outside(&resolve(&dir.join("other.pdf")).unwrap_err()));
+}
+
 #[cfg(test)]
 #[test]
 fn external_output_rejects_executables_and_allows_safe_documents() {
     let dir = tempfile::tempdir().unwrap();
+    let read = |name: &str| OutputFile::read(dir.path().join(name), dir.path(), None);
     let doc = dir.path().join("slide.odp");
     std::fs::write(&doc, b"PK\x03\x04\0binary").unwrap();
-    assert!(matches!(
-        OutputFile::read(dir.path(), "slide.odp"),
-        OutputFile::External(_)
-    ));
+    assert!(matches!(read("slide.odp"), OutputFile::External(_)));
 
     for name in ["run.sh", "run.command", "run.exe", "run.bat"] {
         let bad = dir.path().join(name);
         std::fs::write(&bad, b"\0\x01\x02binary").unwrap();
         assert!(
-            matches!(OutputFile::read(dir.path(), name), OutputFile::Error(_)),
+            matches!(read(name), OutputFile::Error(_)),
             "{name} should be rejected"
         );
     }
@@ -337,10 +373,7 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
         use std::os::unix::fs::PermissionsExt;
         // exFAT/SMB 卷可能为所有文件带上执行位：非可执行魔数的 `.odp` 应放行。
         std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(matches!(
-            OutputFile::read(dir.path(), "slide.odp"),
-            OutputFile::External(_)
-        ));
+        assert!(matches!(read("slide.odp"), OutputFile::External(_)));
         // 带执行位且头部为脚本/ELF 魔数的伪装文件必须拒绝。
         for (name, bytes) in [
             ("sh.odp", &b"#!/bin/sh\n\0binary"[..]),
@@ -350,7 +383,7 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
             std::fs::write(&evil, bytes).unwrap();
             std::fs::set_permissions(&evil, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(
-                matches!(OutputFile::read(dir.path(), name), OutputFile::Error(_)),
+                matches!(read(name), OutputFile::Error(_)),
                 "{name} should be rejected"
             );
         }
@@ -358,7 +391,7 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
         let link = dir.path().join("alias.exe");
         std::os::unix::fs::symlink(&doc, &link).unwrap();
         let canonical_doc = std::fs::canonicalize(&doc).unwrap();
-        match OutputFile::read(dir.path(), "alias.exe") {
+        match read("alias.exe") {
             OutputFile::External(target) => assert_eq!(target, canonical_doc),
             _ => panic!("expected canonical safe target path"),
         }
@@ -368,10 +401,7 @@ fn external_output_rejects_executables_and_allows_safe_documents() {
         std::fs::write(&unreadable, b"PK\x03\x04\0binary").unwrap();
         std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o111)).unwrap();
         if std::fs::File::open(&unreadable).is_err() {
-            assert!(matches!(
-                OutputFile::read(dir.path(), "blind.odp"),
-                OutputFile::Error(_)
-            ));
+            assert!(matches!(read("blind.odp"), OutputFile::Error(_)));
         }
     }
 }

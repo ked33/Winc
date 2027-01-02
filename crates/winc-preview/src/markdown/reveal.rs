@@ -8,7 +8,10 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag, TagEnd};
 
-use super::{Block, IMAGE_MARK, Inline, Markdown, Run, SourceMap, Style, emphasis, parse};
+use super::{
+    Block, IMAGE_MARK, Inline, Markdown, Run, SoftBreaks, SourceMap, Style, emphasis,
+    parse_recording,
+};
 
 /// 返回光标所在的段落或标题按原文 `text` 生成的块。
 ///
@@ -87,14 +90,16 @@ fn reveal_leaf<T: From<Block>>(
         combined = format!("{plain}\n\n{link_defs}");
         combined.as_str()
     };
-    let parsed = parse(input);
+    let mut elements = Vec::new();
+    let parsed = parse_recording(input, SoftBreaks::Lines.into(), Some(&mut elements));
     let (heading, inline) = match parsed.blocks.as_slice() {
         [Block::Paragraph(inline)] => (None, inline),
         [Block::Heading(level, inline)] => (Some(*level), inline),
         _ => return fallback(&lines, &parsed),
     };
     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
-    let inline = reveal_parsed(&lines, caret, insert, inline, base);
+    elements.retain(|r| r.end <= plain.len());
+    let inline = reveal_parsed(&lines, caret, insert, inline, base, elements);
     match heading {
         Some(level) => Block::Heading(level, inline),
         None => Block::Paragraph(inline),
@@ -132,7 +137,9 @@ pub fn reveal_with_inline(
         plain: Cow::Borrowed(text),
         starts: vec![(0, 0)],
     };
-    Block::Paragraph(reveal_parsed(&lines, caret, insert, inline, base))
+    let mut elements = Vec::new();
+    parse_recording(text, SoftBreaks::Lines.into(), Some(&mut elements));
+    Block::Paragraph(reveal_parsed(&lines, caret, insert, inline, base, elements))
 }
 
 fn reveal_parsed(
@@ -141,9 +148,9 @@ fn reveal_parsed(
     insert: Option<&str>,
     inline: &Inline,
     base: usize,
+    elements: Vec<Range<usize>>,
 ) -> Inline {
     let plain = &lines.plain;
-    let elements = elements(plain);
     let mut out = Out {
         insert: caret.zip(insert).map(|(at, text)| (at, text.to_owned())),
         ..Out::default()
@@ -251,48 +258,6 @@ pub fn expand_deleted_links(text: &str, selected: Range<usize>) -> Option<Range<
         }
     }
     (out != selected).then_some(out)
-}
-
-/// 带标记的行内元素在 `plain` 中的字节范围。
-///
-/// 包括强调、粗体、删除线、高亮、链接、图片、行内代码、公式、HTML 标签和脚注引用。
-fn elements(plain: &str) -> Vec<Range<usize>> {
-    let mut elements = Vec::new();
-    // 行内代码和公式里的 `==` 是文字，不高亮。
-    let mut code = Vec::new();
-    let input = emphasis::Input::new(plain);
-    for (event, range) in input.events() {
-        match &event {
-            Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
-                code.push(range.clone());
-            }
-            _ => {}
-        }
-        if matches!(
-            &event,
-            Event::Start(
-                Tag::Emphasis
-                    | Tag::Strong
-                    | Tag::Strikethrough
-                    | Tag::Link { .. }
-                    | Tag::Image { .. }
-            ) | Event::Code(_)
-                | Event::InlineMath(_)
-                | Event::DisplayMath(_)
-                | Event::InlineHtml(_)
-                | Event::FootnoteReference(_)
-        ) {
-            elements.push(range);
-        }
-    }
-    elements.extend(
-        super::mark::pairs(plain, |at| {
-            code.iter().any(|range| range.contains(&at)) || super::mark::escaped(plain, at)
-        })
-        .into_iter()
-        .map(|[open, close]| open.start..close.end),
-    );
-    elements
 }
 
 /// 返回包含位置 `at` 的最内层元素。
@@ -403,13 +368,7 @@ impl Out {
         }
         let at = self.text.len();
         self.text.push(c);
-        match self.runs.last_mut() {
-            Some(run) if run.style == style => run.end = self.text.len(),
-            _ => self.runs.push(Run {
-                end: self.text.len(),
-                style,
-            }),
-        }
+        super::push_run(&mut self.runs, self.text.len(), style);
         if let Some(source) = source {
             self.map.push(at, source, c.len_utf8());
         }

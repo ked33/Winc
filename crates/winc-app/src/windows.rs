@@ -38,9 +38,7 @@ pub use corners::{corner_radius, keep_shadow, request_round_corners};
 pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
-pub use file_dialog::{
-    DialogOwner, begin_file_dialog, raise_file_dialog, restore_after_file_dialog, run_file_dialog,
-};
+pub use file_dialog::FileDialog;
 pub use file_drop::{FileDrag, FileDrop};
 pub(crate) use first_frame::FirstFrame;
 pub use jump_list::sync_jump_list;

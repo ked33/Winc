@@ -6,6 +6,26 @@ use super::*;
 
 impl Builder<'_> {
     pub(super) fn event(&mut self, event: Event<'_>) {
+        if let Some(elements) = &mut self.elements
+            && matches!(
+                &event,
+                Event::Start(
+                    Tag::Emphasis
+                        | Tag::Strong
+                        | Tag::Strikethrough
+                        | Tag::Superscript
+                        | Tag::Subscript
+                        | Tag::Link { .. }
+                        | Tag::Image { .. }
+                ) | Event::Code(_)
+                    | Event::InlineMath(_)
+                    | Event::DisplayMath(_)
+                    | Event::InlineHtml(_)
+                    | Event::FootnoteReference(_)
+            )
+        {
+            elements.push(self.start..self.end);
+        }
         match event {
             Event::Start(tag) => {
                 let container = matches!(
@@ -161,6 +181,8 @@ impl Builder<'_> {
             Tag::Emphasis => self.push_style(Style::EMPHASIS, None),
             Tag::Strong => self.push_style(Style::STRONG, None),
             Tag::Strikethrough => self.push_style(Style::STRIKE, None),
+            Tag::Superscript => self.push_style(Style::SUP, None),
+            Tag::Subscript => self.push_style(Style::SUB, None),
             Tag::Link {
                 link_type,
                 dest_url,
@@ -185,11 +207,7 @@ impl Builder<'_> {
                 });
             }
             // 没有打开的扩展。
-            Tag::Superscript
-            | Tag::Subscript
-            | Tag::DefinitionList
-            | Tag::DefinitionListTitle
-            | Tag::DefinitionListDefinition => {}
+            Tag::DefinitionList | Tag::DefinitionListTitle | Tag::DefinitionListDefinition => {}
         }
     }
 
@@ -330,7 +348,12 @@ impl Builder<'_> {
                     rows.push(std::mem::take(row));
                 }
             }
-            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link => {
+            TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link => {
                 self.styles.pop();
             }
             TagEnd::Image => {
@@ -339,9 +362,7 @@ impl Builder<'_> {
                     self.push_image(image);
                 }
             }
-            TagEnd::Superscript
-            | TagEnd::Subscript
-            | TagEnd::DefinitionList
+            TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition => {}
         }

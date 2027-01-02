@@ -2,7 +2,10 @@
 
 use super::*;
 
-use crate::app::plugins::pages::{MAX_NODES, PluginPage, PluginPages};
+use crate::app::plugins::pages::{InputUpdate, MAX_NODES, PluginPage, PluginPages};
+
+/// 分帧排版时可随旧布局保留的内嵌静态图片总字节数。动画的播放位置只适用于当前帧序列。
+const KEPT_IMAGES: usize = 1 << 20;
 
 /// 同一轮读取和续传共用配额，单棵树可独占一轮。
 #[derive(Default)]
@@ -132,13 +135,15 @@ pub(super) enum Operation {
         id: String,
         value: Arc<String>,
         single: Arc<String>,
+        /// 是否只替换选区，没有选区时在光标处插入。
+        insert: bool,
         found: bool,
     },
 }
 
 impl Operation {
     /// 单行和多行输入框分别共享处理后的取值。
-    pub(super) fn input(id: String, value: String) -> Self {
+    pub(super) fn input(id: String, (value, insert): (String, bool)) -> Self {
         let value = Arc::new(value);
         let single = if value.contains('\n') {
             Arc::new(value.replace('\n', " "))
@@ -149,6 +154,7 @@ impl Operation {
             id,
             value,
             single,
+            insert,
             found: false,
         }
     }
@@ -460,6 +466,7 @@ impl App {
                         id,
                         value,
                         single,
+                        insert,
                         found,
                     } => {
                         if !work.deliver(value.len(), 0) {
@@ -474,17 +481,23 @@ impl App {
                                     .any(|f| f.local && f.id == *id)
                         {
                             *found = true;
-                        } else if let Some(accepted) =
-                            open.set_input(id, value, single, &mut window, room)
+                        } else if let Some(update) =
+                            open.set_input(id, (value, single), *insert, &mut window, room)
                         {
                             *found = true;
-                            if accepted && let Some(process) = plugins.code.running.get_mut(plugin)
-                            {
-                                process.files.replaced(doc, id);
+                            redraw |= !matches!(update, InputUpdate::Refused);
+                            match update {
+                                InputUpdate::Refused => broadcast.refused = true,
+                                InputUpdate::Replaced => {
+                                    pages.field_chars = window;
+                                    if let Some(process) = plugins.code.running.get_mut(plugin) {
+                                        process.files.replaced(doc, id);
+                                    }
+                                }
+                                InputUpdate::Inserted => self.record_field_edit(doc, Some(id)),
+                                InputUpdate::Deferred(event) => self.send_page_event(doc, event),
+                                InputUpdate::Unchanged => {}
                             }
-                            pages.field_chars = window;
-                            broadcast.refused |= !accepted;
-                            redraw |= accepted;
                         }
                     }
                     Operation::Title(title) => {
@@ -608,7 +621,7 @@ impl App {
                     continue;
                 }
                 if delivery.previous.is_none() {
-                    open.view.near_end = None;
+                    open.view.scroll_report = None;
                 }
                 if let Some(previous) = delivery.previous {
                     if matches!(&open.state, PageState::Ready(old) if old.revision != previous) {
@@ -623,12 +636,12 @@ impl App {
                     plugins.timers.sync_play(open);
                     continue;
                 }
-                if delivery.discard_media
-                    || (delivery.previous.is_none()
-                        && matches!(&open.state, PageState::Ready(old) if old.image_bytes() != 0 || old.animated))
+                if (delivery.discard_media || delivery.previous.is_none())
+                    && matches!(&open.state, PageState::Ready(old)
+                        if old.animated || old.image_bytes() > KEPT_IMAGES)
                 {
                     if let Some(layout) = self.preview.pages.current(doc) {
-                        layout.remember(&mut open.view, open.scroll, open.focus.as_deref());
+                        layout.remember(tree, &mut open.view, open.scroll, open.focus.as_deref());
                     }
                     self.preview.pages.replace_media(doc, tree);
                 }

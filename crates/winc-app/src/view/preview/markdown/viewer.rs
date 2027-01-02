@@ -160,7 +160,7 @@ fn lay_diagram(
     let images = HashMap::new();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
-    let token = |kind| p.token(kind);
+    let token = |kind, scope| p.token(kind, scope);
     let mut cx = Cx {
         frame,
         base,

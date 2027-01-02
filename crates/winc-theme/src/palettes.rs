@@ -135,12 +135,10 @@ pub(super) const LIGHT_TOKENS: Tokens = Tokens {
 };
 
 /// 在「晴空」推算出的配色上改写当前行和相同词的底色。
-pub(super) const fn adjust_light(palette: Palette) -> Palette {
-    Palette {
-        current_line: hex(0xF5F8FE),
-        occurrence: hex(0xEDEBFC),
-        ..palette
-    }
+pub(super) const fn adjust_light(mut palette: Palette) -> Palette {
+    palette.current_line = hex(0xF5F8FE);
+    palette.occurrence = hex(0xEDEBFC);
+    palette
 }
 
 /// 「炭火」：深色主题，炭灰底、比底色浅一档的窗框。
@@ -208,12 +206,10 @@ pub(super) const EMBER_TOKENS: Tokens = Tokens {
 };
 
 /// 在「炭火」推算出的配色上改写括号匹配和相同词的底色。
-pub(super) const fn adjust_ember(palette: Palette) -> Palette {
-    Palette {
-        match_brace: hex(0x3B514D),
-        occurrence: hex(0x344134),
-        ..palette
-    }
+pub(super) const fn adjust_ember(mut palette: Palette) -> Palette {
+    palette.match_brace = hex(0x3B514D);
+    palette.occurrence = hex(0x344134);
+    palette
 }
 
 /// 「深夜」：深色主题，编辑区比窗框暗一档（近黑）。

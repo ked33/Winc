@@ -379,10 +379,10 @@ impl Cx<'_, '_> {
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
         // 颜色和字体都由词法类别决定，注释斜体与源码编辑器一致。
-        let mut kinds = vec![TokenKind::Text; chars.len()];
+        let mut kinds = vec![(TokenKind::Text, TokenScope::PLAIN); chars.len()];
         for token in tokens {
             for kind in &mut kinds[token.start.min(chars.len())..token.end.min(chars.len())] {
-                *kind = token.kind;
+                *kind = (token.kind, token.scope);
             }
         }
         // 同一行同一词法类别的字合成一段（`run`）。代码行与原文逐字节相同（制表符换成的空格也是一个
@@ -393,12 +393,13 @@ impl Cx<'_, '_> {
         let baseline = |top: f32| top + (row.line_h - row.ascent - row.descent) / 2.0 + row.ascent;
         let flush = |out: &mut Vec<Item>, run: &mut Run, top: f32| {
             if !run.range.is_empty() {
+                let (kind, scope) = run.kind.unwrap_or((TokenKind::Text, TokenScope::PLAIN));
                 out.push(Item::Text {
                     x: run.x,
                     baseline: baseline(top),
                     text: TextSlice::new(Arc::clone(&whole), std::mem::take(&mut run.range)),
-                    font: token_font(run.kind.unwrap_or(TokenKind::Text), size),
-                    color: (self.token)(run.kind.unwrap_or(TokenKind::Text)),
+                    font: token_font(kind, size),
+                    color: (self.token)(kind, scope),
                     span: Some(Span {
                         start: run.start,
                         advances: std::mem::take(&mut run.widths).into(),
@@ -448,7 +449,7 @@ impl Cx<'_, '_> {
                 baseline: baseline(0.0),
                 text: "".into(),
                 font: Font::mono(size),
-                color: (self.token)(TokenKind::Text),
+                color: (self.token)(TokenKind::Text, TokenScope::PLAIN),
                 span: Some(Span {
                     start: self.chars,
                     advances: Arc::new([]),
@@ -479,7 +480,7 @@ struct Run {
     /// 横坐标。
     x: f32,
     /// 词法类别；还没有字时为 `None`。
-    kind: Option<TokenKind>,
+    kind: Option<(TokenKind, TokenScope)>,
     /// 在原文中的位置。
     source: Option<u32>,
 }

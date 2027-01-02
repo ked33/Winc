@@ -672,3 +672,38 @@ fn watcher_failures_are_reported_once_and_old_workspaces_are_ignored() {
     assert_eq!(app.notices.top().unwrap().id, notice);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn moving_a_parent_folder_marks_the_open_file_deleted_without_losing_edits() {
+    let dir = search_folder("watch-moved-folder");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    app.run(Command::Insert("// draft\n".into()));
+    let draft = app.editor.active().unwrap().text().rope().unwrap().clone();
+
+    std::fs::rename(dir.join("src"), dir.join("old-src")).unwrap();
+    app.apply_changes(changes(&dir, &["src", "old-src"]));
+
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_deleted_on_disk());
+    assert_eq!(doc.text().rope().unwrap(), &draft);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_rescan_picks_up_missed_project_excludes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(".winc")).unwrap();
+    std::fs::create_dir(root.join("build")).unwrap();
+    let mut app = app_with(&root, false);
+    let visible = |app: &App| tree_names(app).iter().any(|name| name == "build");
+    assert!(visible(&app));
+    let config = root.join(".winc/config.json");
+    std::fs::write(&config, r#"{"files":{"exclude":["build/"]}}"#).unwrap();
+    app.reload_from_disk();
+    assert!(!visible(&app));
+    std::fs::remove_file(config).unwrap();
+    app.apply_changes(changes(&root, &[".winc/config.json"]));
+    assert!(visible(&app));
+}

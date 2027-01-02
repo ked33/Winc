@@ -9,12 +9,33 @@ use crate::app::bar_buttons::PLACED;
 const SPLIT_MIN: f32 = 240.0;
 
 impl App {
+    /// 查找条避开差异标题栏和合并视图的段头，前后台窗格使用相同的偏移。
+    pub(in crate::app) fn offset_diff_find_bar(&mut self) {
+        if self.layout.search.h == 0.0 {
+            return;
+        }
+        let doc = self.editor.active().map(|d| d.id);
+        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
+            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+        } else {
+            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            diff.map(crate::app::diff::diff_top)
+        };
+        if let Some(top) = top {
+            self.layout.search.y += top;
+        }
+    }
+
     /// 重新计算各区域的矩形。
     ///
     /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
     pub(crate) fn relayout(&mut self) {
         if self.snippet.is_some() {
             self.sync_snippet();
+        }
+        self.sync_document_find();
+        if !self.bars.find.open && matches!(self.focus, Focus::Search | Focus::Replace) {
+            self.set_focus(Focus::Editor);
         }
         self.sync_editor_terminal_focus();
         self.track_recent_tabs();
@@ -75,10 +96,7 @@ impl App {
         } else {
             ISLAND_MARGIN
         };
-        let rows = match self.bars.find.open && self.editor.active.is_some() {
-            true => self.bars.find.row_heights(),
-            false => (0.0, 0.0),
-        };
+        let rows = self.bars.find.row_heights();
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         self.layout = Layout::compute(
             w,
@@ -93,26 +111,19 @@ impl App {
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
+        self.layout.scrollbar_extra = self.scrollbar_width() - SCROLLBAR_THUMB;
+        self.layout.search =
+            Layout::search_rect(self.layout.editor, rows, self.layout.scrollbar_hit());
 
         self.place_git_and_plugin_panels();
         self.place_terminal();
         self.place_docked_outline();
+        self.place_docked_open_editors();
         self.place_window_controls();
         self.place_panes();
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
-        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
-        // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
-        let doc = self.editor.active().map(|d| d.id);
-        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
-            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
-        } else {
-            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
-            diff.map(crate::app::diff::diff_top)
-        };
-        if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
-            self.layout.search.y += top;
-        }
+        self.offset_diff_find_bar();
         self.sync_plugin_selection();
         self.sync_plugin_buttons();
         // 快速打开面板至少显示一行，最多显示 `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
@@ -140,9 +151,9 @@ impl App {
             self.layout.picker.y = bottom - self.layout.picker.h;
         }
 
-        self.place_open_editors();
         self.place_sections();
         self.place_outline();
+        self.place_open_editors();
         self.place_tree_filter();
         // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域。
         if matches!(
@@ -176,7 +187,12 @@ impl App {
         self.place_preview_page();
         self.place_merge_panes();
         self.place_minimap();
-        self.place_find_inset();
+        if self.find_top_inset_active() {
+            self.bars.find.top_gap = 0.0;
+            self.place_find_inset();
+        } else {
+            self.place_find_gap(self.bars.find.top_gap);
+        }
     }
 
     /// 顶部匹配无法向上滚动避开查找条时，为当前文档的正文留出空间。
@@ -348,7 +364,7 @@ impl App {
         if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
             return;
         }
-        l.text.w = (l.text.w - MINIMAP_W).max(0.0);
+        l.text.w = (l.text.w - MINIMAP_W - l.scrollbar_extra).max(0.0);
         l.minimap = Rect::new(
             l.text.right(),
             l.editor.y,
@@ -560,7 +576,9 @@ fn place_split_columns(l: &mut Layout, preview_left: bool, first: f32) {
         l.text.x += shift;
         if l.search.h > 0.0 {
             // 编辑区右边缘不变，横向空间不足时收窄查找条。
-            let search_width = l.search.w.min(width - SCROLLBAR_HIT - 16.0);
+            let search_width = l.search.w.min(width - l.scrollbar_hit() - 16.0);
+            l.search.h += winc_layout::SearchParts::toolbar_height(search_width)
+                - winc_layout::SearchParts::toolbar_height(l.search.w);
             l.search.x += l.search.w - search_width;
             l.search.w = search_width;
         }

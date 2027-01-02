@@ -179,6 +179,7 @@ impl App {
         let target = cycle[step(0, n, forward)];
         let selected = rows.iter().position(|&id| id == target).unwrap();
         let held = self.pointer.modifiers - ModifiersState::SHIFT;
+        self.clear_tab_number_hints();
         self.tab_switch.list = Some(SwitchList {
             top: self.layout.editor.y + 8.0,
             rows,

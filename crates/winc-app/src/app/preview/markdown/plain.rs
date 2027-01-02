@@ -29,6 +29,16 @@ impl App {
             self.parse_markdown_inline();
         }
         let Some(part) = self.markdown_fragment(live) else {
+            if !live
+                && let Some(text) = self.markdown_selected_text()
+                && let Some(html) = self.markdown_selected_html()
+            {
+                if self.clipboard.set_rich(text, html, None) {
+                    self.forget_remote_copy();
+                    self.flash(t!("editor-selection-copied"));
+                }
+                return true;
+            }
             // 排版或原文映射尚未就绪时，不把原始标记作为普通复制的替代文本。
             self.copy_markdown_plain();
             return true;

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use cpui_render::{Color, Font, FontSet, Renderer};
+use winc_syntax::TokenScope;
 
 use super::{COLUMN_WIDTH, MinimapGlyph, Palette};
 
@@ -29,13 +30,14 @@ pub(super) struct Raster {
     row: Vec<u32>,
 }
 
-/// 区分字形小块的条件：字符、占用列数、横向的四分之一像素相位和语法类别（决定颜色）。
+/// 区分字形小块的条件：字符、占用列数、横向的四分之一像素相位，以及决定颜色的语法类别和细分类别。
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct TileKey {
     ch: char,
     width: u8,
     phase: u8,
     kind: u8,
+    scope: TokenScope,
 }
 
 /// 字形小块中的一个着墨像素：相对笔位的横坐标、行内的纵坐标和预乘透明度的 ARGB 颜色。
@@ -90,6 +92,12 @@ impl Raster {
                 width: glyph.width,
                 phase: (quarters % 4) as u8,
                 kind: glyph.kind as u8,
+                // 主题没有按细分类别或语言指定颜色时，同类字形共用小块。
+                scope: if palette.has_semantic_colors() {
+                    glyph.scope
+                } else {
+                    TokenScope::PLAIN
+                },
             };
             let ink = self.tiles.entry(key).or_insert_with(|| {
                 tile(

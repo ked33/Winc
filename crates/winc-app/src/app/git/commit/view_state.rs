@@ -51,7 +51,7 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return false;
         };
-        // 多仓库时其他仓库有更改即显示：其中勾选的文件随当前仓库一并提交。
+        // 其他仓库有更改时仍可勾选文件，或从提交菜单切换暂存区的提交范围。
         !status.entries.is_empty()
             || status.operation.is_some()
             || self.git.commit.amend
@@ -59,16 +59,24 @@ impl App {
             || (self.commit_shows_others() && self.others_changed())
     }
 
-    /// 提交按钮现在是不是「提交并推送」：按住 ⌥ 时是（和项目菜单里 ⌥ 换出备选项一样），合并、变基
-    /// 停着时、修改上一次提交时、正在提交时不是：前两种推送没有意义或要强制推送。旁边已经并排
-    /// 放着「提交并推送…」时也不是：两个按钮不写同一件事。
-    pub(crate) fn commit_pushes(&self) -> bool {
-        self.pointer.modifiers.alt_key()
-            && self.commit_parts().push.is_none()
-            && !self.git.commit.busy
-            && !self.git.commit.amend
+    /// 合并、变基暂停时和修改上一次提交、并入历史提交时，推送没有意义或需要强制推送。
+    pub(super) fn commit_can_push(&self) -> bool {
+        !self.git.commit.amend
             && self.git.commit.into.is_none()
             && (self.git.status.as_ref()).is_some_and(|s| s.operation.is_none())
+    }
+
+    /// 按住 ⌥ 请求把主按钮换成「提交并推送」。是否采用备选文字取决于排版结果。
+    pub(crate) fn commit_push_requested(&self) -> bool {
+        self.pointer.modifiers.alt_key()
+            && !self.git.commit.busy
+            && self.git.commit.committed.is_none()
+            && self.commit_can_push()
+    }
+
+    /// 已经有并排的「提交并推送…」时，主按钮和快捷键仍然只提交。
+    pub(crate) fn commit_pushes(&self) -> bool {
+        self.commit_push_requested() && self.commit_parts().push.is_none()
     }
 
     /// 提交卡片露出的比例：0 表示完全收在视图底部下面，1 表示完全露出；滑进、滑出途中跟着时钟。
@@ -99,7 +107,10 @@ impl App {
         }
         let changing = self.git.commit.card.changes(card) || self.git.commit.undo.changes(undo);
         let clock = if changing && self.commit_shown() {
-            self.clock(crate::app::animation::TREE_ANIMATION)
+            self.motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::TREE_ANIMATION,
+            )
         } else {
             None
         };
@@ -145,22 +156,31 @@ impl App {
     ///
     /// 修改提交、合并或变基暂停时按钮另有说法，没有可以提交的内容时也不写范围，都返回 `None`。
     pub(crate) fn commit_scope(&self) -> Option<CommitScope> {
-        let status = self.git.status.as_ref()?;
+        self.commit_scope_for(self.git.status.as_ref()?, self.other_commit_counts())
+    }
+
+    pub(super) fn commit_scope_for(
+        &self,
+        status: &Status,
+        (repositories, files): (usize, usize),
+    ) -> Option<CommitScope> {
         if self.git.commit.amend || status.operation.is_some() {
             return None;
         }
         if !self.git.commit.staging {
-            let count =
-                self.git.commit.picked_entries(status).count() + self.other_committed_count();
+            let count = self.git.commit.current_commit_count(status) + files;
             return (count > 0).then_some(CommitScope::Staged(count));
         }
-        // 其他仓库暂存的内容一并提交；此时当前仓库只提交已暂存的部分。
-        let others = self.other_staged_count();
-        match CommitScope::of(status) {
-            CommitScope::Staged(count) => Some(CommitScope::Staged(count + others)),
-            _ if others > 0 => Some(CommitScope::Staged(others)),
-            scope => Some(scope).filter(|scope| *scope != CommitScope::Nothing),
+        if repositories == 0 {
+            let own = CommitScope::of(status);
+            return (own != CommitScope::Nothing).then_some(own);
         }
+        // 其他仓库有暂存内容时，当前仓库不再兜底暂存全部。
+        let staged = self.git.commit.current_commit_count(status);
+        Some(CommitScope::StagedIn {
+            files: files + staged,
+            repositories: repositories + usize::from(staged > 0),
+        })
     }
 
     /// 可以撤销的上一次提交：`HEAD` 在分支上，指向的提交还没推送到上游（没有上游，或者本地
@@ -216,7 +236,10 @@ impl App {
         }
         let from = self.commit_parts().message.h;
         self.git.commit.message_lines = lines;
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.commit.message_motion = clock.map(|c| (from, c));
     }
 
@@ -236,7 +259,10 @@ impl App {
         let after = self.commit_parts();
         let from = before.commit.w;
         if (from - after.commit.w).abs() >= 0.5 {
-            let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+            let clock = self.motion_clock(
+                crate::app::animation::Kind::Layout,
+                crate::app::animation::TREE_ANIMATION,
+            );
             self.git.commit.button_motion = clock.map(|c| (from, c));
         }
     }
@@ -246,13 +272,48 @@ impl App {
         self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, crate::app::Drag::None)
     }
 
+    /// 仓库状态刷新了，`old` 是刷新前的状态，`rows` 是刷新前的各行（提交视图不在屏幕上时为
+    /// `None`）：改动的文件变了时开始 [`CommitShift`]。
+    ///
+    /// 只是内容变了（保存文件）时文件和各自的状态都不变，不做过渡，列表仍然响应点击。组、目录
+    /// 正在展开或收起时也不做，两种动画不叠在一起。
+    pub(in crate::app) fn begin_commit_shift(
+        &mut self,
+        old: Option<Status>,
+        rows: Option<Rc<CommitRows>>,
+    ) {
+        let (Some(old), Some(rows)) = (old, rows) else {
+            return;
+        };
+        let Some(new) = self.git.status.as_ref() else {
+            return;
+        };
+        if !entries_changed(&old, new) || self.git.commit.motion.is_some() {
+            return;
+        }
+        let scroll = self.git.commit.scroll;
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
+        self.git.commit.shift = clock.map(|clock| CommitShift {
+            status: old,
+            rows,
+            scroll,
+            clock,
+        });
+    }
+
     /// 后台统计完成前沿用上次的行数。仅在改动列表过渡动画中需要同时绘制新旧两份。
     pub(in crate::app) fn carry_commit_rows(
         &mut self,
         old: Option<Status>,
         rows: Option<Rc<CommitRows>>,
     ) {
-        let (Some(mut old), Some(new)) = (old, self.git.status.as_mut()) else {
+        let Some(mut old) = old else {
+            return;
+        };
+        let Some(new) = self.git.status.as_mut() else {
             return;
         };
         new.line_counts = std::mem::take(&mut old.line_counts);
@@ -260,18 +321,19 @@ impl App {
         if self.git.commit.motion.is_some() || !entries_changed(&old, new) {
             return;
         }
+        if let Some(new) = &self.git.status {
+            old.line_counts = new.line_counts.clone();
+        }
         let scroll = self.git.commit.scroll;
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.shift = clock.map(|clock| {
-            if let Some(new) = &self.git.status {
-                old.line_counts = new.line_counts.clone();
-            }
-            CommitShift {
-                status: old,
-                rows,
-                scroll,
-                clock,
-            }
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
+        self.git.commit.shift = clock.map(|clock| CommitShift {
+            status: old,
+            rows,
+            scroll,
+            clock,
         });
     }
 
@@ -355,7 +417,10 @@ impl App {
             return self.git.context_row.shown(target);
         };
         let from = row.shown(before);
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let clock = self.motion_clock(
+            crate::app::animation::Kind::Layout,
+            crate::app::animation::TREE_ANIMATION,
+        );
         self.git.context_row = ContextRow {
             target: Some(target),
             motion: clock.map(|clock| (from, clock)),

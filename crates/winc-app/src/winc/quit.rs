@@ -191,6 +191,13 @@ impl Winc {
         #[cfg(not(target_os = "macos"))]
         crate::updates::cancel_restart();
         for slot in &mut self.windows {
+            // 已同意退出的窗口在等待其他窗口确认期间可能失去宿主。
+            if slot.app.closing.quit_requested
+                && slot.app.window.destroyed
+                && !slot.app.window.hidden
+            {
+                self.shared.request(super::Request::Focus(slot.key, None));
+            }
             slot.app.closing.quit_requested = false;
             slot.app.closing.approved.clear();
         }

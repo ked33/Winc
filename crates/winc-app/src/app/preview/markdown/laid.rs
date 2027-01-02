@@ -1430,7 +1430,18 @@ impl Laid {
 
     /// 返回离 [`Laid::caret_point`] 坐标中的点 `(x, y)` 最近的字在原文中的位置（字节偏移）。
     pub(crate) fn source_near(&self, x: f32, y: f32) -> Option<usize> {
-        let hit = hit_in(self, x, y - self.pad)?;
+        self.hit_source(&hit_in(self, x, y - self.pad, false)?)
+    }
+
+    /// 将命中位置换成原文中的字节偏移；生成的文字没有对应字节时取所在块的开头。
+    pub(super) fn hit_source(&self, hit: &Hit) -> Option<usize> {
+        if self
+            .toc
+            .binary_search_by_key(&hit.block, |toc| toc.block)
+            .is_ok()
+        {
+            return None;
+        }
         Some(self.ranges.get(hit.block)?.start + hit.source.unwrap_or(0))
     }
 
@@ -1500,7 +1511,7 @@ pub(crate) fn interpolate(points: &[(f32, f32)], at: f32, inverse: bool) -> f32 
 /// 预览上窗口坐标 `(x, y)`（逻辑像素）处是整份文字里的第几个字符（落在两个字中间时取
 /// 近的那边）；不在字上时取同一行最近的字，不在任何一行上时取上下最近的一行。
 pub(crate) fn offset_at(app: &App, x: f32, y: f32) -> Option<usize> {
-    hit(app, x, y).map(|hit| hit.offset)
+    hit(app, x, y, false).map(|hit| hit.offset)
 }
 
 /// 窗口坐标 `(x, y)` 是否落在预览的内容一栏内（左右各放宽 [`CONTENT_SLACK`]），或落在超出
@@ -1531,17 +1542,8 @@ pub(crate) const CONTENT_SLACK: f32 = 12.0;
 ///
 /// 由原文生成、没有对应原文的文字（提示块的标题）取所在顶层块的开头。
 pub(crate) fn source_at(app: &App, x: f32, y: f32) -> Option<usize> {
-    let hit = hit(app, x, y)?;
     let laid = app.preview.markdown.layout.as_ref()?;
-    if laid
-        .toc
-        .binary_search_by_key(&hit.block, |toc| toc.block)
-        .is_ok()
-    {
-        return None;
-    }
-    let start = laid.ranges.get(hit.block)?.start;
-    Some(start + hit.source.unwrap_or(0))
+    laid.hit_source(&hit(app, x, y, false)?)
 }
 
 /// 目录留白属于导航区域。条目的链接由鼠标命中分发，文本点击保留已有光标和选区。
@@ -1562,7 +1564,7 @@ pub(super) fn contents_at(app: &App, x: f32, y: f32) -> bool {
 /// 提示块标题等生成文字无法直接编辑，命中时取同块首个有原文位置的文字。鼠标仍由
 /// [`source_at`] 定位到块首；键盘不能停在隐藏标记上、却把光标画到正文中。
 pub(super) fn source_at_natural(app: &App, x: f32, y: f32) -> Option<usize> {
-    let hit = hit_natural(app, x, y)?;
+    let hit = hit_natural(app, x, y, false)?;
     let laid = app.preview.markdown.layout.as_ref()?;
     let source = hit.source.or_else(|| {
         laid.spans(hit.block..hit.block + 1)
@@ -1591,10 +1593,10 @@ pub(crate) fn scroll_table(app: &mut App, x: f32, y: f32, dx: f32) -> bool {
 }
 
 /// 鼠标落在的字：在整份文字里的位置、所在的顶层块、在原文中的位置（相对顶层块）。
-pub(crate) struct Hit {
-    pub(crate) offset: usize,
-    pub(crate) block: usize,
-    pub(crate) source: Option<usize>,
+pub(super) struct Hit {
+    pub(super) offset: usize,
+    block: usize,
+    source: Option<usize>,
 }
 
 /// 返回鼠标位置（在块 `blocks` 中，内容坐标）下的表格单元格：所在的块及单元格范围（块内坐标）。
@@ -1648,14 +1650,14 @@ pub(crate) fn natural_y(app: &App, x: f32, y: f32) -> f32 {
         .map_or(y, |head| y - head.delta)
 }
 
-pub(crate) fn hit(app: &App, x: f32, y: f32) -> Option<Hit> {
-    hit_natural(app, x, natural_y(app, x, y))
+pub(super) fn hit(app: &App, x: f32, y: f32, character: bool) -> Option<Hit> {
+    hit_natural(app, x, natural_y(app, x, y), character)
 }
 
-fn hit_natural(app: &App, x: f32, y: f32) -> Option<Hit> {
+fn hit_natural(app: &App, x: f32, y: f32, character: bool) -> Option<Hit> {
     let laid = app.preview.markdown.layout.as_ref()?;
     let origin = app.preview.markdown.area.y + laid.pad - app.preview.markdown.scroll();
-    hit_in(laid, x - laid.left, y - origin)
+    hit_in(laid, x - laid.left, y - origin, character)
 }
 
 /// 返回排入正文的输入法组字中第 `k` 个字之前的位置（`k` 等于组字的字数 `count` 时是末尾），

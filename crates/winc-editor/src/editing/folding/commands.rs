@@ -237,7 +237,26 @@ impl Document {
     /// 展开隐藏位置 `pos`（字符偏移）的块（查找、转到行跳到折叠的位置时调用），返回是否有块被展开。
     pub fn reveal(&mut self, pos: usize) -> bool {
         let line = self.text.line_of(pos.min(self.text.end_pos()));
-        self.folds.remove(|f| f.start < line && line <= f.end)
+        self.reveal_lines(line..line + 1)
+    }
+
+    /// 一次展开隐藏了给定行范围中任一行的折叠块，返回是否展开了块。
+    pub fn reveal_lines(&mut self, lines: Range<usize>) -> bool {
+        !lines.is_empty()
+            && self
+                .folds
+                .remove(|f| f.start + 1 < lines.end && lines.start <= f.end)
+    }
+
+    /// 选区恰好覆盖到折叠块末尾时，光标按可见的首行行尾显示，保留实际选区供复制和撤销。
+    pub fn folded_selection_caret(&self, selection: Selection) -> Option<usize> {
+        if selection.is_empty() || self.folds.is_empty() || self.folds.is_filtered() {
+            return None;
+        }
+        let (first, last) = self.folds.hidden_span(self.text.line_of(selection.to()))?;
+        let header = self.text.line_end(first - 1);
+        (selection.from() <= header && selection.to() == self.text.line_end(last))
+            .then_some(selection.head.min(header))
     }
 
     /// 折叠的块里含有光标或选区的一端时，把这一端移到块开头那一行的行尾，对每个选区都如此。

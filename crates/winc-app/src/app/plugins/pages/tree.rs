@@ -15,6 +15,7 @@ mod storage;
 use storage::Index;
 pub(crate) use storage::Nodes;
 
+use super::code::menus::PageMenu;
 use super::code::views::CanvasSpec;
 use super::controls::{Caption, InputKeys, InputKind, Widget};
 use super::item_tree::{ItemTree, MAX_TREE_ITEMS};
@@ -47,6 +48,19 @@ static REVISIONS: AtomicU64 = AtomicU64::new(0);
 /// 返回一个新的内容版本号。
 pub(super) fn next_revision() -> u64 {
     REVISIONS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// 代码框所属的文档：同一页面中路径相同的代码框按顺序拼成一份文档，交给语言服务器。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CodeDocument {
+    /// 相对路径，从页面的文件所在的目录算起，页面没有文件时从打开的目录算起。
+    pub path: String,
+    /// 不属于代码的行的开头（不计缩进），这些行在文档中为空白。
+    pub skip: Vec<String>,
+    /// 不显示的诊断的代码。
+    pub ignore: Vec<String>,
+    /// 运行这些代码的 Python 解释器。
+    pub python: Option<String>,
 }
 
 /// 文字的提示色调：圆角的底色和进度条的颜色。
@@ -135,7 +149,7 @@ pub(crate) struct Span {
 }
 
 /// 带样式的文字。
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct RichText {
     /// 各段文字连在一起的全文，可以含换行。
     pub text: String,
@@ -263,6 +277,8 @@ pub(crate) enum NodeKind {
         kind: InputKind,
         /// 代码框的语言标识，未指定语言时为空串，普通输入框为 `None`。
         language: Option<Arc<str>>,
+        /// 代码框所属的文档，不使用语言服务器时为 `None`。
+        document: Option<Arc<CodeDocument>>,
         /// 插件给出的取值。
         value: Arc<String>,
         /// 没有文字时显示的提示，可以为空串。
@@ -299,6 +315,8 @@ pub(crate) enum NodeKind {
         selected: bool,
         /// 是否接收放下的文件，需要标识。
         drop: bool,
+        /// 右键菜单，需要标识，没有时为空。
+        menu: PageMenu,
         /// 是否横排。横排时放不下的子节点换到下一行。
         row: bool,
         /// 子节点之间的间距（逻辑像素），没有时按节点种类而定。
@@ -319,6 +337,9 @@ pub(crate) enum NodeKind {
         max_height: Option<u32>,
         /// 滚动容器在末尾时随新增内容滚动。
         anchor_end: bool,
+        /// 容器滚到顶或底后，同一次滚动的剩余位移不传递给外层，停顿后再次滚动才传递。
+        /// 只对有标识的容器生效。
+        scroll_contain: bool,
         /// 占满页面或外层容器中兄弟节点之后剩下的高度，内容在容器内滚动。
         grow: bool,
         /// 纵排的容器中子节点横向居中，占满剩余高度的容器中内容不足时纵向也居中。
@@ -613,6 +634,18 @@ impl NodeKind {
                     icon: Some(icon), ..
                 } => icon.bytes(),
                 Self::Link { url: Some(url), .. } => url.capacity(),
+                Self::Input {
+                    document: Some(document),
+                    ..
+                } => {
+                    let lists = [&document.skip, &document.ignore];
+                    size_of::<CodeDocument>()
+                        + document.path.len()
+                        + document.python.as_ref().map_or(0, String::len)
+                        + (lists.into_iter().flatten())
+                            .map(|text| size_of::<String>() + text.len())
+                            .sum::<usize>()
+                }
                 Self::Media(m) => media(m),
                 Self::Box {
                     backdrop: Some(m), ..
@@ -711,6 +744,15 @@ impl TextTarget {
         }))
     }
 
+    /// 是否在 `tree` 的容器 `id` 中。
+    pub(crate) fn inside(&self, tree: &PageTree, id: &str) -> bool {
+        let own = match &self.id {
+            Some(id) => tree.path(id),
+            None => Some(&*self.path),
+        };
+        (own.zip(tree.path(id))).is_some_and(|(own, outer)| own.starts_with(outer))
+    }
+
     /// 删除前面的兄弟节点时，沿共享子树核对匿名节点的新位置。
     pub(super) fn refresh(target: &mut Arc<Self>, old: &PageTree, new: &PageTree) -> bool {
         if target.id.is_some() {
@@ -773,6 +815,8 @@ pub(crate) struct PageTree {
     pub roots: Nodes,
     /// 是否使用宽正文列。
     pub wide: bool,
+    /// 选中文字的右键菜单中附加的菜单项：标识和文字。
+    pub selection_menu: Arc<[(String, String)]>,
     /// 内容的版本号，每棵新的或改过的树各不相同，布局据此判断是否重排。
     pub revision: u64,
     /// 内容中是否有动画节点（含未显示的标签页中的），没有时不必为播放做任何事。
@@ -791,6 +835,7 @@ impl PageTree {
         let mut tree = Self {
             roots: roots.into(),
             wide: false,
+            selection_menu: Arc::default(),
             revision: 0,
             animated: false,
             players: Vec::new(),
@@ -819,6 +864,7 @@ impl PageTree {
     pub(in crate::app::plugins) fn hash(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.wide.hash(&mut hasher);
+        self.selection_menu.hash(&mut hasher);
         self.roots.hash(&mut hasher);
         hasher.finish()
     }
@@ -837,7 +883,7 @@ impl PageTree {
     }
 
     /// 按文档顺序返回输入框，包括隐藏的标签页中的输入框。
-    pub(super) fn inputs(&self) -> impl Iterator<Item = (&str, &NodeKind)> {
+    pub(in crate::app) fn inputs(&self) -> impl Iterator<Item = (&str, &NodeKind)> {
         self.inputs
             .iter()
             .filter_map(|id| self.find(id).map(|node| (id.as_ref(), &node.kind)))

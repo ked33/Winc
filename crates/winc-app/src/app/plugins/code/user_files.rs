@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
+use winc_backend::fs::Kind;
+
 use super::*;
 use crate::app::plugins::page_input::images::Content;
 use crate::app::plugins::pages::{PageAction, PluginPage};
@@ -138,13 +140,15 @@ impl UserFiles {
     pub(super) fn defer(&mut self, doc: DocumentId, event: &PageEvent) -> Option<&mut Batch> {
         if !matches!(
             event,
-            PageEvent::Click(_)
+            PageEvent::Click(..)
                 | PageEvent::ClickItem { .. }
+                | PageEvent::NodeMenu { .. }
                 | PageEvent::Expand { .. }
                 | PageEvent::Change { .. }
                 | PageEvent::ViewClick(..)
                 | PageEvent::Activate(_)
-                | PageEvent::ClickUrl(_)
+                | PageEvent::ClickUrl(..)
+                | PageEvent::SelectionMenu { .. }
                 | PageEvent::Submit { .. }
                 | PageEvent::Key { .. }
                 | PageEvent::Input { .. }
@@ -171,27 +175,6 @@ impl UserFiles {
                 i += 1;
             }
         }
-    }
-
-    /// 授权读取 `paths` 中的本机普通文件（保存规范化路径），已授权的路径不重复登记。
-    pub(super) fn grant(&mut self, paths: &[PathBuf]) -> Vec<String> {
-        let mut granted = Vec::with_capacity(paths.len());
-        for path in paths {
-            let Some(canonical) = canonical_user_file(path) else {
-                continue;
-            };
-            let Some(text) = canonical.to_str().map(str::to_owned) else {
-                continue;
-            };
-            if !self.paths.contains(&canonical) {
-                self.paths.push_back(canonical);
-            }
-            granted.push(text);
-        }
-        while self.paths.len() > MAX_GRANTED {
-            self.paths.pop_front();
-        }
-        granted
     }
 
     /// `path` 是否仍是授权过的那个本机普通文件（拒绝事后被替换为符号链接的路径）。
@@ -302,11 +285,13 @@ fn push_closing_value(events: &mut Vec<PageEvent>, event: PageEvent) {
     events.push(event);
 }
 
-fn canonical_user_file(path: &Path) -> Option<PathBuf> {
+/// 只接受本机的普通文件或目录。规范化前后都核对类型，拒绝符号链接。
+fn canonical_local(path: &Path, accept: impl FnOnce(Kind) -> bool) -> Option<(PathBuf, Kind)> {
     if !path.is_absolute() || winc_backend::is_remote(path) {
         return None;
     }
-    if !winc_backend::fs::symlink_metadata(path).is_ok_and(|m| m.kind.is_file()) {
+    let kind = winc_backend::fs::symlink_metadata(path).ok()?.kind;
+    if !accept(kind) {
         return None;
     }
     let canonical = winc_config::files::canonicalize(path).ok()?;
@@ -314,8 +299,12 @@ fn canonical_user_file(path: &Path) -> Option<PathBuf> {
         return None;
     }
     winc_backend::fs::symlink_metadata(&canonical)
-        .is_ok_and(|m| m.kind.is_file())
-        .then_some(canonical)
+        .is_ok_and(|m| m.kind == kind)
+        .then_some((canonical, kind))
+}
+
+fn canonical_user_file(path: &Path) -> Option<PathBuf> {
+    canonical_local(path, Kind::is_file).map(|(file, _)| file)
 }
 
 /// 一次交互中检查的候选路径上限，包括目录和不可用路径。
@@ -330,8 +319,63 @@ pub(in crate::app::plugins) fn usable(paths: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// 放到页面上的各项。只有本机普通文件在投递时授予读取权限。
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Dropped {
+    pub(super) files: Vec<PathBuf>,
+    pub(super) folders: Vec<Json>,
+    pub(super) remote: Vec<Json>,
+    pub(super) remote_folders: Vec<Json>,
+}
+
+impl Dropped {
+    /// 按位置和种类分开，每种至多保留 [`MAX_PATHS`] 个可以写入消息的项。
+    pub(in crate::app::plugins) fn sort(paths: &[PathBuf]) -> Self {
+        let mut files = Vec::new();
+        let mut folders = Vec::new();
+        let mut remote = Vec::new();
+        for path in paths {
+            if winc_backend::is_remote(path) {
+                remote.push(path);
+                continue;
+            }
+            let keep = |kind| match kind {
+                Kind::File => files.len() < MAX_PATHS,
+                Kind::Dir => folders.len() < MAX_PATHS,
+                _ => false,
+            };
+            if let Some((local, kind)) = canonical_local(path, keep) {
+                if kind.is_file() {
+                    files.push(local);
+                } else {
+                    folders.push(Json::String(local.to_string_lossy().into_owned()));
+                }
+            }
+        }
+        let kinds = winc_backend::fs::metadata_many(&remote);
+        let of = |kind: fn(Kind) -> bool| {
+            remote
+                .iter()
+                .zip(&kinds)
+                .filter(|(_, found)| found.as_ref().is_ok_and(|m| kind(m.kind)))
+                .filter_map(|(path, _)| match place::file_fields(Some(path)).1 {
+                    Json::Null => None,
+                    at => Some(at),
+                })
+                .take(MAX_PATHS)
+                .collect()
+        };
+        Self {
+            files,
+            folders,
+            remote: of(Kind::is_file),
+            remote_folders: of(Kind::is_dir),
+        }
+    }
+}
+
 impl App {
-    /// 每次运行只保留少量未交付的批次，退出时随文件记录一起释放。
+    /// 登记一批待处理的附件，返回后台任务完成时交付结果的回调。
     pub(in crate::app::plugins) fn prepare_page_files(
         &mut self,
         plugin: String,
@@ -339,18 +383,16 @@ impl App {
         id: String,
         paste: bool,
         fallback: Option<&str>,
-        work: impl FnOnce() -> Content + Send + 'static,
-    ) {
+    ) -> Option<impl FnOnce(Content) + Send + 'static> {
         self.flush_page_inputs();
         let position = fallback.and_then(|text| self.begin_page_paste(doc, &id, text));
-        let Some(process) = self
+        let process = self
             .plugins
-            .as_mut()
-            .and_then(|p| p.code.running.get_mut(&plugin))
-            .filter(|p| p.running())
-        else {
-            return;
-        };
+            .as_mut()?
+            .code
+            .running
+            .get_mut(&plugin)
+            .filter(|p| p.running())?;
         let (send, receive) = mpsc::channel();
         process.files.serial += 1;
         process.files.pending.push_back(Batch {
@@ -363,13 +405,13 @@ impl App {
             result: receive,
         });
         let proxy = self.link.proxy.clone();
-        winc_editor::background::spawn(move || {
-            if send.send(work()).is_ok()
+        Some(move |content| {
+            if send.send(content).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::CodePlugin(plugin));
             }
-        });
+        })
     }
 
     pub(in crate::app::plugins) fn page_files_full(&self, plugin: &str) -> bool {
@@ -490,17 +532,25 @@ impl App {
         events
     }
 
-    /// 授权插件 `plugin` 读取 `paths`，返回这些路径的文字，供发给插件。进程不在运行时不授权。
-    pub(in crate::app::plugins) fn code_grant_files(
-        &mut self,
-        plugin: &str,
-        paths: &[PathBuf],
-    ) -> Vec<String> {
-        let Some(process) = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))
-        else {
+    /// 登记拖放或选择时已核实的本机普通文件。只授权当时的规范化路径，读取时由
+    /// [`UserFiles::allows`] 重新核对目标。
+    pub(super) fn code_grant_files(&mut self, plugin: &str, paths: Vec<PathBuf>) -> Vec<Json> {
+        let Some(process) = self.code_process_mut(plugin) else {
             return Vec::new();
         };
-        process.files.grant(paths)
+        let granted = &mut process.files.paths;
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            files.push(Json::String(path.to_string_lossy().into_owned()));
+            if let Some(i) = granted.iter().position(|old| old == &path) {
+                granted.remove(i);
+            }
+            granted.push_back(path);
+        }
+        while granted.len() > MAX_GRANTED {
+            granted.pop_front();
+        }
+        files
     }
 
     /// 插件 `plugin` 是否被用户授权读取 `path`。

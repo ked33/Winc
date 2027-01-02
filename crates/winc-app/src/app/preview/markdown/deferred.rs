@@ -36,7 +36,7 @@ impl App {
     }
 
     fn markdown_local_hit(&self, x: f32, y: f32) -> Option<SelectionPoint> {
-        let hit = laid::hit(self, x, y)?;
+        let hit = laid::hit(self, x, y, false)?;
         let laid = self.preview.markdown.layout.as_ref()?;
         if laid.unresolved.get(hit.block).copied().unwrap_or(false)
             || laid.stale.get(hit.block).copied().unwrap_or(false)

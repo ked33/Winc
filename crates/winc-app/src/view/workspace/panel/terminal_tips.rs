@@ -4,9 +4,30 @@ use cpui_render::Rect;
 use winc_i18n::t;
 
 use crate::app::App;
-use crate::app::terminal::HeaderHit;
+use crate::app::terminal::{HeaderHit, TermTab};
 use winc_keymap::Action;
 use winc_layout::with_key;
+
+/// 面板和编辑器共用的提示。优先显示程序状态，分屏组列出所有名称并标出前台窗格。
+pub(super) fn tab_tip(tab: &TermTab) -> Option<String> {
+    tab.group_status_text().or_else(|| {
+        if tab.pane_count() == 1 {
+            return None;
+        }
+        let names: Vec<_> = tab
+            .split_order()
+            .enumerate()
+            .map(|(i, pane)| {
+                if i == tab.pane_at() {
+                    format!("● {}", pane.label())
+                } else {
+                    pane.label().to_owned()
+                }
+            })
+            .collect();
+        Some(names.join(" | "))
+    })
+}
 
 /// 返回终端面板标题行上 `hit` 处的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
@@ -22,26 +43,8 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
         hit @ HeaderHit::Tab(i) => {
             let rect = app.terminal_hovered_hit(hit)?;
             let tab = app.terminal_hovered_tab(i)?;
-            let text = tab.group_status_text().or_else(|| {
-                if tab.pane_count() > 1 && app.terminal_tab_list().is_none() {
-                    let at = tab.pane_at();
-                    let names: Vec<String> = tab
-                        .split_order()
-                        .iter()
-                        .enumerate()
-                        .map(|(k, p)| {
-                            if k == at {
-                                format!("● {}", p.label())
-                            } else {
-                                p.label().to_owned()
-                            }
-                        })
-                        .collect();
-                    Some(names.join(" | "))
-                } else {
-                    app.terminal_tab_list().map(|_| tab.label().to_owned())
-                }
-            });
+            let text =
+                tab_tip(tab).or_else(|| app.terminal_tab_list().map(|_| tab.label().to_owned()));
             Some((rect, text?))
         }
         hit @ HeaderHit::TerminalPicker => {
@@ -51,8 +54,12 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
         hit @ HeaderHit::Pane(i, at) => {
             let rect = app.terminal_hovered_hit(hit)?;
             let tab = app.terminal_hovered_tab(i)?;
-            let pane = *tab.split_order().get(at)?;
-            Some((rect, pane.status_text()?))
+            let pane = tab.split_order().nth(at)?;
+            Some((
+                rect,
+                pane.status_text()
+                    .unwrap_or_else(|| pane.label().to_owned()),
+            ))
         }
         hit @ HeaderHit::Find(part) => {
             use crate::app::terminal::FindPart;
@@ -110,6 +117,10 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             Some((rect, t!("workspace-outline-move-sidebar").to_owned()))
         }
+        hit @ HeaderHit::AuxClose(crate::app::AuxTab::OpenEditors) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            Some((rect, t!("workspace-outline-move-sidebar").to_owned()))
+        }
         hit @ HeaderHit::SearchDialog => {
             let rect = app.terminal_hovered_hit(hit)?;
             let name = t!("workspace-search-tool-open-dialog");
@@ -135,7 +146,6 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
             let rect = app.terminal_hovered_hit(hit)?;
             let label = match button {
                 RunButton::Menu => t!("terminal-run-select").to_owned(),
-                RunButton::Start if app.run.list.is_empty() => t!("terminal-run-add").to_owned(),
                 RunButton::Start if app.run_config_running() => {
                     with_key(t!("terminal-run-again"), Some(Action::RunConfiguration))
                 }

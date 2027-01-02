@@ -2,12 +2,20 @@
 
 use super::*;
 
-/// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
+/// 拖动外部文件、文件树条目或标签时，标出接收文件的终端、编辑区或插件页面节点。
 ///
 /// 底色与文件树中放置目标的颜色相同；拖到文件树上时由文件树标出目标目录。
 pub(super) fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
-    let area = match app.file_hover() {
-        Some(DropZone::Terminal(group)) => app.terminal_dock_card(app.terminal.group_dock(*group)),
+    let target = app
+        .file_hover()
+        .or(app.tabs.page_into.as_ref())
+        .or_else(|| app.tree_dragging().and_then(|drag| drag.open.as_ref()));
+    let area = match target {
+        Some(DropZone::Terminal(group)) => match app.terminal.editor_at(*group) {
+            Some(doc) => app.editor_terminal_pane(doc).map(|pane| pane.editor),
+            None => app.terminal_group_cards().get(*group).copied(),
+        }
+        .unwrap_or_default(),
         Some(DropZone::Open(Some(drop))) => {
             let Some(area) = app.drop_area(drop.pane, drop.edge) else {
                 return;
@@ -46,9 +54,8 @@ pub(super) fn draw_tree_drag(app: &App, frame: &mut Frame<'_>) {
     } else {
         draw_drag_card(app, frame, name)
     };
-    let p = &*app.palette;
     if drag.kind == EntryKind::Dir {
-        icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, card);
+        draw_directory_icon(frame, app, (icon_x, cy), &drag.name, false, card);
     } else {
         draw_file_icon(frame, app, (icon_x + 1.5, cy), &drag.name, card);
     }
@@ -80,7 +87,7 @@ pub(super) fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
     };
     if doc.terminal {
         let (card, icon_x, cy) = draw_move_card(app, frame, &name);
-        icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
+        app.draw_editor_terminal_icon(frame, doc.id, (icon_x, cy), card);
     } else if crate::app::plugins::page_input::is_page(doc) {
         let (card, x, cy) = draw_drag_card(app, frame, name);
         app.draw_page_tab_icon(frame, doc, (x + 7.5, cy), app.palette.text_muted, card);

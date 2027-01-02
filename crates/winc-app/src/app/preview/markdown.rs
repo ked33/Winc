@@ -73,6 +73,7 @@ pub(crate) mod resize;
 mod rule;
 mod scroll;
 mod select_all;
+mod selection;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 mod table;
@@ -474,7 +475,7 @@ pub(crate) struct MarkdownPreview {
     pub(crate) clicked: Option<usize>,
     /// 正文链接的检查结果。
     pub(crate) links: links::LinkChecks,
-    /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
+    /// 右键点击的图片，键同 `images`。文档包中的图片只能复制，不能按文件打开。
     pub(crate) menu_picture: Option<PathBuf>,
     /// 右键时捕获的可本地化图片，包含精确原文位置与版本。
     menu_localize: Option<localize::Target>,
@@ -696,6 +697,18 @@ impl MarkdownPreview {
         }
     }
 
+    /// 键为 `path` 的图片取自文档包（docx、EPUB）时返回其内容，这样的图片在磁盘上没有文件。
+    pub(in crate::app) fn embedded_image(&self, path: &Path) -> Option<&Arc<[u8]>> {
+        self.embedded.get(path)
+    }
+
+    /// 切换或重新解析文档时一并丢弃图片菜单的目标，避免把包内图片的键当成磁盘路径。
+    fn clear_document_images(&mut self) {
+        self.menu_picture = None;
+        self.embedded.clear();
+        self.forget_images();
+    }
+
     /// 标签 `id` 关闭后释放其滚动位置和收起的标题。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.forget_place(id);
@@ -888,8 +901,7 @@ impl MarkdownPreview {
         self.find_marks = None;
         self.motion = None;
         self.drag = drag::DragState::default();
-        self.forget_images();
-        self.embedded.clear();
+        self.clear_document_images();
         self.failed = None;
         self.contents = None;
         self.loaded.clear();
@@ -1281,8 +1293,7 @@ impl App {
                     md.pending = None;
                     md.checked = Some(revision);
                     converted = true;
-                    md.forget_images();
-                    md.embedded.clear();
+                    md.clear_document_images();
                     match result {
                         Ok((parsed, media, contents)) => {
                             // 本次打开后尚未滚动过的书，排版后回到记下的阅读位置。
@@ -1408,7 +1419,7 @@ impl App {
 
     /// 在编辑器中打开预览里链接指向的本地文件。
     ///
-    /// 目标同为 Markdown 时沿用当前的显示方式（分栏或只看预览）；`其他.md#标题` 在排版完成后
+    /// 未指定默认视图时，Markdown 链接可沿用当前的显示方式。`其他.md#标题` 在排版完成后
     /// 滚动到该标题。
     fn open_markdown_file(&mut self, path: &Path, url: &str, lsp_source: Option<LspSource>) {
         let mode = self.editor.active().map(|d| d.preview_mode());
@@ -1424,6 +1435,7 @@ impl App {
                 let id = doc.id;
                 if let Some(mode) = mode
                     && doc.can_preview()
+                    && !app.has_fixed_markdown_view(doc)
                     && doc.preview_mode() == PreviewMode::Source
                 {
                     app.set_preview_mode(mode);

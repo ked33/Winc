@@ -307,7 +307,7 @@ impl Overview {
             self.key.tab,
             columns,
             |cells, kind| {
-                let color = app.palette.token(kind);
+                let color = app.palette.token(kind, TokenScope::PLAIN);
                 let alpha = color.a
                     * if kind == TokenKind::Comment {
                         COMMENT_OPACITY
@@ -357,7 +357,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         tab: doc.tab_width(app.editor.tab_width),
         width: area.w,
         height,
-        colors: KINDS.map(|kind| app.palette.token(kind)),
+        colors: KINDS.map(|kind| app.palette.token(kind, TokenScope::PLAIN)),
     };
     let pane = app.editor.panes.focused;
     let mut cache = app.caches.minimap.borrow_mut();

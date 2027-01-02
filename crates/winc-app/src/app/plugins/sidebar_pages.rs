@@ -24,9 +24,13 @@ pub(crate) enum PageTabIcon<'a> {
     Symbol(PageTabSymbol),
 }
 
-/// 非文件页面的标签图标，关闭标签时保留至淡出结束。
-#[derive(Debug, Clone)]
+/// 插件页面和终端的标签图标，关闭标签时保留至淡出结束。
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PageTabSymbol(Option<PageIcon>);
+
+fn icon_edge(frame: &cpui_render::Frame<'_>) -> u32 {
+    (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32
+}
 
 /// 以 `center` 为中心绘制图标位图 `pixels`，长边为 [`VIEW_ICON_EDGE`]。
 fn draw_icon_pixels(
@@ -172,10 +176,8 @@ impl App {
         }
     }
 
-    /// 同 [`App::draw_page_tab_symbol`]，但 SVG 图标立即栅格化。用于 macOS 只绘制一次的系统菜单图片，
-    /// 图标不超过 16 KB。
-    #[cfg(any(test, target_os = "macos"))]
-    pub(crate) fn draw_menu_symbol(
+    /// 终端中的 SVG 保留原色，内置图标随主题着色。与插件页面共用图标尺寸与栅格缓存。
+    pub(crate) fn draw_terminal_plugin_icon(
         &self,
         frame: &mut cpui_render::Frame<'_>,
         symbol: &PageTabSymbol,
@@ -183,12 +185,38 @@ impl App {
         color: cpui_render::Color,
         clip: Rect,
     ) {
+        let Some(PageIcon::Svg(svg)) = &symbol.0 else {
+            return self.draw_page_tab_symbol(frame, symbol, center, color, clip);
+        };
+        let edge = icon_edge(frame);
+        match svg.natural(self, edge) {
+            IconPixels::Ready(pixels) => draw_icon_pixels(frame, &pixels, center, clip),
+            IconPixels::Pending => {}
+            IconPixels::Failed => crate::icons::terminal(frame, center, color, clip),
+        }
+    }
+
+    /// macOS 系统菜单只绘制一次，立即栅格化。终端标签保留 SVG 原色，标注随主题着色。
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn draw_menu_symbol(
+        &self,
+        frame: &mut cpui_render::Frame<'_>,
+        symbol: &PageTabSymbol,
+        center: (f32, f32),
+        tint: Option<cpui_render::Color>,
+        clip: Rect,
+    ) {
         if let Some(PageIcon::Svg(svg)) = &symbol.0 {
-            let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
-            let pixels = svg.tinted_now(edge, color);
+            let pixels = svg.menu_pixels(icon_edge(frame), tint);
             draw_icon_pixels(frame, &pixels, center, clip);
         } else {
-            self.draw_page_tab_symbol(frame, symbol, center, color, clip);
+            self.draw_page_tab_symbol(
+                frame,
+                symbol,
+                center,
+                tint.unwrap_or(self.palette.text_muted),
+                clip,
+            );
         }
     }
 
@@ -204,7 +232,7 @@ impl App {
     ) {
         match icon {
             PageIcon::Svg(svg) => {
-                let edge = (VIEW_ICON_EDGE * frame.scale()).round().max(1.0) as u32;
+                let edge = icon_edge(frame);
                 let IconPixels::Ready(pixels) = svg.coloured(self, edge, color) else {
                     return;
                 };
@@ -465,8 +493,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 插件提供的页面变了：登记新的侧栏页面，去掉插件不再提供的侧栏页面。正在显示的页面被
-    /// 去掉时侧栏回到文件树，键盘焦点在页面上时交给文件树。
+    /// 插件提供的页面或项目中的文件变了：登记新的侧栏页面，去掉插件不再提供和显示条件不成立的
+    /// 侧栏页面。正在显示的页面被去掉时侧栏回到文件树，键盘焦点在页面上时交给文件树。
     pub(in crate::app) fn sidebar_pages_changed(&mut self) {
         if self
             .plugins
@@ -488,8 +516,15 @@ impl App {
                 .map(|(id, (plugin, spec))| ((plugin, spec.id), id))
                 .collect();
             pages.sidebar_views.clear();
+            let found = plugins.interface.root_names(self.editor.root());
+            let shown = |page: &code::CodePage| {
+                page.sidebar
+                    && (page.project_files.as_ref()).is_none_or(|files| {
+                        found.is_some_and(|found| files.iter().any(|file| found.contains(file)))
+                    })
+            };
             for (plugin, code) in &plugins.active.code {
-                for spec in code.pages.iter().filter(|p| p.sidebar) {
+                for spec in code.pages.iter().filter(|page| shown(page)) {
                     let id = previous
                         .remove(&(plugin.clone(), spec.id.clone()))
                         .unwrap_or_else(|| {

@@ -3,7 +3,8 @@
 use std::ops::Range;
 
 use winc_config::Json;
-use winc_config::plugin::{CommandOutput, CommandStdin};
+use winc_config::plugin::{CommandOutput, CommandStdin, Split};
+use winc_editor::panes::Axis;
 use winc_editor::shell::{BackgroundExit, Cancel, Kept, PLUGIN_TEXT_LIMIT};
 
 use super::logs::LiveOutput;
@@ -28,11 +29,13 @@ pub(in crate::app) enum Destination {
     /// 在启动命令的编辑区中显示输出。
     Popup(Popup),
     Edit(Edit),
-    NewDocument(Option<String>),
+    NewDocument(Option<String>, Option<Split>),
     Clipboard,
     Open {
+        path: PathBuf,
         base: PathBuf,
-        relative: String,
+        /// 绝对路径同时位于基准目录和工作目录内时，解析链接后可按任一目录核对。
+        working: Option<PathBuf>,
     },
     /// 打开输出所指的文件夹，值是命令的工作目录。
     OpenFolder(PathBuf),
@@ -119,6 +122,7 @@ enum Effect {
     },
     NewDocument {
         language: Option<String>,
+        split: Option<Split>,
         text: String,
     },
     Clipboard(String),
@@ -167,7 +171,7 @@ impl Destination {
     pub(in crate::app) fn from_command(
         output: &CommandOutput,
         (doc, active): (Option<&winc_editor::Document>, Option<DocumentId>),
-        (base, dir): (&Path, &Path),
+        (folder, dir): (&Path, PathBuf),
         expand: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Self, &'static str> {
         let edit = |doc: Option<&winc_editor::Document>| {
@@ -226,18 +230,14 @@ impl Destination {
                 }),
                 None => Self::Notify { title: true },
             },
-            CommandOutput::NewDocument { language } => Self::NewDocument(language.clone()),
-            CommandOutput::Clipboard => Self::Clipboard,
-            CommandOutput::OpenFolder => Self::OpenFolder(dir.to_path_buf()),
-            CommandOutput::Open { path } => {
-                let relative = expand(path)
-                    .filter(|path| winc_config::plugin::relative_path(path).is_some())
-                    .ok_or(t!("settings-plugin-command-output-path"))?;
-                Self::Open {
-                    base: base.to_path_buf(),
-                    relative,
-                }
+            CommandOutput::NewDocument { language, split } => {
+                Self::NewDocument(language.clone(), *split)
             }
+            CommandOutput::Clipboard => Self::Clipboard,
+            CommandOutput::OpenFolder => Self::OpenFolder(dir),
+            CommandOutput::Open { path } => expand(path)
+                .and_then(|path| open::destination(folder, dir, path))
+                .ok_or(t!("settings-plugin-command-output-path"))?,
             CommandOutput::ReplaceSelection
             | CommandOutput::ReplaceSelectionAndKeep
             | CommandOutput::Insert
@@ -252,7 +252,7 @@ impl Destination {
         match self {
             Self::Notify { .. } | Self::Popup(_) => Kept::Tail(NOTIFY_TAIL),
             Self::Open { .. } => Kept::Nothing,
-            Self::Edit(_) | Self::NewDocument(_) | Self::Clipboard | Self::OpenFolder(_) => {
+            Self::Edit(_) | Self::NewDocument(..) | Self::Clipboard | Self::OpenFolder(_) => {
                 Kept::Whole
             }
         }
@@ -276,9 +276,17 @@ impl Destination {
                 edit: Box::new(edit),
                 text,
             },
-            Self::NewDocument(language) => Effect::NewDocument { language, text },
+            Self::NewDocument(language, split) => Effect::NewDocument {
+                language,
+                split,
+                text,
+            },
             Self::Clipboard => Effect::Clipboard(text),
-            Self::Open { base, relative } => Effect::Open(open::OutputFile::read(&base, &relative)),
+            Self::Open {
+                path,
+                base,
+                working,
+            } => Effect::Open(open::OutputFile::read(path, &base, working.as_deref())),
             Self::OpenFolder(dir) => Effect::OpenFolder(open::output_folder(&dir, &text, mask)),
         }
     }
@@ -437,6 +445,9 @@ fn replace_text(
 impl App {
     pub(in crate::app) fn finish_background_plugin_command(&mut self, done: PluginCommandFinished) {
         let running = self.plugin_runtime.command_runs.running.finish(done.run);
+        if let Some(root) = running.as_ref().and_then(|run| run.latex_root.as_deref()) {
+            self.preview.latex.plugin_ran(&done.plugin, root);
+        }
         let (text, dropped) = match running.and_then(|running| running.live.take(true)) {
             Some((rest, dropped)) => (format!("{rest}\n{}", done.end), dropped),
             None => (done.end, false),
@@ -537,7 +548,11 @@ impl App {
                 }
                 self.request_redraw();
             }
-            Effect::NewDocument { language, text } => {
+            Effect::NewDocument {
+                language,
+                split,
+                text,
+            } => {
                 let language = match language {
                     Some(id) => {
                         let Some(language) =
@@ -553,7 +568,19 @@ impl App {
                     }
                     None => None,
                 };
-                self.new_file_with_text(text, language);
+                // 命令结束时用户可能正在改名，切换标签或分屏都会提交尚未输完的名字。
+                let opener = self.add_text_tab(text, language, !self.code_prompt_open());
+                if let (Some(side), Some(opener)) = (split, opener) {
+                    // 输出标签移出后，原窗格仍显示拆分前的标签。
+                    self.editor.set_tab_opener(opener);
+                    let (axis, before) = match side {
+                        Split::Left => (Axis::Row, true),
+                        Split::Right => (Axis::Row, false),
+                        Split::Up => (Axis::Column, true),
+                        Split::Down => (Axis::Column, false),
+                    };
+                    self.move_to_split_at(axis, before);
+                }
             }
             Effect::Clipboard(text) => {
                 if self.clipboard.set_text(text, false) {

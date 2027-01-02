@@ -1,9 +1,11 @@
 //! 页面上的操作，由代码插件的进程接收。
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use winc_config::Json;
+use winit::keyboard::ModifiersState;
+
+use super::super::code::user_files::Dropped;
 
 /// 页面标签发给插件的事件。
 #[derive(Debug, Clone, PartialEq)]
@@ -21,14 +23,25 @@ pub(crate) enum PageEvent {
         /// 改动后的值。
         value: Json,
     },
-    /// 点击了标识为该值的按钮。
-    Click(String),
+    /// 点击了标识为该值的按钮，和点击时按住的修饰键。
+    Click(String, ModifiersState),
     /// 点击了树形列表 `id` 中的项 `item`，或在它上面按了回车。
     ClickItem {
         /// 列表标识。
         id: String,
         /// 项的标识。
         item: String,
+        /// 按住的修饰键。
+        modifiers: ModifiersState,
+    },
+    /// 用户在节点 `id` 的右键菜单中选中了 `entry`。
+    NodeMenu {
+        /// 节点标识。
+        id: String,
+        /// 菜单属于树形列表的一项时，该项的标识。
+        item: Option<String>,
+        /// 菜单项的标识。
+        entry: String,
     },
     /// 用户展开或收起了树形列表 `id` 中的项 `item`。
     Expand {
@@ -39,8 +52,17 @@ pub(crate) enum PageEvent {
         /// 是否展开。
         open: bool,
     },
-    /// 点击了 Markdown 中地址为该值的链接，该地址不是网页或邮件地址。
-    ClickUrl(String),
+    /// 点击了 Markdown 中地址为该值的链接，和点击时按住的修饰键。该地址不是网页或邮件地址。
+    ClickUrl(String, ModifiersState),
+    /// 用户在选中文字的右键菜单中选择了页面附加的菜单项。
+    SelectionMenu {
+        /// 菜单项标识。
+        id: String,
+        /// 选中的文字。
+        text: String,
+        /// 文字所在节点的标识，没有时为空。
+        node: Option<String>,
+    },
     /// 用户改动了输入框 `id` 的文字，`value` 为改动后的文字。
     Input {
         /// 输入框标识。
@@ -48,12 +70,12 @@ pub(crate) enum PageEvent {
         /// 输入框的文字。
         value: crate::field::FieldValue,
     },
-    /// 用户把文件 `paths` 放到了输入框或容器 `id` 上。
+    /// 用户把文件和文件夹 `items` 放到了输入框或容器 `id` 上。
     Drop {
         /// 节点标识。
         id: String,
-        /// 本机的普通文件。
-        paths: Vec<PathBuf>,
+        /// 放下的各项。
+        items: Dropped,
     },
     /// 用户向输入框 `id` 粘贴了图片。
     Paste {

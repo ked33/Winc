@@ -166,6 +166,13 @@ pub(super) fn collect_languages<'a>(
                 None
             }
         };
+        // 内置语言只改用词法规则，规则无效时仍使用内置的规则。
+        if let Some(language) = winc_syntax::by_id(id) {
+            if resolved.is_some() {
+                owners.insert(language.id, index);
+            }
+            continue;
+        }
         let metadata = resolved
             .as_deref()
             .or_else(|| grammar.map(ParsedLanguage::definition));

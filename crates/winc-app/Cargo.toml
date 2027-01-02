@@ -13,6 +13,7 @@ winc-backend.workspace = true
 winc-config.workspace = true
 winc-core.workspace = true
 winc-syntax.workspace = true
+winc-search.workspace = true
 cpui-render.workspace = true
 cpui-icons.workspace = true
 winc-editor.workspace = true
@@ -34,9 +35,9 @@ unicode-segmentation.workspace = true
 roxmltree.workspace = true
 tempfile = "3"
 # SHA-256：核对下载的远端服务进程（remote/programs.rs）、更新包和插件压缩包。
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 # Ed25519：核对应用内更新包与官方插件安全风险清单的签名。
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+ed25519-dalek = { version = "3", default-features = false }
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage，
 # 插件终端退出信号的名字。
@@ -141,7 +142,6 @@ arboard = { workspace = true, features = ["image-data"] }
 winc-keymap = { workspace = true, features = ["test-support"] }
 winc-backend = { workspace = true, features = ["test-support"] }
 winc-editor = { workspace = true, features = ["test-support"] }
-winc-search.workspace = true
 
 [lints]
 workspace = true

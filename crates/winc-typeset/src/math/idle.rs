@@ -97,14 +97,16 @@ mod tests {
     }
 
     fn grid(rows: usize, cols: usize) -> Node {
-        Node::Grid(Grid {
+        Node::Grid(Box::new(Grid {
             rows: vec![vec![Node::Space(1); cols]; rows],
             align: vec!['c'; cols],
+            col_rules: Vec::new(),
+            row_rules: Vec::new(),
             left: String::new(),
             right: String::new(),
             gap: true,
             display: false,
-        })
+        }))
     }
 
     #[test]

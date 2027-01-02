@@ -60,7 +60,7 @@ impl Deliveries {
         id: DocumentId,
         saved: &SavedText,
         file: &scope::Identity,
-        roots: (Option<&Path>, Option<&Path>),
+        roots: scope::WorkspaceRoots<'_>,
     ) -> bool {
         let Some(source) = &saved.source else {
             return false;
@@ -178,6 +178,11 @@ impl Pending {
 }
 
 impl Subscriptions {
+    /// 是否有插件正在订阅文档变化或预览文档。
+    pub(super) fn has_subscribers(&self) -> bool {
+        !self.plugins.is_empty()
+    }
+
     /// 预览所需的文档是否未通过权限检查。
     pub(super) fn denied(&self, plugin: &str, id: DocumentId) -> bool {
         self.previews
@@ -315,7 +320,81 @@ pub(super) enum Flush {
     Denied,
 }
 
+impl Process {
+    /// 进程仍在运行并跟踪文档的当前实例。
+    pub(super) fn tracks_document(&self, doc: &Document) -> bool {
+        self.running()
+            && self.followed.contains_key(&doc.id)
+            && doc.plugin_attached(self.generation)
+    }
+}
+
 impl App {
+    /// 按标识顺序列出正在跟踪文档的插件。悬停和补全只需检查这些进程。
+    pub(super) fn document_plugins(
+        &self,
+        doc: &Document,
+    ) -> impl Iterator<Item = (&str, &CodePlugin, u64)> {
+        self.plugins.iter().flat_map(move |plugins| {
+            plugins
+                .code
+                .running
+                .iter()
+                .filter_map(move |(name, process)| {
+                    if !process.tracks_document(doc) {
+                        return None;
+                    }
+                    Some((
+                        name.as_str(),
+                        plugins.active.code.get(name)?,
+                        process.generation,
+                    ))
+                })
+        })
+    }
+
+    /// 向插件 `plugin` 发出涉及文档版本 `(document, revision)` 的请求，返回插件进程的启动序号和
+    /// 请求序号。插件没有持有文档的这一版本或无法接收时返回 `None`。
+    pub(super) fn code_document_ask(
+        &mut self,
+        plugin: &str,
+        (document, revision): (DocumentId, u64),
+        method: &str,
+        fields: Vec<(&'static str, Json)>,
+    ) -> Option<(u64, u64)> {
+        let running = (self.plugins.as_ref()).and_then(|p| p.code.running.get(plugin));
+        let process = running.filter(|p| p.running())?;
+        let generation = process.generation;
+        let already_at_revision = (process.followed.get(&document))
+            .and_then(|followed| followed.sent.back())
+            .is_some_and(|&(sent, _)| sent == revision)
+            && (self.editor.document(document)).is_some_and(|doc| doc.plugin_attached(generation));
+        if !already_at_revision
+            && !matches!(
+                self.code_flush_document(plugin, document, revision, &mut None),
+                Flush::Ready
+            )
+        {
+            return None;
+        }
+        let process = (self.plugins.as_mut()).and_then(|p| p.code.running.get_mut(plugin))?;
+        process.tokens += 1;
+        let token = process.tokens;
+        let body = messages::request(Json::Number(token as f64), method, Json::object(fields));
+        process
+            .send(body, Instant::now())
+            .then_some((generation, token))
+    }
+
+    /// 取消向插件 `plugin` 发出的请求 `call`（进程的启动序号与请求序号）。进程已重新启动或
+    /// 退出时不做什么。
+    pub(in crate::app) fn code_document_cancel(&mut self, plugin: &str, call: (u64, u64)) {
+        if self.code_process_live(plugin, call.0) {
+            let params = Json::object([("id", Json::Number(call.1 as f64))]);
+            self.code_send(plugin, "$/cancelRequest", params);
+        }
+    }
+
     /// 多处预览共享进程中的同一条文档事件流。
     pub(in crate::app::plugins) fn follow_preview(
         &mut self,
@@ -688,7 +767,6 @@ impl App {
                 .or_else(|| self.editor.plugin_document_index(item.id))
         });
         let roots = super::super::file_pages::editor_roots(&self.editor);
-        let folder = roots.0;
         let doc = index.and_then(|at| self.editor.documents.get(at));
         let retained = item.sync.as_ref().filter(|saved| {
             doc.is_none_or(|d| d.revision != saved.revision || d.path.as_ref() != Some(&saved.path))
@@ -724,7 +802,9 @@ impl App {
                 let attached = grants.contains(&Permission::AllFiles)
                     || followed.is_some_and(|f| {
                         f.path.as_ref() == Some(path)
-                            && f.folder.as_deref() == folder
+                            && f.folder
+                                .as_deref()
+                                .is_some_and(|dir| roots.contains_root(dir))
                             && f.stamp == doc.disk_stamp()
                             && f.source
                                 .as_ref()
@@ -791,11 +871,10 @@ impl App {
         } else if item.saved.is_some() && doc.is_none() {
             (Delivery::Accepted(0), true)
         } else {
-            let folder = if item.check.is_some() {
-                folder.map(Path::to_owned)
-            } else {
-                None
-            };
+            let folder = item
+                .check
+                .as_deref()
+                .map(|check| check.folder().to_path_buf());
             let doc = index.and_then(|at| self.editor.documents.get_mut(at));
             let delivery =
                 plugins

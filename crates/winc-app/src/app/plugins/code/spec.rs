@@ -33,10 +33,14 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app) title: String,
     /// 由这个页面打开的文件的文件名模式，为空时页面不打开文件。
     pub(in crate::app) opens: Vec<String>,
+    /// 是否只在“打开方式”中列出，而不作为默认打开方式。
+    pub(in crate::app) open_with_only: bool,
     /// 源文档预览的匹配条件。
     pub(in crate::app) preview: Option<winc_config::plugin::Preview>,
     /// 是否显示在侧栏中。
     pub(in crate::app) sidebar: bool,
+    /// 侧栏页面显示图标的条件：项目中存在其中之一的路径，`None` 时总是显示。
+    pub(in crate::app) project_files: Option<Vec<String>>,
     /// 是否作为收缩栏显示在文件视图底部。
     pub(in crate::app) section: bool,
     /// 是否显示在编辑区右边的面板中。
@@ -47,9 +51,9 @@ pub(in crate::app) struct CodePage {
     pub(in crate::app::plugins) icon: Option<PageIcon>,
 }
 
-/// 侧栏页面在视图切换中的图标。
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::app::plugins) enum PageIcon {
+/// 插件页面与终端标签共用的图标。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum PageIcon {
     /// Winc 内置的线条图标。
     Line(crate::icons::Icon),
     /// 插件目录中的 SVG 图标。
@@ -79,6 +83,8 @@ pub(in crate::app) struct CodePlugin {
     pub(in crate::app) completion: Option<CompletionSpec>,
     /// 主进程格式化文档的声明。
     pub(in crate::app::plugins) formatting: Option<FormattingSpec>,
+    /// 主进程转换说明的文档语言标识。
+    pub(in crate::app) hover: Vec<String>,
     /// Winc 新建工作树后是否启动主进程来通知它。
     pub(super) worktrees: bool,
     /// 同一插件在其他窗口发来消息时是否启动主进程来接收。
@@ -191,12 +197,23 @@ pub(in crate::app) fn resolve(
                 id: page.id.clone(),
                 title: page.title.clone(),
                 opens: page.opens.clone(),
+                open_with_only: page.open_with_only,
                 preview: page.preview.clone(),
                 sidebar: page.sidebar,
+                project_files: page.project_files.clone(),
                 section: page.section,
                 panel: page.panel,
                 dock: page.dock,
-                icon: page_icon(installed, row, page.icon.as_ref()),
+                icon: page.icon.as_ref().and_then(|icon| {
+                    PageIcon::from_manifest(
+                        icon,
+                        installed
+                            .assets
+                            .page_icons
+                            .get(row)
+                            .and_then(Option::as_ref),
+                    )
+                }),
             })
             .collect(),
         settings: Json::object(settings),
@@ -208,22 +225,22 @@ pub(in crate::app) fn resolve(
         patterns: main.document_patterns.clone(),
         completion: main.completion.clone(),
         formatting: main.formatting.clone(),
+        hover: main.hover.clone(),
         worktrees: main.worktrees,
         messages: main.messages,
     })
 }
 
-/// 清单中第 `row` 个页面的图标 `icon`：内置图标直接使用，SVG 图标取读取插件时读入的结果。
-fn page_icon(
-    installed: &InstalledPlugin,
-    row: usize,
-    icon: Option<&ButtonIcon>,
-) -> Option<PageIcon> {
-    match icon? {
-        ButtonIcon::Builtin(name) => interface::builtin_icon(name).map(PageIcon::Line),
-        ButtonIcon::File(_) => (installed.assets.page_icons.get(row).cloned())
-            .flatten()
-            .map(PageIcon::Svg),
+impl PageIcon {
+    /// 清单中的内置图标直接绘制，SVG 复用加载插件时读取的资源。
+    pub(in crate::app::plugins) fn from_manifest(
+        icon: &ButtonIcon,
+        svg: Option<&interface::Icon>,
+    ) -> Option<Self> {
+        match icon {
+            ButtonIcon::Builtin(name) => interface::builtin_icon(name).map(Self::Line),
+            ButtonIcon::File(_) => svg.cloned().map(Self::Svg),
+        }
     }
 }
 

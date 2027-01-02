@@ -227,7 +227,7 @@ impl App {
         let found = scan(&lines, root.as_deref(), pending.run.cwd.as_deref());
 
         let command = &pending.run.command;
-        let source = program(command);
+        let source = super::shells::command_program(command);
         let short: String = command.chars().take(COMMAND_CHARS).collect();
         let fallback = t!("terminal-run-failed-diagnostic", command = short);
         // 不是文件的位置不算。同一个文件通常报很多处，每个文件只查一次。
@@ -263,7 +263,7 @@ impl App {
                     },
                     severity: Some(found.severity),
                     message: message.chars().take(MESSAGE_CHARS).collect(),
-                    source: source.clone(),
+                    source: source.map(str::to_owned),
                     code: None,
                     tags: Default::default(),
                     data: None,
@@ -577,15 +577,6 @@ fn byte_at(text: &str, cell: usize) -> usize {
         col += width;
     }
     text.len()
-}
-
-/// 命令行中程序的名字（不含目录），用作诊断的来源，跳过开头的环境变量赋值。
-fn program(command: &str) -> Option<String> {
-    let word = command
-        .split_whitespace()
-        .find(|word| !word.contains('='))?;
-    let name = word.rsplit(['/', '\\']).next()?.trim_matches(['"', '\'']);
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// 返回第 `line` 行上报错位置的范围（列按 Unicode 标量计）：写了列时从该列到所在词的末尾（至少

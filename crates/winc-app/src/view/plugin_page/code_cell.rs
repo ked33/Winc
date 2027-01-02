@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::plugin_page::{CellTokens, FieldLines, FieldPaint};
-use winc_syntax::TokenKind;
+use crate::view::editor::{severity_color, underline_rect};
+use winc_syntax::{TokenKind, TokenScope};
 
 use crate::app::plugins::pages::{MAX_HIGHLIGHT, MAX_LINES};
 
@@ -208,7 +209,7 @@ impl FieldPaint {
                 field,
                 &layout.wrap,
                 focused,
-                (layout.font, placeholder, None),
+                (layout.font, placeholder, None, None),
             );
         };
         if self
@@ -258,8 +259,8 @@ impl FieldPaint {
         };
         let composing = !text.is_empty();
         let colour = |at| {
-            app.palette
-                .token(kinds.get(at).copied().unwrap_or(TokenKind::Text))
+            let (kind, scope) = kinds.get(at).copied().unwrap_or(PLAIN);
+            app.palette.token(kind, scope)
         };
         let plain = |_| app.palette.text;
         let token_colour: Option<&dyn Fn(usize) -> Color> = if !kinds.is_empty() {
@@ -269,7 +270,8 @@ impl FieldPaint {
         } else {
             None
         };
-        let style: AreaStyle<'_> = (layout.font, "", token_colour);
+        let modal = app.vim_field_carets(input.instance);
+        let style: AreaStyle<'_> = (layout.font, "", token_colour, modal.as_ref());
         if !composing {
             return draw_area_field(app, frame, area, field, &layout.wrap, focused, style);
         }
@@ -339,16 +341,50 @@ impl FieldPaint {
     }
 }
 
+/// 在页面 `doc` 的代码框 `input` 中绘制诊断的波浪线，`area` 为文字的显示区域。标为未使用或弃用、
+/// 级别低于警告的诊断不绘制。
+pub(super) fn draw_problems(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (doc, input): (DocumentId, &PageField),
+    area: Rect,
+) {
+    let view = &input.field.view;
+    for (range, diagnostic) in app.code_box_problems(doc, input) {
+        let tags = diagnostic.tags;
+        let severe = !matches!(
+            diagnostic.severity,
+            Some(winc_lsp::Severity::Information | winc_lsp::Severity::Hint)
+        );
+        if !severe && (tags.unnecessary || tags.deprecated) {
+            continue;
+        }
+        let color = severity_color(&app.palette, diagnostic.severity);
+        for (row, a, b) in view.row_spans(range) {
+            let (a, b) = (view.origin + a, view.origin + b.max(a + CURLY_STEP));
+            let top = view.top + row as f32 * view.line_height;
+            let y = underline_rect(a, b, top, view.line_height).y;
+            draw_curly_underline(frame, (a, b), y, color, area);
+        }
+    }
+}
+
+/// 一个字节的着色类别和细分类别。
+type Class = (TokenKind, TokenScope);
+
+/// 普通文字的着色类别。
+const PLAIN: Class = (TokenKind::Text, TokenScope::PLAIN);
+
 impl CellTokens {
     /// 当前可用的逐字节词法类别。
-    fn kinds(&self) -> &[TokenKind] {
+    fn kinds(&self) -> &[Class] {
         self.result.get().unwrap_or(&self.interim)
     }
 }
 
 /// 把 `old` 的逐字节词法类别 `kinds` 移到 `new` 上：两端未变的文字保留类别，中间的文字沿用前一个
 /// 字节的类别。`kinds` 与 `old` 的长度不同时没有可用的类别。
-fn shifted(kinds: &[TokenKind], old: &str, new: &str) -> Vec<TokenKind> {
+fn shifted(kinds: &[Class], old: &str, new: &str) -> Vec<Class> {
     if kinds.len() != old.len() || new.is_empty() {
         return Vec::new();
     }
@@ -358,7 +394,7 @@ fn shifted(kinds: &[TokenKind], old: &str, new: &str) -> Vec<TokenKind> {
     let tail = (a.iter().rev().zip(b.iter().rev()).take(room))
         .take_while(|(a, b)| a == b)
         .count();
-    let fill = head.checked_sub(1).map_or(TokenKind::Text, |at| kinds[at]);
+    let fill = head.checked_sub(1).map_or(PLAIN, |at| kinds[at]);
     let mut moved = Vec::with_capacity(new.len());
     moved.extend_from_slice(&kinds[..head]);
     moved.resize(new.len() - tail, fill);
@@ -376,7 +412,7 @@ fn height(wrap: &AreaWrap<crate::field::Rows>, code: bool, min_rows: usize) -> f
 }
 
 /// 将行内字符范围换算为全文的字节范围，换行符和未覆盖的字符保留普通文字颜色。
-fn highlight(language: &str, text: &str) -> Vec<TokenKind> {
+fn highlight(language: &str, text: &str) -> Vec<Class> {
     let Some(language) = winc_syntax::fence(language) else {
         return Vec::new();
     };
@@ -384,7 +420,7 @@ fn highlight(language: &str, text: &str) -> Vec<TokenKind> {
         return Vec::new();
     }
     let rows = winc_syntax::highlight_block(language, text);
-    let mut kinds = vec![TokenKind::Text; text.len()];
+    let mut kinds = vec![PLAIN; text.len()];
     let mut offset = 0;
     let mut bytes = Vec::new();
     for (line, tokens) in text.split('\n').zip(rows) {
@@ -395,7 +431,7 @@ fn highlight(language: &str, text: &str) -> Vec<TokenKind> {
             let start = bytes.get(token.start).copied().unwrap_or(offset);
             let end = bytes.get(token.end).copied().unwrap_or(offset);
             if start < end {
-                kinds[start..end].fill(token.kind);
+                kinds[start..end].fill((token.kind, token.scope));
             }
         }
         offset += 1;

@@ -64,7 +64,13 @@ pub(super) fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow
         let selected = chosen == i;
         let hovered = app.settings.hover == Some(SettingsPart::NamedTheme(dark, i));
         draw_tile_ring(frame, p, thumb, THUMB_RADIUS, 2.5, selected, hovered, clip);
-        mini_window(frame, &theme.palette, thumb, clip);
+        mini_window(
+            frame,
+            &theme.palette,
+            app.config.theme_colors.get(theme.id.as_ref()),
+            thumb,
+            clip,
+        );
         // 缩略图自带一圈很淡的边，和组底色相近的缩略图（深色放在深色上）也有清楚的轮廓。
         outline(frame, p.popup_border, thumb, THUMB_RADIUS, clip);
         draw_tile_label(app, frame, tile, thumb, theme.name(), selected, clip);
@@ -77,7 +83,19 @@ const THUMB_RADIUS: f32 = 6.0;
 /// 绘制一个示意用的小窗口，用来预览一套配色：按主窗口的布局等比缩小，窗框底色上左边一张
 /// 侧栏卡片、右边一张编辑区卡片；侧栏是几行文件名（一行选中），编辑区顶上一个当前标签，
 /// 下面几行行号和带语法颜色的代码，其中一行是当前行、一行是新增的（铺差异的底色）。
-fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+fn mini_window(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    overrides: Option<&std::collections::BTreeMap<String, u32>>,
+    rect: Rect,
+    clip: Rect,
+) {
+    use crate::theme::colors::{ColorKey, unpack_color};
+    let theme_color = |key: ColorKey| {
+        overrides
+            .and_then(|colors| colors.get(key.key()))
+            .map_or_else(|| key.get(p), |&value| unpack_color(value))
+    };
     // 一行文字的粗细和行距按缩略图的高度定：缩略图按 66 逻辑像素高设计，`unit` 是一个设计单位
     // 的高度。
     let unit = rect.h / 66.0;
@@ -89,7 +107,7 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         frame.rect_clipped(Rect::new(x, y, w, bar), bar / 2.0, color, clip);
     };
 
-    frame.rect_clipped(rect, THUMB_RADIUS, p.frame_bg, clip);
+    frame.rect_clipped(rect, THUMB_RADIUS, theme_color(ColorKey::FrameBg), clip);
     let top = (8.0 * unit).round();
     let inner = Rect::new(
         rect.x + pad,
@@ -105,8 +123,8 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         inner.right() - side.right() - pad,
         inner.h,
     );
-    frame.rect_clipped(side, radius, p.sidebar_bg, clip);
-    frame.rect_clipped(editor, radius, p.editor_bg, clip);
+    frame.rect_clipped(side, radius, theme_color(ColorKey::SidebarBg), clip);
+    frame.rect_clipped(editor, radius, theme_color(ColorKey::EditorBg), clip);
 
     // 窗框顶上左边三个小圆点（窗口按钮的位置），用最淡的字色。
     for i in 0..3 {
@@ -117,23 +135,28 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
             d,
             d,
         );
-        frame.rect_clipped(dot, d / 2.0, p.text_dim.alpha(0.6), clip);
+        frame.rect_clipped(
+            dot,
+            d / 2.0,
+            theme_color(ColorKey::TextDim).alpha(0.6),
+            clip,
+        );
     }
 
     // 文件树：第三行是选中的行，一行是改动的文件（Git 的修改色）。
     let rows: [(f32, Color); 6] = [
-        (0.55, p.text_muted),
-        (0.7, p.text_muted),
-        (0.6, p.text),
-        (0.75, p.git_modified),
-        (0.5, p.text_muted),
-        (0.65, p.git_added),
+        (0.55, theme_color(ColorKey::TextMuted)),
+        (0.7, theme_color(ColorKey::TextMuted)),
+        (0.6, theme_color(ColorKey::Text)),
+        (0.75, theme_color(ColorKey::GitModified)),
+        (0.5, theme_color(ColorKey::TextMuted)),
+        (0.65, theme_color(ColorKey::GitAdded)),
     ];
     for (i, (w, color)) in rows.into_iter().enumerate() {
         let y = side.y + 5.0 * unit + i as f32 * pitch;
         if i == 2 {
             let back = Rect::new(side.x + 2.0, y - 2.0 * unit, side.w - 4.0, bar + 4.0 * unit);
-            frame.rect_clipped(back, 1.5 * unit, p.selected, clip);
+            frame.rect_clipped(back, 1.5 * unit, theme_color(ColorKey::Selected), clip);
         }
         let indent = if i == 0 { 0.0 } else { 3.0 * unit };
         line(
@@ -152,14 +175,19 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
         (editor.w * 0.34).round(),
         7.0 * unit,
     );
-    frame.rect_clipped(tab, 2.0 * unit, p.tab_edge, clip);
-    frame.rect_clipped(tab.inset(0.5, 0.5), 2.0 * unit, p.tab_fill, clip);
+    frame.rect_clipped(tab, 2.0 * unit, theme_color(ColorKey::TabEdge), clip);
+    frame.rect_clipped(
+        tab.inset(0.5, 0.5),
+        2.0 * unit,
+        theme_color(ColorKey::TabFill),
+        clip,
+    );
     line(
         frame,
         tab.x + 3.0 * unit,
         tab.y + (tab.h - bar) / 2.0,
         tab.w - 6.0 * unit,
-        p.text,
+        theme_color(ColorKey::Text),
     );
 
     // 代码：行号一列，右边是几行有语法颜色的代码。第三行是当前行，第五行是新增的行。
@@ -167,40 +195,52 @@ fn mini_window(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
     let x0 = editor.x + 12.0 * unit;
     let room = editor.right() - 4.0 * unit - x0;
     let code: [(f32, &[(Color, f32)]); 6] = [
-        (0.0, &[(p.syntax_comment, 0.55)]),
+        (0.0, &[(theme_color(ColorKey::SyntaxComment), 0.55)]),
         (
             0.0,
             &[
-                (p.syntax_keyword, 0.14),
-                (p.syntax_function, 0.28),
-                (p.syntax_text, 0.08),
+                (theme_color(ColorKey::SyntaxKeyword), 0.14),
+                (theme_color(ColorKey::SyntaxFunction), 0.28),
+                (theme_color(ColorKey::SyntaxText), 0.08),
             ],
         ),
         (
             0.1,
             &[
-                (p.syntax_keyword, 0.1),
-                (p.syntax_text, 0.12),
-                (p.syntax_string, 0.32),
+                (theme_color(ColorKey::SyntaxKeyword), 0.1),
+                (theme_color(ColorKey::SyntaxText), 0.12),
+                (theme_color(ColorKey::SyntaxString), 0.32),
             ],
         ),
-        (0.1, &[(p.syntax_property, 0.16), (p.syntax_builtin, 0.2)]),
-        (0.1, &[(p.syntax_function, 0.2), (p.syntax_number, 0.08)]),
-        (0.0, &[(p.syntax_text, 0.06)]),
+        (
+            0.1,
+            &[
+                (theme_color(ColorKey::SyntaxProperty), 0.16),
+                (theme_color(ColorKey::SyntaxBuiltin), 0.2),
+            ],
+        ),
+        (
+            0.1,
+            &[
+                (theme_color(ColorKey::SyntaxFunction), 0.2),
+                (theme_color(ColorKey::SyntaxNumber), 0.08),
+            ],
+        ),
+        (0.0, &[(theme_color(ColorKey::SyntaxText), 0.06)]),
     ];
     for (i, (indent, parts)) in code.into_iter().enumerate() {
         let y = tab.bottom() + 5.0 * unit + i as f32 * pitch;
         let band = Rect::new(editor.x, y - 2.0 * unit, editor.w, bar + 4.0 * unit);
         let number = if i == 2 {
-            frame.rect_clipped(band, 0.0, p.current_line, clip);
-            p.gutter_text_current
+            frame.rect_clipped(band, 0.0, theme_color(ColorKey::CurrentLine), clip);
+            theme_color(ColorKey::GutterTextCurrent)
         } else if i == 4 {
-            frame.rect_clipped(band, 0.0, p.diff_added.line, clip);
+            frame.rect_clipped(band, 0.0, theme_color(ColorKey::DiffAddedLine), clip);
             let mark = Rect::new(gutter + 4.0 * unit, band.y, 1.0 * unit, band.h);
-            frame.rect_clipped(mark, 0.0, p.diff_added.mark, clip);
-            p.gutter_text
+            frame.rect_clipped(mark, 0.0, theme_color(ColorKey::DiffAddedMark), clip);
+            theme_color(ColorKey::GutterText)
         } else {
-            p.gutter_text
+            theme_color(ColorKey::GutterText)
         };
         line(frame, gutter, y, 3.0 * unit, number);
         let mut x = x0 + indent * room;

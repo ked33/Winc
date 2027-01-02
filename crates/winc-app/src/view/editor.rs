@@ -5,7 +5,7 @@
 mod area;
 mod caret;
 pub(in crate::view) mod color_picker;
-mod glyphs;
+pub(super) mod glyphs;
 mod hex;
 pub(super) mod hint;
 mod minimap;
@@ -15,7 +15,10 @@ pub(super) mod places;
 mod ruler;
 mod sticky;
 
-pub(in crate::view) use area::{blame_ages, draw_blame_cell, draw_inline_blame_tail};
+pub(in crate::view) use area::{
+    blame_ages, collect_faded_columns, draw_blame_cell, draw_inline_blame_tail, draw_token_strike,
+    strike_rect,
+};
 
 use area::draw_text_area;
 pub(super) use caret::*;
@@ -39,18 +42,43 @@ use winc_editor::PictureState;
 use winc_editor::Unsupported;
 use winc_i18n::t;
 use winc_preview::image::Source;
-use winc_syntax::TokenKind;
+use winc_syntax::{TokenKind, TokenScope};
 
 use super::*;
 use crate::app::plugins::pages::PageState;
 use crate::app::{BraceKey, Focus, MARK_W, PlaceholderAction, fold_column, mark_x, ruler_rows};
 use crate::system;
-use winc_layout::{GIT_LANE, MARK_LANE, Ruler, editor_content_height};
+use winc_layout::{GIT_LANE, MARK_LANE, Ruler};
 
 /// 行号栏里问题圆点的直径（逻辑像素，6）：LaTeX 编译出错的行和带语言服务器诊断的行。
 ///
 /// 与书签标记同宽，放在书签的位置；诊断说明卡片中的级别圆点同样大小。
 pub(in crate::view) const PROBLEM_DOT: f32 = 6.0;
+
+/// 读取绘制用的着色范围。返回 true 表示超出着色上限，空结果可直接缓存。
+fn display_tokens(
+    doc: &mut winc_editor::Document,
+    line: usize,
+    out: &mut Vec<winc_syntax::Token>,
+) -> bool {
+    if doc.known_highlight_tokens(line, out) {
+        return false;
+    }
+    if doc.is_large() {
+        // 根据行首索引排除超长行，保守扣除 CRLF。后续短行仍按需回看跨行结构。
+        let text = doc.text();
+        let end = if line + 1 < text.line_count() {
+            text.line_start(line + 1)
+        } else {
+            text.end_pos()
+        };
+        if end.saturating_sub(text.line_start(line)) > MAX_LINE_CHARS + 2 {
+            return true;
+        }
+    }
+    doc.highlight_tokens(line, out);
+    false
+}
 
 /// 返回诊断级别的轻重，数值越大越严重；一行有多条诊断时，行号栏按最严重的一条着色。
 ///
@@ -323,8 +351,12 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         hex::draw_hex(app, frame, index);
         return None;
     }
-    // 文件仍在读取（仅读取耗时较长时执行到此处）：提示正在读取的文件名和读了多少。
+    // 先显示已索引的开头。保持标签待载入，不让选区、查找和编辑命令把它当成全文。
     if app.editor.documents[index].is_pending() {
+        if draw_reading_lines(app, frame, index) {
+            app.drew_reading_lines(app.editor.documents[index].id);
+            return None;
+        }
         let name = app.editor.documents[index].name().into_owned();
         match app.reading_bar(app.editor.documents[index].id) {
             Some(fraction) => draw_reading(app, frame, &name, fraction),
@@ -342,8 +374,21 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
                 (Reveal, system::reveal_label()),
                 (SearchMarketplace, t!("editor-search-marketplace")),
             ],
+            Unsupported::TooLarge(_)
+                if app.editor.documents[index]
+                    .path
+                    .as_deref()
+                    .is_some_and(winc_backend::is_remote) =>
+            {
+                &[
+                    (BrowseText, t!("hex-page-open")),
+                    (ShowHex, t!("editor-browse-hex")),
+                    (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    (Reveal, system::reveal_label()),
+                ]
+            }
             Unsupported::TooLarge(_) => &[
-                (ShowHex, t!("editor-show-hex")),
+                (ShowHex, t!("editor-browse-hex")),
                 (OpenWithDefaultApp, t!("common-open-with-default-app")),
                 (Reveal, system::reveal_label()),
             ],

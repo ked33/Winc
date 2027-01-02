@@ -46,6 +46,7 @@ fn workspace(name: &str) -> Workspace {
         user_options: None,
         overrides: Vec::new(),
         plugin_env: false,
+        python: None,
         project: None,
         env: Vec::new(),
     };
@@ -137,6 +138,8 @@ fn a_file_open_in_two_windows_is_served_in_one_and_handed_over_on_close() {
         Some(t!("lsp-elsewhere-short", server = "fake-ls"))
     );
     assert_eq!(app.lsp_status_tip().as_deref(), Some(t!("lsp-elsewhere")));
+    // 另一窗口持有该文档，插件不能通过本窗口重启共用的服务器。
+    assert!(!app.restart_attached_lsp(id));
     // 未向服务器打开该文件的窗口不能就地重命名，只提示无法重命名。
     app.show_lsp_rename();
     assert!(!app.lsp_renaming());

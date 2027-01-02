@@ -19,9 +19,10 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Workflow run ID of the Release run to finalize"
-        required: true
+        description: "Workflow run ID of the Release run (leave empty to auto-select the latest matching run)"
+        required: false
         type: string
+        default: ""
       release_tag:
         description: "Optional tag (e.g. v0.4.0); leave empty to finalize the current main draft release"
         required: false
@@ -67,7 +68,7 @@ jobs:
             -f run_id="$RUN_ID" \
             -f release_tag="$RELEASE_TAG" \
             -f macos_runner="$MACOS_RUNNER"
-          echo "Finalize for run $RUN_ID dispatched on $target_ref." >> "$GITHUB_STEP_SUMMARY"
+          echo "Finalize for run ${RUN_ID:-auto} dispatched on $target_ref." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
     name: Prepare shared inputs
@@ -87,9 +88,15 @@ jobs:
       contents: read
       actions: read
     outputs:
+      run-id: ${{ steps.check.outputs.run-id }}
+      run-sha: ${{ steps.check.outputs.run-sha }}
       has-macos-arm64: ${{ steps.check.outputs.has-macos-arm64 }}
       has-macos-x64: ${{ steps.check.outputs.has-macos-x64 }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - name: Verify source Release run and inspect artifacts
         id: check
         env:
@@ -99,24 +106,15 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
         run: |
           set -euo pipefail
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::run_id must be a numeric workflow run ID"; exit 1; }
-          run_json="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")"
-          artifacts_json="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --paginate --slurp)"
-          RUN_JSON="$run_json" ARTIFACTS_JSON="$artifacts_json" node --input-type=module <<'JS'
+          node --input-type=module <<'JS'
+          import { execFileSync } from "node:child_process";
           import { appendFileSync } from "node:fs";
-          const run = JSON.parse(process.env.RUN_JSON);
-          if (run.path !== ".github/workflows/release.yml") {
-            throw new Error(`run ${run.id} is ${run.path}, expected .github/workflows/release.yml`);
-          }
-          if (run.head_sha !== process.env.SOURCE_SHA) {
-            throw new Error(`run ${run.id} built ${run.head_sha}, expected release commit ${process.env.SOURCE_SHA}`);
-          }
-          const pages = JSON.parse(process.env.ARTIFACTS_JSON);
-          const names = new Set(
-            pages.flatMap((page) => page.artifacts ?? [])
-              .filter((artifact) => !artifact.expired)
-              .map((artifact) => artifact.name),
-          );
+          import { workspaceVersion } from "./release/common/version.mjs";
+
+          const gh = (args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+          const repo = process.env.GH_REPO;
+          const sourceSha = process.env.SOURCE_SHA;
+          const currentVersion = workspaceVersion();
           const required = [
             "remote-servers",
             "remote-servers-windows",
@@ -126,19 +124,72 @@ jobs:
             "release-assets-windows-x64",
             "release-assets-windows-arm64",
           ];
-          const missing = required.filter((name) => !names.has(name));
-          if (missing.length) {
-            throw new Error(`run ${run.id} is missing required artifacts: ${missing.join(", ")}`);
+
+          const isCompatibleSha = (runSha) => {
+            if (!/^[0-9a-f]{40}$/.test(runSha ?? "")) return false;
+            if (runSha === sourceSha) return true;
+            if (process.env.GITHUB_REF !== "refs/heads/main") return false;
+            try {
+              execFileSync("git", ["merge-base", "--is-ancestor", runSha, "HEAD"], { stdio: "ignore" });
+              const runVersion = execFileSync("git", ["show", `${runSha}:VERSION`], { encoding: "utf8" }).trim();
+              return runVersion === currentVersion;
+            } catch {
+              return false;
+            }
+          };
+
+          const artifactNames = (runId) => {
+            const pages = JSON.parse(gh(["api", `repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`, "--paginate", "--slurp"]));
+            return new Set(
+              pages.flatMap((page) => page.artifacts ?? [])
+                .filter((artifact) => !artifact.expired)
+                .map((artifact) => artifact.name),
+            );
+          };
+
+          let run;
+          let names;
+          const requested = (process.env.RUN_ID ?? "").trim();
+          if (requested) {
+            if (!/^[0-9]+$/.test(requested)) throw new Error("run_id must be a numeric workflow run ID");
+            run = JSON.parse(gh(["api", `repos/${repo}/actions/runs/${requested}`]));
+            if (run.path !== ".github/workflows/release.yml") {
+              throw new Error(`run ${run.id} is ${run.path}, expected .github/workflows/release.yml`);
+            }
+            if (!isCompatibleSha(run.head_sha)) {
+              throw new Error(`run ${run.id} built ${run.head_sha}, which does not match release commit ${sourceSha} / VERSION ${currentVersion}`);
+            }
+            names = artifactNames(run.id);
+            const missing = required.filter((name) => !names.has(name));
+            if (missing.length) {
+              throw new Error(`run ${run.id} is missing required artifacts: ${missing.join(", ")}`);
+            }
+          } else {
+            const query = process.env.GITHUB_REF === "refs/heads/main" ? "branch=main&per_page=20" : "per_page=20";
+            const list = JSON.parse(gh(["api", `repos/${repo}/actions/workflows/release.yml/runs?${query}`]));
+            for (const candidate of list.workflow_runs ?? []) {
+              if (!isCompatibleSha(candidate.head_sha)) continue;
+              const candidateNames = artifactNames(candidate.id);
+              if (required.every((name) => candidateNames.has(name))) {
+                run = candidate;
+                names = candidateNames;
+                break;
+              }
+            }
+            if (!run) {
+              throw new Error(`no recent Release run found for VERSION ${currentVersion} with all required non-macOS artifacts`);
+            }
           }
+
           const hasArm64 = names.has("release-assets-macos-arm64");
           const hasX64 = names.has("release-assets-macos-x64");
           appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `has-macos-arm64=${hasArm64}\nhas-macos-x64=${hasX64}\n`,
+            `run-id=${run.id}\nrun-sha=${run.head_sha}\nhas-macos-arm64=${hasArm64}\nhas-macos-x64=${hasX64}\n`,
           );
           appendFileSync(
             process.env.GITHUB_STEP_SUMMARY,
-            `Validated Release run \`${run.id}\` (${run.head_sha.slice(0, 12)}).\n\n- macOS arm64: ${hasArm64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n- macOS x64: ${hasX64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n`,
+            `Validated Release run \`${run.id}\` (${run.head_sha.slice(0, 12)}${requested ? "" : ", auto-selected"}).\n\n- macOS arm64: ${hasArm64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n- macOS x64: ${hasX64 ? "reuse CI artifact" : "verify locally signed DMG from draft release"}\n`,
           );
           JS
 
@@ -153,8 +204,10 @@ jobs:
       name: ${{ needs.prepare.outputs.channel == 'nightly' && 'nightly' || 'release' }}
       deployment: false
     timeout-minutes: 30
+    # GitHub's REST API hides draft releases from tokens with `contents: read`; `contents: write`
+    # is required solely to list and download assets from the draft release.
     permissions:
-      contents: read
+      contents: write
       actions: read
     strategy:
       fail-fast: false
@@ -177,7 +230,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ inputs.run_id }}
+          RUN_ID: ${{ needs.validate.outputs.run-id }}
         run: |
           mkdir -p "$RUNNER_TEMP/release-assets"
           gh run download "$RUN_ID" -n "release-assets-macos-$ARCH" -D "$RUNNER_TEMP/release-assets"
@@ -191,7 +244,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ inputs.run_id }}
+          RUN_ID: ${{ needs.validate.outputs.run-id }}
         run: |
           mkdir -p target/remote-server
           for artifact in remote-servers remote-servers-windows; do
@@ -240,9 +293,9 @@ jobs:
             echo "::error::The DMG in the draft release is not signed with a Developer ID team (got '${team:-none}')"
             exit 1
           }
-          # Confirm the locally signed app matches the exact remote-server hashes built by run_id.
+          # Confirm the locally signed app matches the exact remote-server hashes built by the source run.
           LC_ALL=C grep -aqF -- "$WINC_REMOTE_SERVERS" "$app/Contents/MacOS/winc" || {
-            echo "::error::The locally signed winc binary does not match the WINC_REMOTE_SERVERS manifest from run ${{ inputs.run_id }}"
+            echo "::error::The locally signed winc binary does not match the WINC_REMOTE_SERVERS manifest from run ${{ needs.validate.outputs.run-id }}"
             exit 1
           }
           hdiutil detach -quiet "$mount"
@@ -297,7 +350,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ inputs.run_id }}
+          RUN_ID: ${{ needs.validate.outputs.run-id }}
         run: |
           set -euo pipefail
           for artifact in \
@@ -313,7 +366,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
-          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          SOURCE_SHA: ${{ needs.validate.outputs.run-sha }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
         run: |
           args=(--tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets)

@@ -60,17 +60,14 @@ pub(super) fn hit(
 ) -> bool {
     let hovered =
         !caption.disabled && app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
+    let kind = if caption.disabled {
+        HitKind::Inert
+    } else {
+        kind
+    };
     let hit = PageHit {
-        stamp: paint.stamp,
-        doc: paint.doc,
-        id: id.clone(),
-        kind: if caption.disabled {
-            HitKind::Inert
-        } else {
-            kind
-        },
-        url: None,
         tip: caption.tip.clone().or_else(|| tip.cloned()),
+        ..paint.hit(id.clone(), kind)
     };
     app.hits.plugin_page.push((rect.intersect(paint.area), hit));
     hovered

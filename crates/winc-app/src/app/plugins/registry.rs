@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use sha2::{Digest, Sha256};
 use winc_backend::fs;
 use winc_config::{Json, RegistrySource, RegistryStatus, plugin};
 use winc_editor::format::Cancel;
@@ -13,6 +12,7 @@ use winc_preview::zip::Archive;
 use super::community::{CommunityError, github};
 use super::install::{self, InstallPlugin, invalid, io_problem};
 use super::sources::plugin_dir_name;
+use crate::digest::sha256;
 use crate::web::Failure;
 
 /// Winc 官方主服务提供的插件索引（支持 gzip 压缩与 `ETag` 缓存）；不可用时自动回退到 GitHub。
@@ -34,7 +34,7 @@ pub struct Entry {
     pub(super) commit: String,
     pub(super) date: String,
     pub(super) official: bool,
-    /// 是否为代码插件，市场中只有官方插件可以是代码插件。
+    /// 是否为代码插件。
     code: bool,
     pub(super) digest: String,
     pub(super) status: RegistryStatus,
@@ -270,6 +270,30 @@ fn archive_url(repository: &str, commit: &str) -> String {
     format!("https://codeload.github.com/{repository}/zip/{commit}")
 }
 
+/// 市场代码插件的预编译程序须来自所注册仓库的 GitHub Release，且路径中不含跳出目录、查询或片段。
+fn release_binary_url(repository: &str, url: &str) -> bool {
+    let prefix = format!("https://github.com/{repository}/releases/download/");
+    let Some(rest) = url
+        .get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(&prefix))
+        .and_then(|_| url.get(prefix.len()..))
+    else {
+        return false;
+    };
+    if rest.contains(['?', '#', '\\']) {
+        return false;
+    }
+    let mut count = 0;
+    for part in rest.split('/') {
+        let lower = part.to_ascii_lowercase();
+        if matches!(part, "" | "." | "..") || lower.contains("%2e") || lower.contains("%5c") {
+            return false;
+        }
+        count += 1;
+    }
+    count >= 2
+}
+
 fn invalid_index() -> CommunityError {
     CommunityError::Other(Failure::Invalid.message())
 }
@@ -356,9 +380,6 @@ pub(super) fn parse_index(body: &[u8]) -> Result<Index, CommunityError> {
             return Err(invalid_index());
         }
         let entry = Entry::parse(item, false).ok_or_else(invalid_index)?;
-        if entry.code && !entry.official {
-            continue;
-        }
         if positions.insert(entry.id.clone(), entries.len()).is_some() {
             return Err(invalid_index());
         }
@@ -477,10 +498,7 @@ fn extract(
             return Err(invalid());
         }
         total += size;
-        files.insert(
-            name.to_owned(),
-            Json::String(format!("{:x}", Sha256::digest(&data))),
-        );
+        files.insert(name.to_owned(), Json::String(sha256(&data)));
         let dest = into.join(relative);
         fs::create_dir_all(dest.parent().ok_or_else(invalid)?).map_err(io_problem)?;
         fs::create_new(&dest, &data).map_err(io_problem)?;
@@ -490,7 +508,7 @@ fn extract(
     }
     let mut map = Json::Object(files).write(0);
     map.push('\n');
-    if format!("{:x}", Sha256::digest(map.as_bytes())) != entry.digest {
+    if sha256(map) != entry.digest {
         return Err(t!("settings-plugin-registry-mismatch").to_owned());
     }
     Ok(())
@@ -524,10 +542,16 @@ pub(super) fn prepare(
         &[],
         &temp,
     )?;
-    if prepared.id != entry.id || prepared.version != entry.version {
+    if prepared.id != entry.id
+        || prepared.version != entry.version
+        || prepared
+            .binary
+            .as_ref()
+            .is_some_and(|binary| !release_binary_url(&entry.repository, &binary.url))
+    {
         return Err(invalid());
     }
-    prepared.archive_sha256 = Some(format!("{:x}", Sha256::digest(bytes)));
+    prepared.archive_sha256 = Some(sha256(bytes));
     prepared.git_source.as_mut().ok_or_else(invalid)?.registry = Some(Box::new(RegistrySource {
         identity: Some(entry.identity),
         status: entry.status.clone(),

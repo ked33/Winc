@@ -428,7 +428,7 @@ fn load_files(
     plugin.problems.extend(compiled);
     CatalogSnippets::load(&root, plugin);
     interface::load_icons(&root, plugin);
-    interface::load_file_icons(&root, plugin);
+    interface::load_named_icons(&root, plugin);
     let mut files: Vec<String> = referenced(plugin)
         .iter()
         .map(|path| path.to_string_lossy().into_owned())
@@ -459,15 +459,7 @@ pub(super) fn referenced(plugin: &Plugin) -> Vec<&Path> {
         .chain(grammars)
         .chain(plugin.grammar_fragments.iter().map(PathBuf::as_path))
         .chain(plugin.snippets.iter().map(|spec| spec.path.as_path()))
-        .chain(plugin.file_icons.iter().map(|entry| entry.icon.as_path()))
-        .chain(
-            (plugin.buttons.iter().map(|button| &button.icon))
-                .chain(plugin.pages.iter().map(|page| &page.icon))
-                .filter_map(|icon| match icon {
-                    Some(winc_config::plugin::ButtonIcon::File(path)) => Some(path.as_path()),
-                    _ => None,
-                }),
-        )
+        .chain(super::super::reads::icon_paths(plugin).map(PathBuf::as_path))
         .collect();
     files.sort_unstable();
     files.dedup();

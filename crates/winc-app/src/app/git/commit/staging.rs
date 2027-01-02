@@ -115,9 +115,16 @@ impl App {
             AlertButton::new(t!("git-commit-stage-all-button")),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        let message = t!("git-commit-stage-all-confirm");
+        let message = if self.commit_shows_others() {
+            t!(
+                "git-commit-stage-all-in",
+                name = self.git_current_repository_name()
+            )
+        } else {
+            t!("git-commit-stage-all-confirm").to_owned()
+        };
         let never = Some((t!("common-dont-ask"), false));
-        if self.show_alert(message, &detail, buttons, never, |choice, never| {
+        if self.show_alert(&message, &detail, buttons, never, |choice, never| {
             Some(UserEvent::GitCommitStageAll(choice == 0, never))
         }) {
             self.git.commit.stage_all = StageAll::Asking;
@@ -126,8 +133,11 @@ impl App {
 
     /// 暂存全部的确认框选了 `ok`（暂存并提交）或取消；`never` 为勾选了「不再询问」。
     pub(in crate::app) fn stage_all_confirmed(&mut self, ok: bool, never: bool) {
+        if self.git.commit.stage_all != StageAll::Asking {
+            return;
+        }
         if !ok {
-            self.git.commit.drop_push_intent();
+            self.git.commit.cancel_commit_attempt();
             return;
         }
         if never {
@@ -136,13 +146,6 @@ impl App {
         }
         self.git.commit.stage_all = StageAll::Agreed;
         self.git_commit_resumed();
-    }
-
-    /// 「提交并推送」「提交并同步」的确认框已经说明要暂存全部更改（`stated`）时，不再询问。
-    pub(in crate::app) fn agree_stage_all(&mut self, stated: bool) {
-        if stated {
-            self.git.commit.stage_all = StageAll::Agreed;
-        }
     }
 
     /// 暂存（`on` 为真）或取消暂存 `paths` 中的文件：勾选框立即变化，命令在后台执行。
@@ -345,7 +348,7 @@ impl App {
         });
     }
 
-    /// 打开或关闭暂存区视图：与设置中「Git」一页的「显示暂存区」是同一项（`git.stagingArea`）。
+    /// 打开或关闭暂存区视图：与设置中「Git」一页的「暂存区布局」是同一项（`git.stagingArea`）。
     pub(in crate::app) fn toggle_staging_area(&mut self) {
         self.settings_toggle(winc_layout::Setting::GitStagingArea);
     }
@@ -355,15 +358,13 @@ impl App {
     /// 两种方式的记录互不相通：切换后勾选回到默认，暂存区中已有的内容不变。
     pub(in crate::app) fn apply_staging_view(&mut self) {
         let on = self.config.git_staging_area == Some(true);
+        let shared = self.commit_shares_draft();
         self.git.commit.set_staging(on);
+        self.switch_commit_draft(shared);
         if !on && let Some(root) = self.git.root.clone() {
             self.git.commit.restore_picks_for(&root);
         }
         self.sync_index_texts();
-        // 没有选过「显示全部仓库」时它随样式开关：换到列出其他仓库的样式后读它们的状态。
-        if self.commit_shows_others() {
-            self.git_read_summaries();
-        }
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
         self.request_redraw();
     }
@@ -401,58 +402,136 @@ impl App {
         }
     }
 
+    /// 在仓库 `root`（当前仓库或其他仓库）中暂存或取消暂存 `paths`。
+    pub(in crate::app) fn stage_paths_in(&mut self, root: &Path, paths: &[PathBuf], on: bool) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.git.root.as_deref() == Some(root) {
+            self.stage_paths(paths, on);
+        } else {
+            self.stage_other_paths(root, paths, on);
+        }
+    }
+
+    /// 返回仓库 `root` 中位于 `targets`（文件或目录）之下且满足 `predicate` 的变更文件路径。
+    pub(in crate::app) fn matching_git_paths(
+        &self,
+        root: &Path,
+        targets: &[PathBuf],
+        predicate: impl Fn(&Entry) -> bool,
+    ) -> Vec<PathBuf> {
+        self.status_in(root, |status| {
+            status
+                .entries
+                .iter()
+                .filter(|e| targets.iter().any(|t| e.path.starts_with(t)) && predicate(e))
+                .map(|e| e.path.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// 返回仓库 `root` 的 `paths` 中尚未跟踪的文件路径。
+    pub(in crate::app) fn untracked_in(&self, root: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+        self.status_in(root, |status| {
+            let wanted: HashSet<&PathBuf> = paths.iter().collect();
+            status
+                .entries
+                .iter()
+                .filter(|e| wanted.contains(&e.path) && e.untracked())
+                .map(|e| e.path.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// 返回文件树、标签的右键菜单中针对文件 `path` 的更改的几项：回滚，暂存区视图中另有暂存、
-    /// 取消暂存。
+    /// 取消暂存；变更列表模式下另有「添加到 Git」和「提交文件…」。
     ///
     /// 该文件没有更改时为空；没有暂存内容的文件没有「取消暂存」，已全部暂存的文件没有「暂存」，
     /// 暂存区视图中也没有「回滚」（只放弃未暂存的更改）。
     pub(in crate::app) fn git_change_items(&self, path: &Path) -> Vec<MenuEntry> {
-        let mut entries = self.git.status.iter().flat_map(|s| &s.entries);
-        let Some(entry) = entries.find(|e| e.path == path) else {
+        let Some((root, _)) = self.repo_of(path) else {
+            return Vec::new();
+        };
+        self.git_change_items_for(&root, &[path.to_path_buf()])
+    }
+
+    /// 返回仓库 `root` 中针对 `targets`（文件、目录或多选）的 Git 更改菜单项。
+    pub(in crate::app) fn git_change_items_for(
+        &self,
+        root: &Path,
+        targets: &[PathBuf],
+    ) -> Vec<MenuEntry> {
+        let Some((any_untracked, any_unstaged, any_staged)) = self
+            .status_in(root, |status| {
+                let mut matched = status
+                    .entries
+                    .iter()
+                    .filter(|e| targets.iter().any(|t| e.path.starts_with(t)))
+                    .peekable();
+                matched.peek()?;
+                let (mut untracked, mut unstaged, mut staged) = (false, false, false);
+                for entry in matched {
+                    untracked |= entry.untracked();
+                    unstaged |= entry.unstaged.is_some();
+                    staged |= entry.staged.is_some() && !entry.conflicted();
+                }
+                Some((untracked, unstaged, staged))
+            })
+            .flatten()
+        else {
             return Vec::new();
         };
         let mut items = Vec::new();
-        // 变更列表模式沿用 IDEA 习惯：未跟踪文件提供「添加到 Git」，有更改文件提供「提交文件…」；
-        // 暂存区视图沿用 VS Code 习惯：由 `change_items` 提供「暂存 / 取消暂存 / 回滚」。
+        // 变更列表模式沿用 IDEA 习惯：未跟踪文件提供「添加到 Git」，有更改提供「提交…」和回滚；
+        // 暂存区视图沿用 VS Code 习惯：提供「暂存 / 取消暂存 / 回滚」。
         if !self.git.commit.staging() {
-            if entry.untracked() {
+            if any_untracked {
                 items.push(MenuEntry::Item(MenuCommand::GitAddFile, true));
             }
-            items.push(MenuEntry::Item(MenuCommand::GitCommitFile, true));
+            if self.git.root.as_deref() == Some(root) || self.commit_shows_others() {
+                items.push(MenuEntry::Item(MenuCommand::GitCommitFile, true));
+            }
+            items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
+        } else {
+            items.extend(staging_change_items(any_unstaged, any_staged));
         }
-        items.extend(self.change_items(entry));
         items
     }
 
-    /// 变更列表模式下从文件右键「提交文件…」触发：切到提交面板、在全部仓库中仅勾选该文件
-    /// 并聚焦提交信息框。
-    pub(in crate::app) fn commit_file(&mut self, path: &Path) {
+    /// 变更列表模式下从文件、目录或多选右键「提交…」触发：切到提交面板、在全部仓库中仅勾选
+    /// `root` 下的 `paths` 并聚焦提交信息框。
+    pub(in crate::app) fn commit_paths(&mut self, root: &Path, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let is_current = self.git.root.as_deref() == Some(root);
         if let Some(status) = self.git.status.as_ref() {
-            self.git.commit.picks.narrow(&status.entries, path);
+            let pick = if is_current { paths } else { &[] };
+            self.git.commit.picks.narrow(&status.entries, pick);
         }
         let commit = &mut self.git.commit;
         let checked = std::mem::take(&mut commit.other_checked);
         let skipped = std::mem::take(&mut commit.other_skipped);
         commit.other_kept.get_or_insert((checked, skipped));
+        if !is_current {
+            commit.other_checked = paths.iter().cloned().collect();
+            commit.other_folds.remove(&(root.to_path_buf(), None));
+        }
         self.show_commit_sidebar();
         self.set_focus(Focus::CommitMessage);
         self.request_redraw();
     }
 
     pub(in crate::app) fn change_items(&self, entry: &Entry) -> Vec<MenuEntry> {
-        let mut items = Vec::new();
         // 暂存与取消暂存只在暂存区视图中提供：勾选式下界面上没有暂存区。
-        let staging = self.git.commit.staging();
-        if staging && entry.unstaged.is_some() {
-            items.push(MenuEntry::Item(MenuCommand::CommitCheck(true), true));
+        if self.git.commit.staging() {
+            staging_change_items(entry.unstaged.is_some(), self.git.commit.checked(entry))
+        } else {
+            vec![MenuEntry::Item(MenuCommand::GitRollbackFile, true)]
         }
-        if staging && self.git.commit.checked(entry) {
-            items.push(MenuEntry::Item(MenuCommand::CommitCheck(false), true));
-        }
-        if !staging || entry.unstaged.is_some() {
-            items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
-        }
-        items
     }
 
     /// 把 `job` 排到写入暂存区的队列末尾并开始执行；相邻的同类文件操作合并为一步。
@@ -519,7 +598,7 @@ impl App {
             // 界面已按成功的结果显示：放弃其余的操作，按仓库的实际状态重新显示。
             self.git.commit.staging_queue.clear();
             self.git.commit.commit_queued = false;
-            self.git.commit.drop_push_intent();
+            self.git.commit.cancel_commit_attempt();
             self.git.commit.index.clear();
             let message = t!("git-stage-failed", error = e);
             match self.git_trust_action(Some(root)) {
@@ -641,8 +720,7 @@ pub(super) fn flip_staged(entry: &mut Entry, on: bool, touched: &mut StagePaths)
     }
 }
 
-/// 按磁盘上的内容暂存或取消暂存文件 `path` 的一段改动（或其中一行），写入暂存区；`kind` 是这段
-/// 改动所在的差异，决定它相对哪两份内容。
+/// 按 `kind` 选取差异两侧的版本，暂存或取消暂存文件 `path` 的一段改动（或其中一行）。
 ///
 /// 新文件的内容全部取消暂存后移出暂存区，恢复为未跟踪。改名的文件在 `HEAD` 中的版本按改名前的
 /// 路径 `from` 读取，新路径在暂存区中没有内容时，暂存区一侧同样取改名前的版本，暂存之后把改名前的
@@ -670,16 +748,19 @@ fn write_part(
         index = git.index_content(root, from, &cancel)?;
         unstaged_from = index.is_some().then(|| from.to_path_buf());
     }
-    let disk = winc_backend::fs::read(path)
-        .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
     let fresh = head.is_none();
-    let text = |bytes: Vec<u8>| {
+    let text = |bytes| {
         String::from_utf8(bytes).map_err(|_| t!("git-stage-partial-not-utf8", name = &name))
     };
-    let (mut head, mut disk) = (text(head.unwrap_or_default())?, text(disk)?);
-    let mut index = match index {
-        Some(bytes) => text(bytes)?,
-        None => String::new(),
+    let mut head = text(head.unwrap_or_default())?;
+    let mut index = text(index.unwrap_or_default())?;
+    // 「暂存的更改」两侧都是 Git 中的版本，工作区的正文和编码与取消暂存无关。
+    let mut disk = if kind == DiffKind::Staged {
+        String::new()
+    } else {
+        let bytes = winc_backend::fs::read(path)
+            .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
+        text(bytes)?
     };
     let right = if kind == DiffKind::Staged {
         &index
@@ -707,9 +788,27 @@ fn write_part(
     if bom {
         next.insert(0, '\u{feff}');
     }
-    git.stage_content(root, path, next.into_bytes())?;
-    match unstaged_from {
-        Some(from) if on => git.stage_deletions(root, &[from]),
-        _ => Ok(()),
+    if !on {
+        return git.replace_index_content(root, path, next.into_bytes());
     }
+    git.stage_content(root, path, next.into_bytes())?;
+    if let Some(from) = unstaged_from {
+        git.stage_deletions(root, &[from])?;
+    }
+    Ok(())
+}
+
+/// 暂存区视图下的更改菜单项：暂存、取消暂存与回滚。
+fn staging_change_items(unstaged: bool, staged: bool) -> Vec<MenuEntry> {
+    let mut items = Vec::new();
+    if unstaged {
+        items.push(MenuEntry::Item(MenuCommand::CommitCheck(true), true));
+    }
+    if staged {
+        items.push(MenuEntry::Item(MenuCommand::CommitCheck(false), true));
+    }
+    if unstaged {
+        items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
+    }
+    items
 }

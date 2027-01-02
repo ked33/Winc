@@ -23,6 +23,56 @@ fn manifest(id: &str, entries: &str) -> InstalledPlugin {
 }
 
 #[test]
+fn terminal_icons_follow_enabled_mappings_but_explicit_icons_stay_with_the_tab() {
+    use crate::app::terminal::{Agent, TabEnd, TabSymbol, TermTab, run::RunEntry};
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    let mut plugin = manifest(
+        "alpha",
+        r#"{"agentIcons":[
+        {"names":["codex"], "icon":"winc:cloud"}
+    ]}"#,
+    )
+    .manifest
+    .unwrap();
+    let assets = interface::load_named_icons(Path::new(""), &mut plugin);
+    let mut plugins = Box::<Plugins>::default();
+    plugins
+        .active
+        .add_agent_icons(&plugin, &assets.agents, &mut Vec::new());
+    app.plugins = Some(plugins);
+
+    // 插件直接启动的程序可能没有前台进程信息，带空格的 argv[0] 仍是一个参数。
+    let mut run = RunEntry::new(Default::default(), Default::default());
+    run.code = true;
+    run.config.command = r"C:\Program Files\Tools\Codex.exe".into();
+    let mut automatic = TermTab::new(1, Default::default());
+    automatic.run = Some(run.clone());
+    let mut explicit = TermTab::new(2, Default::default());
+    let icon = sidebar_pages::PageTabSymbol::of(code::PageIcon::Line(crate::icons::Icon::Play));
+    run.icon = Some(icon.clone());
+    explicit.run = Some(run);
+
+    assert!(matches!(
+        automatic.session_symbol(&app),
+        TabSymbol::Plugin(_)
+    ));
+    assert_eq!(
+        explicit.session_symbol(&app),
+        TabSymbol::Plugin(icon.clone())
+    );
+    app.plugins = None;
+    assert_eq!(
+        automatic.session_symbol(&app),
+        TabSymbol::Agent(Agent::Codex)
+    );
+    automatic.ended = Some(TabEnd::Exited(0));
+    explicit.ended = automatic.ended;
+    assert_eq!(automatic.session_symbol(&app), TabSymbol::Shell);
+    assert_eq!(explicit.session_symbol(&app), TabSymbol::Plugin(icon));
+}
+
+#[test]
 fn platform_disjoint_entries_coexist_and_only_overlapping_entries_conflict() {
     let alpha = manifest(
         "alpha",

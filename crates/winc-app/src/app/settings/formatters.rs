@@ -696,9 +696,13 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
-            Setting::AddAiHeader | Setting::AddRemoteEnv | Setting::AddHostEnv => {
+            Setting::AddAiHeader
+            | Setting::AddRemoteEnv
+            | Setting::AddHostEnv
+            | Setting::AddDebugAdapter => {
                 return self.settings_start_editing(setting);
             }
+            Setting::AddDebugLanguage => (MenuTarget::AddDebugLanguage, row.row.inset(4.0, 4.0)),
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),
@@ -719,6 +723,8 @@ impl App {
             | Setting::VimKey(_)
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
+            | Setting::LspEnabled
+            | Setting::DebugEnabled
             | Setting::GitPullMode
             | Setting::StartupView
             | Setting::CopyPathSeparator
@@ -738,9 +744,12 @@ impl App {
             | Setting::Zoom
             | Setting::BackgroundImage
             | Setting::BackgroundFit
+            | Setting::MarkdownDefaultView
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
             | Setting::OutlinePosition
+            | Setting::OpenEditorsPosition
+            | Setting::FilesEncoding
             | Setting::DefaultLanguage
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
@@ -761,6 +770,7 @@ impl App {
                     Setting::VimClipboard => MenuTarget::VimClipboard,
                     Setting::VimKey(c) => MenuTarget::VimKey(c),
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
+                    Setting::LspEnabled | Setting::DebugEnabled => MenuTarget::ToolMode(setting),
                     Setting::GitPullMode => MenuTarget::PullMode,
                     Setting::StartupView => MenuTarget::StartupView,
                     Setting::CopyPathSeparator | Setting::CopyRelativePathSeparator => {
@@ -782,9 +792,12 @@ impl App {
                     Setting::BackgroundImage => MenuTarget::BackgroundImage,
                     Setting::AiCommitPrompt => MenuTarget::CommitPrompt,
                     Setting::BackgroundFit => MenuTarget::BackgroundFit,
+                    Setting::MarkdownDefaultView => MenuTarget::MarkdownDefaultView,
                     Setting::TextWidth => MenuTarget::TextWidth,
                     Setting::SplitPreviewPosition => MenuTarget::SplitPreviewPosition,
                     Setting::OutlinePosition => MenuTarget::OutlinePosition,
+                    Setting::OpenEditorsPosition => MenuTarget::OpenEditorsPosition,
+                    Setting::FilesEncoding => MenuTarget::FilesEncoding,
                     Setting::DefaultLanguage => MenuTarget::DefaultLanguage,
                     Setting::TerminalPosition => MenuTarget::TerminalPosition,
                     Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
@@ -798,8 +811,12 @@ impl App {
                 return self.open_context_menu(target, (row.control.right(), y));
             }
             // 命令的菜单与其他选项的菜单相同：右边与控件对齐，向左展开，不超出设置卡片。
-            Setting::LspCommand(..) | Setting::FormatCommand(_) | Setting::FixCommand(_) => {
+            Setting::DebugLanguage(_)
+            | Setting::LspCommand(..)
+            | Setting::FormatCommand(_)
+            | Setting::FixCommand(_) => {
                 let target = match setting {
+                    Setting::DebugLanguage(id) => MenuTarget::DebugLanguage(id),
                     Setting::LspCommand(id, slot) => MenuTarget::LspServer(id, slot),
                     Setting::FormatCommand(id) => MenuTarget::Tool(Task::Format, id),
                     Setting::FixCommand(id) => MenuTarget::Tool(Task::Fix, id),
@@ -819,8 +836,10 @@ impl App {
             _ if setting.is_text_field() => return self.settings_start_editing(setting),
             Setting::ResetThemeColors => return self.settings_reset_theme_colors(),
             Setting::Updates => return self.settings_check_updates(),
+            Setting::ConfigKey(key) => return self.open_global_config_key(key),
+            Setting::ProjectConfigKey(key) => return self.open_project_config(Some(key)),
             Setting::OpenConfig => return self.open_global_config(),
-            Setting::OpenProjectConfig => return self.open_project_config(),
+            Setting::OpenProjectConfig => return self.open_project_config(None),
             Setting::DefaultApps => {
                 if let Err(e) = crate::shell_integration::open_default_apps() {
                     let message = t!("settings-link-open-failed", error = e.to_string());

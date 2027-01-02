@@ -4,6 +4,8 @@
 
 pub(in crate::app) mod actions;
 mod association;
+mod boxes;
+mod calls;
 pub(crate) mod card;
 pub(crate) mod catalog;
 mod commands;
@@ -12,9 +14,11 @@ mod completion;
 mod config_fix;
 mod configured;
 pub(in crate::app) mod edits;
+mod expand;
 mod failure;
 pub(in crate::app) mod features;
 mod folding;
+mod highlights;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
@@ -23,6 +27,7 @@ mod linked;
 pub(in crate::app) mod manifest;
 mod navigation;
 mod policy;
+pub(in crate::app) mod prefetch;
 mod probe;
 pub(crate) mod problems;
 mod prompt;
@@ -33,7 +38,7 @@ mod semantic;
 mod settings;
 mod show;
 mod signature;
-mod symbols;
+pub(in crate::app) mod symbols;
 pub(crate) mod tip;
 mod tree_marks;
 pub(crate) use tree_marks::DiagSummary;
@@ -56,6 +61,7 @@ pub(crate) use association::LspSource;
 use association::{NavigationOrigin, Reuse, Startup};
 pub(crate) use completion::{CompletionRow, symbol_kind};
 pub(super) use configured::{ProjectLspUpdate, ProjectStamp};
+pub(crate) use highlights::HighlightMark;
 pub(crate) use hub::Hub;
 #[cfg(all(test, unix))]
 pub(crate) use hub::IDLE_SHUTDOWN_AFTER;
@@ -63,7 +69,7 @@ use hub::{Delivery, Owner, Server};
 pub use install::{Install, Installed};
 pub(crate) use policy::Policy;
 pub(crate) use rename::RenameMarks;
-pub(in crate::app) use semantic::{LineToken, Shift, overlay, token_kind};
+pub(in crate::app) use semantic::{LineToken, Shift, overlay};
 
 /// 发出查找时的用户意图，等待读取项目配置时也保留原序号。
 #[derive(Clone, Copy)]
@@ -103,6 +109,8 @@ pub struct ServerKey {
     pub(crate) overrides: Vec<(String, String)>,
     /// 插件提供的环境变量仅补充用户未设置的值。
     pub(crate) plugin_env: bool,
+    /// 代码框声明的 Python 解释器，使用项目的解释器时为 `None`。
+    pub(crate) python: Option<String>,
     /// 该服务器使用的项目选项。
     pub(crate) project: Option<std::sync::Arc<configured::ProjectOptions>>,
 }
@@ -133,6 +141,8 @@ pub struct Probe {
     configured: Option<Vec<winc_config::LspCommand>>,
     plugin: bool,
     platform: Option<winc_config::plugin::Platform>,
+    /// 查找时代码框声明的 Python 解释器。
+    python: Option<String>,
     /// 查找发出时的项目操作序号。晚到的结果不得覆盖其后作出的停用决定。
     epoch: u64,
     /// 是否为用户明确要求启动而查找。
@@ -297,10 +307,16 @@ pub(crate) struct Manager {
     actions: actions::Actions,
     /// 光标处联动编辑范围的查询。
     linked: linked::Linked,
+    /// 光标处符号的语义引用高亮。
+    highlights: highlights::DocumentHighlights,
     /// 诊断卡片的缓存及其位置上的代码操作。
     card: card::CardState,
     /// 正在就地重命名的符号。
     rename: Option<rename::Renaming>,
+    /// 等待应答的扩大选区操作。
+    expanding: Option<expand::Expanding>,
+    /// 由插件页面中的代码框拼成的文档。
+    boxes: boxes::Boxes,
     /// 语义标记的查询和文档缓存。
     semantic: semantic::Semantic,
     /// 内联提示的请求状态。
@@ -308,13 +324,21 @@ pub(crate) struct Manager {
     /// 拉取诊断的请求状态和各文档的结果标识。
     pull: pull::PullState,
     /// 供符号列表、大纲与粘滞滚动共用的缓存。
-    symbols: symbols::Symbols,
+    pub(in crate::app) symbols: symbols::Symbols,
     /// 折叠范围的请求计时。
     folding: folding::Folding,
     /// 快速打开中 `#` 模式的工作区符号。
     workspace_symbols: workspace_symbols::WorkspaceSymbols,
+    /// 引用查询在状态栏中的等待提示。
+    references: navigation::ReferenceProgress,
+    /// 等待项目配置或语言服务器查找结果的导航。
+    navigation: Option<navigation::DeferredNavigation>,
     /// 正在后台读取预览行的定义或引用列表。
     previews: Option<navigation::PlacePreviews>,
+    /// 远端悬停预取的定义位置和目标文件。
+    prefetch: prefetch::Prefetch,
+    /// 辅助栏中当前的调用层级。
+    calls: Option<calls::Tree>,
     /// 问题面板。
     pub(in crate::app) panel: problems::ProblemsPanel,
     /// 按插件清单检查的文档。
@@ -390,6 +414,123 @@ impl App {
     /// 返回进程内各窗口共用的服务器进程及其状态。
     pub(super) fn lsp_hub(&self) -> Rc<RefCell<Hub>> {
         Rc::clone(&self.link.shared.lsp)
+    }
+
+    /// 返回可用于格式化磁盘文件 `path`（语言 `language`）的已运行、支持格式化的服务器键。
+    ///
+    /// 优先使用该文件已关联的服务器；未打开时从本窗口正在使用、根目录包含 `path` 且支持该语言的
+    /// 服务器中选择根目录最长（最具体）的一个。
+    pub(in crate::app) fn commit_lsp_format_server(
+        &self,
+        path: &Path,
+        language: &str,
+    ) -> Option<ServerKey> {
+        let doc_path = self.editor.document_path(path);
+        if let Some(doc) = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.path.as_deref() == Some(doc_path.as_path()) && !d.in_provisional())
+            && let Some(key) = self.lsp_find_in(doc.id, |key, caps| {
+                caps.interactive.formatting.then(|| key.clone())
+            })
+        {
+            return Some(key);
+        }
+        let owner = self.lsp_owner();
+        let known = self.lsp_servers();
+        let commands = self.config.lsp_commands.get(language);
+        let hub = self.lsp_hub();
+        let hub = hub.borrow();
+        hub.servers()
+            .filter(|(key, server)| {
+                if !server.live() || !hub.uses(key, owner) || !path.starts_with(&key.root) {
+                    return false;
+                }
+                if !server
+                    .caps
+                    .as_ref()
+                    .is_some_and(|caps| caps.interactive.formatting)
+                {
+                    return false;
+                }
+                let name = key.name();
+                known.for_language(language).any(|s| s.name == name)
+                    || commands.is_some_and(|cmds| {
+                        cmds.iter().any(|cmd| {
+                            winc_config::split_tool_command(&cmd.line, None)
+                                .ok()
+                                .and_then(|args| args.into_iter().next())
+                                .is_some_and(|program| {
+                                    winc_config::plugin::server_name(Path::new(&program)) == name
+                                })
+                        })
+                    })
+            })
+            .max_by_key(|(key, _)| key.root.components().count())
+            .map(|(key, _)| key.clone())
+    }
+
+    /// 检查服务器 `key` 上 `uri` 的归属，并在需要时临时打开文件后发起 `textDocument/formatting`。
+    ///
+    /// 返回 `(wake, request_id, encoding, temp_open)`；若服务器已不可用或 URI 已被其他窗口占用则
+    /// 返回 `None`。
+    pub(in crate::app) fn commit_lsp_format_send(
+        &mut self,
+        key: &ServerKey,
+        uri: String,
+        language_id: String,
+        text: ropey::Rope,
+        options: winc_lsp::Formatting,
+        reuse_open: impl FnOnce(Option<&winc_editor::Document>) -> bool,
+    ) -> Option<(u64, winc_lsp::RequestId, winc_lsp::PositionEncoding, bool)> {
+        let owner = self.lsp_owner();
+        let existing_owner = self.lsp_hub().borrow().owner(key, &uri);
+        let temp_open = match existing_owner {
+            Some((o, doc_id)) if o == owner => {
+                self.sync_lsp_documents();
+                if !reuse_open(self.editor.document(doc_id)) {
+                    return None;
+                }
+                false
+            }
+            Some(_) => return None,
+            None => true,
+        };
+        let hub = self.lsp_hub();
+        let mut hub = hub.borrow_mut();
+        let (wake, encoding) = {
+            let server = hub.get(key)?;
+            if !server.live() {
+                return None;
+            }
+            let caps = server.caps.as_ref()?;
+            if !caps.interactive.formatting {
+                return None;
+            }
+            (server.wake, caps.encoding)
+        };
+        if temp_open {
+            hub.temp_open(key, uri.clone(), language_id, text)?;
+        }
+        let request = winc_lsp::Request::Interactive(winc_lsp::InteractiveRequest::Format(options));
+        let Some(request_id) = hub.request(key, owner, uri.clone(), 0, request) else {
+            if temp_open {
+                hub.temp_close(key, wake, &uri);
+            }
+            return None;
+        };
+        Some((wake, request_id, encoding, temp_open))
+    }
+
+    /// 关闭提交前格式化为未打开文件发起的临时 `didOpen`。
+    pub(in crate::app) fn commit_lsp_format_close(&self, key: &ServerKey, wake: u64, uri: &str) {
+        self.lsp_hub().borrow_mut().temp_close(key, wake, uri);
+    }
+
+    /// 向服务器 `key` 的 LSP 日志追加一行客户端诊断说明。
+    pub(in crate::app) fn lsp_append_log(&self, key: &ServerKey, message: String) {
+        self.lsp_hub().borrow_mut().append_log(key, message);
     }
 
     /// 返回本窗口在 [`Hub`] 中的标识。
@@ -482,6 +623,9 @@ impl App {
     /// 优先使用用户在当前工作区选择的解释器（`chosen_python`），其次自动探测服务器根目录及
     /// 所属工作区根目录中的 `.venv` / `venv`。
     fn lsp_python_for(&self, key: &ServerKey) -> Option<String> {
+        if key.python.is_some() {
+            return key.python.clone();
+        }
         let folder = self.project_for_lsp(&key.root);
         if let Some(chosen) = self.chosen_python()
             && let Some(root) = self.editor.root()
@@ -560,7 +704,7 @@ impl App {
         });
         self.release_unused_lsp(unused);
         self.lsp.pending.clear();
-        let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+        let ids: Vec<_> = self.editor.every().map(|doc| doc.id).collect();
         for id in ids {
             self.probe_lsp(id, false);
         }
@@ -585,7 +729,7 @@ impl App {
 
     /// 把服务器 `source` 给出的文件 URI 换算为本程序的路径，按该服务器所在的主机换算。来源未知时
     /// 同 [`App::lsp_uri_path`]。
-    fn lsp_source_path(&self, source: Option<&LspSource>, uri: &str) -> Option<PathBuf> {
+    pub(super) fn lsp_source_path(&self, source: Option<&LspSource>, uri: &str) -> Option<PathBuf> {
         match source {
             Some(LspSource(key)) => winc_editor::shell::lsp_path(&key.root, uri),
             None => self.lsp_uri_path(uri),
@@ -676,7 +820,7 @@ impl App {
         });
         self.lsp
             .pending
-            .retain(|id, _| self.editor.index_of(*id).is_some());
+            .retain(|id, _| self.editor.document(*id).is_some());
         if !self.lsp.origins.is_empty() {
             self.lsp.origins.retain(|id, origin| {
                 self.editor
@@ -689,20 +833,29 @@ impl App {
             return;
         }
         self.sync_lsp_documents();
-        let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
+        let ids: Vec<_> = self.editor.every().map(|doc| doc.id).collect();
         for id in ids {
             self.probe_lsp(id, false);
         }
     }
 
-    /// 绘制前同步正在编辑的文档。其余文档在后台读取和批量修改完成时同步。
+    /// 绘制前同步正在编辑的文档和代码框拼成的文档。其余文档在后台读取和批量修改完成时同步。
     pub(in crate::app) fn track_lsp(&mut self) {
+        self.sync_code_boxes();
+        for id in self.lsp.boxes.documents() {
+            self.track_lsp_document(id, false);
+        }
         let active = self.editor.active().map(|doc| doc.id);
         let changed = std::mem::replace(&mut self.lsp.active, active) != active;
         let Some(id) = active else { return };
         if changed {
             self.install_used_plugins();
         }
+        self.track_lsp_document(id, changed);
+    }
+
+    /// 向各服务器发送文档 `id` 的修改，`changed` 表示刚切换到该文档，需要查找服务器。
+    fn track_lsp_document(&mut self, id: DocumentId, changed: bool) {
         let hub = self.lsp_hub();
         let running = hub.borrow().running();
         if changed || running {
@@ -714,7 +867,7 @@ impl App {
         let Some(probe) = self.lsp.probes.get(&id) else {
             return;
         };
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
         // 文档已更名或换了语言：解除与各服务器的关联，之后按新的查找结果重新关联。
@@ -832,7 +985,7 @@ impl App {
                     && probe.folder == folder
                     && doc.supports_lsp()
             };
-            if self.editor.documents.iter().any(&belongs) {
+            if self.editor.every().any(&belongs) {
                 hub.join(&key, owner);
             }
             let session = self.lsp.sessions.entry(key.clone()).or_default();
@@ -853,7 +1006,7 @@ impl App {
                     doc.detach_lsp(sent.server);
                 }
             }
-            for doc in self.editor.documents.iter_mut().filter(|doc| belongs(doc)) {
+            for doc in self.editor.every_mut().filter(|doc| belongs(doc)) {
                 if let Some(sent) = session.documents.get_mut(&doc.id)
                     && doc.lsp_attached_to(sent.server)
                 {

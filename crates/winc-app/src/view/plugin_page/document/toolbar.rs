@@ -11,7 +11,7 @@ use winc_i18n::Locale;
 const TOOL_STROKE: f32 = 1.25;
 
 fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
-    static LABELS: [OnceLock<[Arc<str>; 21]>; Locale::COUNT] =
+    static LABELS: [OnceLock<[Arc<str>; 24]>; Locale::COUNT] =
         [const { OnceLock::new() }; Locale::COUNT];
     let labels = LABELS[winc_i18n::locale().index()].get_or_init(|| {
         [
@@ -43,6 +43,9 @@ fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
             Arc::from(t!("plugin-view-zoom-out")),
             Arc::from(t!("plugin-view-zoom-reset")),
             Arc::from(t!("plugin-view-zoom-in")),
+            Arc::from(t!("plugin-ink-highlight")),
+            Arc::from(t!("plugin-ink-underline")),
+            Arc::from(t!("plugin-ink-strikeout")),
         ]
     });
     let text = bar.tools[bar.active].kind == "text";
@@ -61,6 +64,9 @@ fn tip(bar: &Toolbar, b: Button) -> Arc<str> {
                 "rectangle" => 5,
                 "ellipse" => 6,
                 "text" => 7,
+                "highlight" => 21,
+                "underline" => 22,
+                "strikeout" => 23,
                 _ => 8,
             }
         }
@@ -122,6 +128,26 @@ fn symbol(
                         Stroke::Line(x - 5.0, y + 4.0, x - 1.5, y + 3.5),
                         Stroke::Line(x - 4.5, y + 5.2, x + 4.5, y + 5.2),
                     ];
+                    return frame.stroke(&strokes, TOOL_STROKE, c, clip);
+                }
+                "highlight" | "underline" | "strikeout" => {
+                    // 字母 T 加上对应的标注：四周的框、底部的线或中间的线。
+                    let mut strokes = vec![
+                        Stroke::Line(x - 3.0, y - 3.5, x + 3.0, y - 3.5),
+                        Stroke::Line(x, y - 3.5, x, y + 2.5),
+                    ];
+                    match tool.kind {
+                        "underline" => {
+                            strokes.push(Stroke::Line(x - 4.5, y + 5.0, x + 4.5, y + 5.0));
+                        }
+                        "strikeout" => strokes.push(Stroke::Line(x - 4.5, y, x + 4.5, y)),
+                        _ => strokes.extend([
+                            Stroke::Line(x - 5.5, y - 5.5, x + 5.5, y - 5.5),
+                            Stroke::Line(x + 5.5, y - 5.5, x + 5.5, y + 4.5),
+                            Stroke::Line(x + 5.5, y + 4.5, x - 5.5, y + 4.5),
+                            Stroke::Line(x - 5.5, y + 4.5, x - 5.5, y - 5.5),
+                        ]),
+                    }
                     return frame.stroke(&strokes, TOOL_STROKE, c, clip);
                 }
                 "line" => {
@@ -253,7 +279,8 @@ fn symbol(
 pub(super) fn draw(
     app: &mut App,
     frame: &mut Frame<'_>,
-    (doc, id, keyboard): (DocumentId, &Arc<str>, bool),
+    paint: &RowPaint,
+    id: &Arc<str>,
     (view, bar): (u64, Toolbar),
     area: Rect,
     clip: Rect,
@@ -307,7 +334,6 @@ pub(super) fn draw(
             );
         }
     }
-    let stamp = app.page_hit_stamp(doc);
     for (i, (b, rect)) in bar.buttons().zip(layout.buttons).enumerate() {
         let hit = rect.intersect(clip);
         if hit.w <= 0. || hit.h <= 0. {
@@ -327,7 +353,7 @@ pub(super) fn draw(
             p.text_muted
         };
         symbol(app, frame, (&bar, b), rect, colour, (enabled, hover), hit);
-        if keyboard && bar.focus == Some(i) {
+        if paint.keyboard && bar.focus == Some(i) {
             crate::view::dialog::focus_outline(
                 frame,
                 rect.inset(1., 1.),
@@ -336,21 +362,16 @@ pub(super) fn draw(
                 clip,
             )
         }
-        app.hits.plugin_page.push((
-            hit,
-            PageHit {
-                stamp,
-                doc,
-                id: id.clone(),
-                url: None,
-                kind: if enabled {
-                    HitKind::Ink(view, b)
-                } else {
-                    HitKind::Inert
-                },
-                tip: Some(tip(&bar, b)),
-            },
-        ))
+        let kind = if enabled {
+            HitKind::Ink(view, b)
+        } else {
+            HitKind::Inert
+        };
+        let button = PageHit {
+            tip: Some(tip(&bar, b)),
+            ..paint.hit(id.clone(), kind)
+        };
+        app.hits.plugin_page.push((hit, button));
     }
     Rect::new(area.x, area.y + h, area.w, (area.h - h).max(0.))
 }

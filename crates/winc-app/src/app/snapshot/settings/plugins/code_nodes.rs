@@ -33,6 +33,68 @@ fn sent_messages(app: &mut App) -> Vec<Json> {
         .collect()
 }
 
+/// 容器滚到顶部后加载历史并移除首行，保留下一条消息的位置，回到底部后继续跟随。
+#[test]
+fn follow_end_keeps_the_first_retained_message_when_history_is_prepended() {
+    let (mut app, dir) = page_app("plugin-page-history");
+    let doc = app.editor.active().unwrap().id;
+    let id: Arc<str> = "chat".into();
+    let messages = |rows: std::ops::Range<usize>| {
+        rows.map(|i| {
+            let fields = [("id", text(&i.to_string())), ("text", text("message"))];
+            node("text", &fields)
+        })
+    };
+    let render = |app: &mut App, children, at_end: bool| {
+        let chat = node(
+            "box",
+            &[
+                ("id", text(&id)),
+                ("anchor", text("end")),
+                ("maxHeight", Json::Number(100.0)),
+                ("children", Json::Array(children)),
+            ],
+        );
+        render_nodes(app, vec![chat]);
+        paint(app);
+        let messages = sent_messages(app);
+        let event = messages
+            .iter()
+            .find(|m| m.get("method").and_then(Json::as_str) == Some("winc/scrolled"))
+            .unwrap();
+        let params = event.get("params").unwrap();
+        assert_eq!(params.get("nearEnd"), Some(&Json::Bool(true)));
+        let inner = &params.get("containers").unwrap().as_array().unwrap()[0];
+        assert_eq!(inner.get("id"), Some(&text(&id)));
+        assert_eq!(inner.get("nearEnd"), Some(&Json::Bool(at_end)));
+        assert_eq!(inner.get("atEnd"), Some(&Json::Bool(at_end)));
+        let (revision, view, ..) = app.page_hit_stamp(doc);
+        app.preview
+            .pages
+            .bars(doc, revision, view)
+            .find(|b| b.end)
+            .unwrap()
+            .max
+    };
+
+    let old = render(&mut app, messages(10..30).collect(), true);
+    app.plugin_page_mut(doc)
+        .unwrap()
+        .view
+        .set_offset(&id, 0.0, old, true);
+    let history = messages(0..10).chain(messages(11..30));
+    let max = render(&mut app, history.collect(), false);
+    let view = &mut app.plugin_page_mut(doc).unwrap().view;
+    assert!((max - view.offset(&id, max, true) - old).abs() < 1.0);
+    view.set_offset(&id, max, max, true);
+    render(
+        &mut app,
+        messages(0..10).chain(messages(11..40)).collect(),
+        true,
+    );
+    delete_for_test(&dir).unwrap();
+}
+
 /// 超出输入框数或节点数的替换保留原树及尚未送出的文字。
 #[test]
 fn page_update_rejects_truncated_children_atomically() {
@@ -89,7 +151,7 @@ fn page_close_delivers_pending_edits_once_in_order() {
         .position(|(_, h)| h.kind == HitKind::Toggle)
         .unwrap();
     for _ in 0..3 {
-        app.click_page_button(toggle);
+        app.click_page_button(toggle, Default::default());
     }
     let input = &mut app.plugin_page_mut(doc).unwrap().inputs[0];
     input.field.set_text("last");
@@ -357,7 +419,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
         .unwrap();
     let rect = app.hits.plugin_page[at].0;
     app.pointer.mouse = (rect.x + 1.0, rect.y + 1.0);
-    app.click_page_button(at);
+    app.click_page_button(at, Default::default());
     app.wait_page_files("acme.a");
     let events = sent(&mut app);
     assert_eq!(events.len(), 2);
@@ -379,7 +441,7 @@ fn pasting_an_image_into_an_accepting_input_sends_it_to_the_plugin() {
     assert_eq!(events[0].get("method"), Some(&text("winc/paste")));
     assert_eq!(
         app.notices.top().unwrap().text,
-        t!("plugin-page-image-too-large")
+        t!("plugin-page-image-too-large", pixels = 33_177_600)
     );
 
     // 文件不含图片时，旧操作不能把文字插入后来获得焦点的输入框。
@@ -440,10 +502,12 @@ fn tree_leaf(id: &str) -> Json {
 
 /// 本帧列表中各行的标识和中心。
 fn tree_rows(app: &App) -> Vec<(String, (f32, f32))> {
-    (app.hits.plugin_page.iter().enumerate())
-        .filter_map(|(index, (rect, _))| {
+    app.hits
+        .plugin_page
+        .iter()
+        .filter_map(|(rect, hit)| {
             let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-            let (_, _, item) = app.page_tree_row(index, at)?;
+            let (_, _, item) = app.page_tree_row(hit)?;
             Some((item.to_string(), at))
         })
         .collect()
@@ -559,6 +623,201 @@ fn tree_click_never_lands_on_another_item() {
     delete_for_test(&dir).unwrap();
 }
 
+/// 初始选中 a 的多选列表。
+fn multi_tree(ids: &[&str]) -> Json {
+    let items = ids.iter().map(|id| tree_leaf(id)).collect();
+    node(
+        "tree",
+        &[
+            ("id", text("tree")),
+            ("items", Json::Array(items)),
+            ("selected", Json::Array(vec![text("a")])),
+        ],
+    )
+}
+
+/// 松开鼠标前放开主修饰键，点击仍是增减选区。刷新时不能把已取消的行当作选区。
+#[test]
+fn tree_refresh_never_reselects_a_toggled_off_row() {
+    let (mut app, dir) = page_app("plugin-tree-toggle");
+    render_nodes(&mut app, vec![multi_tree(&["a", "b"])]);
+    paint(&mut app);
+    app.pointer.mouse = tree_rows(&app)[1].1;
+    app.pointer.modifiers = command_modifiers();
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(
+        tree_events(&mut app),
+        [r#"selected - ["a","b"]"#, "click b"]
+    );
+
+    app.on_mouse_down(MouseButton::Left);
+    app.pointer.modifiers = Default::default();
+    app.on_mouse_up(MouseButton::Left);
+    let messages = sent_messages(&mut app);
+    let click = messages
+        .iter()
+        .find(|m| m.get("method") == Some(&text("winc/click")))
+        .unwrap();
+    let key = if cfg!(target_os = "macos") {
+        "meta"
+    } else {
+        "ctrl"
+    };
+    assert_eq!(
+        click.get("params").unwrap().get("modifiers"),
+        Some(&Json::Array(vec![text(key)]))
+    );
+    update_node(&mut app, "tree", multi_tree(&["b"]));
+    assert_eq!(tree_events(&mut app), ["selected - []"]);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 分批出现的行沿用插件的多选。菜单打开后收起上级，旧菜单不能再操作隐藏的行。
+#[test]
+fn collapsing_a_tree_invalidates_the_open_child_menu() {
+    use crate::app::input::context_menu::MenuTarget;
+
+    let (mut app, dir) = page_app("plugin-tree-menu");
+    let doc = app.editor.active().unwrap().id;
+    let show = |app: &mut App, open, loaded| {
+        let mut children = vec![tree_leaf("a")];
+        if loaded {
+            children.push(Json::object([
+                ("id", text("b")),
+                ("text", text("B")),
+                ("menu", text("row")),
+            ]));
+        }
+        let entry = Json::object([("id", text("remove")), ("title", text("Remove"))]);
+        render_nodes(
+            app,
+            vec![node(
+                "tree",
+                &[
+                    ("id", text("tree")),
+                    (
+                        "items",
+                        Json::Array(vec![tree_item("p", Some(open), children)]),
+                    ),
+                    ("selected", Json::Array(vec![text("a"), text("b")])),
+                    ("menus", Json::object([("row", Json::Array(vec![entry]))])),
+                ],
+            )],
+        );
+        paint(app);
+    };
+    show(&mut app, true, false);
+    show(&mut app, true, true);
+    let (x, y) = tree_rows(&app)[2].1;
+    let Some(MenuTarget::PageNode(menu)) = app.page_context_target(doc, x, y) else {
+        panic!("missing tree menu");
+    };
+    assert!(tree_events(&mut app).is_empty());
+    show(&mut app, false, true);
+    assert_eq!(tree_events(&mut app), [r#"selected - ["p"]"#]);
+    app.page_menu_chosen(&menu, 0);
+    assert!(
+        !sent_messages(&mut app)
+            .iter()
+            .any(|m| m.get("method") == Some(&text("winc/nodeMenu")))
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 附件尚在处理时重绘列表，不能把失效的多选和点击发给新列表。
+#[test]
+fn deferred_tree_events_drop_removed_items() {
+    let (mut app, dir) = page_app("plugin-tree-deferred");
+    let doc = app.editor.active().unwrap().id;
+    let input = node(
+        "input",
+        &[("id", text("msg")), ("images", Json::Bool(true))],
+    );
+    render_nodes(&mut app, vec![input, multi_tree(&["a", "b"])]);
+    paint(&mut app);
+    app.focus_page_field(doc, "msg".into());
+    app.clipboard.copied_image = Some(vec![0x89, b'P', b'N', b'G']);
+    app.paste();
+    app.pointer.mouse = tree_rows(&app)[1].1;
+    app.pointer.modifiers = command_modifiers();
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(tree_events(&mut app).is_empty());
+    update_node(&mut app, "tree", multi_tree(&["a"]));
+    app.wait_page_files("acme.a");
+    assert_eq!(tree_events(&mut app), [r#"selected - ["a"]"#]);
+    delete_for_test(&dir).unwrap();
+}
+
+/// 在同一块中追加足够多的行，让更新后的页面需要分帧排版。
+fn render_long_box(app: &mut App, mut children: Vec<Json>) {
+    children.extend(std::iter::repeat_n(node("separator", &[]), 600));
+    render_nodes(
+        app,
+        vec![node("box", &[("children", Json::Array(children))])],
+    );
+}
+
+/// 分帧更新时仍能看到含小图的旧块，但点击其中的选项不能选中新页面同一位置的其他选项。
+#[test]
+fn a_visible_old_option_cannot_select_its_replacement() {
+    let (mut app, dir) = page_app("plugin-page-old-option");
+    let doc = app.editor.active().unwrap().id;
+    let rows = |second| {
+        let fields = [
+            ("id", text("mode")),
+            ("kind", text("buttons")),
+            ("options", Json::Array(vec![text("A"), text(second)])),
+        ];
+        let svg = text(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#);
+        vec![node("select", &fields), node("svg", &[("source", svg)])]
+    };
+    let old = node("box", &[("children", Json::Array(rows("B")))]);
+    render_nodes(&mut app, vec![old]);
+    paint(&mut app);
+    render_long_box(&mut app, rows("C"));
+    for expected in [0, 1] {
+        paint_once(&mut app);
+        let index = app
+            .hits
+            .plugin_page
+            .iter()
+            .position(|(_, hit)| matches!(hit.kind, HitKind::Option(1, _)))
+            .unwrap();
+        app.click_page_button(index, Default::default());
+        assert_eq!(
+            app.plugin_page(doc).unwrap().option_cursor("mode"),
+            Some(expected)
+        );
+    }
+    delete_for_test(&dir).unwrap();
+}
+
+/// 同名动画换成更多帧后，键盘可立即定位到新帧，续排期间不能再用旧动画绘制它。
+#[test]
+fn animation_seek_uses_the_replacement_frames_during_layout() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let (mut app, dir) = page_app("plugin-page-animation-update");
+    let doc = app.editor.active().unwrap().id;
+    let animation = |count| {
+        let frame = node("image", &[("key", text("shared"))]);
+        let frames = Json::Array(vec![frame; count]);
+        node("animation", &[("id", text("movie")), ("frames", frames)])
+    };
+    render_nodes(&mut app, vec![animation(2)]);
+    paint(&mut app);
+    render_long_box(&mut app, vec![animation(3)]);
+    app.plugin_page_mut(doc).unwrap().focus = Some("movie".into());
+    app.page_key_in(doc, &Key::Named(NamedKey::ArrowLeft));
+    paint_once(&mut app);
+    assert!(app.preview.pages.current(doc).unwrap().pending);
+    paint_once(&mut app);
+    assert_eq!(app.plugin_page(doc).unwrap().view.anims["movie"].frame, 2);
+    delete_for_test(&dir).unwrap();
+}
+
 /// 按住期间插件更新页面时，松开仍点击按下的控件，不点击已换掉、禁用或移到指针下的控件。
 #[test]
 fn page_clicks_follow_the_pressed_control_across_updates() {
@@ -612,5 +871,158 @@ fn page_clicks_follow_the_pressed_control_across_updates() {
             assert_eq!(method, expected, "case {at}, redrawn {redrawn}");
         }
     }
+    delete_for_test(&dir).unwrap();
+}
+
+/// Vim 模式下代码框中的修改、键入、撤销与点重复都写回代码框并发给插件，离开后回到同一代码框仍
+/// 可撤销，超过长度上限的修改不改动文字。普通输入框照常键入，关闭 Vim 模式后代码框也照常键入。
+#[test]
+fn vim_edits_in_a_code_box_reach_the_plugin() {
+    use winc_vim::Mode;
+    let (mut app, dir) = page_app("plugin-page-vim");
+    app.config.vim_enabled = Some(true);
+    app.vim_apply_config();
+    let doc = app.editor.active().unwrap().id;
+    let code = |id: &str, body: &str| {
+        let editable = ("editable", Json::Bool(true));
+        node("code", &[("id", text(id)), editable, ("text", text(body))])
+    };
+    let name = node("input", &[("id", text("name"))]);
+    render_nodes(
+        &mut app,
+        vec![code("a", "你 one\ntwo"), code("b", "x"), name],
+    );
+    let enter = |app: &mut App, id: &str| {
+        app.focus_page_field(doc, id.into());
+        paint(app);
+    };
+    let keys = |app: &mut App, keys: &str| {
+        for key in winc_vim::notation::parse(keys) {
+            app.vim_sync();
+            if !app.vim_press(key) && app.vim_mode() != Some(Mode::Normal) {
+                app.insert_field_text(&key.as_char().unwrap().to_string());
+            }
+        }
+        app.vim_sync();
+        app.focused_page_field().unwrap().field.text().to_owned()
+    };
+    enter(&mut app, "a");
+    app.focused_page_field().unwrap().field.set_caret(0, false);
+    assert_eq!(keys(&mut app, "wcwab<Esc>j0."), "你 ab\nab");
+    app.flush_page_inputs();
+    let sent = app.code_fake_sent("acme.a");
+    assert!(sent.last().unwrap().contains("你 ab\\nab"));
+    enter(&mut app, "b");
+    assert_eq!(keys(&mut app, "x"), "");
+    // 插入模式中的系统撤销与普通模式的 u 共用历史，不能把刚恢复的字符再次删除。
+    assert_eq!(keys(&mut app, "ui"), "x");
+    app.run_action(winc_keymap::Action::Undo);
+    assert_eq!(app.focused_page_field().unwrap().field.text(), "x");
+    app.run_action(winc_keymap::Action::Redo);
+    assert_eq!(keys(&mut app, "<Esc>"), "");
+    enter(&mut app, "a");
+    assert_eq!(keys(&mut app, "u"), "你 ab\ntwo");
+    assert_eq!(keys(&mut app, "yy99999p"), "你 ab\ntwo");
+    assert_eq!(keys(&mut app, "u"), "你 one\ntwo");
+    enter(&mut app, "name");
+    assert_eq!(keys(&mut app, "dd"), "dd");
+    app.config.vim_enabled = Some(false);
+    app.vim_apply_config();
+    enter(&mut app, "b");
+    assert_eq!(keys(&mut app, "dd"), "dd");
+    delete_for_test(&dir).unwrap();
+}
+
+/// 多处修改之间的屏蔽行保留原文，删除框间分隔符时整组修改都不写入。
+#[test]
+fn edits_of_joined_code_boxes_return_to_their_box() {
+    let (mut app, dir) = page_app("code-box-edits");
+    app.config.lsp_enabled = Some(true);
+    let doc = app.editor.active().unwrap().id;
+    let cell = |id: &str, body: &str| {
+        let spec = Json::object([
+            ("path", text("a.ipynb.py")),
+            ("skipLines", Json::Array(vec![text("%")])),
+        ]);
+        let fields = [
+            ("id", text(id)),
+            ("editable", Json::Bool(true)),
+            ("language", text("python")),
+            ("text", text(body)),
+            ("document", spec),
+        ];
+        node("code", &fields)
+    };
+    render_nodes(&mut app, vec![cell("a", "x = 1"), cell("b", "x\n%时间\nx")]);
+    app.focus_page_field(doc, "a".into());
+    app.sync_code_boxes();
+    let change = |start, removed: &str, inserted: &str| winc_core::Change {
+        start,
+        removed: removed.to_owned(),
+        inserted: inserted.to_owned(),
+    };
+    let edits = vec![change(12, "x", "value"), change(6, "x", "value")];
+    app.insert_code_snippet("%time xy\n", Some(0..0), edits)
+        .unwrap();
+    // 追加修改试图删除两框间的换行，主修改也必须舍弃。
+    let cross = change(13, "1\n", "");
+    assert!(
+        app.insert_code_snippet("y", Some(15..20), vec![cross])
+            .is_none()
+    );
+    let inputs = &app.plugin_page(doc).unwrap().inputs;
+    assert_eq!(inputs[0].field.text(), "%time xy\nx = 1");
+    assert_eq!(inputs[1].field.text(), "value\n%时间\nvalue");
+    assert_eq!(
+        app.editor.hidden[0].text().rope().unwrap(),
+        "        \nx = 1\nvalue\n   \nvalue"
+    );
+    delete_for_test(&dir).unwrap();
+}
+
+/// 标记了 `scroll: "contain"` 的容器滚到底后，同一次滚动不带动页面，停顿后再次滚动才带动。
+#[test]
+fn a_contained_scroll_box_keeps_one_scroll_inside() {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::MouseScrollDelta;
+
+    let (mut app, dir) = page_app("plugin-page-scroll-contain");
+    let doc = app.editor.active().unwrap().id;
+    let lines = |count: usize| -> Vec<Json> {
+        (0..count)
+            .map(|i| node("text", &[("text", text(&format!("line {i}")))]))
+            .collect()
+    };
+    let output = node(
+        "box",
+        &[
+            ("id", text("out")),
+            ("maxHeight", Json::Number(120.0)),
+            ("scroll", text("contain")),
+            ("children", Json::Array(lines(20))),
+        ],
+    );
+    render_nodes(&mut app, [vec![output], lines(60)].concat());
+    paint(&mut app);
+
+    let (revision, view, ..) = app.page_hit_stamp(doc);
+    let (key, clip, max) = (app.preview.pages.bars(doc, revision, view))
+        .find_map(|bar| Some((bar.key.clone()?, bar.clip, bar.max)))
+        .unwrap();
+    app.pointer.mouse = (clip.x + clip.w * 0.5, clip.y + clip.h * 0.5);
+    let wheel = |app: &mut App| {
+        app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            0.0, -2000.0,
+        )));
+    };
+    wheel(&mut app);
+    let page = app.plugin_page_mut(doc).unwrap();
+    assert_eq!(page.view.offset(&key, max, false), max);
+    assert_eq!(page.scroll, 0.0);
+
+    // 清除上次滚动的时刻等同于停顿。
+    page.view.scrolled = None;
+    wheel(&mut app);
+    assert!(app.plugin_page(doc).unwrap().scroll > 0.0);
     delete_for_test(&dir).unwrap();
 }

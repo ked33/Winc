@@ -1,9 +1,9 @@
 //! 插件声明的预编译程序：安装前的提示、下载与校验。
 
-use sha2::{Digest, Sha256};
 use winc_config::plugin::{Arch, Binary, MainProcess, Platform};
 
 use super::*;
+use crate::digest::sha256;
 
 /// 下载预编译程序的最长等待时间，单位为秒。
 const DOWNLOAD_TIMEOUT: u64 = 600;
@@ -13,14 +13,6 @@ pub(super) const BIN_DIR: &str = ".winc-bin";
 
 /// 目录 [`BIN_DIR`] 中记录压缩包 SHA-256 的文件。
 pub(super) const DIGEST_FILE: &str = ".sha256";
-
-/// 返回内容 `bytes` 的 SHA-256，小写十六进制。
-pub(super) fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
 
 /// 返回插件为本机声明的预编译程序，没有声明时为 `None`。
 pub(super) fn selected(plugin: &Plugin) -> Option<&Binary> {

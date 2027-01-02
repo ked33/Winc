@@ -5,8 +5,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
-
 use winc_backend::fs::Metadata;
 use winc_config::plugin::{self, PROJECT_PYTHON, fill, server_name};
 use winc_config::{ConfigProblem, Json, LspOptionsError, LspServer, project_config_path};
@@ -166,7 +164,7 @@ fn project_servers(source: &Path, options: Servers) -> ProjectServers {
                     .map(|v| ("initializationOptions", v.clone())),
             ];
             let json = Json::object(fields.into_iter().flatten()).compact();
-            let digest = format!("{:x}", Sha256::digest(json.as_bytes()));
+            let digest = crate::digest::sha256(json);
             Some((
                 name,
                 Arc::new(ProjectOptions {
@@ -198,6 +196,15 @@ impl Projects {
     /// 取包含文件的最深工作区目录的服务器选项。
     pub(super) fn for_path(&self, path: &Path) -> Option<&ProjectServers> {
         self.project(path)?.options.as_ref()
+    }
+
+    /// 仅在文档确实等待读取配置时返回该次读取的标识。
+    pub(super) fn pending_read(&self, path: &Path, id: DocumentId) -> Option<&Arc<()>> {
+        let project = self.project(path)?;
+        project
+            .read
+            .as_ref()
+            .filter(|_| project.waiting.contains_key(&id))
     }
 
     pub(super) fn selected(&self, path: &Path, language: &str) -> Option<&String> {
@@ -524,6 +531,7 @@ impl App {
         if recheck {
             self.read_lsp_project(root.to_owned(), None);
         }
+        self.resume_navigation(ticket);
         true
     }
 
@@ -657,6 +665,21 @@ pub(super) fn venv_python_in(dir: &Path) -> Option<String> {
         }
     }
     None
+}
+
+/// `known` 中服务器 `key` 的默认初始化选项或设置是否引用项目的 Python 解释器。
+pub(super) fn reads_python(known: &plugin::Servers, key: &ServerKey) -> bool {
+    let mut read = false;
+    let mut python = || {
+        read = true;
+        None
+    };
+    for server in known.named(&server_name(&key.program)) {
+        for value in (server.settings.iter()).chain(&server.initialization_options) {
+            fill(value, PROJECT_PYTHON, &mut python);
+        }
+    }
+    read
 }
 
 /// 返回 `known` 中服务器 `key` 的默认初始化选项，引用项目的 Python 解释器时调用 `python` 解析。
@@ -800,6 +823,7 @@ mod tests {
             user_options: None,
             overrides: Vec::new(),
             plugin_env: false,
+            python: None,
             project: None,
             env: Vec::new(),
         }

@@ -17,6 +17,7 @@ mod find_highlight;
 mod hex;
 mod line_insertion;
 mod links;
+mod loading;
 mod menu;
 mod minimap_modes;
 mod snippet;

@@ -78,7 +78,7 @@ impl App {
                 doc.highlighter
                     .prepare_exact_range(&rope, min_line..max_line.saturating_add(1));
             }
-            let delimiter = doc.delimiter();
+            let delimiter = doc.color_delimiter();
             lines_out.reserve(total_lines);
             for range in ranges {
                 let Some((first_line, last_line)) = line_bounds(&rope, range.clone()) else {
@@ -116,7 +116,8 @@ impl App {
                     let mut tokens = Vec::new();
                     if let Some(separator) = delimiter {
                         let open = doc.open_field(line);
-                        winc_syntax::columns::column_tokens(&chars, separator, open, &mut tokens);
+                        doc.highlighter
+                            .column_tokens(&chars, separator, open, &mut tokens);
                     } else {
                         doc.highlighter.tokens(&rope, line, &mut tokens);
                     }
@@ -211,19 +212,16 @@ impl App {
             let mut token_idx = 0usize;
             let mut open_style: Option<RunStyle> = None;
             for (offset, &ch) in row.chars[row.col_start..row.col_end].iter().enumerate() {
-                while row.tokens.get(token_idx).is_some_and(|t| t.end <= offset) {
-                    token_idx += 1;
-                }
-                let kind = row
-                    .tokens
-                    .get(token_idx)
-                    .filter(|t| t.start <= offset && offset < t.end)
-                    .map_or(TokenKind::Text, |t| t.kind);
+                let (kind, scope) = Token::class_at(&row.tokens, &mut token_idx, offset);
+                let token_style = crate::view::resolved_token_style(
+                    &self.palette,
+                    (kind, scope),
+                    italic_comments,
+                );
                 let style = RunStyle {
-                    rgb: color_rgb(self.palette.token(kind)),
-                    italic: (italic_comments && kind == TokenKind::Comment)
-                        || kind == TokenKind::Emphasis,
-                    bold: kind == TokenKind::Strong,
+                    rgb: color_rgb(self.palette.token(kind, scope)),
+                    italic: token_style.italic || kind == TokenKind::Emphasis,
+                    bold: token_style.bold || kind == TokenKind::Strong,
                 };
                 if open_style != Some(style) {
                     if open_style.is_some_and(|s| s != default_style) {

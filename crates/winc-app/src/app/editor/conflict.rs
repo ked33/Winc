@@ -196,6 +196,7 @@ impl App {
         match doc.finish_take_disk_version(read) {
             Ok(None) => {}
             Ok(Some(undoable)) => {
+                self.sync_lsp_documents();
                 let undo = winc_keymap::shortcut(winc_keymap::Action::Undo);
                 self.flash(match undo {
                     Some(key) if undoable => {
@@ -247,7 +248,7 @@ impl App {
         let name = doc.name().into_owned();
         self.request_redraw();
 
-        if self.window.handle.is_some() {
+        if self.window.has_ui() {
             use crate::app::AlertButton;
 
             let buttons = vec![

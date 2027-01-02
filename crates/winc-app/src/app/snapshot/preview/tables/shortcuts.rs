@@ -406,7 +406,15 @@ fn table_and_text_insertions_share_a_saved_key_in_either_order_and_after_reload(
             app.settings_show_page(SettingsPage::Keys);
             app.click_keys_part(SettingsPart::KeyRow(crate::keymap::RowId::Action(action)));
             app.key_edit_stroke(key);
-            assert!(app.key_edit_conflicts().is_empty());
+            assert!(
+                app.settings
+                    .key_edit
+                    .as_ref()
+                    .unwrap()
+                    .matches(&winc_keymap::current())
+                    .conflicts
+                    .is_empty()
+            );
             app.click_keys_part(SettingsPart::KeySave);
             assert!(app.settings.key_edit.is_none());
             app.close_settings();

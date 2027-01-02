@@ -132,7 +132,7 @@ pub(super) fn with_cx<R>(
         let confined = || crate::app::plugins::confined_path(root.as_deref()?, url);
         found.or_else(confined)
     };
-    let token = |kind| p.token(kind);
+    let token = |kind, scope| p.token(kind, scope);
     let markdown = &mut app.preview.markdown;
     let mut cx = Cx {
         frame,

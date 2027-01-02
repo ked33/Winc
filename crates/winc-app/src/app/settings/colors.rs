@@ -120,7 +120,7 @@ impl App {
             (value != base).then_some(value)
         };
         self.settings.editing = None;
-        self.settings.editing_original = None;
+        self.settings.editing_original.clear();
         self.settings.editing_color_theme = None;
         self.settings.error = None;
         self.focus = Focus::Settings;

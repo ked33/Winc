@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::editor::format as formatting;
 use crate::app::plugins::code::{
-    self, colors, completion, documents, language, lifetime, nodes, process, terminals,
+    self, colors, completion, documents, language, lifetime, menus, nodes, process, terminals,
 };
 use crate::app::plugins::pages::controls::InputKeys;
 use crate::app::plugins::{page_images, pages};
@@ -107,6 +107,8 @@ fn limits() -> Json {
         ("treeDepth", number(pages::MAX_TREE_DEPTH)),
         ("treeItemId", number(nodes::item_tree::MAX_ITEM_ID)),
         ("treeItemText", number(nodes::item_tree::MAX_ITEM_TEXT)),
+        ("treeMenus", number(nodes::item_tree::MAX_MENUS)),
+        ("nodeMenu", number(menus::MAX_ITEMS)),
         ("gap", Json::Number(nodes::MAX_GAP)),
         ("options", number(nodes::controls::MAX_OPTIONS)),
         ("dropdown", number(nodes::controls::MAX_DROPDOWN)),
@@ -132,7 +134,7 @@ fn limits() -> Json {
         ("decorations", number(annotations::MAX_ITEMS)),
         ("decorationText", number(annotations::MAX_TEXT)),
         ("decorationTooltip", number(annotations::MAX_TOOLTIP)),
-        ("decorationMenu", number(annotations::MAX_MENU)),
+        ("decorationMenu", number(menus::MAX_ITEMS)),
         ("decorationIcons", number(annotations::icons::MAX_FILES)),
         ("diagnosticFiles", number(diagnostics::MAX_FILES)),
         ("diagnostics", number(diagnostics::MAX_ITEMS)),
@@ -182,12 +184,15 @@ fn limits() -> Json {
         ("terminalEnv", number(terminals::MAX_ENV)),
         ("terminalOutput", number(terminals::MAX_OUTPUT)),
         ("terminalPaste", number(terminals::MAX_PASTE)),
+        ("commitMessageBytes", number(code::commit::MAX_MESSAGE)),
         ("lspRequestMs", number(language::TIMEOUT_MS)),
         ("lspRequests", number(language::MAX_CALLS)),
         ("lspResultBytes", number(language::MAX_RESULT)),
         ("sendKeysBytes", number(code::commands::MAX_KEYS)),
         ("ghostBytes", number(code::ghost::MAX_GHOST_BYTES)),
         ("ghostLines", number(code::ghost::MAX_GHOST_LINES)),
+        ("editSuggestionBytes", number(code::ghost::MAX_GHOST_BYTES)),
+        ("editSuggestionLines", number(code::ghost::MAX_GHOST_LINES)),
         ("completionItems", number(completion::MAX_ITEMS)),
         ("completionTransformItems", number(completion::MAX_SENT)),
         ("completionReplyBytes", number(completion::MAX_REPLY)),
@@ -204,6 +209,8 @@ fn limits() -> Json {
             "completionTriggerCharacters",
             number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
         ),
+        ("hoverBytes", number(crate::app::lsp::hover::MARKUP_BYTES)),
+        ("hoverMs", number(language::TIMEOUT_MS)),
         ("formatMs", number(formatting::TIMEOUT.as_millis() as usize)),
         (
             "formatOnSaveMs",
@@ -236,7 +243,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(47.0)),
+        ("revision", Json::Number(49.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -253,12 +260,21 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     .chain(NOTIFICATIONS.iter().map(|p| p.0)),
             ),
         ),
-        ("requests", names(REQUESTS.iter().map(|p| p.0))),
+        (
+            "requests",
+            names(
+                REQUESTS
+                    .iter()
+                    .map(|p| p.0)
+                    .chain(ICON_REQUESTS.iter().map(|p| p.0)),
+            ),
+        ),
         (
             "events",
             names([
                 "winc/initialize",
                 "winc/settingsChanged",
+                "winc/appearanceChanged",
                 "winc/workspaceChanged",
                 "winc/foldersChanged",
                 "winc/filesChanged",
@@ -272,6 +288,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/pageResized",
                 "winc/click",
                 "winc/activate",
+                "winc/selectionMenu",
+                "winc/nodeMenu",
                 "winc/focused",
                 "winc/scrolled",
                 "winc/input",
@@ -296,6 +314,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/terminalExited",
                 "winc/ghostTextAccepted",
                 "winc/ghostTextDismissed",
+                "winc/editSuggestionAccepted",
+                "winc/editSuggestionDismissed",
                 "$/cancelRequest",
                 "winc/saveFinished",
                 "winc/releaseView",
@@ -315,6 +335,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/canvasFrame",
                 "winc/completion",
                 "winc/format",
+                "winc/hover",
             ]),
         ),
         (
@@ -328,7 +349,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "documentView",
                     "id version formats features maxTileRequests height tools layoutRevision",
                 ),
-                ("canvas", "id version formats height hover label"),
+                ("canvas", "id version formats height hover edit label"),
                 ("heading", "id text"),
                 ("text", "id text muted spans mono tone"),
                 ("separator", "id bleed"),
@@ -338,7 +359,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "code",
-                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip",
+                    "id text language editable label disabled tooltip action action.id action.icon action.tooltip document document.path document.skipLines document.ignoreCodes document.python",
                 ),
                 ("link", "id text url"),
                 ("list", "id items ordered"),
@@ -350,7 +371,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("checkbox", "id label tooltip disabled value toggle"),
                 (
                     "select",
-                    "id label tooltip disabled kind options options.label options.group value compact icon opens",
+                    "id label tooltip disabled kind options options.label options.group options.note value compact icon opens",
                 ),
                 (
                     "slider",
@@ -371,7 +392,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float scroll menu menu.id menu.title menu.icon menu.disabled",
                 ),
                 (
                     "tabs",
@@ -379,7 +400,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "tree",
-                    "id selected items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
+                    "id selected scrollX items items.id items.text items.spans items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items items.menu menus menus.id menus.title menus.icon menus.disabled",
                 ),
             ]),
         ),
@@ -414,13 +435,18 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/pageMoved", "page tab path remote width height"),
                 (
                     "winc/click",
-                    "tab id item url version view snapshot position",
+                    "page tab id item url version view snapshot position modifiers",
                 ),
                 ("winc/activate", "page tab id version"),
+                ("winc/selectionMenu", "page tab id text node"),
+                ("winc/nodeMenu", "page tab id item entry version"),
                 ("winc/submit", "tab version"),
                 ("winc/key", "page tab id key"),
                 ("winc/paste", "page tab id mime data"),
-                ("winc/drop", "page tab id paths"),
+                (
+                    "winc/drop",
+                    "page tab id paths folders remote.host remote.path remoteFolders.host remoteFolders.path",
+                ),
                 ("winc/chooseFile", "title extensions multiple paths"),
                 (
                     "winc/applyEdit",
@@ -430,8 +456,9 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/setSelection",
                     "document revision selections.start selections.end selections.reversed applied",
                 ),
+                ("winc/scrollEditor", "document line place applied"),
                 ("winc/input", "tab version"),
-                ("winc/change", "tab item version"),
+                ("winc/change", "page tab id property value item version"),
                 ("winc/viewLayout", "view snapshot page tab id input"),
                 (
                     "winc/viewTile",
@@ -446,7 +473,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/releaseView", "view snapshot"),
                 (
                     "winc/canvasFrame",
-                    "page tab id width height scale format target initial events unchanged",
+                    "page tab id width height scale format target initial events events.command events.text unchanged clipboard",
                 ),
                 ("winc/redrawCanvas", "page tab id"),
                 (
@@ -457,15 +484,25 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/format",
                     "document revision language options options.tabSize options.insertSpaces range range.start range.end edits edits.start edits.end edits.text",
                 ),
+                (
+                    "winc/hover",
+                    "document revision position contents contents.kind contents.value",
+                ),
                 ("$/cancelRequest", "id"),
-                ("winc/render", "tab width"),
+                (
+                    "winc/render",
+                    "tab width selectionMenu selectionMenu.id selectionMenu.text",
+                ),
                 ("winc/update", "tab width"),
                 ("winc/focus", "page tab id at"),
-                ("winc/reveal", "page tab id"),
+                ("winc/reveal", "page tab id place"),
                 ("winc/focused", "page tab id"),
-                ("winc/scrolled", "page tab nearEnd"),
+                (
+                    "winc/scrolled",
+                    "page tab nearEnd containers.id containers.nearEnd containers.atEnd",
+                ),
                 ("winc/setTitle", "tab"),
-                ("winc/setInput", "tab"),
+                ("winc/setInput", "tab insert"),
                 ("winc/notify", "level"),
                 ("winc/setStatus", "text tooltip align"),
                 (
@@ -478,7 +515,11 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/initialize",
-                    "protocol version capabilities plugin locale window settings workspace folders",
+                    "protocol version capabilities plugin locale window settings workspace folders appearance",
+                ),
+                (
+                    "winc/appearanceChanged",
+                    "dark colors font.family font.weight font.size font.lineHeight uiFont.size page.lineHeight page.codeSize page.codeLine",
                 ),
                 ("winc/pageResized", "page tab width height"),
                 (
@@ -512,11 +553,12 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/getSecret", "key value"),
                 ("winc/showTerminal", "id"),
                 ("winc/closeTerminal", "id"),
-                ("winc/lspServers", "document servers.name servers.encoding"),
+                (language::SERVERS, "document servers.name servers.encoding"),
                 (
-                    "winc/lspRequest",
+                    language::REQUEST,
                     "document revision method params server result encoding",
                 ),
+                (language::RESTART, "document restarted"),
                 ("winc/runCommand", "command ran"),
                 ("winc/sendKeys", "keys"),
                 (
@@ -526,7 +568,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
-                ("winc/openTerminal", "cwd env title show save id"),
+                (terminals::OPEN, "cwd env title icon show managed save id"),
                 (
                     "winc/terminalOutput",
                     "limit output truncated exitStatus exitStatus.code exitStatus.signal",
@@ -554,8 +596,14 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/revert",
                     "page tab path remote version view snapshot content",
                 ),
-                ("winc/readFile", "offset length tab staged unsaved"),
-                ("winc/writeFile", "offset length saveToken"),
+                (
+                    "winc/readFile",
+                    "offset length range tab staged unsaved changed",
+                ),
+                (
+                    "winc/writeFile",
+                    "offset length saveToken edits edits.offset edits.length edits.base64",
+                ),
                 ("winc/keepChanges", "paths"),
                 ("winc/rejectChanges", "paths"),
                 (
@@ -575,8 +623,24 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/ghostTextDismissed",
                     "document position.line position.column reason",
                 ),
-                ("winc/openFile", "view line column"),
+                (
+                    "winc/setEditSuggestion",
+                    "document revision range.start range.end text",
+                ),
+                (
+                    "winc/editSuggestionAccepted",
+                    "document position.line position.column",
+                ),
+                (
+                    "winc/editSuggestionDismissed",
+                    "document position.line position.column reason",
+                ),
+                ("winc/openFile", "view line column readOnly origin beside"),
                 ("winc/openFolder", "path remote newWindow"),
+                ("winc/showPage", "page focus"),
+                ("winc/getPageSelection", "page tab text node"),
+                ("winc/getCommitMessage", "message"),
+                ("winc/setCommitMessage", "message applied"),
                 ("winc/worktreeCreated", "worktree repository branch"),
             ]),
         ),

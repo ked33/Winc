@@ -280,6 +280,7 @@ impl App {
             Some(crate::app::AuxTab::Outline) => {
                 self.focus == Focus::Outline && self.outline_docked()
             }
+            Some(crate::app::AuxTab::OpenEditors) => false,
             Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
                 self.focus == Focus::Debug
             }
@@ -293,22 +294,6 @@ impl App {
         }
         self.terminal.dock_mut(dock).open = open;
         if open {
-            // 打开时各栏正在看的标签就在眼前，它们的未读点不需要保留。
-            let t = &mut self.terminal;
-            if t.dock_visible(dock) {
-                if selected && let Some(tab) = t.tab_mut() {
-                    tab.mark_seen();
-                }
-                for (at, group) in t.groups.iter_mut().enumerate() {
-                    if at != t.group_at
-                        && group.dock == dock
-                        && group.editor.is_none()
-                        && let Some(tab) = group.tabs.get_mut(group.active)
-                    {
-                        tab.mark_seen();
-                    }
-                }
-            }
             if selected {
                 self.drop_other_tab_state();
             }
@@ -496,6 +481,7 @@ impl App {
         match self.shown_aux_tab_in(dock) {
             Some(crate::app::AuxTab::Result(_)) => self.set_focus(Focus::SearchDock),
             Some(crate::app::AuxTab::Outline) => self.set_focus(Focus::Outline),
+            Some(crate::app::AuxTab::OpenEditors) => self.set_focus(Focus::Editor),
             Some(crate::app::AuxTab::Page(_)) => self.set_focus(Focus::DockPage),
             Some(crate::app::AuxTab::Debug | crate::app::AuxTab::Problems) => {
                 self.set_focus(Focus::Debug);

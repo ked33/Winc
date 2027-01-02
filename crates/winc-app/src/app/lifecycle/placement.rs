@@ -161,6 +161,7 @@ pub(super) fn place_settings(
             height: fitted.height,
             scale: s_scale,
             maximized: false,
+            fullscreen: false,
         };
         return (
             Some(frame),
@@ -424,6 +425,7 @@ impl App {
             height: size.height,
             scale,
             maximized: false,
+            fullscreen: false,
         });
     }
 
@@ -471,6 +473,7 @@ impl App {
         }
         let window = self.window.handle.as_ref()?;
         let maximized = window.is_maximized();
+        let fullscreen = window.fullscreen().is_some();
         // 全屏期间关闭窗口时，仍保存临时还原前的最大化状态。
         #[cfg(windows)]
         let effective_maximized = maximized || self.window.fullscreen_was_maximized;
@@ -478,13 +481,14 @@ impl App {
         let effective_maximized = maximized;
         let frame = match self.window.frame {
             Some(frame) => frame,
-            // 窗口初始即为最大化且尚未记录正常大小时，仍需保存最大化状态。
-            None if effective_maximized => WindowFrame {
+            // 窗口初始即为最大化或全屏且尚未记录正常大小时，仍需保存状态。
+            None if effective_maximized || fullscreen => WindowFrame {
                 position: None,
                 width: DEFAULT_WIDTH,
                 height: DEFAULT_HEIGHT,
                 scale: window.scale_factor(),
-                maximized: true,
+                maximized: effective_maximized,
+                fullscreen,
             },
             None => return None,
         };
@@ -500,6 +504,7 @@ impl App {
         };
         Some(WindowFrame {
             maximized: effective_maximized,
+            fullscreen,
             ..frame
         })
     }
@@ -570,6 +575,10 @@ impl App {
 
     /// 建窗口时沿用的大小和位置：开着目录时先用该目录记下的，再用最后关闭的窗口的。
     pub(in crate::app) fn saved_window_frame(&self) -> Option<WindowFrame> {
+        // 同一会话重建宿主时沿用最近的位置，启动时的恢复偏好不影响它。
+        if self.window.destroyed && self.window.frame.is_some() {
+            return self.window.frame;
+        }
         // 测量时窗口大小必须固定，测量结果才可比较。
         if self.config.restore_window == Some(false) || self.frame.bench.silent() {
             return None;

@@ -227,17 +227,29 @@ fn normalize_posix(path: &str) -> String {
     }
 }
 
+/// 将主机原生的绝对路径换成相对于同一主机上目录的路径，分隔符统一为 `/`。
+pub(in crate::app::plugins) fn relative_to_folder(folder: &Path, path: &str) -> Option<String> {
+    let Some(at) = winc_backend::locate(folder) else {
+        let relative = fs::strip_root_relative(Path::new(path), folder)?;
+        return Some(relative_slash(&relative));
+    };
+    let wire;
+    let path = if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
+        wire = winc_backend::host_path::from_windows_text(path)?;
+        std::str::from_utf8(&wire).ok()?
+    } else {
+        path
+    };
+    strip_posix_prefix(path, std::str::from_utf8(&at.path).ok()?)
+}
+
 fn strip_posix_prefix(path: &str, root: &str) -> Option<String> {
     let root = root.trim_end_matches('/');
     if path == root {
         return Some(".".to_owned());
     }
-    if root.is_empty() {
-        return path.strip_prefix('/').map(str::to_owned);
-    }
-    path.strip_prefix(root)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .map(str::to_owned)
+    let suffix = path.strip_prefix(root)?.strip_prefix('/')?;
+    Some(suffix.trim_start_matches('/').to_owned())
 }
 
 fn relative_slash(rel: &Path) -> String {
@@ -249,7 +261,8 @@ fn relative_slash(rel: &Path) -> String {
     }
 }
 
-fn native_path(path: &Path) -> Option<String> {
+/// 返回文件所在主机的原生路径，无法无损表示为文字时返回 `None`。
+pub(in crate::app) fn native_path(path: &Path) -> Option<String> {
     if let Some(at) = winc_backend::locate(path) {
         if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
             return winc_backend::host_path::windows_text(&at.path);

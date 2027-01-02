@@ -13,11 +13,14 @@ use super::issue::{
     Expected, Issue, Reason, Report, optional_bool, optional_choice, required, text_field,
     unknown_keys,
 };
-use super::keys::{COMPLETION_FIELDS, FORMATTING_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES};
+use super::keys::{
+    COMPLETION_FIELDS, FORMATTING_FIELDS, HOVER_FIELDS, MAIN_FIELDS, PAGE_FIELDS, PAGE_PLACES,
+};
 use super::scope::Scope;
 use super::snippets::split_owned;
 use super::{
-    ContextVariable, KeybindingTarget, Platform, Platforms, Plugin, Reference, references, written,
+    ContextVariable, KeybindingTarget, Platform, Platforms, Plugin, Reference, When, references,
+    written,
 };
 
 pub use binaries::{Arch, Binary, BinaryEntry};
@@ -55,6 +58,9 @@ pub struct MainProcess {
     pub completion: Option<CompletionSpec>,
     /// 进程格式化文档的声明，没有声明时为 `None`。
     pub formatting: Option<FormattingSpec>,
+    /// 由进程转换语言服务器说明的文档语言标识，`*` 表示所有语言。进程还须跟踪这些文档，没有声明
+    /// 时为空。
+    pub hover: Vec<String>,
     /// 编辑器新建工作树后是否启动进程来通知它。
     pub worktrees: bool,
     /// 同一插件在其他窗口发来消息时是否启动进程来接收。
@@ -99,10 +105,14 @@ pub struct Page {
     /// 由这个页面打开的文件的文件名模式，`*` 匹配任意多个字符，`?` 匹配一个字符。为空时页面
     /// 不打开文件。
     pub opens: Vec<String>,
+    /// 是否只在“打开方式”中列出，而不作为 `opens` 所匹配文件的默认打开方式。
+    pub open_with_only: bool,
     /// 作为源文档的预览时使用的条件。
     pub preview: Option<Preview>,
     /// 是否显示在侧栏。
     pub sidebar: bool,
+    /// 侧栏页面显示图标的条件：项目中存在其中之一的路径，`None` 时总是显示。
+    pub project_files: Option<Vec<String>>,
     /// 是否作为收缩栏显示在文件视图底部。
     pub section: bool,
     /// 是否显示在编辑区右边的面板。
@@ -162,6 +172,9 @@ impl MainProcess {
                 let mut rules = Vec::new();
                 if !page.opens.is_empty() {
                     rules.push(("opens", patterns(&page.opens)));
+                    if page.open_with_only {
+                        rules.push(("openWithOnly", Json::Bool(true)));
+                    }
                 }
                 if let Some(preview) = &page.preview {
                     rules.push((
@@ -200,6 +213,12 @@ impl MainProcess {
             fields.push((
                 "formatting",
                 Json::object([("languages", patterns(&formatting.languages))]),
+            ));
+        }
+        if !self.hover.is_empty() {
+            fields.push((
+                "hover",
+                Json::object([("languages", patterns(&self.hover))]),
             ));
         }
         if self.worktrees {
@@ -271,21 +290,25 @@ impl MainProcess {
         let binaries = binaries::read(item, platforms, notes).map_err(|i| i.at("binaries"))?;
         let completion = read_completion(item, notes).map_err(|i| i.at("completion"))?;
         let formatting = read_formatting(item, notes).map_err(|i| i.at("formatting"))?;
+        let hover = read_language_section(item, "hover", HOVER_FIELDS, notes)
+            .map_err(|i| i.at("hover"))?
+            .map_or_else(Vec::new, |(_, languages)| languages);
         let worktrees = optional_bool(item, "worktrees")?.unwrap_or_default();
         let messages = optional_bool(item, "messages")?.unwrap_or_default();
-        if let Some(spec) = &completion
-            && (!documents.is_empty() || document_patterns.is_empty())
-            && !documents.iter().any(|lang| lang == "*")
-            && let Some((index, missing)) = spec
-                .languages
-                .iter()
-                .enumerate()
-                .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
-        {
-            return Err(Issue::from(Reason::BadLanguage(missing.clone()))
-                .index(index)
-                .at("languages")
-                .at("completion"));
+        let completes = (completion.as_ref()).map_or(&[][..], |spec| spec.languages.as_slice());
+        for (key, languages) in [("completion", completes), ("hover", &hover)] {
+            if (!documents.is_empty() || document_patterns.is_empty())
+                && !documents.iter().any(|lang| lang == "*")
+                && let Some((index, missing)) = languages
+                    .iter()
+                    .enumerate()
+                    .find(|(_, lang)| !documents.iter().any(|tracked| tracked == *lang))
+            {
+                return Err(Issue::from(Reason::BadLanguage(missing.clone()))
+                    .index(index)
+                    .at("languages")
+                    .at(key));
+            }
         }
         Ok(Self {
             command,
@@ -297,6 +320,7 @@ impl MainProcess {
             binaries,
             completion,
             formatting,
+            hover,
             worktrees,
             messages,
         })
@@ -666,13 +690,27 @@ impl Page {
         if (sidebar || section || panel || dock || preview.is_some()) && !opens.is_empty() {
             return Err(Issue::from(Reason::Exclusive("where")).at("opens"));
         }
+        let open_with_only = optional_bool(item, "openWithOnly")? == Some(true);
+        if open_with_only && opens.is_empty() {
+            return Err(Issue::from(Reason::Requires("opens")).at("openWithOnly"));
+        }
+        let project_files = When::parse_project_files(item, notes)?;
+        if project_files.is_some() && !sidebar {
+            let reason = match place {
+                Some(_) => Reason::Exclusive("where"),
+                None => Reason::Requires("where"),
+            };
+            return Err(Issue::from(reason).at("when"));
+        }
         let icon = (item.get("icon").map(button_icon).transpose()).map_err(|i| i.at("icon"))?;
         Ok(Self {
             id,
             title,
             opens,
+            open_with_only,
             preview,
             sidebar,
+            project_files,
             section,
             panel,
             dock,

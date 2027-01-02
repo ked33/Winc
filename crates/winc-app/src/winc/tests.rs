@@ -40,7 +40,10 @@ impl Winc {
         &mut self,
         targets: &[Target],
     ) -> Result<WindowKey, Option<PathBuf>> {
-        self.window_for(targets)
+        let mut targets = targets.to_vec();
+        let (first, _) = Self::split_folders(&mut targets);
+        let folder = first.map(|i| targets.remove(i).path);
+        self.window_for(folder, targets.first().map(|target| target.path.as_path()))
     }
 
     /// 测试用：记下其他窗口开着的目录。

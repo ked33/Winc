@@ -2,8 +2,13 @@
 //
 // - Linked issue: a pull request that closes no issue ("Fixes #123" in the description, or an issue
 //   linked under Development) becomes a draft at once.
-// - A pull request this script made a draft is marked ready again once the issue is linked. One
-//   that its author marks ready before that becomes a draft again.
+// - AI co-authors: a pull request with any non-merge commit crediting an AI tool, model, or bot in
+//   a `Co-Authored-By:` trailer becomes a draft at once.
+// - AI disclosure: a pull request whose description keeps the `## AI assistance` section or
+//   indicates AI assistance without both `AI Model` and `AI Harness` filled in becomes a draft at
+//   once.
+// - A pull request this script made a draft is marked ready again once all three are met. One that
+//   its author marks ready before that becomes a draft again.
 // - A draft is closed 7 days after it became a draft or was reopened, whoever made it a draft.
 //
 // Pull requests by owners, maintainers, and bots, pull requests manually marked ready or reopened
@@ -11,6 +16,7 @@
 // requests. Run by the drafts job of pull-requests.yml.
 
 const { createPrivilegeChecker } = require("./maintainers.js");
+const { findAiCoAuthors, checkAiDisclosure } = require("./ai-policy.js");
 
 module.exports = async ({ github, context, core }) => {
   if (!process.env.DRAFTS_TOKEN) {
@@ -50,9 +56,12 @@ module.exports = async ({ github, context, core }) => {
       pullRequests(states: OPEN, baseRefName: "dev", first: 50, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id number isDraft createdAt authorAssociation
+          id number isDraft createdAt body authorAssociation
           author { login __typename }
           closingIssuesReferences(first: 1) { totalCount }
+          allCommits: commits(first: 100) {
+            nodes { commit { message parents(first: 2) { totalCount } } }
+          }
           timelineItems(itemTypes: [CONVERT_TO_DRAFT_EVENT, REOPENED_EVENT], last: 1) {
             nodes {
               ... on ConvertToDraftEvent { createdAt }
@@ -87,15 +96,30 @@ module.exports = async ({ github, context, core }) => {
     if (previous) await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
     else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
   };
-  const waiting = (linked) => [
-    MARKER,
-    WAITING,
-    "Thank you for your contribution. This pull request is a draft, and drafts are not reviewed, until this is done:",
-    "",
-    `- [${linked ? "x" : " "}] Link the issue it resolves: write \`Fixes #123\` in the description, or link the issue under Development. If there is no issue yet, open one first.`,
-    "",
-    `It is marked ready for review once it is done. A draft is closed ${DRAFT_DAYS} days after it became a draft or was reopened. See [Pull Request Review](${guide}).`,
-  ].join("\n");
+  const waiting = ({ linked, noAiCoAuthor, aiDisclosureOk }) => {
+    const items = [
+      `- [${linked ? "x" : " "}] Link the issue it resolves: write \`Fixes #123\` in the description, or link the issue under Development. If there is no issue yet, open one first.`,
+    ];
+    if (!noAiCoAuthor) {
+      items.push(
+        "- [ ] Remove AI `Co-Authored-By:` trailers from commit messages (reword with `git rebase -i` and force-push; AI tools cannot be listed as commit co-authors).",
+      );
+    }
+    if (!aiDisclosureOk) {
+      items.push(
+        "- [ ] Fill in both `AI Model` (include the specific version and thinking/reasoning effort, e.g. `Gemini 4 Carbon (High)`) and `AI Harness` under `## AI assistance` in the pull request description (or delete the section if no AI assistance was used).",
+      );
+    }
+    return [
+      MARKER,
+      WAITING,
+      "Thank you for your contribution. This pull request is a draft, and drafts are not reviewed, until all of the following are done:",
+      "",
+      ...items,
+      "",
+      `It is marked ready for review once all of them are done. A draft is closed ${DRAFT_DAYS} days after it became a draft or was reopened. See [Pull Request Review](${guide}).`,
+    ].join("\n");
+  };
 
   const failed = [];
   for (const pr of pulls) {
@@ -105,9 +129,15 @@ module.exports = async ({ github, context, core }) => {
         continue;
       }
       const linked = pr.closingIssuesReferences.totalCount > 0;
+      const noAiCoAuthor = (pr.allCommits?.nodes ?? []).every(
+        ({ commit }) =>
+          commit.parents.totalCount > 1 || findAiCoAuthors(commit.message).length === 0,
+      );
+      const aiDisclosureOk = checkAiDisclosure(pr.body).ok;
+      const status = { linked, noAiCoAuthor, aiDisclosureOk };
 
       if (!pr.isDraft) {
-        if (linked) continue;
+        if (linked && noAiCoAuthor && aiDisclosureOk) continue;
         // Respect a maintainer who manually marked the pull request ready for review or reopened it.
         const actor = pr.manualOverride.nodes[0]?.actor?.login;
         if (actor && (await isPrivileged(actor))) {
@@ -122,7 +152,7 @@ module.exports = async ({ github, context, core }) => {
           continue;
         }
         await stage("convertPullRequestToDraft", pr.id);
-        await say(pr.number, await botComment(pr.number), waiting(linked));
+        await say(pr.number, await botComment(pr.number), waiting(status));
         core.info(`#${pr.number}: made a draft.`);
         continue;
       }
@@ -130,13 +160,13 @@ module.exports = async ({ github, context, core }) => {
       const previous = await botComment(pr.number);
       const ours = previous?.body.includes(WAITING);
       if (ours) {
-        if (linked) {
+        if (linked && noAiCoAuthor && aiDisclosureOk) {
           await stage("markPullRequestReadyForReview", pr.id);
           await say(pr.number, previous, `${MARKER}\nThank you! This pull request is now ready for review.`);
           core.info(`#${pr.number}: marked ready for review.`);
           continue;
         }
-        await say(pr.number, previous, waiting(linked));
+        await say(pr.number, previous, waiting(status));
       }
 
       const since = Date.parse(pr.timelineItems.nodes[0]?.createdAt ?? pr.createdAt);

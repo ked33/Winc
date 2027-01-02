@@ -61,7 +61,10 @@ fn preview_and_syntax_slots_inherit_the_saved_base_but_can_override_it() {
     assert_eq!(ColorKey::MarkdownH1.get(&palette), custom);
     assert_eq!(palette.markdown_colors().code_block, custom.alpha(0.04));
     assert_eq!(palette.markdown_bg(), palette.editor_bg);
-    assert_eq!(palette.token(winc_syntax::TokenKind::Type), custom);
+    assert_eq!(
+        palette.token(winc_syntax::TokenKind::Type, winc_syntax::TokenScope::PLAIN),
+        custom
+    );
 
     let override_color = Color::hex(0xe0356a);
     ColorKey::MarkdownH1.set(&mut palette, override_color);
@@ -73,8 +76,17 @@ fn preview_and_syntax_slots_inherit_the_saved_base_but_can_override_it() {
     assert_eq!(palette.markdown_bg(), override_color);
     assert_ne!(palette.editor_bg, override_color);
     assert_eq!(ColorKey::MermaidLabelBg.get(&palette), override_color);
-    assert_eq!(palette.token(winc_syntax::TokenKind::Type), override_color);
-    assert_eq!(palette.token(winc_syntax::TokenKind::Builtin), custom);
+    assert_eq!(
+        palette.token(winc_syntax::TokenKind::Type, winc_syntax::TokenScope::PLAIN),
+        override_color
+    );
+    assert_eq!(
+        palette.token(
+            winc_syntax::TokenKind::Builtin,
+            winc_syntax::TokenScope::PLAIN
+        ),
+        custom
+    );
     assert_eq!(palette.file_icon("main.rs").1, override_color);
     assert_eq!(
         palette.language_icon(winc_syntax::find("rust").unwrap()).1,

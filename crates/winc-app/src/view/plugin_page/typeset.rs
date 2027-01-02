@@ -91,7 +91,7 @@ pub(super) fn lay(
             refs.insert(image.url.as_str(), path);
         }
     }
-    let token = |kind| p.token(kind);
+    let token = |kind, scope| p.token(kind, scope);
     memo.limit_image_edge(crate::app::plugins::pages::MAX_BOX);
     let mut cx = Cx {
         frame: measure.frame,
@@ -157,7 +157,7 @@ pub(super) fn draw(
     (laid, y): (&TypesetRow, f32),
     images: &HashMap<ImageId, MediaSource>,
 ) {
-    let (area, doc, page) = (paint.area, paint.doc, paint.base);
+    let (area, page) = (paint.area, paint.base);
     let left = paint.left + row.x;
     // 横排的容器中各行并排，内容裁剪到自己的宽度，两侧留出字形伸出的余量。
     let clip = Rect::new(left - 2.0, area.y, row.w + 4.0, area.h).intersect(area);
@@ -227,21 +227,10 @@ pub(super) fn draw(
                     super::super::dialog::focus_outline(frame, ring, RADIUS_ROW, accent, clip);
                 }
                 let hit = match url.strip_prefix(DETAILS) {
-                    Some(_) => PageHit {
-                        stamp: paint.stamp,
-                        doc,
-                        id: Arc::clone(url),
-                        url: None,
-                        kind: HitKind::Details(laid.scope),
-                        tip: None,
-                    },
+                    Some(_) => paint.hit(url.clone(), HitKind::Details(laid.scope)),
                     None => PageHit {
-                        stamp: paint.stamp,
-                        doc,
-                        id: empty_id(),
-                        url: Some(Arc::clone(url)),
-                        kind: HitKind::Link,
-                        tip: None,
+                        url: Some(url.clone()),
+                        ..paint.hit(empty_id(), HitKind::Link)
                     },
                 };
                 app.hits.plugin_page.push((visible, hit));

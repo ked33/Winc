@@ -102,7 +102,7 @@ impl App {
         let plugin = (!page.detached()).then(|| page.plugin.clone());
         if let Some(id) = info.id {
             let value = value.map_or(Json::Null, |at| Json::Number(f64::from(at)));
-            self.queue_page_selection(doc, id, value);
+            self.queue_page_selection(doc, id, Some(value));
             if let Some(plugin) = plugin {
                 self.code_interacted(&plugin);
             }

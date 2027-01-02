@@ -87,7 +87,7 @@ fn an_explicit_launch_file_loads_its_parent_without_restoring_old_tabs() {
         ..Default::default()
     });
 
-    app.load_at_launch(opened.jumps);
+    app.load_at_launch(opened.jumps, None);
     app.open_file_parents_at_launch(&args.targets);
     assert!(app.editor.workspace.is_none());
     // 模拟建窗口时的恢复顺序：显式打开的文件不带回父目录旧终端与运行配置选择。
@@ -430,7 +430,7 @@ fn command_line_positions_reveal_the_target_after_layout() {
         app.state
             .set_place(&path, |place| place.text = Some((2, 1, 120)));
         app.restore_text_places();
-        app.load_at_launch(opened.jumps);
+        app.load_at_launch(opened.jumps, None);
         app.prepare_frame();
         paint(&mut app);
         let doc = app.editor.active().unwrap();
@@ -529,6 +529,29 @@ fn a_jump_waits_for_its_tab_and_is_dropped_when_the_tab_closes() {
     assert!(app.disk.loads.then.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 读取期间排除第一处匹配后，下一处复用了原序号，旧跳转不能再选中已排除的文字。
+#[test]
+fn removing_a_search_hit_cancels_its_pending_jump() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hits.txt");
+    std::fs::write(&path, "hit hit").unwrap();
+    let mut app = app_with(dir.path(), false);
+    app.show_global_search(false, None);
+    app.panels.global.query.set_text("hit");
+    app.run_global_search();
+    finish_search(&mut app);
+
+    let load = open_unloaded(&mut app, &path);
+    app.click_result(1, false);
+    app.dismiss_row(1);
+    deliver(&mut app, load);
+    assert_eq!(app.editor.active().unwrap().selection, Selection::point(0));
+    assert!(app.result_match().is_none());
+
+    app.click_result(1, false);
+    assert_eq!(app.result_match(), Some(Selection::new(4, 7)));
 }
 
 #[test]

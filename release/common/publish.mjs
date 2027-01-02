@@ -177,6 +177,23 @@ async function main() {
   if (unexpected.length) {
     throw new Error(`draft contains assets outside this build; remove or reconcile them before retrying: ${unexpected.map(({ name }) => name).join(", ")}`);
   }
+  let needsManualTarget = false;
+  const upsertDraft = (method, endpoint, payload) => {
+    try {
+      return JSON.parse(gh(["api", "--method", method, endpoint, "--input", "-"], JSON.stringify(payload)));
+    } catch (error) {
+      const detail = `${error.message ?? ""}\n${error.stderr ?? ""}`;
+      if (untaggedMain && payload.target_commitish && /403|Resource not accessible by integration/i.test(detail)) {
+        // GITHUB_TOKEN cannot set `target_commitish` when the commit modifies `.github/workflows/*`.
+        // Retry without `target_commitish` so all verified assets and checksums still land in the draft.
+        const { target_commitish: _omitted, ...fallback } = payload;
+        needsManualTarget = true;
+        console.warn(`::warning::GITHUB_TOKEN could not set target_commitish=${sha} (likely workflow changes). Verify the draft Target is set to main (${sha.slice(0, 12)}) before publishing.`);
+        return JSON.parse(gh(["api", "--method", method, endpoint, "--input", "-"], JSON.stringify(fallback)));
+      }
+      throw error;
+    }
+  };
   if (!release) {
     // On `refs/heads/main`, the Git tag does not exist yet: setting `target_commitish` to the
     // immutable commit SHA keeps the release in Draft without publishing a tag, and GitHub creates
@@ -186,15 +203,20 @@ async function main() {
       prerelease: version.includes("-"), body: releaseNotes(version, { tag, repository }),
       ...(untaggedMain ? { target_commitish: sha } : {}),
     };
-    release = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify(body)));
+    release = upsertDraft("POST", `repos/${repository}/releases`, body);
   } else if (untaggedMain) {
-    // Keep target_commitish pinned to this verified commit, and populate default download notes if
-    // the maintainer created an empty draft manually (e.g. to upload locally signed macOS DMGs).
-    const patch = {
-      target_commitish: sha,
-      ...(!release.body?.trim() ? { body: releaseNotes(version, { tag, repository }) } : {}),
-    };
-    release = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${release.id}`, "--input", "-"], JSON.stringify(patch)));
+    // Only PATCH when needed; always include `tag_name` because PATCHing an untagged draft without
+    // it resets `tag_name` to `untagged-<hash>`.
+    const needsTarget = release.target_commitish !== sha;
+    const needsBody = !release.body?.trim();
+    if (needsTarget || needsBody) {
+      const patch = {
+        tag_name: tag,
+        ...(needsTarget ? { target_commitish: sha } : {}),
+        ...(needsBody ? { body: releaseNotes(version, { tag, repository }) } : {}),
+      };
+      release = upsertDraft("PATCH", `repos/${repository}/releases/${release.id}`, patch);
+    }
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", repository, "--clobber"]);
   if (publish) {
@@ -217,7 +239,10 @@ async function main() {
   }
   console.log(`${publish ? "Nightly prerelease published" : "Draft release ready"}: ${release.html_url}`);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${publish ? "Nightly prerelease" : "Draft release"}: ${release.html_url}\n\nBuilt from ${sha}; uploaded ${files.length} files.\n`);
+    const warning = needsManualTarget
+      ? `\n\n> **Action required before publishing**: \`GITHUB_TOKEN\` could not set \`target_commitish\` (commit touched \`.github/workflows/\`). Confirm the draft's **Target** is set to \`main\` (\`${sha.slice(0, 12)}\`) before clicking Publish.\n`
+      : "";
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${publish ? "Nightly prerelease" : "Draft release"}: ${release.html_url}\n\nBuilt from ${sha}; uploaded ${files.length} files.${warning}\n`);
   }
 }
 

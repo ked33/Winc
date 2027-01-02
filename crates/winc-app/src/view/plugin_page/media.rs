@@ -90,8 +90,8 @@ pub(super) fn draw(
         }
     }
     app.hits
-        .page_media
-        .push((clip, paint.doc, media.source.clone()));
+        .page_contexts
+        .push((clip, paint.doc, PageContext::Image(media.source.clone())));
     if !media.hotspots.is_empty() {
         let index = app.hits.page_images.len();
         app.hits
@@ -101,17 +101,9 @@ pub(super) fn draw(
                 scale,
                 spots: media.hotspots.clone(),
             });
-        app.hits.plugin_page.push((
-            clip,
-            PageHit {
-                stamp: paint.stamp,
-                doc: paint.doc,
-                id: empty_id(),
-                url: None,
-                kind: HitKind::Image(index),
-                tip: None,
-            },
-        ));
+        app.hits
+            .plugin_page
+            .push((clip, paint.hit(empty_id(), HitKind::Image(index))));
     }
     true
 }
@@ -168,17 +160,16 @@ fn strip(
     let p = &app.palette;
     let clip = paint.area.intersect(bar);
     let enabled = anim.frames.len() > 1;
-    let hit = |button, tip: &Arc<str>| PageHit {
-        stamp: paint.stamp,
-        doc: paint.doc,
-        id: key.clone(),
-        url: None,
-        kind: if enabled {
+    let hit = |paint: &RowPaint, button, tip: &Arc<str>| {
+        let kind = if enabled {
             HitKind::Anim(button)
         } else {
             HitKind::Inert
-        },
-        tip: Some(Arc::clone(tip)),
+        };
+        PageHit {
+            tip: Some(tip.clone()),
+            ..paint.hit(key.clone(), kind)
+        }
     };
     if paint.focused(key) {
         super::super::dialog::focus_outline(
@@ -238,7 +229,7 @@ fn strip(
         }
         app.hits
             .plugin_page
-            .push((rect.intersect(clip), hit(button, tip)));
+            .push((rect.intersect(clip), hit(paint, button, tip)));
         x += width;
     }
     let count = anim.frames.len();
@@ -278,5 +269,5 @@ fn strip(
     );
     app.hits
         .plugin_page
-        .push((track.intersect(clip), hit(AnimButton::Scrub, label)));
+        .push((track.intersect(clip), hit(paint, AnimButton::Scrub, label)));
 }

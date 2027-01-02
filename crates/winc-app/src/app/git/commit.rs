@@ -46,6 +46,8 @@ mod message;
 mod press;
 mod staging;
 mod state;
+mod view_state;
+pub(crate) use view_state::ContextRow;
 
 use picks::FileSkips;
 use staging::{StageJob, StagePaths};
@@ -115,10 +117,10 @@ const CONTEXT_ROW: f32 = 24.0;
 ///
 /// 40 为「中止」两个字加左右各 8 像素的留白。
 const BANNER_ABORT_W: f32 = 40.0;
-/// 拆分按钮右边下拉箭头那一段的宽度（逻辑像素），与 `TOGGLE_W` 同宽：两个字符宽的图标。
+/// 提交菜单按钮的宽度（逻辑像素），与 `TOGGLE_W` 同宽。
 const BUTTON_MENU_W: f32 = 26.0;
 /// 并排的「提交」「提交并推送…」和下拉箭头之间的间隔（逻辑像素）。
-const PUSH_GAP: f32 = 4.0;
+pub(crate) const PUSH_GAP: f32 = 4.0;
 
 /// 「上一次提交」那一栏里「撤销」文字两侧的留白（逻辑像素），与悬停底色的圆角相当。
 const UNDO_PAD: f32 = 6.0;
@@ -148,8 +150,10 @@ const LIST_MIN: f32 = 72.0;
 pub(crate) struct CommitLabels {
     /// 「修改上次提交」：勾选框连同后面的文字。
     pub amend: f32,
-    /// 提交按钮上的文字，连同前面的对勾。
+    /// 不按 ⌥ 时提交按钮上的文字。用它判断能否并排放下推送按钮。
     pub button: f32,
+    /// 按住 ⌥ 时的备选文字，仅在没有并排推送按钮时使用。
+    pub alternate: Option<f32>,
     /// 「上一次提交」那一栏的「撤销」。
     pub undo: f32,
     /// 「提交并推送…」按钮上的文字。
@@ -594,12 +598,11 @@ pub enum CommitTarget {
     Sync,
     /// 提交卡片底行的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
     Generate,
-    /// 拆分按钮左边的「提交」。
+    /// 提交主按钮。
     Commit,
-    /// 拆分按钮右边的下拉箭头：弹「提交并推送」；卡片太窄、放不下勾选框时还有「修改上一次
-    /// 提交」。
+    /// 提交菜单。放不下并排按钮时在这里提供「提交并推送」。
     CommitMenu,
-    /// 提交卡片底行左边的「修改上次提交」勾选框和文字。
+    /// 提交信息上方的「修改上次提交」勾选框和文字。
     Amend,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
@@ -667,14 +670,16 @@ pub(crate) struct CommitParts {
     pub message: Rect,
     /// 框高过渡结束后提交信息区的外框；文字按它排版，过渡途中只绘制在 `message` 之内。
     pub message_settled: Rect,
-    /// 卡片底行左边的「修改上次提交」勾选框和文字；卡片太窄时收进按钮的菜单，为 `None`。
+    /// 提交信息上方的「修改上次提交」勾选框和文字。
     pub amend: Option<Rect>,
-    /// 拆分按钮左边的「提交」。
+    /// 提交主按钮。
     pub commit: Rect,
-    /// 拆分按钮右边的下拉箭头。
+    /// 提交菜单的下拉箭头。
     pub commit_menu: Rect,
     /// 下拉箭头左侧的「生成提交信息」；未开启「AI 生成提交信息」或底行空间不足时为 `None`。
     pub generate: Option<Rect>,
+    /// 底行供 `where: "gitCommit"` 插件按钮使用的区域；没有可见插件按钮时为空。
+    pub plugin_buttons: Rect,
     /// 与提交按钮并排的「提交并推送…」按钮；底行放不下、或者这时不能推送时为 `None`，推送在
     /// 下拉菜单中。
     pub push: Option<Rect>,
@@ -699,10 +704,16 @@ pub(crate) struct CommitParts {
 
 /// 后台交回来的结果。
 enum Outcome {
-    /// 提交完成：新提交的提交号，或者失败的原因。
-    ///
-    /// 第二项是提交的信息，第三项是在哪个仓库里提交的，第四项是成功以后是否继续推送。
-    Committed(Result<String, String>, String, PathBuf, bool),
+    /// 以发起时的视图和草稿范围接收结果，切换仓库后不能沿用新视图的推送设置。
+    Committed {
+        /// 首个实际提交的仓库和提交号，或者失败的原因。
+        result: Result<(PathBuf, String), String>,
+        message: String,
+        root: PathBuf,
+        view_id: u64,
+        shared: bool,
+        pushes: bool,
+    },
     /// 取到了上一次提交的信息（打开「修改上一次提交」时），第二项是在哪个仓库里取的。
     LastMessage(String, PathBuf),
     /// 取到了 `HEAD` 指向的提交（`HEAD` 变了以后），第二项是在哪个仓库里取的。
@@ -720,6 +731,8 @@ enum Outcome {
     TodoChecked(usize, PathBuf),
     /// 提交前的修复和格式化做完了：改动了几个文件、几个没能整理，做了哪几步，在哪个仓库里进行的。
     Reformatted(usize, usize, Vec<winc_editor::format::Task>, PathBuf),
+    /// 提交前的 CLI 阶段完成，仍有需要交给运行中语言服务器格式化的文件。
+    ReformatLsp(Box<reformat::CommitLspBatch>),
     /// 写入其他仓库暂存区的一步操作完成，或者失败的原因。
     OtherStaged(Result<(), String>),
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
@@ -777,6 +790,8 @@ impl Slide {
 
 /// 提交视图的状态。
 pub(crate) struct CommitState {
+    /// 每次切换仓库递增，区分切回同一仓库前后的提交。
+    view_id: u64,
     /// 提交信息，可以多行。
     pub message: TextField,
     /// 提交信息折行以后有几行（绘制前按框的宽度量出来），框的高度跟着它长。
@@ -798,8 +813,8 @@ pub(crate) struct CommitState {
     pub(crate) into: Option<super::rewrite::Autosquash>,
     /// 打开「修改上一次提交」之前由用户填写的提交信息，关闭该模式时恢复。
     draft: Option<String>,
-    /// 各位置写了一半的提交信息：切换仓库、工作树时不丢。
-    drafts: HashMap<PathBuf, String>,
+    /// 暂时收起的提交草稿。各仓库、工作树以根目录为键，一并提交时的共用草稿以 `None` 为键。
+    drafts: HashMap<Option<PathBuf>, String>,
     /// 是否显示暂存区：为真时各项的状态取自暂存区，列表分出「暂存的更改」一组；为假（默认）
     /// 时是勾选式，勾选记在下面几项中，提交时才写入暂存区。
     staging: bool,
@@ -858,6 +873,8 @@ pub(crate) struct CommitState {
     todo_passed: bool,
     /// 提交前的格式化已经做过，放行下一次提交。
     reformat_passed: bool,
+    /// 正在主线程顺序执行的提交前 LSP 格式化状态。
+    lsp_reformat: Option<reformat::CommitLspState>,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
     other_stage_queue: VecDeque<(PathBuf, bool, StagePaths)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
@@ -959,6 +976,8 @@ pub(crate) struct CommitState {
     unmarked_agreed: Vec<PathBuf>,
     /// 用模型生成提交信息的进度。
     pub(crate) generating: generate::Generating,
+    /// 等待写入暂存区、用户确认和提交前检查期间保留原来的目标。
+    targets: Option<actions::CommitTargets>,
     /// 提交成功以后继续推送（「提交并推送」）。
     push_after: bool,
     /// 与 `push_after` 一起：推送改为同步，先拉取上游的新提交再推送（「提交并同步」）。
@@ -970,14 +989,20 @@ pub(crate) struct CommitState {
     /// 绘制 `commit_hits` 时的状态版本（`GitState::generation`）；之后状态变了，记下的行号就
     /// 对不上了，点击不处理，等下一帧。
     pub(crate) hits_generation: u64,
+    /// 绘制其他仓库各行时的摘要版本，独立于当前仓库的状态版本。
+    pub(crate) hits_summaries: u64,
     results: (Sender<Outcome>, Receiver<Outcome>),
 }
 
 impl CommitState {
-    /// 放弃「提交以后推送」和暂存全部的进度：这次提交没有开始，或没有成功。
+    /// 本次提交中止，丢弃已经通过的检查、暂存确认和后续推送。
     ///
     /// 推送的意图只属于发起它的那一次提交；留到之后，下一次普通的提交会不经确认就推送。
-    pub(super) fn drop_push_intent(&mut self) {
+    pub(super) fn cancel_commit_attempt(&mut self) {
+        self.targets = None;
+        self.todo_passed = false;
+        self.reformat_passed = false;
+        self.lsp_reformat = None;
         self.push_after = false;
         self.sync_after = false;
         self.stage_all = StageAll::Unasked;
@@ -1035,6 +1060,7 @@ impl CommitState {
 impl Default for CommitState {
     fn default() -> Self {
         CommitState {
+            view_id: 0,
             message: TextField::multiline(),
             message_lines: 1,
             message_motion: None,
@@ -1071,6 +1097,7 @@ impl Default for CommitState {
             history_seeded: false,
             todo_passed: false,
             reformat_passed: false,
+            lsp_reformat: None,
             other_stage_queue: VecDeque::new(),
             other_stage_running: false,
             commit_queued: false,
@@ -1117,426 +1144,14 @@ impl Default for CommitState {
             unmarked_asking: false,
             unmarked_agreed: Vec::new(),
             generating: Default::default(),
+            targets: None,
             push_after: false,
             sync_after: false,
             last: None,
             last_for: None,
             hits_generation: 0,
+            hits_summaries: 0,
             results: channel(),
         }
-    }
-}
-
-impl App {
-    /// 视图 `view` 那一段的显示比例：「提交」一段出现、消失途中小于 1。
-    pub(crate) fn view_tab_share(&self, view: crate::layout::SidebarView) -> f32 {
-        match view {
-            crate::layout::SidebarView::Commit => self
-                .motion
-                .module_fx
-                .commit_tab
-                .share(self.git.root.is_some()),
-            _ => 1.0,
-        }
-    }
-
-    /// 侧栏视图切换中 `view` 一段图标的不透明度，0 到 1；只有「提交」一段会出现、消失。
-    pub(crate) fn view_tab_opacity(&self, view: crate::layout::SidebarView) -> f32 {
-        match view {
-            crate::layout::SidebarView::Commit => self
-                .motion
-                .module_fx
-                .commit_tab
-                .opacity(self.git.root.is_some()),
-            _ => 1.0,
-        }
-    }
-
-    /// 「提交」视图图标角上的改动文件数；没有改动、还没读到状态时为 `None`。
-    pub(crate) fn commit_count_text(&self) -> Option<String> {
-        let n = self.git.status.as_ref()?.entries.len();
-        match n {
-            0 => None,
-            1..=99 => Some(n.to_string()),
-            _ => Some("99+".to_owned()),
-        }
-    }
-
-    /// 提交视图是否正在显示。
-    pub(crate) fn commit_shown(&self) -> bool {
-        self.panels.sidebar.view == crate::layout::SidebarView::Commit
-            && self.layout.sidebar.right() > 0.0
-    }
-
-    /// 是否显示提交卡片：有改动、有进行中的合并或变基、开着「修改上一次提交」或正在提交时显示。
-    ///
-    /// 没有可提交的东西时不显示：卡片里只会是一个灰掉的按钮，空状态下面改为写下一步（推送、
-    /// 拉取或发布）。
-    pub(crate) fn commit_compose_shown(&self) -> bool {
-        let Some(status) = self.git.status.as_ref() else {
-            return false;
-        };
-        // 多仓库时其他仓库有更改即显示：其中勾选的文件随当前仓库一并提交。
-        !status.entries.is_empty()
-            || status.operation.is_some()
-            || self.git.commit.amend
-            || self.git.commit.busy
-            || (self.commit_shows_others() && self.others_changed())
-    }
-
-    /// 提交按钮现在是不是「提交并推送」：按住 ⌥ 时是（和项目菜单里 ⌥ 换出备选项一样），合并、变基
-    /// 停着时、修改上一次提交时、正在提交时不是：前两种推送没有意义或要强制推送。旁边已经并排
-    /// 放着「提交并推送…」时也不是：两个按钮不写同一件事。
-    pub(crate) fn commit_pushes(&self) -> bool {
-        self.pointer.modifiers.alt_key()
-            && self.commit_parts().push.is_none()
-            && !self.git.commit.busy
-            && !self.git.commit.amend
-            && self.git.commit.into.is_none()
-            && (self.git.status.as_ref()).is_some_and(|s| s.operation.is_none())
-    }
-
-    /// 提交卡片露出的比例：0 表示完全收在视图底部下面，1 表示完全露出；滑进、滑出途中跟着时钟。
-    pub(crate) fn commit_card_share(&self) -> f32 {
-        self.git.commit.card.share(self.commit_compose_shown())
-    }
-
-    /// 栏里写的上一次提交：能撤销时是它，收起途中是最近一帧画的那个。
-    pub(crate) fn commit_undo_shown(&self) -> Option<&LastCommit> {
-        (self.commit_undoable()).or(self.git.commit.undo_drawn.as_ref())
-    }
-
-    /// 每帧绘制前调用：与上一帧比较是否显示提交卡片（见 [`App::commit_compose_shown`]）和
-    /// 「上一次提交」（见 [`App::commit_undoable`]）。
-    ///
-    /// 卡片出现时从视图底部滑上来，消失时（提交完、改动都没了）滑下去；上一次提交在提交以后拉开，
-    /// 推送、撤销以后收起。上面的改动列表和储藏跟着移动。刚读到仓库状态（启动、换仓库）时和提交
-    /// 视图不在屏幕上时直接到终态：它们原本就在那里，切到提交视图时也不补放动画。
-    pub(in crate::app) fn track_commit_bars(&mut self) {
-        let known = self.git.status.is_some();
-        let card = known.then(|| self.commit_compose_shown());
-        let undoable = self.commit_undoable();
-        let undo = known.then_some(undoable.is_some());
-        if let Some(last) = undoable
-            && self.git.commit.undo_drawn.as_ref() != Some(last)
-        {
-            self.git.commit.undo_drawn = Some(last.clone());
-        }
-        let changing = self.git.commit.card.changes(card) || self.git.commit.undo.changes(undo);
-        let clock = if changing && self.commit_shown() {
-            self.motion_clock(
-                crate::app::animation::Kind::Popup,
-                crate::app::animation::TREE_ANIMATION,
-            )
-        } else {
-            None
-        };
-        self.git.commit.card.track(card, clock);
-        self.git.commit.undo.track(undo, clock);
-    }
-
-    /// 能不能修改上一次提交：已经有提交，没有进行中的合并、变基。
-    pub(crate) fn commit_amendable(&self) -> bool {
-        self.git
-            .status
-            .as_ref()
-            .is_some_and(|s| s.operation.is_none() && s.oid.is_some())
-    }
-
-    /// 打开提交视图时焦点落在哪：显示提交卡片时在提交信息里，否则在改动列表上。
-    pub(crate) fn commit_view_focus(&self) -> Focus {
-        if self.commit_compose_shown() {
-            Focus::CommitMessage
-        } else {
-            Focus::CommitList
-        }
-    }
-
-    /// 提交卡片收起以后（提交完、改动都没了）把焦点从提交信息移到改动列表上，否则键入的字会
-    /// 进到看不见的输入框。
-    pub(in crate::app) fn settle_commit_focus(&mut self) {
-        if self.focus == Focus::CommitMessage && !self.commit_compose_shown() {
-            self.set_focus(Focus::CommitList);
-        }
-    }
-
-    /// 标题行的「刷新」是否在转：读取还没结束，或者点下去以后还没转满一圈。
-    ///
-    /// 读取通常几十毫秒就结束，只按读取的时长转，图标还没动就停了，看不出点过。
-    pub(crate) fn commit_refreshing(&self) -> bool {
-        self.git.commit.refreshed.is_some_and(|at| {
-            self.git.running.is_some()
-                || at.elapsed().as_secs_f32() < 1.0 / crate::theme::SPIN_SPEED
-        })
-    }
-
-    /// 提交按钮要写明的范围；分支就写在上方的分支行里。
-    ///
-    /// 修改提交、合并或变基暂停时按钮另有说法，没有可以提交的内容时也不写范围，都返回 `None`。
-    pub(crate) fn commit_scope(&self) -> Option<CommitScope> {
-        let status = self.git.status.as_ref()?;
-        if self.git.commit.amend || status.operation.is_some() {
-            return None;
-        }
-        if !self.git.commit.staging {
-            let count =
-                self.git.commit.picked_entries(status).count() + self.other_committed_count();
-            return (count > 0).then_some(CommitScope::Staged(count));
-        }
-        // 其他仓库暂存的内容一并提交；此时当前仓库只提交已暂存的部分。
-        let others = self.other_staged_count();
-        match CommitScope::of(status) {
-            CommitScope::Staged(count) => Some(CommitScope::Staged(count + others)),
-            _ if others > 0 => Some(CommitScope::Staged(others)),
-            scope => Some(scope).filter(|scope| *scope != CommitScope::Nothing),
-        }
-    }
-
-    /// 可以撤销的上一次提交：`HEAD` 在分支上，指向的提交还没推送到上游（没有上游，或者本地
-    /// 领先上游），没有进行中的合并、变基，也没在提交或修改上一次提交。
-    pub(crate) fn commit_undoable(&self) -> Option<&LastCommit> {
-        let status = self.git.status.as_ref()?;
-        let last = self.git.commit.last.as_ref()?;
-        if self.git.commit.busy || self.git.commit.amend || status.operation.is_some() {
-            return None;
-        }
-        if status.oid.as_deref() != Some(last.oid.as_str()) {
-            return None;
-        }
-        let Some(Head::Branch(_)) = &status.head else {
-            return None;
-        };
-        let branch = self.git.branches.iter().find(|b| b.current && !b.remote)?;
-        // 上游已不存在的分支推送过，分不清这个提交发布了没有，按发布过算。
-        ((branch.upstream.is_none() && !branch.gone) || status.ahead > 0).then_some(last)
-    }
-
-    /// 返回说明条及其上方间隔的总高度；没有暂停的合并、变基等操作时为 0。
-    fn commit_banner_height(&self) -> f32 {
-        let operation = self.git.status.as_ref().and_then(|s| s.operation);
-        if operation.is_some() {
-            BANNER_H + SIDEBAR_GAP
-        } else {
-            0.0
-        }
-    }
-
-    /// 返回提交信息框按行数应有的高度（逻辑像素）：[`MESSAGE_MIN_LINES`] 行起，最多
-    /// [`MESSAGE_MAX_LINES`] 行；窗口较矮时缩小，为列表留出 [`LIST_MIN`]，但不少于一行。
-    fn commit_message_target(&self, panel_h: f32) -> f32 {
-        let lines = (self.git.commit.message_lines).clamp(MESSAGE_MIN_LINES, MESSAGE_MAX_LINES);
-        let want = lines as f32 * MESSAGE_LINE + 2.0 * MESSAGE_PAD;
-        let fixed = SIDEBAR_HEADER
-            + CONTEXT_ROW
-            + self.commit_banner_height()
-            + 2.0 * SIDEBAR_LIST_GAP
-            + FOOTER_GAP
-            + FOOTER_H
-            + CARD_INSET
-            + MARGIN;
-        let min = MESSAGE_LINE + 2.0 * MESSAGE_PAD;
-        want.min(panel_h - fixed - LIST_MIN).max(min)
-    }
-
-    /// 记下提交信息折行后的行数 `lines`；行数变化时框高从当前高度过渡到新高度。
-    pub(crate) fn set_commit_message_lines(&mut self, lines: usize) {
-        if lines == self.git.commit.message_lines {
-            return;
-        }
-        let from = self.commit_parts().message.h;
-        self.git.commit.message_lines = lines;
-        let clock = self.motion_clock(
-            crate::app::animation::Kind::Layout,
-            crate::app::animation::TREE_ANIMATION,
-        );
-        self.git.commit.message_motion = clock.map(|c| (from, c));
-    }
-
-    /// 记下绘制时量好的文字宽度（见 [`CommitLabels`]）。提交按钮因此变宽、变窄时宽度随之过渡。
-    ///
-    /// 第一次量出宽度时直接到位，不做过渡。
-    pub(crate) fn set_commit_labels(&mut self, labels: CommitLabels) {
-        if labels == self.git.commit.labels {
-            return;
-        }
-        let first = self.git.commit.labels == CommitLabels::default();
-        let before = self.commit_parts();
-        self.git.commit.labels = labels;
-        if first {
-            return;
-        }
-        let after = self.commit_parts();
-        let from = before.commit.w;
-        if (from - after.commit.w).abs() >= 0.5 {
-            let clock = self.motion_clock(
-                crate::app::animation::Kind::Layout,
-                crate::app::animation::TREE_ANIMATION,
-            );
-            self.git.commit.button_motion = clock.map(|c| (from, c));
-        }
-    }
-
-    /// 鼠标没在拖东西、侧栏也没在开合：可以在悬停的行上展开写不下的名字。
-    pub(crate) fn idle_pointer(&self) -> bool {
-        self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, crate::app::Drag::None)
-    }
-
-    /// 仓库状态刷新了，`old` 是刷新前的状态，`rows` 是刷新前的各行（提交视图不在屏幕上时为
-    /// `None`）：改动的文件变了时开始 [`CommitShift`]。
-    ///
-    /// 只是内容变了（保存文件）时文件和各自的状态都不变，不做过渡，列表仍然响应点击。组、目录
-    /// 正在展开或收起时也不做，两种动画不叠在一起。
-    pub(in crate::app) fn begin_commit_shift(
-        &mut self,
-        old: Option<Status>,
-        rows: Option<Rc<CommitRows>>,
-    ) {
-        let (Some(old), Some(rows)) = (old, rows) else {
-            return;
-        };
-        let Some(new) = self.git.status.as_ref() else {
-            return;
-        };
-        if !entries_changed(&old, new) || self.git.commit.motion.is_some() {
-            return;
-        }
-        let scroll = self.git.commit.scroll;
-        let clock = self.motion_clock(
-            crate::app::animation::Kind::Layout,
-            crate::app::animation::TREE_ANIMATION,
-        );
-        self.git.commit.shift = clock.map(|clock| CommitShift {
-            status: old,
-            rows,
-            scroll,
-            clock,
-        });
-    }
-
-    /// 后台统计完成前沿用上次的行数。仅在改动列表过渡动画中需要同时绘制新旧两份。
-    pub(in crate::app) fn carry_commit_rows(
-        &mut self,
-        old: Option<Status>,
-        rows: Option<Rc<CommitRows>>,
-    ) {
-        let Some(mut old) = old else {
-            return;
-        };
-        let Some(new) = self.git.status.as_mut() else {
-            return;
-        };
-        new.line_counts = std::mem::take(&mut old.line_counts);
-        let Some(rows) = rows else { return };
-        if self.git.commit.motion.is_some() || !entries_changed(&old, new) {
-            return;
-        }
-        if let Some(new) = &self.git.status {
-            old.line_counts = new.line_counts.clone();
-        }
-        let scroll = self.git.commit.scroll;
-        let clock = self.motion_clock(
-            crate::app::animation::Kind::Layout,
-            crate::app::animation::TREE_ANIMATION,
-        );
-        self.git.commit.shift = clock.map(|clock| CommitShift {
-            status: old,
-            rows,
-            scroll,
-            clock,
-        });
-    }
-
-    /// 窗口坐标的 `y` 是否落在写全名的那一改动行上：鼠标在这一行上时不唤出列表的滚动条，
-    /// 和文件树相同。
-    pub(crate) fn over_commit_overflow_row(&self, y: f32) -> bool {
-        self.commit_shown()
-            && self
-                .active_commit_overflow()
-                .is_some_and(|o| (o.y..o.y + COMMIT_ROW).contains(&y))
-    }
-
-    /// 窗口坐标 (`x`, `y`) 是否在改动行伸出侧栏的那一段名字上。
-    pub(in crate::app) fn in_commit_overflow(&self, x: f32, y: f32) -> bool {
-        self.commit_shown()
-            && self
-                .active_commit_overflow()
-                .and_then(|o| o.spill)
-                .is_some_and(|r| r.contains(x, y))
-    }
-
-    /// 返回提交列表的最大滚动距离；内容超出视口时末尾留出一行空白，表示已到列表末尾。
-    pub(crate) fn commit_max_scroll(&self) -> f32 {
-        let rows = (self.commit_block_len() + self.commit_other_rows().len()) as f32;
-        let list = self.commit_parts().list.h;
-        if rows * COMMIT_ROW <= list {
-            return 0.0;
-        }
-        ((rows + 1.0) * COMMIT_ROW - list).max(0.0)
-    }
-
-    /// 显示提交侧栏，必要时展开侧栏。
-    pub(super) fn show_commit_sidebar(&mut self) {
-        self.set_sidebar(true);
-        self.set_sidebar_view(winc_layout::SidebarView::Commit);
-    }
-
-    /// 打开提交视图（⌃⇧G），焦点放进提交信息。
-    pub(in crate::app) fn show_commit(&mut self) {
-        // 不是仓库：仍然打开提交视图，那里写明原因并给出初始化和克隆的入口；没有可以写的提交
-        // 信息，焦点不动。
-        self.show_commit_sidebar();
-        if self.git.root.is_none() {
-            self.request_redraw();
-            return;
-        }
-        self.git_refresh();
-        self.set_focus(self.commit_view_focus());
-        self.request_redraw();
-    }
-}
-
-/// 上下文一行中仓库按钮和同步控件的宽度：切换仓库、分支或同步状态变化后从原来的宽度过渡到
-/// 新的宽度，两者之间的分支按钮随之移动。
-#[derive(Debug, Default)]
-pub(crate) struct ContextRow {
-    /// 上一次要求的宽度（仓库按钮，同步控件；逻辑像素）；还没有绘制过时为 `None`。
-    target: Option<(f32, f32)>,
-    /// 过渡的起始宽度和时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<((f32, f32), crate::app::animation::Clock)>,
-}
-
-impl ContextRow {
-    /// 返回此刻显示的宽度：过渡中在起始宽度与 `target` 之间。
-    fn shown(&self, target: (f32, f32)) -> (f32, f32) {
-        match self.motion {
-            Some((from, clock)) => (
-                clock.between(from.0, target.0),
-                clock.between(from.1, target.1),
-            ),
-            None => target,
-        }
-    }
-}
-
-impl App {
-    /// 记下上下文一行这一帧要求的宽度 `target`（仓库按钮，同步控件），返回此刻显示的宽度。
-    ///
-    /// 与上一帧要求的不同时开始过渡；第一次绘制、提交视图不显示时不过渡。
-    pub(crate) fn track_context_row(&mut self, target: (f32, f32)) -> (f32, f32) {
-        let row = &self.git.context_row;
-        let Some(before) = row.target.filter(|before| *before != target) else {
-            self.git.context_row.target = Some(target);
-            return self.git.context_row.shown(target);
-        };
-        let from = row.shown(before);
-        let clock = self.motion_clock(
-            crate::app::animation::Kind::Layout,
-            crate::app::animation::TREE_ANIMATION,
-        );
-        self.git.context_row = ContextRow {
-            target: Some(target),
-            motion: clock.map(|clock| (from, clock)),
-        };
-        self.git.context_row.shown(target)
     }
 }

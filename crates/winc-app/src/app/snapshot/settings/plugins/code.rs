@@ -123,7 +123,11 @@ fn open_file_needs_a_fresh_interaction_and_is_used_once() {
     let log = app.plugin_runtime.command_runs.logs.text("acme.a").unwrap();
     assert!(log.contains("winc/openFile"), "{log}");
 
-    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.plugin_page_event(
+        "acme.a",
+        "main",
+        PageEvent::Click("go".into(), Default::default()),
+    );
     app.code_message("acme.a", &open("short.rs"));
     assert_eq!(active(&app).as_deref(), Some("short.rs"));
     app.code_message("acme.a", &open("a.txt"));
@@ -207,7 +211,11 @@ fn apply_edit_checks_the_revision_and_is_one_undo_step() {
         ]);
         request(Json::Number(9.0), "winc/applyEdit", params)
     };
-    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.plugin_page_event(
+        "acme.a",
+        "main",
+        PageEvent::Click("go".into(), Default::default()),
+    );
 
     app.code_message("acme.a", &apply(revision + 1.0, &edits));
     let reply = last_reply(&mut app);
@@ -275,7 +283,11 @@ fn apply_edit_expands_one_snippet_and_tab_moves_between_stops() {
         let reply = last_reply(app);
         reply.get("error").and_then(|e| e.get("code")?.as_number())
     };
-    app.plugin_page_event("acme.a", "main", PageEvent::Click("go".into()));
+    app.plugin_page_event(
+        "acme.a",
+        "main",
+        PageEvent::Click("go".into(), Default::default()),
+    );
 
     let two = vec![snippet(5.0, 13.0, "a${1}"), snippet(14.0, 15.0, "b")];
     app.code_message("acme.a", &apply(1.0, two));

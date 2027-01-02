@@ -21,7 +21,7 @@ of releasing it again. To retry a failed build, rerun the Release workflow on `m
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/actions/build-setup/` | Shared source check and toolchain setup; pins the release Rust version |
-| `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, and Apple signing setup |
+| `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, `manual-sign.sh` (local signing fallback), and Apple signing setup |
 | `release/linux/` | `package.sh` (AppImage and deb), the glibc baseline (`baseline.*`), pinned packaging tools, desktop entry and AppRun |
 | `release/linux/arch/` | Arch package recipe, repository staging and installer template |
 | `release/windows/` | `package.ps1` (NSIS, MSI, portable zip), `sign.ps1`, `signpath.ps1`, `verify.ps1`, installer templates |
@@ -226,3 +226,23 @@ The single publication job requires all six verified target artifacts. It refuse
 duplicate or unexpected assets, multiple drafts for the tag, and replacing an already published
 Release. Retrying a draft replaces the same expected asset names. Publishing remains a manual
 action after reviewing the draft, release notes and checksums.
+
+### Optional macOS startup check
+
+On a Mac matching the target architecture, use a local, signed and notarized release image
+before distribution. Export `APPLE_TEAM_ID` for the expected signing team and set `DMG` to the
+image path. Run from the repository root in a desktop session.
+
+```bash
+cargo xtask samples
+bash release/macos/verify.sh --arch "$(uname -m)" --startup target/samples/large.rs 30 "$DMG"
+```
+
+After the signature, ticket and Gatekeeper checks, each run copies the app from the read-only
+image, launches the copy with the sample, reopens it and verifies the copy before cleanup.
+`first_present_ms` measures launch to the first frame with the full document ready.
+`copy_ms` measures the copy, and `copy_to_first_present_ms` includes both steps in the same run.
+Report first launches and reopens separately. The system may retain cached data across runs.
+
+Keep quarantine attributes intact. Test first opening a downloaded image through Finder
+separately, including any system prompts. Without `--startup`, verification never launches Winc.

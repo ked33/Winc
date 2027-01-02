@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use roxmltree::Node;
 use winc_i18n::t;
 
@@ -131,9 +132,9 @@ pub(super) fn readable(bytes: &[u8]) -> Option<String> {
     } else if let Ok(text) = std::str::from_utf8(bytes) {
         text.strip_prefix('\u{feff}').unwrap_or(text).to_owned()
     } else {
-        let mut detector = chardetng::EncodingDetector::new();
+        let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
         detector.feed(bytes, true);
-        let encoding = detector.guess(None, true);
+        let encoding = detector.guess(None, Utf8Detection::Allow);
         let (decoded, _, _) = encoding.decode(bytes);
         decoded.into_owned()
     };

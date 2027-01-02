@@ -1,6 +1,9 @@
 //! 输入框的绘制：会换行的多行输入区、单行的输入条，以及插入点。
 
+use super::editor::modal_block;
 use super::*;
+use crate::app::vim::FieldCarets;
+use crate::field::single_line;
 
 mod page;
 
@@ -220,12 +223,17 @@ pub(super) fn draw_ui_area(
         field,
         &wrap,
         focused,
-        (Font::ui(app.fonts.ui), placeholder, None),
+        (Font::ui(app.fonts.ui), placeholder, None, None),
     )
 }
 
-/// 字体、占位文字和按输入框字节偏移取色的函数。
-pub(super) type AreaStyle<'a> = (Font, &'a str, Option<&'a dyn Fn(usize) -> Color>);
+/// 字体、占位文字、按输入框字节偏移取色的函数和 Vim 层决定的光标。
+pub(super) type AreaStyle<'a> = (
+    Font,
+    &'a str,
+    Option<&'a dyn Fn(usize) -> Color>,
+    Option<&'a FieldCarets>,
+);
 
 /// 在 `area` 里绘制多行输入框 `field`：选区、文字、组字的下划线和光标，`wrap` 是按 `area` 的
 /// 宽度折好的行（见 [`wrap_area_field`]）。
@@ -240,7 +248,7 @@ pub(super) fn draw_area_field(
     field: &mut TextField,
     wrap: &AreaWrap<impl crate::field::Starts>,
     focused: bool,
-    (font, placeholder, colour): AreaStyle<'_>,
+    (font, placeholder, colour, modal): AreaStyle<'_>,
 ) -> Option<Rect> {
     let p = &*app.palette;
     let display = &wrap.display[..wrap.end];
@@ -292,7 +300,10 @@ pub(super) fn draw_area_field(
         let baseline = ui_baseline(app, band(0), font.size);
         frame.text(font, (area.x, baseline), placeholder, p.text_dim, area);
         // 光标与输入文字后的位置相同，位于文字起点，不向左越出文字区域。
-        if focused {
+        if let Some((_, shape)) = modal.and_then(|modal| modal.caret) {
+            let block = Rect::new(area.x, area.y, frame.measure(font, " "), AREA_LINE);
+            modal_block(app, frame, block, shape, area);
+        } else if focused {
             draw_field_caret(app, frame, p, area.x, band(0), area.inset(-3.0, 0.0));
         }
         return focused.then(|| Rect::new(area.x, area.y + 2.0, 2.0, 16.0));
@@ -302,7 +313,11 @@ pub(super) fn draw_area_field(
     let first = (scroll / AREA_LINE).floor() as u32;
     let last = last_row.min(((scroll + area.h) / AREA_LINE).ceil() as u32);
     let (from, to) = field.selection();
-    if from != to {
+    let extra = modal.map_or(&[][..], |modal| &modal.ranges);
+    for (from, to) in std::iter::once((from, to)).chain(extra.iter().copied()) {
+        if from == to {
+            continue;
+        }
         let color = if focused {
             p.selection
         } else {
@@ -387,8 +402,31 @@ pub(super) fn draw_area_field(
         }
     }
 
-    if let Some((row, x)) = caret.filter(|_| focused && from == to) {
+    let shape = modal.and_then(|modal| modal.caret);
+    if let Some((row, x)) = caret.filter(|_| shape.is_none() && focused && from == to) {
         draw_field_caret(app, frame, p, area.x + x, band(row), area.inset(-3.0, 0.0));
+    }
+    let others = modal.map_or(&[][..], |modal| &modal.others);
+    let main = shape.map(|(at, _)| at);
+    for at in main.into_iter().chain(others.iter().copied()) {
+        let Some((row, x)) = view.row_and_x(at) else {
+            continue;
+        };
+        let line = band(row);
+        let Some((_, shape)) = shape else {
+            draw_field_caret(app, frame, p, area.x + x, line, area.inset(-3.0, 0.0));
+            continue;
+        };
+        let under = (display.get(at..)).and_then(|rest| rest.graphemes(true).next());
+        let under = under.filter(|under| !under.trim().is_empty());
+        let width = frame.measure(font, under.unwrap_or(" "));
+        let block = Rect::new(area.x + x, line.y, width, line.h);
+        if modal_block(app, frame, block, shape, area)
+            && let Some(under) = under
+        {
+            let at = (block.x, ui_baseline(app, line, font.size));
+            frame.text(font, at, under, p.editor_bg, area);
+        }
     }
     let (row, x) = caret.unwrap_or(pre_end);
     focused.then(|| Rect::new(area.x + x, band(row).y + 2.0, 2.0, 16.0))
@@ -497,7 +535,7 @@ fn draw_single_line_field(
         stops.push((0, 0.0));
         let widths = match masked {
             true => Vec::new(),
-            false => grapheme_widths(frame, font, &tabs_as_spaces(field.text())),
+            false => grapheme_widths(frame, font, &single_line(&tabs_as_spaces(field.text()))),
         };
         for (k, (start, grapheme)) in field.text().grapheme_indices(true).enumerate() {
             width += widths.get(k).copied().unwrap_or(MASK_W);
@@ -590,7 +628,7 @@ fn draw_single_line_field(
             color,
         )
     } else {
-        put(frame, origin, before, color)
+        put(frame, origin, &single_line(before), color)
     };
 
     // 光标：组字时位于输入法在组字文字中的光标处，输入法要求隐藏时不显示。
@@ -622,7 +660,7 @@ fn draw_single_line_field(
                 .partition_point(|&(pos, _)| pos < field.caret());
         draw_mask(frame, x, area, rest, color);
     } else {
-        put(frame, x, after, color);
+        put(frame, x, &single_line(after), color);
     }
 
     // 有选区时不显示光标，选区本身已指示位置。

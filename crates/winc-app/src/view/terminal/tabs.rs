@@ -119,19 +119,21 @@ fn draw_vertical_title(app: &App, frame: &mut Frame<'_>, area: Rect, y: f32) -> 
         return area.x;
     }
     let p = &*app.palette;
-    let is_split = tab.pane_count() > 1;
-    let label = split_tab_label(tab);
-    let icon_w = 18.0;
+    let label = tab.tab_label();
+    let icon_w = icons::FILE_WIDTH + 7.0;
     let text_w = frame.measure(Font::ui(app.fonts.ui), &label);
     let w = (icon_w + text_w.ceil() + 8.0).min(area.w);
     let row = Rect::new(area.x, y, w, TAB_H);
     let clip = row.intersect(area);
-    let cy = row.y + row.h / 2.0;
-    if is_split {
-        draw_split_indicator(app, frame, tab, (row.x + 8.0, cy), true, clip);
-    } else {
-        icons::terminal(frame, (row.x + 8.0, cy), p.text_muted, clip);
-    }
+    let center = (row.x + 8.0, icon_center_y(app, row, app.fonts.ui));
+    draw_tab_icon(
+        app,
+        frame,
+        tab.tab_icon(app, app.terminal_group_right()),
+        center,
+        true,
+        clip,
+    );
     let text_rect = Rect::new(
         row.x + icon_w + 2.0,
         row.y,
@@ -187,14 +189,13 @@ fn draw_terminal_picker(
         return (next, vec![(clip, HeaderHit::TerminalPicker)]);
     }
     let p = &*app.palette;
-    let tab = app.terminal.tab();
-    let is_split = tab.is_some_and(|t| t.pane_count() > 1);
-    let label = match (tab, has_aux, active) {
-        (Some(t), false, _) | (Some(t), true, true) => split_tab_label(t),
-        _ => std::borrow::Cow::Borrowed(t!("terminal-tab-default-name")),
-    };
+    let tab = app.terminal.tab().filter(|_| active);
+    let label = tab.map_or_else(
+        || std::borrow::Cow::Borrowed(t!("terminal-tab-default-name")),
+        TermTab::tab_label,
+    );
     let text_w = frame.measure(Font::ui(app.fonts.ui), &label);
-    let icon_pad = 20.0;
+    let icon_pad = workspace::top_bar::TAB_ICON_INSET - TAB_PAD_X;
     let show_chev = active && has_tabs;
     let chev_pad = if show_chev { 20.0 } else { TAB_PAD_X };
     let w = (TAB_PAD_X + icon_pad + text_w.ceil() + chev_pad).min(max_w);
@@ -208,11 +209,10 @@ fn draw_terminal_picker(
     workspace::top_bar::draw_tab_fill(frame, p, rect, active || open, hovered, clip);
     let color = if active || open { p.text } else { p.text_muted };
     let cy = rect.y + rect.h / 2.0;
-    if let Some(t) = tab.filter(|_| is_split) {
-        draw_split_indicator(app, frame, t, (rect.x + TAB_PAD_X + 5.0, cy), active, clip);
-    } else {
-        icons::terminal(frame, (rect.x + TAB_PAD_X + 6.0, cy), p.text_muted, clip);
-    }
+    let icon = tab
+        .map(|t| t.tab_icon(app, app.terminal_group_right()))
+        .unwrap_or_default();
+    draw_tab_icon(app, frame, icon, tab_icon_center(app, rect), active, clip);
     let text_rect = Rect::new(
         rect.x + TAB_PAD_X + icon_pad,
         rect.y,
@@ -263,9 +263,15 @@ fn draw_search_tab(
     }
     let p = &*app.palette;
     let shown = app.shown_aux_tab_in(dock);
-    // 几个结果标签合起来最多占标签栏的四成，终端标签总有地方。
-    let most =
-        ((area.w * 0.4 - TAB_GAP * (tabs.len() - 1) as f32) / tabs.len() as f32).max(TAB_SQUEEZED);
+    // 仅在横向标签栏且当前组有终端标签共享同一栏时限制为四成，免得挤占终端标签；
+    // 纯辅助栏面板或竖向模式（终端标签已单独排在左侧）允许辅助标签使用整段可用宽度。
+    let shares_with_terminals = !app.terminal.tabs.is_empty() && !app.terminal_vertical_mode();
+    let budget = if shares_with_terminals {
+        area.w * 0.4
+    } else {
+        area.w
+    };
+    let most = ((budget - TAB_GAP * (tabs.len() - 1) as f32) / tabs.len() as f32).max(TAB_SQUEEZED);
     let mut hits = Vec::new();
     let mut x = area.x;
     for tab in tabs {
@@ -309,6 +315,7 @@ fn draw_search_tab(
 pub(super) fn aux_label(app: &App, tab: AuxTab) -> &str {
     match tab {
         AuxTab::Outline => winc_i18n::t!("workspace-outline-title"),
+        AuxTab::OpenEditors => winc_i18n::t!("workspace-open-editors"),
         AuxTab::Debug => winc_i18n::t!("debug-title"),
         AuxTab::Problems => winc_i18n::t!("lsp-problems-title"),
         AuxTab::Result(None) => winc_i18n::t!("workspace-search-dock-tab"),
@@ -332,10 +339,13 @@ fn draw_horizontal(
         // 正在改名字的标签跟着输入的字变宽；拆分标签按展示名宽度计算。
         let label = match &app.terminal.rename {
             Some((id, field)) if *id == tab.id => std::borrow::Cow::Borrowed(field.text()),
-            _ => split_tab_label(tab),
+            _ => tab.tab_label(),
         };
         let text = frame.measure(Font::ui(app.fonts.ui), &label);
-        app.terminal.strip.wanted.push(tab_width(text, TAB_TEXT_X));
+        app.terminal
+            .strip
+            .wanted
+            .push(tab_width(text, workspace::top_bar::TAB_ICON_INSET));
     }
     let strip = &mut app.terminal.strip;
     fit_named_tabs(&strip.wanted, room, &mut strip.sizes);
@@ -386,9 +396,17 @@ fn draw_horizontal(
                     frame,
                     rect,
                     clip,
-                    (&ghost.label, TAB_TEXT_X),
+                    (&ghost.label, workspace::top_bar::TAB_ICON_INSET),
                     state,
                     color,
+                );
+                draw_tab_icon(
+                    app,
+                    frame,
+                    ghost.icon.clone(),
+                    tab_icon_center(app, rect),
+                    ghost.active,
+                    clip,
                 );
             });
             x += (ghost.size + TAB_GAP) * (1.0 - t);

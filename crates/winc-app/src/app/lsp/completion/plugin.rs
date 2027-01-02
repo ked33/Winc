@@ -77,6 +77,33 @@ pub(super) struct PluginState {
 }
 
 impl List {
+    /// 触发字符处的完整列表没有匹配的服务器候选时，补查标识符本身。
+    /// 插件和片段的命中不影响此判断，普通查询的完整应答不再触发补查。
+    pub(super) fn refresh_after_input(
+        &mut self,
+        current: Cursor,
+        hits: &[Hit],
+    ) -> Option<CompletionTrigger> {
+        if current.revision == self.cursor.revision {
+            return None;
+        }
+        if self.trigger_character && self.has_lsp && current.head > current.start {
+            let from_server = |hit: &Hit| match hit {
+                Hit::LanguageServer(row) => {
+                    matches!(self.sources.get(row.index), Some(Source::Server(..)))
+                }
+                _ => false,
+            };
+            if !self.incomplete && !hits.iter().any(from_server) {
+                self.retry_after_trigger = true;
+            }
+            if self.retry_after_trigger {
+                return Some(CompletionTrigger::Invoked);
+            }
+        }
+        self.incomplete.then_some(CompletionTrigger::Incomplete)
+    }
+
     pub(super) fn empty(cursor: Cursor, text: Rope, serial: u64, trigger_character: bool) -> Self {
         Self {
             cursor,
@@ -84,6 +111,7 @@ impl List {
             encoding: PositionEncoding::Utf16,
             incomplete: false,
             has_lsp: false,
+            retry_after_trigger: false,
             items: Vec::new(),
             sources: Vec::new(),
             filters: Vec::new(),
@@ -239,7 +267,8 @@ fn apply_transform(held: &mut List, plugin: &Arc<str>, reply: &Reply) {
 impl App {
     /// 当前文档是否有插件声明参与补全。
     pub(in crate::app) fn completion_plugin_declared(&self) -> bool {
-        (self.editor.active()).is_some_and(|doc| self.code_completion_declared(doc))
+        self.typed_document()
+            .is_some_and(|doc| self.code_completion_declared(doc))
     }
 
     /// 取消尚未应答的插件请求，不保留已收到的候选。
@@ -254,7 +283,7 @@ impl App {
         let asked = std::mem::take(&mut state.asked);
         (state.awaiting, state.chain) = (None, None);
         for item in asked {
-            self.code_completion_cancel(&item.plugin, item.call);
+            self.code_document_cancel(&item.plugin, item.call);
         }
     }
 
@@ -269,7 +298,7 @@ impl App {
             .partition(|a| a.chained);
         state.asked = rest;
         for item in chained {
-            self.code_completion_cancel(&item.plugin, item.call);
+            self.code_document_cancel(&item.plugin, item.call);
         }
     }
 
@@ -282,7 +311,8 @@ impl App {
         servers: bool,
     ) {
         self.cancel_completion_plugins();
-        let Some((providers, text)) = (self.editor.active())
+        let Some((providers, text)) = self
+            .typed_document()
             .filter(|doc| doc.id == cursor.doc && doc.revision == cursor.revision)
             .and_then(|doc| {
                 let text = doc.text().rope()?.clone();
@@ -369,7 +399,10 @@ impl App {
         let Some((at, trigger, rest)) = self.lsp.completion.plugin.awaiting.take() else {
             return;
         };
-        let Some(text) = (self.editor.active()).and_then(|doc| doc.text().rope().cloned()) else {
+        let Some(text) = self
+            .typed_document()
+            .and_then(|doc| doc.text().rope().cloned())
+        else {
             return;
         };
         if (at.doc, at.start) != (cursor.doc, cursor.start) || cursor.head < at.head {
@@ -419,8 +452,9 @@ impl App {
         let Some(current) = self.completion_cursor() else {
             return;
         };
-        let usable =
-            (self.editor.active()).is_some_and(|doc| growth(doc, &list, current).is_some());
+        let usable = self
+            .typed_document()
+            .is_some_and(|doc| growth(doc, &list, current).is_some());
         if !usable {
             return;
         }
@@ -442,14 +476,14 @@ impl App {
         current: Cursor,
         selected: Option<(String, Option<u32>)>,
     ) {
-        let refresh = current.revision != list.cursor.revision && list.incomplete;
         self.lsp.completion.list = Some(list);
         self.merge_plugin_items();
-        self.show_completion_rows(current);
+        let refresh = self.show_completion_rows(current);
         self.restore_completion_row(selected);
-        if refresh && self.lsp.completion.due.is_none() {
-            self.lsp.completion.due =
-                Some((Instant::now() + DEBOUNCE, CompletionTrigger::Incomplete));
+        if self.lsp.completion.due.is_none()
+            && let Some(trigger) = refresh
+        {
+            self.lsp.completion.due = Some((Instant::now() + DEBOUNCE, trigger));
         }
     }
 
@@ -497,7 +531,8 @@ impl App {
         let Some(current) = self.completion_cursor() else {
             return;
         };
-        let usable = (self.editor.active())
+        let usable = self
+            .typed_document()
             .is_some_and(|doc| growth_from(doc, asked.cursor, &asked.text, current).is_some());
         if !usable {
             return;
@@ -559,7 +594,7 @@ impl App {
     ) -> Option<(Cursor, Rope)> {
         match pending {
             Some((origin, snapshot)) => {
-                let doc = self.editor.active();
+                let doc = self.typed_document();
                 let usable =
                     doc.is_some_and(|doc| growth_from(doc, origin, &snapshot, current).is_some());
                 if !usable {
@@ -576,7 +611,8 @@ impl App {
                 Some((origin, snapshot))
             }
             None => {
-                let text = (self.editor.active())
+                let text = self
+                    .typed_document()
                     .and_then(|doc| doc.text().rope())
                     .cloned()?;
                 Some((current, text))
@@ -693,7 +729,7 @@ impl App {
                 .partition(|a| a.chained);
             state.asked = rest;
             for asked in chained {
-                self.code_completion_cancel(&asked.plugin, asked.call);
+                self.code_document_cancel(&asked.plugin, asked.call);
                 self.code_completion_timed_out(&asked.plugin);
             }
             if let Some(chain) = chain {
@@ -709,7 +745,7 @@ impl App {
             .collect();
         for (plugin, call, late) in stale {
             if late {
-                self.code_completion_cancel(&plugin, call);
+                self.code_document_cancel(&plugin, call);
                 self.code_completion_timed_out(&plugin);
             }
             self.lsp_completion_offered(&plugin, call, Err(String::new()));

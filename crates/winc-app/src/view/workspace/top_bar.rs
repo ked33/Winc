@@ -8,6 +8,24 @@ use crate::app::plugins::sidebar_pages::PageTabIcon;
 use winc_core::text::Lines;
 
 impl App {
+    /// 终端图标与文件图标占同一列，`icon` 为图标左缘和垂直中线。
+    pub(in crate::view) fn draw_editor_terminal_icon(
+        &self,
+        frame: &mut Frame<'_>,
+        document: winc_editor::DocumentId,
+        icon: (f32, f32),
+        clip: Rect,
+    ) {
+        terminal::draw_tab_icon(
+            self,
+            frame,
+            self.editor_terminal_icon(document),
+            (icon.0 + icons::FILE_WIDTH / 2.0, icon.1),
+            self.editor.active().is_some_and(|doc| doc.id == document),
+            clip,
+        );
+    }
+
     /// 以 `center` 为中心绘制插件页面的标签图标。
     pub(crate) fn draw_page_tab_icon(
         &self,
@@ -39,7 +57,7 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制顶栏两端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
 ///
 /// 按钮在哪一端、按什么顺序由桌面的设置决定（见 `crate::gnome`），默认都在右端。和顶栏上其他
-/// 按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会关掉窗口。终端面板在
+/// 按钮一样，悬停时铺浅色；关闭按钮悬停时统一使用红底白色图标，不随主题的错误色变化。终端面板在
 /// 右边时按钮落在它的标签栏上。
 pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     use crate::app::WindowControl;
@@ -52,7 +70,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         let hovered = app.pointer.hover == Hover::WindowControl(control);
         let close = control == WindowControl::Close;
         let color = if close && hovered {
-            frame.rect_clipped(button, RADIUS_ROW, p.error, window);
+            frame.rect_clipped(button, RADIUS_ROW, Color::hex(0xE81123), window);
             p.text_on_accent
         } else {
             draw_button(frame, p, button, window, hovered, false);
@@ -87,8 +105,11 @@ struct TabLabel {
 /// 标签文本右侧到标签右沿的宽度（逻辑像素）：文本后的间隔 6、关闭按钮 16、右内边距 6。
 pub(in crate::view) const TAB_TAIL: f32 = 6.0 + 16.0 + 6.0;
 
-/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，以及 [`TAB_TAIL`]。
-const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + TAB_TAIL;
+/// 带图标的标签文字到左沿的距离（逻辑像素）：左内边距、图标和间隔。
+pub(in crate::view) const TAB_ICON_INSET: f32 = 10.0 + icons::FILE_WIDTH + 7.0;
+
+/// 标签中除文本以外的部分的宽度（逻辑像素）。
+const TAB_CHROME: f32 = TAB_ICON_INSET + TAB_TAIL;
 
 /// 文件名与上级目录名之间的间距（逻辑像素）。
 const TAB_FOLDER_GAP: f32 = 6.0;
@@ -598,11 +619,13 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                 let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
                 icons::git(frame, c, 1.0, p.accent, clip);
                 icon.0 + icons::FILE_WIDTH + 7.0
-            } else if ghost.terminal {
-                icons::terminal(
+            } else if let Some(terminal) = &ghost.terminal {
+                terminal::draw_tab_icon(
+                    app,
                     frame,
+                    terminal.clone(),
                     (icon.0 + icons::FILE_WIDTH / 2.0, icon.1),
-                    p.text_muted,
+                    ghost.active,
                     clip,
                 );
                 icon.0 + icons::FILE_WIDTH + 7.0
@@ -892,12 +915,7 @@ fn draw_tab(
         icons::git(frame, c, 1.0, p.accent, view);
         icon.0 + icons::FILE_WIDTH + 7.0
     } else if doc.terminal {
-        icons::terminal(
-            frame,
-            (icon.0 + icons::FILE_WIDTH / 2.0, icon.1),
-            p.text_muted,
-            view,
-        );
+        app.draw_editor_terminal_icon(frame, doc.id, icon, view);
         icon.0 + icons::FILE_WIDTH + 7.0
     } else if is_page(doc) {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
@@ -913,13 +931,14 @@ fn draw_tab(
     };
     let show_close = app.tab_close_button_visible();
     let close = tab_close(tab);
-    if let Some((_, field)) = rename.as_mut().filter(|(id, _)| *id == doc.id) {
+    let renaming = if let Some((_, field)) = rename.as_mut().filter(|(id, _)| *id == doc.id) {
         let field_rect = Rect::new(cx, tab.y + 2.0, (close.x - 4.0 - cx).max(0.0), tab.h - 4.0);
         *rename_rect = Some(field_rect.intersect(view));
         let focused = app.focus == crate::app::Focus::TabRename;
         *rename_caret = frame.within(view, |frame| {
             draw_bar_field(app, frame, field_rect, field, "", focused)
         });
+        true
     } else {
         let start_x = cx;
         let color = file_name_color(app, doc, plain);
@@ -945,8 +964,15 @@ fn draw_tab(
                 view,
             );
         }
-    }
-    if doc.is_dirty() && (!hovered || (!show_close && !doc.is_pinned())) {
+        false
+    };
+    if !renaming
+        && !hovered
+        && !app.panes.drawing_background
+        && let Some(digit) = app.tab_number_hint(index)
+    {
+        draw_tab_number(app, frame, tab, close, digit, active, view);
+    } else if doc.is_dirty() && (!hovered || (!show_close && !doc.is_pinned())) {
         draw_modified_dot(frame, p, center(close), view);
     } else if doc.is_pinned() {
         // 固定的标签在关闭按钮的位置显示图钉，点击取消固定。
@@ -1022,6 +1048,37 @@ pub(in crate::view) fn draw_tab_fill(
 pub(in crate::view) fn tab_close(tab: Rect) -> Rect {
     let y = tab.y + (tab.h - 16.0) / 2.0;
     Rect::new(tab.right() - 6.0 - 16.0, y, 16.0, 16.0)
+}
+
+/// 绘制标签的快捷键数字角标，复用关闭按钮槽位并与标签图标、文字的视觉中心对齐。
+fn draw_tab_number(
+    app: &App,
+    frame: &mut Frame<'_>,
+    tab: Rect,
+    close: Rect,
+    digit: char,
+    active: bool,
+    clip: Rect,
+) {
+    const SIZE: f32 = 14.0;
+    let p = &*app.palette;
+    let badge = Rect::new(
+        close.x + (close.w - SIZE) / 2.0,
+        (icon_center_y(app, tab, app.fonts.ui) - SIZE / 2.0).round(),
+        SIZE,
+        SIZE,
+    );
+    let fill = p.text.alpha(if p.dark { 0.12 } else { 0.08 });
+    frame.rect_clipped(badge, 3.5, fill, clip);
+    let mut buf = [0u8; 4];
+    let text = digit.encode_utf8(&mut buf);
+    let size = app.fonts.ui_small;
+    let cap = app.metrics.ui.cap_height * (size / app.fonts.ui);
+    let baseline = (badge.y + (badge.h + cap) / 2.0).round();
+    let w = frame.measure(Font::ui(size), text);
+    let x = ((badge.x + (badge.w - w) / 2.0) * 2.0).round() / 2.0;
+    let color = if active { p.text } else { p.text_muted };
+    frame.text(Font::ui(size), (x, baseline), text, color, clip);
 }
 
 /// 绘制关闭按钮；`on` 为真（鼠标在按钮上）时垫一个圆底。

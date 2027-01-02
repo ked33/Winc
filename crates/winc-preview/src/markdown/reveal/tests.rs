@@ -1,6 +1,7 @@
 //! 可编辑预览始终隐藏语法标记，保留样式、源位置、输入空白和组字。
 
 use super::*;
+use crate::markdown::parse;
 
 #[test]
 fn active_layout_waits_for_generated_blocks_instead_of_showing_their_source() {
@@ -87,15 +88,15 @@ fn cjk_emphasis_keeps_both_repaired_pairs_styled_and_mapped() {
 #[test]
 fn continuation_lines_drop_container_markers() {
     // 续行的 `>` 和缩进不显示，软换行照原文换行；文字与原文逐字对照。
-    let text = "一 **二**\n> 三";
+    let text = "一 **二** H~2~O\n> 三 x^3^";
     let Block::Paragraph(inline) = reveal(text, Some(0), None) else {
         panic!();
     };
-    assert_eq!(inline.text, "一 二\n三");
-    let three = inline.text.find('三').unwrap();
-    assert_eq!(inline.source_of(three), text.find('三'));
-    let two = inline.text.find('二').unwrap();
-    assert_eq!(inline.source_of(two), text.find('二'));
+    assert_eq!(inline.text, "一 二 H2O\n三 x3");
+    for ch in ['二', '2', 'O', '三', '3'] {
+        let at = inline.text.find(ch).unwrap();
+        assert_eq!(inline.char_source_of(at), text.find(ch));
+    }
     // 输入法组字排在光标处，其后的文字向后移动。
     let Block::Paragraph(inline) = reveal("甲乙", Some(3), Some("丙")) else {
         panic!();

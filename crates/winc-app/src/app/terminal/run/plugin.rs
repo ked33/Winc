@@ -15,6 +15,7 @@ use crate::app::plugins::background::{
     BackgroundCommand, Destination, PluginCommandFinished, StartedRun, command_input,
 };
 use crate::app::plugins::hidden::Need;
+use crate::app::plugins::inputs::paths::native_path;
 use crate::app::plugins::logs::LiveOutput;
 use crate::app::plugins::problems::PluginProblemRun;
 use crate::app::plugins::save_commands::SaveRunKey;
@@ -297,6 +298,7 @@ impl App {
             config.command = line;
         }
         let background = (!terminal).then(|| -> Result<_, &'static str> {
+            let directory = run_working_directory(&config, &folder);
             Ok(BackgroundCommand {
                 input: command_input(command.command.stdin, at.io_document, || {
                     at.value(ContextVariable::FilePath)
@@ -304,8 +306,8 @@ impl App {
                 destination: Destination::from_command(
                     &command.command.output,
                     (at.io_document, at.app.editor.active().map(|doc| doc.id)),
-                    (&folder, &run_working_directory(&config, &folder)),
-                    |path| Some(output_relative(&folder, substitute(path, get)?)),
+                    (&folder, directory),
+                    |path| substitute(path, get),
                 )?,
                 mask: secrets::input_secrets(command, inputs),
                 save_run: command
@@ -329,13 +331,9 @@ impl App {
             .transpose()
             .map_err(|message| Halt::Failed(message.to_owned()))?;
         let entry = RunEntry {
-            folder,
-            config,
-            detected: false,
-            install: None,
             plugin: Some(Box::new(command.clone())),
-            debug: false,
-            code: false,
+            latex_root: command.latex_root(at.file),
+            ..RunEntry::new(folder, config)
         };
         Ok((entry, background))
     }
@@ -403,7 +401,14 @@ impl App {
         let live = LiveOutput::new(command.mask.clone());
         let running = &mut self.plugin_runtime.command_runs.running;
         let title = &entry.config.name;
-        let (run, cancel) = running.start((plugin, id), title, terminal, live.clone());
+        self.preview.latex.plugin_run(&entry);
+        let (run, cancel) = running.start(
+            (plugin, id),
+            title,
+            terminal,
+            live.clone(),
+            entry.latex_root.clone(),
+        );
         command.started = StartedRun {
             run,
             plugin: plugin.to_owned(),
@@ -434,6 +439,13 @@ impl App {
             let _ = proxy.send_event(UserEvent::PluginCommandFinished(Box::new(done)));
         });
         true
+    }
+}
+
+impl crate::app::terminal::TerminalPanel {
+    /// 等着在终端中启动的运行配置。
+    pub(in crate::app) fn queued_runs(&self) -> impl Iterator<Item = &RunEntry> {
+        self.run_queue.iter().map(|start| &start.entry)
     }
 }
 
@@ -891,37 +903,6 @@ fn same_host(path: &Path, folder: &Path) -> bool {
     winc_editor::host::same_host(path, folder)
 }
 
-/// 把 `output.path` 展开后位于命令目录 `folder` 之内的绝对路径换成相对于该目录、以 `/` 分隔的
-/// 路径。其他路径原样返回，由调用方拒绝。
-fn output_relative(folder: &Path, path: String) -> String {
-    let Some(base) = native_path(folder) else {
-        return path;
-    };
-    let windows = base.contains('\\');
-    let base = base.trim_end_matches(['/', '\\']);
-    match path.strip_prefix(base) {
-        Some(rest) if rest.starts_with('/') || (windows && rest.starts_with('\\')) => {
-            let rest = &rest[1..];
-            if windows {
-                rest.replace('\\', "/")
-            } else {
-                rest.to_owned()
-            }
-        }
-        _ => path,
-    }
-}
-
-fn native_path(path: &Path) -> Option<String> {
-    if let Some(at) = winc_backend::locate(path) {
-        if winc_backend::remote::host(&at.target).is_some_and(|host| host.is_windows()) {
-            return winc_backend::host_path::windows_text(&at.path);
-        }
-        return String::from_utf8(at.path).ok();
-    }
-    path.to_str().map(str::to_owned)
-}
-
 /// 后台运行插件命令的本机 shell：不随用户的登录 shell 和终端设置变化，插件按 POSIX shell
 /// 编写的命令行在各台机器上含义相同。环境由 [`winc_editor::shell::Shell`] 给出，与语言服务器
 /// 和格式化工具相同。Windows 上为 `None`，使用默认的 PowerShell。
@@ -947,7 +928,7 @@ fn plugin_shell(folder: &Path, shell: Option<&str>) -> ShellKind {
         .as_deref()
         .filter(|_| default_shell_applies(&dir, cfg!(windows)));
     launch_kind(
-        &launch(shell, dir, cfg!(windows), Integration::Off),
+        &launch(shell, dir, cfg!(windows), Integration::Off, false),
         cfg!(windows),
     )
 }

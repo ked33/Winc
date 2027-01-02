@@ -19,8 +19,8 @@ const WSL_PREFIX: &str = "wsl=";
 /// 连接目标：`ssh` 的主机、运行中的 Docker 容器，或 WSL 发行版。
 ///
 /// - `ssh` 主机：可以是 `~/.ssh/config` 中的别名、主机名或 `用户@主机`，其后可以有 `:端口`。
-///   IPv6 地址写在方括号中，可以带 `%接口名`：`用户@[fe80::1%eth0]:端口`。主机部分只接受字母、
-///   数字和 `.`、`_`、`-`、`@`，且不以 `-` 开头；端口是 1 到 65535 的十进制数，不带前导的 0。
+///   IPv6 地址写在方括号中，可以带 `%接口名`：`用户@[fe80::1%eth0]:端口`。主机别名接受
+///   Unicode 字母、数字和 `.`、`_`、`-`，且不以 `-` 开头；端口是 1 到 65535 的十进制数，不带前导的 0。
 /// - Docker 容器：`docker=<容器名或ID>`（本机）或 `docker=<容器名或ID>@<ssh目标>`（远端主机上的
 ///   容器）。容器名首字符为 ASCII 字母或数字，其余为字母、数字、`.`、`_`、`-`。
 /// - WSL 发行版：`wsl=<发行版名>`，名字的要求与容器名相同。
@@ -115,6 +115,22 @@ impl Target {
         }
     }
 
+    /// 替换目标底层的 `ssh` 登录用户为 `user`；本机容器、WSL 发行版或无效用户名返回 `None`。
+    pub fn with_user(&self, user: &str) -> Option<Self> {
+        if user.contains('@') || !is_ssh_user(user) {
+            return None;
+        }
+        if self.is_ssh() {
+            let host_part = split(&self.0).0;
+            let bare_host = host_part.rsplit_once('@').map_or(host_part, |(_, h)| h);
+            Self::with_port(&format!("{user}@{bare_host}"), self.port())
+        } else if let Some((container, Some(ssh_host))) = self.container() {
+            Self::docker(container, Some(&ssh_host.with_user(user)?))
+        } else {
+            None
+        }
+    }
+
     /// 返回连接目标的文本：主机，以及有端口时其后的 `:端口`。用于配置键和虚拟路径。
     pub fn as_str(&self) -> &str {
         &self.0
@@ -160,18 +176,31 @@ impl Target {
     }
 }
 
+/// 用户名仍限于 ASCII。已有目标中的用户名可以含 `@`，最后一个 `@` 才分隔主机。
+fn is_ssh_user(user: &str) -> bool {
+    !user.is_empty()
+        && !user.starts_with('-')
+        && user
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@'))
+}
+
 /// `text` 是否是有效的 `ssh` 主机目标（不含容器前缀）。
 fn is_ssh_target(text: &str) -> bool {
     let (host, port) = split(text);
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@');
-    let named =
-        |host: &str| !host.is_empty() && !host.starts_with('-') && host.chars().all(allowed);
-    let host_valid = match host.split_once('[') {
-        Some((user, address)) => {
-            (user.is_empty() || user.ends_with('@') && named(user))
-                && address.strip_suffix(']').is_some_and(is_ipv6)
-        }
-        None => named(host),
+    let name = match host.rsplit_once('@') {
+        Some((user, name)) if is_ssh_user(user) => name,
+        Some(_) => return false,
+        None => host,
+    };
+    let host_valid = if let Some(address) = name.strip_prefix('[') {
+        address.strip_suffix(']').is_some_and(is_ipv6)
+    } else {
+        !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
     host_valid
         && port.is_none_or(|port| {

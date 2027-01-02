@@ -115,9 +115,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         frame.rect_clipped(page, 0.0, bg, body);
         let pdf = &app.preview.pdf;
         match (pdf.rendered.get(&i)).or_else(|| pdf.previous.get(&(i, false))) {
-            Some(pixels) if (pixels.width, pixels.height) == (dw, dh) => {
-                frame.pixels((page.x, page.y), dw, dh, &pixels.rgba, body);
-            }
             Some(pixels) => {
                 frame.pixels_scaled(page, pixels.width, pixels.height, &pixels.rgba, body);
             }

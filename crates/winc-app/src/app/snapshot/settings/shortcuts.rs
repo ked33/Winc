@@ -88,7 +88,15 @@ fn shortcuts_are_edited_in_place() {
     let before = app.current_keys(Action::AddNextOccurrence);
     assert_eq!(app.settings.key_edit.as_ref().unwrap().keys, before);
     app.key_edit_stroke(d);
-    assert_eq!(app.key_edit_conflicts(), [Action::DuplicateLineOrSelection]);
+    assert_eq!(
+        app.settings
+            .key_edit
+            .as_ref()
+            .unwrap()
+            .matches(&winc_keymap::current())
+            .conflicts,
+        [Action::DuplicateLineOrSelection]
+    );
     paint(&mut app);
     click_part(&mut app, SettingsPart::KeySave);
     assert!(app.settings.key_edit.is_none());
@@ -306,7 +314,15 @@ fn unbound_table_shortcuts_preserve_other_scopes() {
         app.remove_shortcuts(RowId::Action(action));
         app.start_key_edit(RowId::Action(action), true);
         app.key_edit_stroke(stroke);
-        assert!(app.key_edit_conflicts().is_empty());
+        assert!(
+            app.settings
+                .key_edit
+                .as_ref()
+                .unwrap()
+                .matches(&winc_keymap::current())
+                .conflicts
+                .is_empty()
+        );
         app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
         assert_eq!(app.current_keys(action), [(stroke, None)]);
         assert_eq!(
@@ -352,7 +368,7 @@ fn copy_as_prompt_shortcut_stays_in_the_file_tree() {
     show_row(&mut app, action);
     click_part(&mut app, SettingsPart::KeyRow(RowId::Action(action)));
     app.key_edit_stroke(stroke);
-    assert!(!app.key_edit_takes_typing());
+    assert!(!app.settings.key_edit.as_ref().unwrap().takes_typing());
     app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
     assert_eq!(
         app.config.shortcuts.get("copyAsPrompt"),
@@ -406,15 +422,23 @@ fn saving_a_key_takes_it_from_changed_commands() {
         SettingsPart::KeyRow(RowId::Action(Action::FormatSelection)),
     );
     app.key_edit_stroke(j);
-    assert_eq!(app.key_edit_conflicts(), [Action::Format]);
-    assert!(!app.key_edit_takes_typing());
+    assert_eq!(
+        app.settings
+            .key_edit
+            .as_ref()
+            .unwrap()
+            .matches(&winc_keymap::current())
+            .conflicts,
+        [Action::Format]
+    );
+    assert!(!app.settings.key_edit.as_ref().unwrap().takes_typing());
     app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
     assert_eq!(app.config.shortcuts.get("format"), Some(&Vec::new()));
     assert_eq!(runs(j), Some(Action::FormatSelection));
 
     app.start_key_edit(RowId::Action(Action::GoToLine), true);
     app.key_edit_stroke(key(KeyCode::Char('q'), Mods::NONE));
-    assert!(app.key_edit_takes_typing());
+    assert!(app.settings.key_edit.as_ref().unwrap().takes_typing());
     app.cancel_key_edit();
 
     // 列表底部的一行展开后整行可见。

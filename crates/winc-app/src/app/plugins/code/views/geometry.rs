@@ -14,6 +14,8 @@ pub(super) struct Page {
     pub width: f64,
     pub height: f64,
     before: f64,
+    /// 图块画好之前的底色，未提供时为白色。
+    pub background: Option<SpanColor>,
 }
 
 pub(super) struct Book {
@@ -77,6 +79,7 @@ impl Book {
                 width: dimension("width")?,
                 height: dimension("height")?,
                 before,
+                background: nodes::color(item.get("background")),
             };
             width = width.max(page.width);
             before += page.height;
@@ -254,10 +257,14 @@ impl Port {
         (book.width * self.scale + PAD * 2.).max(f64::from(self.area.w))
     }
 
+    /// 内容超出视口的宽度，即横向位移的上限。
+    pub(super) fn max_x(&self, book: &Book) -> f64 {
+        self.content_width(book) - f64::from(self.area.w)
+    }
+
     /// 限制横向位移，避免页面完全移出视口。
     pub fn pan(&mut self, book: &Book, dx: f32) {
-        self.x =
-            (self.x + f64::from(dx)).clamp(0., self.content_width(book) - f64::from(self.area.w));
+        self.x = (self.x + f64::from(dx)).clamp(0., self.max_x(book));
     }
 
     /// 重算适配宽度和纵向滚动范围。

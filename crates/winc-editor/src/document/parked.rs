@@ -233,6 +233,23 @@ impl Document {
     }
 
     /// 滚动位置的显示行是否由文本的行经折叠和断行得到。
+    fn scrolls_by_line(&self) -> bool {
+        self.diff.is_none() && self.log.is_none() && self.hex.is_none()
+    }
+
+    /// 返回屏幕顶部的位置，形式同 `View::top`。
+    pub(super) fn top(&self) -> (usize, usize, f64) {
+        let scroll = self.scroll_line.max(0.0);
+        let row = scroll as usize;
+        let (line, part) = if self.scrolls_by_line() {
+            self.folds.line_and_part(row)
+        } else {
+            (row, 0)
+        };
+        (line, part, scroll.fract())
+    }
+
+    /// 把当前的视图状态存入窗格 `pane`，覆盖它原先保存的。
     fn park(&mut self, pane: PaneId) {
         let view = View {
             selection: self.selection,
@@ -298,6 +315,17 @@ impl Document {
             self.scroll_line,
             self.revision,
         )));
+    }
+
+    /// 根据当前折叠、断行和虚拟行的位置恢复顶部的正文行与段内偏移。
+    pub(super) fn restore_top(&mut self, (line, part, fraction): (usize, usize, f64)) {
+        let last = self.row_count().saturating_sub(1) as f64;
+        let row = if self.scrolls_by_line() {
+            self.folds.row_of(line) + part.min(self.folds.rows_of(line) - 1)
+        } else {
+            line
+        };
+        self.scroll_line = (row as f64 + fraction).clamp(0.0, last);
     }
 
     /// 复制窗格 `from` 的视图状态给窗格 `pane`，不含自动换行的结果，之后它从这里开始。

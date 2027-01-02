@@ -88,14 +88,8 @@ pub(super) fn draw_rich(
             frame.text(font, (band.x, baseline), run.text, fg, clip);
             let underline = style.underline
                 || style.link.is_some() && (!mono_click || hovered || focused == Some(run.span));
-            if underline {
-                let rule = Rect::new(band.x, (baseline + 2.0).round(), band.w, 1.0);
-                frame.rect(rule.intersect(clip), fg);
-            }
-            if style.strike {
-                let middle = (baseline - size * 0.3).round();
-                frame.rect(Rect::new(band.x, middle, band.w, 1.0).intersect(clip), fg);
-            }
+            let rules = (underline, style.strike);
+            draw_rules(frame, band, (baseline, size), rules, fg, clip);
             let Some(target) = &style.link else {
                 continue;
             };
@@ -110,23 +104,53 @@ pub(super) fn draw_rich(
                     paint.ring,
                 );
             }
-            push_link(app, (band, area), paint.doc, target);
+            paint.push_link(app, band, target);
         }
+    }
+}
+
+/// 给字号为 `size`、基线在 `baseline` 的文字 `band` 画上下划线和删除线。
+pub(super) fn draw_rules(
+    frame: &mut Frame<'_>,
+    band: Rect,
+    (baseline, size): (f32, f32),
+    (underline, strike): (bool, bool),
+    color: Color,
+    clip: Rect,
+) {
+    if underline {
+        let rule = Rect::new(band.x, (baseline + 2.0).round(), band.w, 1.0);
+        frame.rect(rule.intersect(clip), color);
+    }
+    if strike {
+        let middle = (baseline - size * 0.3).round();
+        frame.rect(
+            Rect::new(band.x, middle, band.w, 1.0).intersect(clip),
+            color,
+        );
     }
 }
 
 /// 样式为 `style` 的文字在底色 `behind` 上的字色。
 ///
-/// 没有字色时链接用强调色，其余按段落用正文或次要颜色。指定的字色按终端的对比度设置调整，
-/// 暗淡的文字向底色靠拢。
+/// 没有字色时链接用强调色，其余按段落用正文或次要颜色。
 fn text_color(app: &App, lines: &RichLines, style: &SpanStyle, behind: Color) -> Color {
     let p = &app.palette;
-    let fg = match style.fg {
-        Some(fg) => fg.color(&app.palette),
-        None if style.link.is_some() => p.accent,
-        None if lines.muted => p.text_muted,
-        None => p.text,
+    let plain = if style.link.is_some() {
+        p.accent
+    } else if lines.muted {
+        p.text_muted
+    } else {
+        p.text
     };
+    span_color(app, style, plain, behind)
+}
+
+/// 样式为 `style` 的文字段在底色 `behind` 上的字色，没有指定字色时用 `plain`。
+///
+/// 指定的字色按终端的对比度设置调整，暗淡的文字向底色靠拢。
+pub(super) fn span_color(app: &App, style: &SpanStyle, plain: Color, behind: Color) -> Color {
+    let fg = style.fg.map_or(plain, |fg| fg.color(&app.palette));
     let fg = if style.fg.is_some() || style.bg.is_some() {
         readable(fg, behind, app.terminal_contrast())
     } else {

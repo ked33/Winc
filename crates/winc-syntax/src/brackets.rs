@@ -330,7 +330,12 @@ impl Brackets {
                 continue;
             }
             scanner.tokens.clear();
-            cache.read(line, &mut scanner.tokens, limn_cache::Read::Brackets);
+            cache.read(
+                line,
+                &mut scanner.tokens,
+                limn_cache::Read::Brackets,
+                Default::default(),
+            );
             let record = scanner.analyze_tokens(text, line);
             let at = self.line_first[line] as usize;
             if old.indent != record.indent || old.brackets.len() != record.brackets.len() {
@@ -474,7 +479,12 @@ impl Brackets {
                     continue;
                 }
                 scanner.tokens.clear();
-                cache.read(line, &mut scanner.tokens, limn_cache::Read::Brackets);
+                cache.read(
+                    line,
+                    &mut scanner.tokens,
+                    limn_cache::Read::Brackets,
+                    Default::default(),
+                );
                 *record = scanner.analyze_tokens(text, line);
                 analyzed += 1;
             }

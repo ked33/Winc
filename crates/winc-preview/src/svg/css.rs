@@ -10,6 +10,8 @@ use std::collections::HashMap;
 
 use roxmltree::Node;
 
+use super::plain_attr;
+
 /// 一个样式表：文件中所有 `<style>` 里的规则，以及按最右边一段简单选择器建立的索引。
 ///
 /// 每条规则按最右边一段放进一个桶：有 id 的按 id，否则有类的按第一个类，否则有标签的按标签，
@@ -135,10 +137,10 @@ impl Sheet {
         let mut candidates: Vec<usize> = Vec::new();
         if !self.rules.is_empty() {
             candidates.extend(&self.universal);
-            if let Some(bucket) = node.attribute("id").and_then(|id| self.by_id.get(id)) {
+            if let Some(bucket) = plain_attr(node, "id").and_then(|id| self.by_id.get(id)) {
                 candidates.extend(bucket);
             }
-            for class in node.attribute("class").unwrap_or("").split_whitespace() {
+            for class in plain_attr(node, "class").unwrap_or("").split_whitespace() {
                 if let Some(bucket) = self.by_class.get(class) {
                     candidates.extend(bucket);
                 }
@@ -339,12 +341,12 @@ fn matches_compound(c: &Compound, node: Node) -> bool {
     }
     if c.id
         .as_deref()
-        .is_some_and(|id| node.attribute("id") != Some(id))
+        .is_some_and(|id| plain_attr(node, "id") != Some(id))
     {
         return false;
     }
     if !c.classes.is_empty() {
-        let classes = node.attribute("class").unwrap_or("");
+        let classes = plain_attr(node, "class").unwrap_or("");
         if !c
             .classes
             .iter()
@@ -354,7 +356,7 @@ fn matches_compound(c: &Compound, node: Node) -> bool {
         }
     }
     for (name, value, word) in &c.attributes {
-        let Some(have) = node.attribute(name.as_str()) else {
+        let Some(have) = plain_attr(node, name) else {
             return false;
         };
         match value {

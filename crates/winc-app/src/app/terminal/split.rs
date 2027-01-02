@@ -191,38 +191,45 @@ impl App {
         }
         self.blur_terminal_tab();
         self.rotate_terminal_pane(index, at);
-        self.terminal.focus_sent = false;
+        self.terminal_activated();
         self.set_focus(Focus::Terminal);
         self.relayout();
         self.request_redraw();
     }
 
-    /// 竖向列表里点了第 `index` 个标签中排在第 `at` 个的终端：切到这个标签，再把它换到前台。
+    /// 竖向列表里点了第 `index` 个标签中排在第 `at` 个的终端。
     pub(in crate::app) fn select_terminal_pane(&mut self, index: usize, at: usize) {
-        if index >= self.terminal.tabs.len() {
+        let Some(tab) = self.terminal.tabs.get_mut(index) else {
+            return;
+        };
+        if at >= tab.pane_count() {
+            return;
+        }
+        let changed = at != tab.pane_at();
+        if index == self.terminal.active && changed {
+            self.focus_terminal_pane(at);
             return;
         }
         if index != self.terminal.active {
+            // 先换到选中的窗格，再激活标签，避免把原先的前台窗格误标为已读。
+            tab.rotate_pane(at);
             self.activate_terminal_tab(index);
         }
-        self.focus_terminal_pane(at);
         self.set_focus(Focus::Terminal);
+        if changed {
+            self.relayout();
+        }
         self.request_redraw();
     }
 
     /// 切到正在用的一栏中编号是 `id` 的终端，可以是拆分出的，返回它所在标签的序号。
     pub(in crate::app) fn select_terminal_id(&mut self, id: u16) -> Option<usize> {
-        let index = self
+        let (index, pane) = self
             .terminal
             .tabs
             .iter()
-            .position(|tab| tab.panes().any(|pane| pane.id == id))?;
-        let tab = &self.terminal.tabs[index];
-        let offset = tab.panes().position(|pane| pane.id == id)?;
-        let pane = match offset {
-            0 => tab.pane_at(),
-            n => n - 1 + usize::from(n > tab.pane_at()),
-        };
+            .enumerate()
+            .find_map(|(index, tab)| Some((index, tab.pane_index(id)?)))?;
         self.select_terminal_pane(index, pane);
         Some(index)
     }
@@ -233,7 +240,7 @@ impl App {
         let Some(tab) = self.terminal.tabs.get(index) else {
             return;
         };
-        let Some(pane) = tab.split_order().get(at).copied() else {
+        let Some(pane) = tab.split_order().nth(at) else {
             return;
         };
         let busy = pane.busy().map(str::to_owned);
@@ -299,12 +306,16 @@ impl App {
             .iter()
             .flat_map(TermTab::panes)
             .find(|t| t.id == id);
-        !self.terminal.crashed && tab.is_some_and(|t| t.ended.is_none())
+        !self.terminal.crashed && tab.is_some_and(|t| t.ended.is_none() && t.manager().is_none())
     }
 
     /// 拆分当前的终端标签：新终端在当前终端的目录里启动，排在它后面；没有终端时新建一个。
     pub(in crate::app) fn split_terminal(&mut self, axis: Option<Axis>) {
-        let Some(tab) = self.terminal.tab().filter(|t| t.ended.is_none()) else {
+        let Some(tab) = self
+            .terminal
+            .tab()
+            .filter(|t| self.terminal_splittable(t.id))
+        else {
             return self.new_terminal_tab();
         };
         let (id, cwd) = (tab.id, tab.cwd.clone());

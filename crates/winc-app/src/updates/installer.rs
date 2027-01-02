@@ -18,10 +18,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
 use ed25519_dalek::VerifyingKey;
-use sha2::{Digest, Sha256};
 use winc_i18n::t;
 
 use super::{Item, cannot_write, download, verify};
+use crate::digest::sha256;
 
 /// appcast 中本平台更新包的系统名称。
 pub const OS: &str = "windows";
@@ -34,12 +34,6 @@ pub const FEED_FILE: &str = if cfg!(all(target_os = "windows", target_arch = "aa
 
 /// 通过了签名核对的更新包和它内容的 SHA-256（小写十六进制）；只记在内存里。
 static VERIFIED: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
-
-/// 返回 `bytes` 的 SHA-256，小写十六进制。
-fn digest(bytes: &[u8]) -> String {
-    let hash = Sha256::digest(bytes);
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
 
 /// 安装包在主程序旁写入的安装类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,7 +113,7 @@ fn prepare_in(
     let result = download(&item.url, &setup, item.length, progress).and_then(|()| {
         let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
         verify(item, &bytes, key)?;
-        Ok(digest(&bytes))
+        Ok(sha256(&bytes))
     });
     match result {
         Ok(digest) => {

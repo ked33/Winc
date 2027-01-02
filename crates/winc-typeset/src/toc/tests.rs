@@ -23,7 +23,7 @@ fn with_cx(mut f: impl FnMut(&mut Cx<'_, '_>, Env)) {
             frame,
             base: 16.0,
             prose: FontKind::Ui,
-            token: &|_| text,
+            token: &|_, _| text,
             surface: Color::hex(0xffffff),
             accent,
             colors: Colors::new(text, Color::hex(0x808080), accent, false),

@@ -900,7 +900,7 @@ mod tests {
                 frame,
                 base: 16.0,
                 prose: FontKind::Ui,
-                token: &|_| color,
+                token: &|_, _| color,
                 surface: Color::hex(0xffffff),
                 accent,
                 colors: Colors::new(color, Color::hex(0x808080), accent, dark),

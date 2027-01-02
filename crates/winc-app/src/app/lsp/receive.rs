@@ -16,17 +16,10 @@ impl App {
         let mut edits = Vec::new();
         let mut shows = Vec::new();
         let mut detached = Vec::new();
+        let mut detached_servers = Vec::new();
         let mut failed = Vec::new();
         let mut notices = Vec::new();
         let mut exited = false;
-        let visible: Vec<_> = self
-            .editor
-            .panes
-            .others
-            .iter()
-            .filter_map(|pane| pane.active)
-            .chain(self.editor.active().map(|doc| doc.id))
-            .collect();
         let active = self.editor.active().map(|doc| doc.id);
         for delivery in mail {
             match delivery {
@@ -40,6 +33,7 @@ impl App {
                 }
                 Delivery::Detached { key, restart } => {
                     exited = true;
+                    detached_servers.push(key.clone());
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
                     self.workspace_symbols_detached(&key);
                     self.lsp.server_stopped(&key, restart);
@@ -51,15 +45,15 @@ impl App {
                     let Some(session) = self.lsp.sessions.remove(&key) else {
                         continue;
                     };
-                    // 合并的请求与格式化/修复任务不再等待此服务器的应答。
-                    let gathered = session.requests.into_values().filter(|p| {
-                        p.group.is_some() || matches!(p.feature, Feature::FormatTask { .. })
-                    });
+                    let gathered = session
+                        .requests
+                        .into_values()
+                        .filter(features::Pending::needs_disconnect);
                     for pending in gathered {
                         responses.push((key.clone(), 0, pending, Err(RequestError::Closed)));
                     }
                     for (id, sent) in session.documents {
-                        redraw |= visible.contains(&id);
+                        redraw |= self.document_displayed(id);
                         detached.push(id);
                         if let Some(doc) = self.editor.document_mut(id) {
                             doc.detach_lsp(sent.server);
@@ -86,7 +80,7 @@ impl App {
                     }
                 }
                 Delivery::InactiveRegions(key, id, regions) => {
-                    if let Some(session) = self.lsp.sessions.get_mut(&key)
+                    let updated = if let Some(session) = self.lsp.sessions.get_mut(&key)
                         && let Some(sent) = session.documents.get_mut(&id)
                         && sent.uri == regions.uri
                         && !sent.version_stale(regions.version)
@@ -95,7 +89,12 @@ impl App {
                         && doc.set_inactive_regions(sent.server, sent.revision, regions.regions)
                     {
                         sent.inactive_version = regions.version.or(sent.inactive_version);
-                        redraw |= visible.contains(&id);
+                        true
+                    } else {
+                        false
+                    };
+                    if updated {
+                        redraw |= self.document_displayed(id);
                     }
                 }
                 Delivery::Response {
@@ -108,6 +107,10 @@ impl App {
                 } => {
                     if self.lsp.workspace_symbols.owns(wake, id) {
                         self.workspace_symbols_answered(wake, id, result);
+                        continue;
+                    }
+                    if self.commit_reformat_owns_lsp(wake, id) {
+                        self.commit_reformat_lsp_answered(wake, id, result);
                         continue;
                     }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
@@ -127,22 +130,26 @@ impl App {
                         || (live && matches!(pending.feature, Feature::FormatTask { .. }))
                     {
                         result
-                    } else if pending.group.is_some()
-                        || matches!(pending.feature, Feature::FormatTask { .. })
-                    {
+                    } else if pending.group.is_some() || (!live && pending.needs_disconnect()) {
                         Err(RequestError::Closed)
                     } else {
                         continue;
                     };
                     responses.push((key, wake, pending, result));
                 }
-                Delivery::ApplyEdit { wake, ticket, edit } => edits.push((wake, ticket, edit)),
+                Delivery::ApplyEdit {
+                    wake,
+                    ticket,
+                    save_token,
+                    edit,
+                } => edits.push((wake, ticket, save_token, edit)),
                 Delivery::ShowDocument { wake, id, request } => shows.push((wake, id, request)),
                 Delivery::SemanticRefresh(key) => {
                     let docs: Vec<_> = (self.lsp.sessions.get(&key))
                         .map(|session| session.documents.keys().copied().collect())
                         .unwrap_or_default();
                     self.refresh_semantic(&docs);
+                    self.lsp.symbols.retry_empty(&docs);
                 }
                 Delivery::InlayRefresh(key) => {
                     let docs: Vec<_> = (self.lsp.sessions.get(&key))
@@ -161,6 +168,9 @@ impl App {
         for id in detached {
             self.forget_lsp_features(id);
         }
+        for key in detached_servers {
+            self.commit_reformat_lsp_detached(&key);
+        }
         for (key, wake) in failed {
             let notice = notices
                 .iter()
@@ -175,8 +185,16 @@ impl App {
             self.close_lsp_problems();
         }
         // 服务器发起的编辑先于同步处理：尚未发送的修改说明编辑依据的是旧文本，据此拒绝。
-        for (wake, ticket, edit) in edits {
-            self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Reply(ticket));
+        for (wake, ticket, save_token, edit) in edits {
+            let Some(token) = save_token else {
+                self.apply_lsp_workspace(wake, edit, workspace::AfterEdit::Reply(ticket));
+                continue;
+            };
+            let Some(key) = hub.borrow().find(wake).map(|(key, _)| key.clone()) else {
+                continue;
+            };
+            let result = self.apply_save_command_edit(&key, token, edit);
+            hub.borrow_mut().reply_edit(&key, ticket, result);
         }
         self.sync_lsp_documents();
         for (key, wake, pending, result) in responses {

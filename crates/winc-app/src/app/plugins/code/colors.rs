@@ -405,7 +405,14 @@ impl App {
             .flatten()
             .filter(|c| c.owner.strong_count() != 0)
         {
-            overlay(tokens, merged, colors.row(doc, line), from, len);
+            let key = doc.highlighter.language_key();
+            overlay(
+                tokens,
+                merged,
+                colors.row(doc, line),
+                key,
+                from..from.saturating_add(len),
+            );
         }
     }
 }

@@ -9,12 +9,14 @@ mod controls;
 mod document;
 mod item_tree;
 mod media;
+mod ready;
 mod rich;
 mod tabs;
 mod typeset;
 
 use crate::plugin_page::FieldPaint;
 
+use crate::app::hits::{PageContext, PagePopover};
 use crate::app::plugins::page_images::ImageId;
 use crate::app::plugins::pages::MediaSource;
 use std::collections::HashMap;
@@ -27,12 +29,13 @@ use winc_typeset::{LaidBlock, Memo};
 use super::*;
 use crate::app::Focus;
 use crate::app::plugins::page_input::{HitKind, PageDrop, PageHit};
-use crate::app::plugins::pages::{IconPixels, LinkTarget, PageField, PageState, Reveal, Tone};
+use crate::app::plugins::pages::{IconPixels, LinkTarget, PageField, PageState, Tone};
 use crate::plugin_page::{
-    BUTTON_H, CODE_PAD_X, CODE_PAD_Y, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, LayoutKey,
-    ListItem, PROGRESS_H, PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob,
-    code_line, code_size, heading_line, heading_size, page_column, page_pad, text_line,
+    BUTTON_H, CODE_PAD_X, CODE_PAD_Y, CodeLines, LIST_GAP, LIST_MARKER_GAP, Labels, ListItem,
+    PROGRESS_H, PageBars, PageLayout, PageMeasure, PageRow, RowKind, TypesetJob, code_line,
+    code_size, heading_line, heading_size, page_column, page_pad, text_line,
 };
+use ready::draw_ready;
 
 /// 多行输入框显示的最少和最多行数，文字折行后的行数在这个范围内时框随之长高。
 const FIELD_LINES: (usize, usize) = (4, 12);
@@ -163,14 +166,15 @@ fn draw_failed(
     let rect = Rect::new(left, row.bottom() + 8.0, w, BUTTON_H);
     let hovered = app.pointer.hover == Hover::PluginPage(app.hits.plugin_page.len());
     draw_action_button(app, frame, rect, label, ButtonRole::Normal, true, hovered);
-    static RESTART: std::sync::LazyLock<Arc<str>> = std::sync::LazyLock::new(|| Arc::from(""));
-    push_hit(
-        app,
-        (rect, area),
+    let hit = PageHit {
+        stamp: app.page_hit_stamp(doc),
         doc,
-        Arc::clone(&RESTART),
-        HitKind::Button,
-    );
+        id: empty_id(),
+        url: None,
+        kind: HitKind::Button,
+        tip: None,
+    };
+    app.hits.plugin_page.push((rect.intersect(area), hit));
 }
 
 /// 在页面中央绘制启动说明，按窗格宽度复用截短结果。
@@ -203,40 +207,6 @@ fn draw_starting(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Re
     );
     let x = (area.x + (area.w - w) / 2.0).round();
     ui_text(frame, app, x, row, &message, app.palette.text_muted, area);
-}
-
-/// 记下本帧页面 `doc` 上一个命中范围 `rect`（裁剪到 `area`）。
-fn push_hit(
-    app: &mut App,
-    (rect, area): (Rect, Rect),
-    doc: DocumentId,
-    id: Arc<str>,
-    kind: HitKind,
-) {
-    let hit = PageHit {
-        stamp: app.page_hit_stamp(doc),
-        doc,
-        id,
-        url: None,
-        kind,
-        tip: None,
-    };
-    app.hits.plugin_page.push((rect.intersect(area), hit));
-}
-
-/// 记下本帧页面 `doc` 上接收放下的文件的节点 `id` 的可见范围 `rect`（裁剪到 `area`）。
-fn push_drop(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, id: Arc<str>) {
-    let stamp = app.page_hit_stamp(doc);
-    let rect = rect.intersect(area);
-    if rect.w > 0.0 && rect.h > 0.0 {
-        let drop = PageDrop {
-            doc,
-            stamp,
-            id,
-            rect,
-        };
-        app.hits.page_drops.push(drop);
-    }
 }
 
 /// 指针是否停在页面可点击容器的可见范围 `rect` 内。容器内的控件命中时也算在容器上。
@@ -339,6 +309,8 @@ struct RowPaint {
     readouts: HashMap<Arc<str>, (crate::app::plugins::pages::controls::Thumbs, String)>,
     /// 正文列的左边。
     left: f32,
+    /// 正文列的右边。
+    right: f32,
     /// 绘制范围。
     area: Rect,
     /// 焦点环的绘制范围：容器的绘制范围在内容未被滚走的几侧向外扩出 [`FOCUS_BLEED`]，
@@ -412,6 +384,48 @@ fn clipped_with<'a>(
 }
 
 impl RowPaint {
+    /// 按实际绘制的内容记录命中，续排期间这些控件可能来自上一次完整布局。
+    fn hit(&self, id: Arc<str>, kind: HitKind) -> PageHit {
+        PageHit {
+            stamp: self.stamp,
+            doc: self.doc,
+            id,
+            url: None,
+            kind,
+            tip: None,
+        }
+    }
+
+    fn push_hit(&self, app: &mut App, rect: Rect, id: Arc<str>, kind: HitKind) {
+        app.hits
+            .plugin_page
+            .push((rect.intersect(self.area), self.hit(id, kind)));
+    }
+
+    fn push_link(&self, app: &mut App, rect: Rect, target: &LinkTarget) {
+        let hit = match target {
+            LinkTarget::Click(id) => self.hit(id.clone(), HitKind::Link),
+            LinkTarget::Url(url) => PageHit {
+                url: Some(url.clone()),
+                ..self.hit(empty_id(), HitKind::Link)
+            },
+        };
+        app.hits.plugin_page.push((rect.intersect(self.area), hit));
+    }
+
+    /// 只允许向当前页面仍能确认的目标投放文件。
+    fn push_drop(&self, app: &mut App, rect: Rect, id: &Arc<str>) {
+        let rect = rect.intersect(self.area);
+        if rect.w > 0.0 && rect.h > 0.0 {
+            app.hits.page_drops.push(PageDrop {
+                doc: self.doc,
+                stamp: self.stamp,
+                id: id.clone(),
+                rect,
+            });
+        }
+    }
+
     fn highlight(
         &self,
         frame: &mut Frame<'_>,
@@ -461,409 +475,6 @@ impl RowPaint {
             .unwrap_or(0.0)
             .clamp(0.0, max)
     }
-}
-
-/// 在 `area` 中绘制插件发来的内容，内容比 `area` 高时按页面的滚动位置绘制。
-fn draw_ready(app: &mut App, frame: &mut Frame<'_>, doc: DocumentId, area: Rect) {
-    let size = app.fonts.ui;
-    let font = [size, app.metrics.ui.cap_height];
-    let typing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
-    let focused = app.focus == app.page_home_focus(doc);
-    let (pane, background) = app.page_layout_target(doc);
-    let primary = background.is_none()
-        || !app
-            .editor
-            .panes
-            .others
-            .iter()
-            .any(|p| p.active == Some(doc));
-    let mut cached = app.preview.pages.take(doc, background);
-    let priority = typing
-        || app
-            .plugin_page(doc)
-            .is_some_and(|page| page.view.reveal.is_some());
-    let (mut room, reserve) = app.preview.pages.field_room(cached.as_mut(), priority);
-    let Some(page) = app.plugin_page_mut(doc) else {
-        return;
-    };
-    let PageState::Ready(tree) = &page.state else {
-        return;
-    };
-    let (tree, sidebar) = (Arc::clone(tree), page.sidebar || page.section);
-    let docked = page.docked();
-    let (left, width) = page_column(area, tree.wide, page.panel);
-    let (pad_top, pad_bottom) = page_pad(page);
-    let mut bars = cached
-        .as_mut()
-        .map(|old| std::mem::take(&mut old.bars))
-        .unwrap_or_default();
-    let selecting = page
-        .view
-        .selection
-        .as_ref()
-        .is_some_and(|s| !s.range().is_empty());
-    let mut view = std::mem::take(&mut page.view);
-    if !page.controls.patches.is_empty() || !view.picks.is_empty() {
-        view.sync_picks(&page.controls.patches);
-    }
-    let fold_animating = view.sync_folds(&tree);
-    let previous_scroll = page.scroll;
-    let mut focus = focused.then(|| page.focus.take()).flatten();
-    let mut typing = typing.then(|| page.focus.take()).flatten();
-    let mut inputs = std::mem::take(&mut page.inputs);
-    bars.begin(app);
-    let hscroll = std::mem::take(&mut view.hscroll);
-    let mut wraps = cached
-        .as_mut()
-        .map(|old| std::mem::take(&mut old.wraps))
-        .unwrap_or_default();
-    if cached
-        .as_ref()
-        .is_none_or(|old| old.key.revision != tree.revision)
-    {
-        for (index, input) in inputs.iter().enumerate() {
-            wraps.entry(input.id.clone()).or_default().index = index;
-        }
-        wraps.retain(|id, cache| inputs.get(cache.index).is_some_and(|input| input.id == *id));
-    }
-    let mut resident = cached
-        .as_mut()
-        .map(|l| std::mem::take(&mut l.resident))
-        .unwrap_or_default();
-    let base = match sidebar {
-        true => app.palette.sidebar_bg,
-        false => app.palette.editor_bg,
-    };
-    let key = LayoutKey {
-        revision: tree.revision,
-        view: view.revision,
-        width,
-        font,
-        theme: winc_typeset::memo_key(|hasher| {
-            use std::hash::Hash;
-            (
-                typeset::theme_key(&app.palette, base),
-                frame.scale().to_bits(),
-                app.metrics.cell.to_bits(),
-            )
-                .hash(hasher);
-        }),
-        images: app.page_assets_revision(doc),
-        height: (tree.roots.iter())
-            .any(|node| {
-                matches!(
-                    node.kind,
-                    crate::app::plugins::pages::NodeKind::Box { grow: true, .. }
-                )
-            })
-            .then(|| (area.h - pad_top - pad_bottom).max(0.0)),
-    };
-    // 图片的内容只随节点、图片库和配色变化，切回被缓存的标签且位置记录已被释放时也重新登记。
-    let needs_places =
-        !app.has_page_image_places(doc) && tree.roots.iter().any(|node| node.has_images());
-    if needs_places
-        || cached.as_ref().is_none_or(|old| {
-            (old.key.revision, old.key.images, old.key.theme)
-                != (key.revision, key.images, key.theme)
-        })
-    {
-        app.track_page_images(doc, &tree);
-    }
-    let mut measure = Measurer {
-        doc,
-        images: HashMap::new(),
-        app,
-        frame,
-        inputs: &mut inputs,
-        typing: typing.as_deref(),
-        reveal: view.reveal.as_deref().map(Arc::from),
-        resident: &mut resident,
-        room: &mut room,
-        background: background.is_some(),
-        base,
-        wraps: &mut wraps,
-    };
-    // 多行输入框的高度随文字变化，按排版时的宽度核对。代码框沿用未失效的折行。
-    if let Some(old) = &mut cached {
-        old.refresh_assets(key.images, &measure);
-    }
-    let mut unchanged = true;
-    let mut previous = None;
-    if let Some(old) = &mut cached
-        && old.key == key
-    {
-        previous = old.typing.take();
-        if old.edit != view.edit.0 && old.edit + 1 != view.edit.0 {
-            unchanged = false;
-        }
-        if old.edit != view.edit.0
-            || previous.as_deref() != typing.as_deref()
-            || view.reveal.is_some()
-        {
-            let edited = (old.edit != view.edit.0)
-                .then_some(view.edit.1.as_deref())
-                .flatten();
-            for id in [
-                previous.as_deref(),
-                edited,
-                typing.as_deref(),
-                view.reveal.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if let Some((_, room, _, _, _, h)) = measure.wraps.get(id).and_then(|c| c.measured)
-                {
-                    unchanged &= measure.field(id, room + 2.0 * DIALOG_FIELD_INSET) == h;
-                }
-            }
-        }
-    }
-    let mut rebuilt = false;
-    let mut layout = match cached {
-        Some(layout) if !layout.pending && layout.key == key && (unchanged || layout.too_large) => {
-            layout
-        }
-        old => {
-            rebuilt = true;
-            if primary
-                && let Some(old) = &old
-                && (old.key.revision != key.revision
-                    || old.key.images != key.images
-                    || old.key == key)
-                && !app.page_scrolling(&view)
-            {
-                old.remember(
-                    &mut view,
-                    previous_scroll,
-                    typing.as_deref().or(focus.as_deref()),
-                );
-            }
-            let mut layout = PageLayout::new(doc, (&tree, &view), key, old, &mut measure);
-            if inputs.is_empty() {
-                app.preview.pages.share_geometry(&mut layout);
-            }
-            layout
-        }
-    };
-    if layout.pending || fold_animating {
-        app.request_redraw();
-    }
-    layout.pane = pane;
-    layout.background = background;
-    layout.edit = view.edit.0;
-    if background.is_none()
-        && let Some(Reveal::Field(id, _)) = &view.reveal
-        && (layout.placed(&tree, id) || !layout.pending)
-        && !wraps.get(id).is_some_and(FieldPaint::wrapping)
-    {
-        let placed = layout.placed(&tree, id);
-        let Some(page) = app.plugin_page_mut(doc) else {
-            return;
-        };
-        page.view = view;
-        page.inputs = inputs;
-        if let Some(saved) = focus.take().or(typing.take()) {
-            page.focus = Some(saved);
-        }
-        if placed {
-            app.apply_page_focus(doc);
-        } else {
-            page.view.reveal = None;
-        }
-        let editing = app.focus == Focus::PageField && app.keyboard_page() == Some(doc);
-        let Some(page) = app.plugin_page_mut(doc) else {
-            return;
-        };
-        inputs = std::mem::take(&mut page.inputs);
-        view = std::mem::take(&mut page.view);
-        if editing {
-            typing = page.focus.take();
-        } else if focused {
-            focus = page.focus.take();
-        }
-    }
-    layout.typing = if previous.as_deref() == typing.as_deref() {
-        previous
-    } else {
-        typing.as_deref().map(Arc::from)
-    };
-    app.page_image_layout(&layout, rebuilt);
-    layout.max_scroll = (layout.display_height() + pad_top + pad_bottom - area.h).max(0.0);
-    if key.height.is_some() && layout.max_scroll < 0.01 {
-        layout.max_scroll = 0.0;
-    }
-    layout.viewport = (area.h, pad_top);
-    if rebuilt && !view.anchors.is_empty() && app.page_scrolling(&view) {
-        view.anchors.clear();
-    }
-    let mut controls = Default::default();
-    let scroll = match app.plugin_page_mut(doc) {
-        Some(page) => {
-            page.view = view;
-            if primary {
-                if rebuilt && !layout.pending && !page.view.anchors.is_empty() {
-                    layout.restore(page);
-                }
-                let mut followed = None;
-                if let Some(id) = typing.as_deref()
-                    && let Some(cache) = wraps.get_mut(id)
-                    && let Some(input) = inputs.get(cache.index)
-                    && input.field.is_multiline()
-                    && layout.placed(&tree, id)
-                {
-                    let field = &input.field;
-                    let stamp = (input.revision, field.caret(), field.caret_upstream());
-                    if field.caret() <= cache.lines.as_ref().map_or(0, |lines| lines.wrap.end)
-                        && cache.follow.replace(stamp) != Some(stamp)
-                    {
-                        followed = Some(id);
-                    }
-                }
-                let target = match &page.view.reveal {
-                    Some(Reveal::Node(id))
-                        if (!layout.pending || layout.placed(&tree, id))
-                            && !wraps.get(id).is_some_and(FieldPaint::wrapping) =>
-                    {
-                        page.view.reveal.take()
-                    }
-                    _ => None,
-                };
-                if let Some(id) = target.as_deref().or(followed) {
-                    let caret = wraps
-                        .get(id)
-                        .and_then(|cache| cache.reveal_caret(inputs.get_mut(cache.index)?));
-                    page.view.anchors.clear();
-                    layout.reveal(page, id, caret, (area.h, pad_top, pad_bottom));
-                }
-            }
-            controls = std::mem::take(&mut page.controls);
-            let scroll = page.scroll.clamp(0.0, layout.max_scroll);
-            if primary && !layout.pending {
-                page.scroll = scroll;
-            }
-            scroll
-        }
-        None => 0.0,
-    };
-    if primary && !layout.pending {
-        app.page_scroll_state(doc, layout.max_scroll - scroll <= area.h, &mut bars);
-    }
-    let thumb = bars.show(app, None, area, area, scroll, layout.max_scroll);
-    // 滚动位置取整到物理像素，触控板的小数位移不使文字逐帧模糊。
-    let scroll = (scroll * frame.scale()).round() / frame.scale();
-    let top = area.y + pad_top - scroll;
-    layout.placement = (left, area.y + pad_top, frame.scale());
-    let editing_room = typing.as_ref().map_or(0, |_| room.min(reserve));
-    let mut paint = RowPaint {
-        selecting,
-        mark: None,
-        doc,
-        stamp: app.page_hit_stamp(doc),
-        bars,
-        save_offsets: primary && !layout.pending,
-        controls,
-        labels: std::mem::take(&mut layout.labels),
-        readouts: std::mem::take(&mut layout.readouts),
-        left,
-        area,
-        ring: area,
-        focus,
-        keyboard: background.is_none() && app.page_shows_focus(doc),
-        typing,
-        inputs,
-        wraps,
-        resident,
-        room: room - editing_room,
-        editing_room,
-        background: background.is_some(),
-        base,
-        in_card: false,
-        docked,
-        hscroll,
-        shown: std::mem::take(&mut layout.shown),
-        floats: Vec::new(),
-        drawing_float: false,
-    };
-    if layout.too_large {
-        ui_text(
-            frame,
-            app,
-            area.x + 8.,
-            area,
-            t!("plugin-layout-limit"),
-            app.palette.error,
-            area,
-        );
-    }
-    let blocks = layout.display_blocks();
-    let first = blocks.partition_point(|block| top + block.y + block.laid.h <= area.y);
-    for block in &blocks[first..] {
-        let y = top + block.y;
-        if y >= area.bottom() {
-            break;
-        }
-        block.laid.visible(area.y - y, area.bottom() - y, |row| {
-            draw_row(app, frame, &mut paint, row, y + row.y, &block.laid.images);
-        });
-    }
-    if let Some((thumb, look)) = thumb {
-        draw_thumb(frame, &app.palette, thumb, look);
-    }
-    let floats = std::mem::take(&mut paint.floats);
-    if !floats.is_empty() {
-        paint.drawing_float = true;
-        for (mut float_row, anchor_y, float_images) in floats {
-            let max_h = (area.h - 12.0).max(1.0);
-            let avail_h = (anchor_y - area.y - 12.0).clamp(1.0, max_h);
-            let pop_h = float_row.h.min(avail_h);
-            let pop_y = (anchor_y - pop_h - 6.0).max(area.y + 6.0);
-            float_row.h = pop_h;
-            let pop_rect = Rect::new(paint.left + float_row.x, pop_y, float_row.w, pop_h);
-            let hit_start = app.hits.plugin_page.len();
-            draw_card(
-                frame,
-                &app.palette,
-                pop_rect,
-                RADIUS_POPUP,
-                app.palette.popup_bg,
-            );
-            let saved_base = paint.base;
-            let saved_area = paint.area;
-            let saved_ring = paint.ring;
-            paint.base = app.palette.popup_bg;
-            paint.area = area;
-            paint.ring = area;
-            draw_row(app, frame, &mut paint, &float_row, pop_y, &float_images);
-            paint.base = saved_base;
-            paint.area = saved_area;
-            paint.ring = saved_ring;
-            let hit_end = app.hits.plugin_page.len();
-            app.hits
-                .page_popovers
-                .push((pop_rect.intersect(area), hit_start..hit_end));
-        }
-        paint.drawing_float = false;
-    }
-    paint.bars.finish();
-    layout.bars = paint.bars;
-    layout.resident = paint.resident;
-    if let Some(page) = app.plugin_page_mut(doc) {
-        page.controls = paint.controls;
-        page.inputs = paint.inputs;
-        page.view.hscroll = paint.hscroll;
-        if let Some(focus) = paint.focus.or(paint.typing) {
-            page.focus = Some(focus);
-        }
-    }
-    layout.labels = paint.labels;
-    layout.readouts = paint.readouts;
-    layout.wraps = paint.wraps;
-    layout.shown = paint.shown;
-    if rebuilt && !layout.pending && background.is_none() {
-        typeset::prune(app, doc, &layout);
-    }
-    app.preview.pages.put(layout);
 }
 
 /// 在 `place` 返回的中心坐标处按 16×16 逻辑像素居中绘制着色后的插件图标。图标正在后台绘制时只调用
@@ -937,6 +548,7 @@ fn draw_row(
             content,
             click,
             drop,
+            menu,
             selected,
             hover_reveal,
             full,
@@ -952,7 +564,7 @@ fn draw_row(
                         .ring_key()
                         .is_some_and(|key| container_has_focus(&content.rows, key));
                 if !shown {
-                    push_hit(app, (rect, area), doc, empty_id(), HitKind::Inert);
+                    paint.push_hit(app, rect, empty_id(), HitKind::Inert);
                     return;
                 }
             }
@@ -1034,19 +646,14 @@ fn draw_row(
             let offset = key
                 .as_ref()
                 .and_then(|key| {
-                    let offsets = &mut app.plugin_page_mut(doc)?.view.offsets;
-                    let saved = offsets.get_mut(key)?;
-                    let offset = saved.clamp(0.0, max);
-                    if paint.save_offsets {
-                        if *end && offset == max {
-                            offsets.remove(key);
-                        } else {
-                            *saved = offset;
-                        }
+                    let view = &mut app.plugin_page_mut(doc)?.view;
+                    let offset = view.offset(key, max, *end);
+                    if paint.save_offsets && offset == max {
+                        view.sync_offset(key, offset, max, *end);
                     }
                     Some(offset)
                 })
-                .unwrap_or(if *end { max } else { 0.0 });
+                .unwrap_or_default();
             let top = track.y - (offset * frame.scale()).round() / frame.scale();
             let clip = track.intersect(area);
             let animating = *reveal < 1.0;
@@ -1070,14 +677,6 @@ fn draw_row(
                 content.visible(clip.y - top, clip.bottom() - top, |child| {
                     draw_row(app, frame, paint, child, top + child.y, images);
                 });
-                if let Some(key) = key
-                    && let Some((thumb, look)) =
-                        paint
-                            .bars
-                            .show(app, Some((key, *end)), track, clip, offset, max)
-                {
-                    draw_thumb(frame, &app.palette, thumb, look);
-                }
             };
             frame.within(ring, |frame| {
                 if animating {
@@ -1087,17 +686,45 @@ fn draw_row(
                     draw_children(app, frame, paint);
                 }
             });
+            // 容器占满正文列时，滚动条画在页面右侧的留白中，不遮挡内容。
+            let gutter = if track.right() + 1.0 >= paint.right && !paint.in_card {
+                (area.right() - track.right()).clamp(0.0, winc_theme::SCROLLBAR_HIT)
+            } else {
+                0.0
+            };
+            let widen = |r: Rect| Rect::new(r.x, r.y, r.w + gutter, r.h);
+            if let Some(key) = key
+                && let Some((thumb, look)) = (paint.bars).show(
+                    app,
+                    Some((key, *end)),
+                    widen(track),
+                    widen(clip),
+                    offset,
+                    max,
+                )
+            {
+                frame.within(widen(clip), |frame| {
+                    draw_thumb(frame, &app.palette, thumb, look);
+                });
+            }
             paint.area = area;
             paint.ring = outer;
             paint.base = base;
             paint.in_card = outer_card;
             if let Some(id) = click {
-                push_hit(app, (rect, area), doc, Arc::clone(id), HitKind::Region);
+                paint.push_hit(app, rect, Arc::clone(id), HitKind::Region);
             } else if *hover_reveal {
-                push_hit(app, (rect, area), doc, empty_id(), HitKind::Inert);
+                paint.push_hit(app, rect, empty_id(), HitKind::Inert);
             }
             if let Some(id) = drop {
-                push_drop(app, (rect, area), doc, Arc::clone(id));
+                paint.push_drop(app, rect, id);
+            }
+            if let Some(id) = menu {
+                app.hits.page_contexts.push((
+                    rect.intersect(area),
+                    paint.doc,
+                    PageContext::Menu(Arc::clone(id)),
+                ));
             }
         }
         RowKind::Heading(lines) => {
@@ -1160,7 +787,7 @@ fn draw_row(
                 let ring = rect.inset(-2.0, -2.0);
                 super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, paint.ring);
             }
-            push_link(app, (rect, area), doc, target);
+            paint.push_link(app, rect, target);
         }
         RowKind::List { items, indent } => {
             draw_list(app, frame, (items, *indent), (x, y), clip);
@@ -1182,7 +809,7 @@ fn draw_row(
                     / 0.78;
                 let ink = tone.map_or(app.palette.text_muted, |tone| tone_color(app, tone));
                 icons::spinner(frame, center(rect), 5.2, turn, ink, clip);
-                app.request_redraw();
+                app.keep_page_spinning();
                 return;
             }
             let font = Font::ui(size);
@@ -1350,19 +977,16 @@ fn draw_row(
                 let ring_area = paint.ring;
                 super::dialog::focus_outline(frame, ring, RADIUS_ROW + 2.0, accent, ring_area);
             }
-            let hit = PageHit {
-                stamp: app.page_hit_stamp(doc),
-                doc,
-                id: Arc::clone(id),
-                url: None,
-                kind: if *disabled {
-                    HitKind::Inert
-                } else {
-                    HitKind::Button
-                },
-                tip: tip.clone(),
+            let kind = if *disabled {
+                HitKind::Inert
+            } else {
+                HitKind::Button
             };
-            app.hits.plugin_page.push((rect.intersect(area), hit));
+            let hit = PageHit {
+                tip: tip.clone(),
+                ..paint.hit(id.clone(), kind)
+            };
+            app.hits.plugin_page.push((button_clip, hit));
         }
         RowKind::Control { .. } => controls::draw(app, frame, paint, &row.kind, rect),
         RowKind::Input {
@@ -1374,7 +998,7 @@ fn draw_row(
         } => {
             let rect = controls::label(app, frame, paint, caption, *label, rect);
             if *images && !caption.disabled {
-                push_drop(app, (rect, area), doc, Arc::clone(id));
+                paint.push_drop(app, rect, id);
             }
             let focused = !caption.disabled && paint.typing.as_deref() == Some(&**id);
             if let Some(cache) = paint.wraps.get_mut(&**id)
@@ -1439,8 +1063,8 @@ fn draw_row(
                         (input, cache),
                         placeholder,
                         (rect, area, paint.ring),
-                        focused,
-                        seamless,
+                        paint.doc,
+                        (focused, seamless),
                     );
                 });
                 paint.room = paint.room.saturating_sub(cache.bytes());
@@ -1518,29 +1142,12 @@ pub(super) fn draw_indeterminate_bar(
     let start = bar_rect.x - span + (bar_rect.w + span) * eased;
     let bar = Rect::new(start, bar_rect.y, span, bar_rect.h);
     frame.rect_clipped(bar, radius, fill, clip);
-    app.request_redraw();
+    app.keep_page_spinning();
 }
 
 fn empty_id() -> Arc<str> {
     static EMPTY: std::sync::OnceLock<Arc<str>> = std::sync::OnceLock::new();
     EMPTY.get_or_init(Arc::default).clone()
-}
-
-/// 记下本帧链接 `target` 的命中范围 `rect`（裁剪到 `area`）。
-fn push_link(app: &mut App, (rect, area): (Rect, Rect), doc: DocumentId, target: &LinkTarget) {
-    let (id, url) = match target {
-        LinkTarget::Click(id) => (id.clone(), None),
-        LinkTarget::Url(url) => (empty_id(), Some(url.clone())),
-    };
-    let hit = PageHit {
-        stamp: app.page_hit_stamp(doc),
-        doc,
-        id,
-        url,
-        kind: HitKind::Link,
-        tip: None,
-    };
-    app.hits.plugin_page.push((rect.intersect(area), hit));
 }
 
 /// 色调 `tone` 所用的颜色。
@@ -1579,8 +1186,8 @@ fn draw_input(
     (input, cache): (&mut PageField, &mut FieldPaint),
     placeholder: &str,
     (rect, area, ring): (Rect, Rect, Rect),
-    focused: bool,
-    seamless: bool,
+    doc: DocumentId,
+    (focused, seamless): (bool, bool),
 ) {
     if !seamless {
         frame.within(ring, |frame| {
@@ -1594,7 +1201,9 @@ fn draw_input(
         }
         let inset = if seamless { 6.0 } else { DIALOG_FIELD_INSET };
         let text = rect.inset(inset, FIELD_PAD);
-        cache.draw(app, frame, text, input, placeholder, focused)
+        let caret = cache.draw(app, frame, text, input, placeholder, focused);
+        code_cell::draw_problems(app, frame, (doc, input), text);
+        caret
     });
     if focused {
         app.ime.cursor = caret;
@@ -1648,7 +1257,13 @@ fn draw_code(
                 p.selection,
             );
             let at = (x + run.x, baseline);
-            frame.text(font, at, &run.text, p.token(run.kind), text_clip);
+            frame.text(
+                font,
+                at,
+                &run.text,
+                p.token(run.class.0, run.class.1),
+                text_clip,
+            );
         }
     }
     if let Some(action) = action {
@@ -1675,12 +1290,8 @@ fn draw_code(
         app.hits.plugin_page.push((
             btn_clip,
             PageHit {
-                stamp: paint.stamp,
-                doc: paint.doc,
-                id: Arc::clone(&action.id),
-                url: None,
-                kind: HitKind::Button,
                 tip: action.tooltip.clone(),
+                ..paint.hit(action.id.clone(), HitKind::Button)
             },
         ));
     }

@@ -846,6 +846,7 @@ impl Flow<'_> {
                 click,
                 selected,
                 drop,
+                menu,
                 ..
             } => {
                 let reveal = self.view.fold_factor(node.id.as_ref(), *open);
@@ -866,8 +867,13 @@ impl Flow<'_> {
                     && !grows;
                 let click = node.id.clone().filter(|_| *click);
                 let drop = node.id.clone().filter(|_| *drop);
-                let plain =
-                    inherits && click.is_none() && drop.is_none() && !*selected && !*hover_reveal;
+                let menu = node.id.clone().filter(|_| !menu.is_empty());
+                let plain = inherits
+                    && click.is_none()
+                    && drop.is_none()
+                    && menu.is_none()
+                    && !*selected
+                    && !*hover_reveal;
                 let centers = !*row && (*center || inherits && self.center);
                 let outer_center = std::mem::replace(&mut self.center, centers);
                 let mut layout = |flow: &mut Self, pos, out: &mut Vec<PageRow>| match row {
@@ -967,6 +973,7 @@ impl Flow<'_> {
                     key,
                     click,
                     drop,
+                    menu,
                     selected: *selected,
                     hover_reveal: *hover_reveal,
                     card: *card,
@@ -1126,6 +1133,7 @@ impl Flow<'_> {
                                     key: None,
                                     click: None,
                                     drop: None,
+                                    menu: None,
                                     selected: false,
                                     hover_reveal: false,
                                     card: None,

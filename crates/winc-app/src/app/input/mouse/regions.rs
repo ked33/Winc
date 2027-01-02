@@ -4,6 +4,7 @@ use super::*;
 use crate::app::diff::SelectUnit;
 use crate::app::editor::definition::PlacesKind;
 use winc_layout::PanelButton;
+use winit::keyboard::ModifiersState;
 
 impl App {
     /// 返回侧栏顶部切换按钮、搜索面板、大纲（含编辑区右侧的大纲）、调试面板和问题面板中的
@@ -12,6 +13,9 @@ impl App {
         let sidebar = self.layout.sidebar;
         if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
+        if self.open_editors_tab_shown() && self.layout.open_editors.contains(x, y) {
+            return Some(hit(&self.hits.open_editors, x, y).map_or(Hover::None, Hover::OpenEditor));
         }
         if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
             return Some(hit(&self.hits.debug, x, y).map_or(Hover::None, Hover::Debug));
@@ -118,7 +122,7 @@ impl App {
             )
         } else {
             let (area, max) = self.settings_scroll_area();
-            (Scrollbar::Settings, area, self.settings.scroll, max)
+            (Scrollbar::Settings, area, layout.scroll, max)
         };
         let thumb = settings_thumb(area, scroll, max)?;
         if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
@@ -134,6 +138,9 @@ impl App {
 
     /// 拖动设置页滚动条的滑块到纵坐标 `y`；`grab` 为按下点相对滑块上沿的距离。
     pub(super) fn drag_settings_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
+        if bar == Scrollbar::Settings {
+            self.settings.fold = None;
+        }
         let (area, max) = if bar == Scrollbar::SettingsNav {
             let layout = self.settings_layout();
             (layout.nav_body, layout.nav_max_scroll)
@@ -158,8 +165,7 @@ impl App {
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
         let icon = match part {
             Some(SettingsPart::Field(s))
-                if s.control() == SettingControl::Font
-                    || s.is_font_weight()
+                if matches!(s.control(), SettingControl::Font | SettingControl::Stepper)
                     || editing == Some(s) =>
             {
                 CursorIcon::Text
@@ -167,8 +173,14 @@ impl App {
             Some(
                 SettingsPart::KeySearch | SettingsPart::PluginSearch | SettingsPart::SearchField,
             ) => CursorIcon::Text,
+            Some(SettingsPart::Issue(_)) => CursorIcon::Help,
             Some(
                 SettingsPart::Link(_)
+                | SettingsPart::Reset(_)
+                | SettingsPart::Install(_)
+                | SettingsPart::KeyEdit(_)
+                | SettingsPart::KeyReset(_)
+                | SettingsPart::KeyVim(..)
                 | SettingsPart::RequiredInstall(_)
                 | SettingsPart::Switch(_)
                 | SettingsPart::Action(_)
@@ -228,8 +240,17 @@ impl App {
             return;
         }
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        if editing.is_some() && part != editing.map(SettingsPart::Field) {
-            self.settings_leave_field();
+        if let Some(edited) = editing
+            && part != Some(SettingsPart::Field(edited))
+            && part != Some(SettingsPart::Reset(edited))
+            && !matches!(part, Some(SettingsPart::Issue(_)))
+        {
+            // 无效草稿回退时，不将这次点击再作用于恢复后的数值。
+            if !self.settings_leave_field()
+                && matches!(part, Some(SettingsPart::Decrease(s) | SettingsPart::Increase(s)) if s == edited)
+            {
+                return;
+            }
         }
 
         // 鼠标点击之后不再显示键盘选中的底色。
@@ -248,6 +269,8 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            // 点击感叹号只查看原因，不提交或丢弃正在修改的内容。
+            Some(SettingsPart::Issue(_)) => self.settings.hover = part,
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Reset(setting)) => self.settings_reset(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -394,7 +417,11 @@ impl App {
             }
             None => {
                 // 点在卡片内的空白处：落在某一行上时选中该行，焦点回到浮层。
-                if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
+                if let Some(row) = layout
+                    .rows
+                    .iter()
+                    .find(|r| r.row.contains(x, y) && !layout.revealing(r.row.y))
+                {
                     self.settings.selected = row.setting;
                 }
                 if self.focus == Focus::Setting {
@@ -425,6 +452,24 @@ impl App {
         true
     }
 
+    /// 位置浮窗的标题行可拖动，书签的筛选输入框和标题栏按钮仍可点击。
+    pub(super) fn places_drag_at(&self, x: f32, y: f32) -> Option<(i8, i8)> {
+        let picker = &self.overlays.picker;
+        let places = picker.places().filter(|_| picker.open)?;
+        if let Some(edge) = self.places_edge(x, y) {
+            return Some(edge);
+        }
+        let bar = crate::app::workspace::picker::picker_parts(self, self.layout.picker).bar;
+        (bar.contains(x, y)
+            && !(places.kind == PlacesKind::Bookmarks && picker.input.view.area.contains(x, y))
+            && !self
+                .hits
+                .picker_parts
+                .iter()
+                .any(|(rect, _)| rect.contains(x, y)))
+        .then_some((0, 0))
+    }
+
     /// 是否已处理对快速打开面板的点击。
     ///
     /// 点在面板内交给面板处理；点在面板外则关闭面板，不会同时点到下方的内容。
@@ -434,10 +479,28 @@ impl App {
             return false;
         }
 
-        let rect = self.layout.picker;
-
-        if !rect.contains(x, y) {
+        if !self.over_picker(x, y) {
             self.close_picker();
+            return true;
+        }
+        self.set_focus(Focus::Picker);
+        let rect = self.layout.picker;
+        if let Some(edge) = self.places_drag_at(x, y) {
+            // 与终端列表一致，双击边缘恢复自动布局。
+            if edge != (0, 0) && self.click_count(x, y) == 2 {
+                self.overlays.picker.places_frame = None;
+                self.update_state(|state| state.panel_sizes.places = (0.0, 0.0));
+                self.relayout();
+                self.picker_reveal();
+                self.request_redraw();
+                return true;
+            }
+            self.pointer.drag = Drag::Floating {
+                panel: crate::app::workspace::floating::Panel::Places,
+                edge,
+                from: (x, y),
+                rect,
+            };
             return true;
         }
 
@@ -447,7 +510,6 @@ impl App {
             .iter()
             .find(|(r, _)| r.contains(x, y))
         {
-            self.set_focus(Focus::Picker);
             self.press_picker_part(part);
             return true;
         }
@@ -455,15 +517,9 @@ impl App {
         let parts = crate::app::workspace::picker::picker_parts(self, rect);
 
         if parts.bar.contains(x, y) {
-            self.set_focus(Focus::Picker);
-            // 位置浮窗的标题行没有输入框：筛选文字直接打字输入。
-            if self.overlays.picker.places().is_none() {
-                self.click_field(x, y);
-            }
+            self.click_field(x, y);
             return true;
         }
-
-        self.set_focus(Focus::Picker);
 
         if let Some(index) = parts.row_at(y, self.overlays.picker.scroll)
             && index < self.overlays.picker.hits.len()
@@ -471,8 +527,8 @@ impl App {
             // 分组标题点击没有反应。
             if self.picker_row_selectable(index) {
                 self.overlays.picker.selected = index;
-                // 位置浮窗中单击一项按设置在旁边窗格打开，跳转历史仍回到原来的窗格。
-                let beside = self.config.open_places_beside != Some(false);
+                // 单击偏好不影响跳转历史，也不覆盖命令指定的侧边打开。
+                let beside = self.places_open_beside_on_click();
                 if let Some(places) = self.overlays.picker.places_mut() {
                     places.beside |= beside && places.kind != PlacesKind::JumpHistory;
                 }
@@ -524,6 +580,12 @@ impl App {
             self.click_outline(x, y);
             return true;
         }
+        if self.open_editors_tab_shown() && self.layout.open_editors.contains(x, y) {
+            if let Some(target) = hit(&self.hits.open_editors, x, y) {
+                self.press_open_editors(target);
+            }
+            return true;
+        }
         if self.debug_tab_shown() && self.debug_parts().body.contains(x, y) {
             self.press_debug(x, y);
             return true;
@@ -559,6 +621,14 @@ impl App {
                 return false;
             }
             if let Some(target) = hit(&self.hits.open_editors, x, y) {
+                if target == crate::app::OpenEditorTarget::Header {
+                    self.pointer.drag = Drag::AuxTab {
+                        tab: crate::app::AuxTab::OpenEditors,
+                        from: (x, y),
+                        moving: false,
+                    };
+                    return true;
+                }
                 self.press_open_editors(target);
             }
             return true;
@@ -812,6 +882,16 @@ impl App {
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
 
+        // 首段的视口独立于尚未载入的正文。只放置插入点，不对占位标签启动选区拖动。
+        if let Some(doc) = self.editor.active().filter(|doc| doc.is_pending()) {
+            if self.disk.loads.drew_prefix == Some(doc.id)
+                && let Some((line, col)) = self.prefix_caret_at(x, y)
+            {
+                self.place_prefix_caret(line, col);
+            }
+            return;
+        }
+
         // 差异、图片、表格这类不显示文本的标签：点击只拿焦点，表格底部的工作表标签例外，点它会换工
         // 作表。文档中的文本看不见，在它上面放光标、转到定义都没有意义，放了光标还会把视图滚到看不
         // 见的光标那里。
@@ -820,16 +900,20 @@ impl App {
             return;
         }
 
-        let Some(pos) = self.pos_at(x.max(l.text.x), y) else {
+        let count = self.click_count(x, y);
+        let on_gutter = l.gutter.contains(x, y);
+        // `⌘` 单击打开链接或转到定义，其他平台上为 `Ctrl` 单击。
+        let jump = self.command_held();
+        let Some(pos) = self.text_hit(
+            x.max(l.text.x),
+            y,
+            count == 2 || jump || self.source_navigation_modifier(),
+        ) else {
             return;
         };
-
-        let count = self.click_count(x, y);
-
-        let on_gutter = l.gutter.contains(x, y);
-        let jump = self.command_held();
-        // 搜索结果标签页的结果行支持双击或命令键单击跳回原始行列，文件标题支持命令键单击打开。
-        if !on_gutter && (count == 2 || jump) {
+        // 搜索结果标签页：结果行支持双击或 `⌘`/`Ctrl` 单击跳回原始行列，文件分组标题支持
+        // `⌘`/`Ctrl` 单击打开文件（保留标题行双击选词）。
+        if !l.gutter.contains(x, y) && (count == 2 || jump) {
             let on_row = self
                 .editor
                 .active()
@@ -846,53 +930,44 @@ impl App {
         }
 
         let jump = self.source_navigation_modifier();
-        let beside = self.pointer.modifiers.alt_key();
+        let beside = cfg!(target_os = "macos") && self.pointer.modifiers.alt_key();
         if !on_gutter && self.click_lsp_inlay((x, y), jump, count) {
             return;
         }
         if jump && count == 1 && !on_gutter {
             self.select(pos, pos);
-            // 链接先于名字：不在链接上时转到定义；按住 Alt/Option 时在旁边窗格打开定义。
-            if !self.open_link_at_caret() {
-                if beside {
-                    self.go_to_definition_beside();
-                } else {
-                    self.go_to_definition();
-                }
+            // 链接先于符号导航。仅在 macOS 的 IDEA 方案中将 ⌘⌥ 单击映射到与 ⌘⌥B 相同的请求。
+            if self.open_link_at_caret() {
+                return;
+            }
+            let modifiers = self.pointer.modifiers;
+            if cfg!(target_os = "macos")
+                && modifiers == (ModifiersState::SUPER | ModifiersState::ALT)
+                && winc_keymap::current_preset() == winc_keymap::Preset::Idea
+            {
+                self.go_to_lsp_symbol(winc_lsp::NavigationKind::Implementation);
+            } else if beside {
+                self.go_to_definition_beside();
+            } else {
+                self.go_to_definition();
             }
             return;
         }
 
-        let keys = self.pointer.modifiers;
-        let shift = keys.shift_key();
-        if shift && keys.alt_key() && !on_gutter {
-            self.start_column_select(x, y);
-            return;
-        }
-        if self.multi_cursor_mouse_modifier() && !on_gutter {
-            if count > 1 {
+        // `⇧⌥` 单击框出列或添加选区，按下拖动框出一列。多光标修饰键单击添加或移除一个光标，按住拖动则添加
+        // 一个选区，IDEA 方案中改为框出一列。
+        let (shift, alt) = (
+            self.pointer.modifiers.shift_key(),
+            self.pointer.modifiers.alt_key(),
+        );
+        if (self.multi_cursor_mouse_modifier() || (shift && alt)) && !on_gutter {
+            if count > 1 && !shift {
                 self.add_selection_at(pos, SelectUnit::of(count));
-                return;
-            }
-            // 添加光标可能滚动视图，按下处的行列在此之前换算。
-            let columns = Self::alt_drag_selects_columns()
-                .then(|| self.visual_cell_at(x.max(l.text.x), y))
-                .flatten();
-            let before = self.editor.active().map(|d| d.selections().0.len());
-            self.toggle_cursor(pos);
-            // 点在已有的光标上是移除，不继续拖动。
-            let added = self.editor.active().map(|d| d.selections().0.len()) > before;
-            if added && columns.is_none() {
-                self.start_text_drag(Drag::AddSelect {
-                    unit: SelectUnit::Char,
-                    origin: (pos, pos),
-                });
-            }
-            if let Some(anchor) = columns {
-                self.start_text_drag(Drag::ColumnClick {
+            } else {
+                self.start_text_drag(Drag::AltClick {
                     origin: (x, y),
-                    anchor,
-                    generation: self.editor.active().unwrap().folds().generation(),
+                    pos,
+                    shift,
                 });
             }
             return;
@@ -920,11 +995,12 @@ impl App {
 
         match count {
             2 => {
-                let (a, b) = movement::word_at(doc.text(), pos);
+                let (a, b) = SelectUnit::Word.around(doc.text(), pos);
                 doc.selection = Selection::new(a, b);
                 self.start_text_drag(Drag::Select {
-                    by_word: true,
+                    unit: SelectUnit::Word,
                     origin: (a, b),
+                    add: false,
                 });
             }
             3 => {
@@ -942,57 +1018,43 @@ impl App {
                         origin: pos,
                         units,
                         columns: false,
+                        pending: None,
                     }),
                     None => self.start_text_drag(Drag::Select {
-                        by_word: false,
+                        unit: SelectUnit::Char,
                         origin: (anchor, anchor),
+                        add: false,
                     }),
                 }
             }
         }
     }
 
-    /// 在窗口坐标 (`x`, `y`)（逻辑像素）处开始列选择：先在这里放一个光标，拖动时框出一列。
-    pub(super) fn start_column_drag(&mut self, x: f32, y: f32) {
+    /// 列选择共用按下位置。拖动从按下处开始，单击从主光标或上次列选择的锚点开始。
+    pub(super) fn select_columns(&mut self, (x, y): (f32, f32), drag_to: Option<(f32, f32)>) {
         self.set_focus(Focus::Editor);
         self.ime.preedit.clear();
-        let x = x.max(self.layout.text.x);
-        if let Some(anchor) = self.visual_cell_at(x, y)
-            && let Some(doc) = self.editor.active_mut()
-        {
-            doc.record_cursors();
-            let generation = doc.folds().generation();
-            self.start_text_drag(Drag::Columns { anchor, generation });
-            self.drag_columns(x, y, anchor);
-        }
-    }
-
-    /// 在窗口坐标 (`x`, `y`)（逻辑像素）处进行 `⇧⌥` 列选择：单击时从主光标（或上次列选择）框出列，
-    /// 拖动时从按下处框出一列。
-    pub(super) fn start_column_select(&mut self, x: f32, y: f32) {
-        self.set_focus(Focus::Editor);
-        self.ime.preedit.clear();
-        let text_x = x.max(self.layout.text.x);
-        let Some(press) = self.visual_cell_at(text_x, y) else {
+        let Some(press) = self.visual_cell_at(x.max(self.layout.text.x), y) else {
             return;
         };
         let tab_width = self.editor.active_tab_width();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let anchor = doc.visual_column_anchor_units(tab_width);
-        doc.record_cursors();
-        doc.select_visual_columns_units(anchor, press, tab_width);
         let generation = doc.folds().generation();
-        // 鼠标已指向可见位置，不调用键盘光标的自动显露：其顶部留白可能在按下时移动视图，
-        // 使紧接着的拖动命中另一显示行。
-        self.tell_cursors_capped();
-        self.reset_blink();
-        self.request_redraw();
-        self.start_text_drag(Drag::ColumnClick {
-            origin: (x, y),
-            anchor: press,
-            generation,
-        });
+        doc.record_cursors();
+        if let Some((x, y)) = drag_to {
+            self.start_text_drag(Drag::Columns {
+                anchor: press,
+                generation,
+            });
+            self.drag_columns(x, y, press);
+        } else {
+            let anchor = doc.visual_column_anchor_units(tab_width);
+            doc.select_visual_columns_units(anchor, press, tab_width);
+            self.tell_cursors_capped();
+            self.reset_blink();
+            self.request_redraw();
+        }
     }
 }

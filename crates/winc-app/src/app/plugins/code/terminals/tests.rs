@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// 终端图标只能来自当前插件。解析后的 SVG 也占用收件箱额度。
+#[test]
+fn terminal_icons_stay_within_the_plugin_and_count_towards_the_inbox() {
+    use winc_lsp::Body;
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("plugin");
+    fs::create_dir_all(&folder).unwrap();
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0H16V16Z"/></svg>"#;
+    fs::write(folder.join("ok.svg"), svg).unwrap();
+    fs::write(root.path().join("outside.svg"), svg).unwrap();
+    let icons = PageIcons::new(folder);
+    let decode = |name: &str| {
+        let body = format!(
+            r#"{{"id":1,"method":"winc/openTerminal","params":{{"argv":["tool"],"icon":"{name}"}}}}"#
+        );
+        let base = size_of::<messages::Parsed>() + body.len();
+        let parsed = messages::decode_with_icons(body, &Default::default(), &icons);
+        let extra = parsed.bytes() - base;
+        let messages::Inbound::Call { request, .. } = parsed.inbound else {
+            panic!("没有解析为终端请求")
+        };
+        (request, extra)
+    };
+    let (request, extra) = decode("ok.svg");
+    let Ok(Request::Terminal(TerminalRequest::Open(Open {
+        icon: Some(PageIcon::Svg(icon)),
+        ..
+    }))) = request
+    else {
+        panic!("终端请求没有保留 SVG 图标")
+    };
+    assert!(extra >= icon.bytes());
+    for invalid in ["../outside.svg", "winc:image"] {
+        assert_eq!(
+            decode(invalid).0,
+            Err(Reason::BadParams {
+                method: OPEN,
+                field: "icon"
+            })
+        );
+    }
+}
+
 /// 登记插件 `plugin` 的进程，它持有标识为 1、标签为 `tab` 的终端。
 fn with_terminal(app: &mut App, plugin: &str, tab: u16) {
     app.code_fake_start(plugin, "test");

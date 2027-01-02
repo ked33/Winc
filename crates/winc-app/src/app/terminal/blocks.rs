@@ -25,7 +25,7 @@ const ERROR_LINES: u64 = 20_000;
 
 /// 重新运行 `text` 要发给 shell 的字节：⌃U 清掉提示符后面已经敲的字，命令按粘贴的方式送进去
 /// （开了括号粘贴时多行命令不会一行一行地跑），再回车。
-fn rerun_bytes(text: &str, modes: Modes) -> Vec<u8> {
+pub(super) fn rerun_bytes(text: &str, modes: Modes) -> Vec<u8> {
     let mut bytes = vec![0x15];
     input::paste(text, modes, &mut bytes);
     bytes.push(b'\r');
@@ -107,15 +107,13 @@ fn has_foldable_output(block: &Block) -> bool {
 impl App {
     /// 辅助进程发来了新的块：刚结束的命令按需要提醒。
     pub(in crate::app) fn terminal_blocks(&mut self, id: u16, blocks: Vec<Block>, early: bool) {
+        let in_front = self.terminal_pane_in_front(id);
         let t = &mut self.terminal;
-        let Some(index) = t.index_of(id) else {
-            return;
-        };
         let Some(tab) = t.by_id(id) else {
             return;
         };
         // 短命令的开始和结束可以同时到达。只处理上次已结束的块之后的命令。
-        let known = tab.early_blocks.as_ref().unwrap_or(&tab.blocks);
+        let known = tab.latest_blocks();
         let last = known.iter().rev().find(|b| b.end.is_some());
         let finished: Vec<Block> = blocks
             .iter()
@@ -124,6 +122,17 @@ impl App {
             .filter(|b| b.output.is_some() && b.end.is_some())
             .cloned()
             .collect();
+        // 运行标签的退出码由 run_tab_exited 处理，随后到达的命令块不能覆盖它。
+        // 普通 shell 同一批命令按从新到旧排列，未读点取最后一次执行的结果。
+        if !in_front
+            && tab.run.is_none()
+            && let Some(block) = finished.first()
+        {
+            tab.unseen = Some(failed_with_output(block));
+        }
+        if blocks.last().is_some_and(|block| !block.running()) {
+            tab.end_program_status();
+        }
         if early {
             // 命令结束仍然提示（后台标签上要亮一个点），块等那一帧到了再换上。
             tab.early_blocks = Some(blocks);
@@ -136,23 +145,14 @@ impl App {
             t.errors = None;
         }
         for block in finished.into_iter().rev() {
-            self.terminal_command_finished(index, &block);
+            self.notify_long_command(&block);
             self.run_block_finished(id, &block);
         }
         self.fetch_terminal_history();
     }
 
-    /// 一条命令结束了。
-    ///
-    /// 不在看这个标签时标签上亮一个点；运行得久、窗口又不在前台时让程序坞
-    /// 图标跳动一次，回到窗口时提示结果。
-    fn terminal_command_finished(&mut self, index: usize, block: &Block) {
-        let failed = failed_with_output(block);
-        let t = &mut self.terminal;
-        // 窗口不在前台但面板上就是这个标签时不用点：回来时看到的就是它。
-        if !(t.group_shown(t.group_at) && t.active == index) {
-            t.tabs[index].unseen = Some(failed);
-        }
+    /// 长命令在窗口后台运行结束后，回到窗口时提示结果。
+    fn notify_long_command(&mut self, block: &Block) {
         if self.window.focused || block.duration.is_none_or(|d| d < LONG_COMMAND) {
             return;
         }
@@ -171,10 +171,7 @@ impl App {
                 duration = duration
             ),
         };
-        t.pending_notice = Some(message);
-        if let Some(window) = &self.window.handle {
-            window.request_user_attention(Some(winit::window::UserAttentionType::Informational));
-        }
+        self.terminal_notice(Some(message));
     }
 
     /// 程序响铃（`message` 为 `None`）或发了通知（OSC 9、777）。
@@ -183,17 +180,15 @@ impl App {
     /// 窗口不在前台时程序坞图标跳一次，通知等回到窗口时提示。窗口在前台时通知直接提示，正在
     /// 看的标签响铃不做什么（没有声音，程序常拿响铃当「到头了」）。
     pub(in crate::app) fn terminal_alert(&mut self, id: u16, message: Option<String>) {
-        let t = &mut self.terminal;
-        let Some(index) = t.index_of(id) else {
+        let in_front = self.terminal_pane_in_front(id);
+        let Some(tab) = self.terminal.by_id(id) else {
             return;
         };
-        let seen = t.group_shown(t.group_at) && t.active == index && self.window.focused;
-        if seen && message.is_none() {
+        if in_front && message.is_none() {
             return;
         }
-        if !(t.group_shown(t.group_at) && t.active == index) {
-            let tab = &mut t.tabs[index];
-            tab.unseen = Some(tab.unseen == Some(true));
+        if !in_front {
+            tab.unseen.get_or_insert(false);
         }
         self.terminal_notice(message);
     }
@@ -203,21 +198,15 @@ impl App {
     ///
     /// [`TermTab::mark`]: super::TermTab::mark
     pub(in crate::app) fn terminal_status(&mut self, id: u16, status: Option<ProgramStatus>) {
-        let t = &mut self.terminal;
-        let Some(index) = t.index_of(id) else {
-            return;
-        };
-        // 拆分的标签里不在前台的终端看不到。
-        let foreground = t.tabs[index].id == id;
-        let seen =
-            foreground && t.group_shown(t.group_at) && t.active == index && self.window.focused;
-        let Some(tab) = t.by_id(id) else {
+        let seen = self.terminal_pane_in_front(id);
+        let Some(tab) = self.terminal.by_id(id) else {
             return;
         };
         let before = tab.status.as_ref().map(|s| s.state);
         let after = status.as_ref().map(|s| s.state);
         // 新报告的完成、出错要用户看到才算看过。
         tab.status_seen = seen;
+        tab.status_current = status.is_some();
         tab.status = status;
         let urgent = matches!(after, Some(StatusState::Blocked | StatusState::Error));
         if urgent && after != before && !seen {
@@ -253,12 +242,7 @@ impl App {
         if let Some(message) = self.terminal.pending_notice.take() {
             self.notify(NoticeKind::Info, message);
         }
-        let t = &mut self.terminal;
-        if t.group_shown(t.group_at)
-            && let Some(tab) = t.tabs.get_mut(t.active)
-        {
-            tab.mark_seen();
-        }
+        self.mark_visible_terminals_seen();
     }
 
     /// ⌘↑、⌘↓：跳到上一条、下一条命令，命令的提示符放在网格第一行。
@@ -629,4 +613,72 @@ impl App {
         }
         true
     }
+}
+
+#[test]
+fn an_auxiliary_tab_does_not_consume_a_silent_run_failure() {
+    use super::{Dock, FromHelper, TabMark, TermTab, run::RunEntry};
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.window.focused = true;
+    app.terminal.primary.open = true;
+    app.config.outline = Some(true);
+    app.config.outline_position = Some(winc_config::OutlinePosition::Bottom);
+    app.panels.outline.in_panel = true;
+    let mut tab = TermTab::new(1, Default::default());
+    tab.run = Some(RunEntry::new(Default::default(), Default::default()));
+    app.terminal.tabs.push(tab);
+
+    // 带运行横幅的程序先上报退出码，随后送达的块可能没有一行输出。
+    app.terminal_message(FromHelper::Exited {
+        tab: 1,
+        code: 1,
+        signal: None,
+    });
+    let silent = Block {
+        output: Some(1),
+        end: Some(1),
+        exit: Some(1),
+        ..Default::default()
+    };
+    app.terminal_blocks(1, vec![silent], false);
+    app.terminal_window_focused();
+    assert_eq!(app.terminal.tabs[0].mark(), Some(TabMark::Failed));
+
+    app.hide_aux_tab(Dock::Primary);
+    app.activate_terminal_tab(0);
+    assert_eq!(app.terminal.tabs[0].mark(), None);
+}
+
+#[test]
+fn split_notifications_are_cleared_only_on_the_selected_pane() {
+    use super::{TabMark, TermTab};
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.window.focused = true;
+    app.terminal.primary.open = true;
+    let tab = |id| TermTab::new(id, Default::default());
+    let mut split = tab(1);
+    split.insert_pane(tab(2), None);
+    app.terminal.tabs = vec![tab(3), split];
+
+    let failed = Block {
+        output: Some(1),
+        end: Some(2),
+        exit: Some(1),
+        ..Default::default()
+    };
+    app.terminal_blocks(1, vec![failed], true);
+    app.terminal_alert(1, None);
+    app.terminal_alert(2, None);
+    assert_eq!(app.terminal.by_id(1).unwrap().mark(), Some(TabMark::Failed));
+
+    // 直接选中后台标签的第一个窗格，不能顺带清掉第二个窗格的响铃。
+    app.select_terminal_pane(1, 0);
+    assert_eq!(app.terminal.by_id(1).unwrap().mark(), None);
+    assert_eq!(
+        app.terminal.by_id(2).unwrap().mark(),
+        Some(TabMark::Finished)
+    );
+    app.focus_terminal_pane(1);
+    assert_eq!(app.terminal.tabs[1].group_mark(), None);
 }

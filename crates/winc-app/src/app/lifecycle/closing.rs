@@ -24,8 +24,8 @@ pub enum CloseRequest {
     Tabs(PaneId, Vec<DocumentId>),
     /// 退出：关闭所有标签。
     Quit,
-    /// 关闭窗口而不退出应用（macOS）：关闭所有标签和目录，隐藏窗口。
-    CloseWindow,
+    /// 关闭当前窗口。`discard` 表示明确放弃未保存的修改（Vim 的 `:qa!`）。
+    CloseWindow { discard: bool },
     /// 切换到另一个目录：关闭所有标签，再打开该目录。
     Switch(PathBuf),
     /// 关闭目录，回到开始页。指定主机时在关闭完成后断开连接。
@@ -98,21 +98,26 @@ impl App {
 
     /// 逐窗确认后再次核对未备份的修改。
     pub(crate) fn unsaved_on_quit(&self) -> Vec<(DocumentId, (u64, u64))> {
+        self.dirty_revisions(|d| !self.kept_on_quit(d))
+            .chain(self.unsaved_prefixes())
+            .collect()
+    }
+
+    fn dirty_revisions(
+        &self,
+        include: impl Fn(&Document) -> bool,
+    ) -> impl Iterator<Item = (DocumentId, (u64, u64))> {
         self.editor
             .documents
             .iter()
-            .filter(|d| d.is_dirty() && !self.kept_on_quit(d))
-            .map(|d| (d.id, self.close_revision(d)))
-            .collect()
+            .filter(move |d| d.is_dirty() && include(d))
+            .map(move |d| (d.id, self.close_revision(d)))
     }
 
     /// 关闭第 `index` 个标签；有未保存的修改时先询问。
     pub(in crate::app) fn close_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
-            let ids = [doc.id];
-            if !self.confirm_editor_terminal_tabs(&ids) {
-                self.request_close(CloseRequest::Tabs(self.editor.panes.focused, ids.to_vec()));
-            }
+            self.close_tabs(vec![doc.id]);
         }
     }
 
@@ -129,6 +134,7 @@ impl App {
     /// 直接退出前检查终端、插件进程、未备份文档和仍在编辑或保存的页面。
     pub(crate) fn asks_before_quit(&self) -> bool {
         self.config.confirm_close == Some(true)
+            || self.vim_insert_prefix_doc().is_some()
             || self.terminal_busy()
             || self.has_code_processes()
             || self.plugins.is_some() && (self.page_saving(false) || self.page_composing())
@@ -174,13 +180,18 @@ impl App {
     /// 处理关闭窗口：标题栏左侧的关闭按钮、`⇧⌘W`，以及没有标签时的 `⌘W`；开了关闭前确认
     /// 时先询问。
     pub(in crate::app) fn request_close_window(&mut self) {
+        self.close_window(false);
+    }
+
+    /// 放弃文档修改时仍须确认关闭窗口及终止正在运行的程序。
+    pub(in crate::app) fn close_window(&mut self, discard: bool) {
         if self.is_settings_window() {
             self.close_settings();
             return;
         }
         self.cancel_lsp_rename();
-        if !self.ask_before_close(CloseRequest::CloseWindow) {
-            self.close_window_confirmed();
+        if !self.ask_before_close(CloseRequest::CloseWindow { discard }) {
+            self.close_window_confirmed(discard);
         }
     }
 
@@ -193,19 +204,15 @@ impl App {
         if self.config.confirm_close != Some(true) || self.window.hidden {
             return false;
         }
-        let quits =
-            request == CloseRequest::Quit || !self.link.shared.others() && self.last_window_quits();
+        let quits = request == CloseRequest::Quit || self.window_close_quits();
         let (message, button) = if quits {
             (t!("close-confirm-quit"), t!("cmd-quit"))
         } else {
             (t!("close-confirm-window"), t!("cmd-close-window"))
         };
-        let buttons = vec![
-            AlertButton::new(button),
-            AlertButton::cancel(t!("common-cancel")),
-        ];
-        let done = |i, _| Some(UserEvent::CloseConfirmed(i == 0));
-        if self.show_alert(message, "", buttons, None, done) {
+        if self.show_question(message, "", button, |ok| {
+            Some(UserEvent::CloseConfirmed(ok))
+        }) {
             self.closing.confirming = Some(request);
         } else if request == CloseRequest::Quit {
             quit_abandoned();
@@ -218,27 +225,30 @@ impl App {
         match self.closing.confirming.take() {
             Some(CloseRequest::Quit) if ok => self.request_quit(),
             Some(CloseRequest::Quit) => quit_abandoned(),
-            Some(_) if ok => self.close_window_confirmed(),
+            Some(CloseRequest::CloseWindow { discard }) if ok => {
+                self.close_window_confirmed(discard)
+            }
             _ => {}
         }
     }
 
-    /// 关闭最后一个窗口是否退出应用：macOS 以外的平台上总是退出，macOS 上按设置
-    /// `editor.quitOnLastWindowClose`。
-    fn last_window_quits(&self) -> bool {
-        !cfg!(target_os = "macos") || self.config.quit_on_last_window_close == Some(true)
+    /// 仅关闭最后一个窗口时退出应用，macOS 上还需开启 `editor.quitOnLastWindowClose`。
+    fn window_close_quits(&self) -> bool {
+        !self.link.shared.others()
+            && (!cfg!(target_os = "macos") || self.config.quit_on_last_window_close == Some(true))
     }
 
     /// 关闭窗口，不再询问是否关闭。
     ///
     /// macOS 上关闭窗口默认不退出应用：关闭目录和所有标签，隐藏窗口，应用留在程序坞中，点击
     /// 图标时窗口带着开始页回来，退出用 ⌘Q；开了 `editor.quitOnLastWindowClose` 时与其他平台
-    /// 相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。开着目录的窗口与退出一样不逐个询问，未保存的内容写入备份；没开目录的窗口逐个
-    /// 询问。窗口关闭后其中的终端随之结束，有程序在运行时先确认。
-    fn close_window_confirmed(&mut self) {
-        if self.link.shared.others() || !self.last_window_quits() {
-            if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
-                self.request_close(CloseRequest::CloseWindow);
+    /// 相同，关闭最后一个窗口就是退出。还有别的窗口时只关闭当前窗口。窗口中的终端随之结束，
+    /// 有程序在运行时先确认。
+    fn close_window_confirmed(&mut self, discard: bool) {
+        if discard || !self.window_close_quits() {
+            let request = CloseRequest::CloseWindow { discard };
+            if !self.confirm_terminal_quit(request.clone()) {
+                self.request_close(request);
             }
         } else {
             self.request_quit();
@@ -262,7 +272,7 @@ impl App {
             || self.closing.continuation.is_some()
             || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
-            || self.closing.io_wait.is_some()
+            || self.closing.writing.is_some()
     }
 
     /// 是否有排在插件收件箱或对话之后的待恢复关闭步骤。
@@ -306,9 +316,9 @@ impl App {
             || self.closing.confirming == Some(CloseRequest::Quit)
             || self
                 .closing
-                .io_wait
+                .writing
                 .as_ref()
-                .is_some_and(|waiting| waiting.request() == Some(&CloseRequest::Quit))
+                .is_some_and(|waiting| waiting.request == Some(CloseRequest::Quit))
     }
 
     /// 关闭目录（项目名菜单中的「关闭目录」）：先记录它的现场，再关闭所有标签和终端，回到开始页。
@@ -336,8 +346,27 @@ impl App {
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。只关闭标签且
     /// 开了 `editor.closeWithoutSaving` 时不询问，与在提示框中选择「不保存」相同。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
+        if let CloseRequest::Tabs(_, ids) = &request {
+            self.vim_commit_insert_in(ids);
+        } else {
+            self.vim_commit_insert_prefix();
+        }
         if !self.close_dialog_pending() {
             self.closing.keep.clear();
+        }
+        if matches!(request, CloseRequest::CloseWindow { discard: true }) {
+            if self.close_dialog_pending() || !self.prepare_page_save(|_| true) {
+                return;
+            }
+            // 与选择「不保存」相同，只放弃此刻的版本。等待插件应答期间的新修改仍须确认。
+            self.preserve_prefixes(None);
+            let dirty = self.dirty_revisions(|_| true).collect();
+            self.discard_pages(SavePrompt {
+                request: Some(request),
+                dirty,
+                confirmed: Vec::new(),
+            });
+            return;
         }
         self.close_checked(request, Vec::new());
     }
@@ -383,7 +412,7 @@ impl App {
         mut discarded: Vec<(DocumentId, (u64, u64))>,
     ) {
         discarded.sort_unstable_by_key(|(id, _)| id.0);
-        if self.closing.io_wait.is_some()
+        if self.closing.writing.is_some()
             || self.closing.waiting.is_some()
             || self.closing.prompt.is_some()
         {
@@ -408,12 +437,12 @@ impl App {
                 self.closing.waiting = Some(Box::new(Waiting {
                     request,
                     discarded,
-                    limits,
+                    wait: CloseWait::Inbox(limits),
                 }));
                 return;
             }
         }
-        self.check_documents(request, discarded);
+        self.check_documents(request, discarded, true, false);
     }
 
     /// 等待已收到的消息期间，仍须暂停已确认放弃的文档的自动保存。
@@ -521,12 +550,12 @@ impl App {
         self.closing.discarded.push_back(Waiting {
             request,
             discarded,
-            limits,
+            wait: CloseWait::Inbox(limits),
         });
         self.resume_page_close();
     }
 
-    fn save_resume_blocked(&self) -> bool {
+    pub(in crate::app) fn save_resume_blocked(&self) -> bool {
         self.close_dialog_pending() || self.close_modal_open()
     }
 
@@ -608,24 +637,29 @@ impl App {
                 return;
             }
         }
-        let inbox_ready = self.closing.waiting.as_ref().is_some_and(|waiting| {
-            !self.page_inbox_pending(&waiting.limits)
+        let ready = self.closing.waiting.as_ref().is_some_and(|waiting| {
+            !self.close_wait_pending(&waiting.wait)
                 && !self.close_step_active()
                 && !self.close_modal_open()
                 && !self.close_saving_blocked(&waiting.request)
         });
-        if inbox_ready && let Some(waiting) = self.closing.waiting.take() {
-            self.check_documents(waiting.request, waiting.discarded);
+        if ready && let Some(waiting) = self.closing.waiting.take() {
+            self.dismiss_notice(NoticeKey::Closing);
+            self.check_documents(
+                waiting.request,
+                waiting.discarded,
+                !matches!(waiting.wait, CloseWait::Saving(_) | CloseWait::Backup),
+                matches!(waiting.wait, CloseWait::Backup),
+            );
         }
         let discard_ready = self.closing.discarded.front().is_some_and(|waiting| {
-            !self.page_inbox_pending(&waiting.limits)
-                && !self.close_saving_blocked(&waiting.request)
+            !self.close_wait_pending(&waiting.wait) && !self.close_saving_blocked(&waiting.request)
         });
         if !self.save_resume_blocked()
             && discard_ready
             && let Some(waiting) = self.closing.discarded.pop_front()
         {
-            self.check_documents(waiting.request, waiting.discarded);
+            self.check_documents(waiting.request, waiting.discarded, true, false);
             if !self.closing.discarded.is_empty() {
                 self.request_redraw();
             }
@@ -649,10 +683,26 @@ impl App {
         }
     }
 
+    fn close_wait_pending(&self, wait: &CloseWait) -> bool {
+        match wait {
+            CloseWait::Inbox(limits) => self.page_inbox_pending(limits),
+            CloseWait::Path(id) => self.path_changing(*id),
+            CloseWait::Backup => self.backup.job.is_some(),
+            CloseWait::Saving(ids) => {
+                self.backup.job.is_some()
+                    || ids.iter().any(|&id| {
+                        self.format.save_pending(id) || self.saving(id) || self.save_deferred(id)
+                    })
+            }
+        }
+    }
+
     fn check_documents(
         &mut self,
         mut request: CloseRequest,
         discarded: Vec<(DocumentId, (u64, u64))>,
+        auto_save: bool,
+        backup_done: bool,
     ) {
         if let CloseRequest::Tabs(pane, ids) = &mut request
             && (self.editor.panes.is_split() || *pane != self.editor.panes.focused)
@@ -696,173 +746,118 @@ impl App {
         if self.defer_page_close(&request, &discarded) {
             return;
         }
-
-        let request = match request {
-            CloseRequest::Tabs(pane, mut ids) => {
+        let mut sources = Vec::new();
+        let closing_tabs = match &mut request {
+            CloseRequest::Tabs(pane, ids) => {
                 // 没有要关闭的标签（或确认期间标签已经关闭）时不做处理，避免无谓排版、重绘，或
                 // 在空窗口上误触发 `close_when_empty`。
                 ids.retain(|&id| self.editor.index_of(id).is_some());
                 if ids.is_empty() {
                     return;
                 }
-                let closing_docs: Vec<_> = ids
+                let mut closing_docs: Vec<_> = ids
                     .iter()
                     .copied()
-                    .filter(|&id| !Self::tab_survives(&self.editor, pane, id))
-                    .collect();
-                let sources = self.unused_diff_documents(&closing_docs);
-                ids.extend(sources);
-                CloseRequest::Tabs(pane, ids)
-            }
-            other => other,
-        };
-        // 后台保存和备份仍由原来的工作线程完成；事件循环继续响应取消与编辑。
-        if self.close_saves_pending(&request) || self.backup.job.is_some() {
-            self.wait_to_close(CloseWait::Prepare(request, discarded));
-            return;
-        }
-        let closing_tabs: Option<Vec<DocumentId>> = match &request {
-            CloseRequest::Tabs(pane, ids) => Some(
-                ids.iter()
-                    .copied()
                     .filter(|&id| !Self::tab_survives(&self.editor, *pane, id))
-                    .collect(),
-            ),
+                    .collect();
+                sources = self.unused_diff_documents(&closing_docs);
+                closing_docs.extend_from_slice(&sources);
+                Some(closing_docs)
+            }
             _ => None,
         };
-        if !self.prepare_page_save(|id| closing_tabs.as_ref().is_none_or(|ids| ids.contains(&id))) {
+        let closing = |id: DocumentId| closing_tabs.as_ref().is_none_or(|ids| ids.contains(&id));
+        let discards = closing_tabs.is_some() && self.config.close_without_saving == Some(true);
+        // 明确放弃的修改不能被正在写盘的上一次保存顺带写出。
+        if discards && let Some(ids) = &closing_tabs {
+            for &id in ids {
+                self.cancel_auto_save(id);
+            }
+        } else if auto_save && !matches!(request, CloseRequest::CloseWindow { discard: true }) {
+            // 一次关闭只发起一轮自动保存，异步准备完成后重新核对文档和保存结果。
+            let unsaved: Vec<_> = (self.editor.documents.iter())
+                .filter(|doc| doc.is_dirty())
+                .map(|doc| doc.id)
+                .filter(|id| {
+                    closing(*id)
+                        && discarded
+                            .binary_search_by_key(&id.0, |(doc, _)| doc.0)
+                            .is_err()
+                        && !self.closing.keep.contains(id)
+                })
+                .collect();
+            // 文件已移动而新路径尚未返回时，旧路径不存在不能视为文件已删除。
+            let wait = if self.config.auto_save.unwrap_or_default() != winc_config::AutoSave::Off
+                && let Some(&id) = unsaved.iter().find(|&&id| self.path_changing(id))
+            {
+                CloseWait::Path(id)
+            } else {
+                self.auto_save(&unsaved);
+                CloseWait::Saving(unsaved)
+            };
+            if self.close_wait_pending(&wait) {
+                self.queue_close_io(request, discarded, wait);
+                return;
+            }
+        }
+        // 只等本次关闭的文档，其他标签的远端保存不应阻塞关闭。
+        let saving: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .map(|d| d.id)
+            .filter(|&id| {
+                closing(id)
+                    && (self.saving(id) || self.save_deferred(id) || self.format.save_pending(id))
+            })
+            .collect();
+        if !saving.is_empty() || self.backup.job.is_some() {
+            self.queue_close_io(request, discarded, CloseWait::Saving(saving));
+            return;
+        }
+        if self.closing.prompt.is_some() {
+            return;
+        }
+        let owns_dirty_sources = sources
+            .iter()
+            .any(|&id| self.editor.document(id).is_some_and(Document::is_dirty));
+        if let CloseRequest::Tabs(_, ids) = &mut request {
+            ids.extend(sources);
+        }
+
+        self.preserve_prefixes(closing_tabs.as_deref());
+        // 已备份的文档在下次启动或再次打开原目录时恢复。没有打开目录的窗口单独关闭时逐个询问。
+        if !self.prepare_page_save(closing) {
             return;
         }
         let keep = match request {
             CloseRequest::Quit => true,
-            CloseRequest::CloseWindow | CloseRequest::Switch(_) => self.editor.workspace.is_some(),
+            CloseRequest::CloseWindow { discard: false } | CloseRequest::Switch(_) => {
+                self.editor.workspace.is_some()
+            }
             _ => false,
         };
-        if keep && self.config.hot_exit != Some(false) {
+        let backed_up = if keep && self.config.hot_exit != Some(false) {
             if !discarded.is_empty() {
-                // 已确认放弃的版本不再备份。确认期间再次修改过的文档由 close_after_backup 重新询问。
                 let ids: Vec<_> = discarded.iter().map(|&(id, _)| id).collect();
-                let kept = self.recheck_kept_backups(&ids);
-                self.close_after_backup(request, discarded, &kept);
+                self.recheck_kept_backups(&ids)
+            } else if !backup_done && self.start_closing_backup() {
+                self.queue_close_io(request, discarded, CloseWait::Backup);
                 return;
-            }
-            self.wait_to_close(CloseWait::Backup(request, discarded));
-            if !self.start_closing_backup() {
-                self.resume_pending_close();
+            } else {
+                self.completed_closing_backups()
             }
         } else {
             self.keep_no_backups();
-            self.close_after_backup(request, discarded, &Default::default());
-        }
-    }
-
-    fn close_saves_pending(&self, request: &CloseRequest) -> bool {
-        match request {
-            CloseRequest::Tabs(_, ids) => ids.iter().any(|&id| self.close_save_pending(id)),
-            _ => !self.disk.saves.running.is_empty() || !self.disk.file_work.deferred.is_empty(),
-        }
-    }
-
-    fn close_save_pending(&self, id: DocumentId) -> bool {
-        self.saving(id)
-            || self
-                .disk
-                .file_work
-                .deferred
-                .iter()
-                .any(|(known, ..)| *known == id)
-    }
-
-    fn wait_to_close(&mut self, waiting: CloseWait) {
-        self.closing.io_wait = Some(waiting);
-        self.pin_notice(
-            NoticeKey::Closing,
-            t!("close-wait-saving"),
-            NoticeAction::CancelClose,
-        );
-    }
-
-    /// 取消本次关闭；已开始的写入照常收取，草稿和文档保持打开。
-    pub(in crate::app) fn cancel_pending_close(&mut self) {
-        if self.closing.io_wait.take().is_some() {
-            self.keep_no_backups();
-            self.dismiss_notice(NoticeKey::Closing);
-            quit_abandoned();
-        }
-    }
-
-    /// 后台保存或备份完成后继续关闭，只收当前请求；取消后的完成事件不再关闭任何内容。
-    pub(in crate::app) fn resume_pending_close(&mut self) {
-        let Some(waiting) = self.closing.io_wait.as_ref() else {
-            return;
+            Default::default()
         };
-        let pending = match waiting {
-            CloseWait::Prepare(request, _) => {
-                self.close_saves_pending(request) || self.backup.job.is_some()
-            }
-            CloseWait::Backup(..) => self.backup.job.is_some(),
-            CloseWait::Save(prompt) => prompt
-                .dirty
-                .first()
-                .is_some_and(|&(id, _)| self.close_save_pending(id)),
-        };
-        if pending {
-            return;
-        }
-        let Some(waiting) = self.closing.io_wait.take() else {
-            return;
-        };
-        self.dismiss_notice(NoticeKey::Closing);
-        match waiting {
-            CloseWait::Prepare(request, discarded) => self.close_checked(request, discarded),
-            CloseWait::Backup(request, discarded) => {
-                // 完成期间又编辑过或改了路径的文档不算已备份，仍走保存询问。
-                let backed_up = self.completed_closing_backups();
-                self.close_after_backup(request, discarded, &backed_up);
-            }
-            CloseWait::Save(prompt) => {
-                if prompt
-                    .dirty
-                    .first()
-                    .and_then(|&(id, _)| self.editor.document(id))
-                    .is_some_and(|doc| doc.is_dirty())
-                {
-                    self.keep_no_backups();
-                    quit_abandoned();
-                    self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
-                } else {
-                    self.save_then_close(prompt);
-                }
-            }
-        }
-    }
-
-    fn close_after_backup(
-        &mut self,
-        request: CloseRequest,
-        discarded: Vec<(DocumentId, (u64, u64))>,
-        backed_up: &std::collections::HashSet<DocumentId>,
-    ) {
-        let discards = matches!(request, CloseRequest::Tabs(..))
-            && self.config.close_without_saving == Some(true);
         let (confirmed, dirty): (Vec<_>, Vec<_>) = self
-            .editor
-            .documents
-            .iter()
-            .filter(|d| {
-                (needs_save_prompt(d) || self.editable_page(d.id) && d.is_dirty())
+            .dirty_revisions(|d| {
+                closing(d.id)
+                    && !self.closing.keep.contains(&d.id)
                     && !backed_up.contains(&d.id)
                     && (!discards || self.editable_page(d.id))
             })
-            .filter(|d| match &request {
-                // 其他窗格里还开着的文档只是去掉这里的标签，不用询问。
-                CloseRequest::Tabs(pane, ids) => {
-                    ids.contains(&d.id) && !Self::tab_survives(&self.editor, *pane, d.id)
-                }
-                CloseRequest::CloseFolder(_) => !self.closing.keep.contains(&d.id),
-                CloseRequest::Quit | CloseRequest::CloseWindow | CloseRequest::Switch(_) => true,
-            })
-            .map(|d| (d.id, self.close_revision(d)))
             .partition(|(id, revision)| {
                 discarded
                     .binary_search_by_key(&id.0, |(d, _)| d.0)
@@ -878,7 +873,7 @@ impl App {
 
         // 保留引用待确认源文档的差异标签，取消时仍可继续查看或编辑。
         let request = match request {
-            CloseRequest::Tabs(pane, ids) if !dirty.is_empty() => {
+            CloseRequest::Tabs(pane, ids) if !dirty.is_empty() && !owns_dirty_sources => {
                 let clean: Vec<_> = ids
                     .iter()
                     .copied()
@@ -974,7 +969,7 @@ impl App {
         }
 
         // 没有窗口（测试中）时不弹出，由测试直接回答（`answer_save_prompt`）。
-        if self.window.handle.is_none() {
+        if !self.window.has_ui() {
             return;
         }
         let buttons = choices
@@ -1072,6 +1067,7 @@ impl App {
         if self.close_dialog_pending() {
             return;
         }
+        self.vim_commit_insert_in(ids);
         let limits = self.pending_file_inputs(ids);
         if !limits.is_empty() {
             let ids: std::sync::Arc<[DocumentId]> = ids.into();
@@ -1129,8 +1125,12 @@ impl App {
                 return;
             }
             if doc.path.is_none() {
-                self.closing.continuation = Some(prompt);
-                self.pick(Pick::SaveAs(id));
+                // 面板受理后才登记后续动作，未启动的请求不能替换已有的保存。
+                if self.try_pick(Pick::SaveAs(id)) {
+                    self.closing.continuation = Some(prompt);
+                } else {
+                    self.cancel_save_as(prompt);
+                }
                 return;
             }
             if self.prepares_on_save(id) {
@@ -1164,10 +1164,11 @@ impl App {
             self.save_then_close(prompt);
             return;
         };
-        self.wait_to_close(CloseWait::Save(prompt));
+        self.closing.writing = Some(prompt);
+        self.show_close_wait();
         if !self.write_document_with(id, None, false, true) {
             self.cancel_pending_close();
-        } else if self.closing.io_wait.is_some() {
+        } else if self.closing.writing.is_some() {
             self.resume_pending_close();
         }
     }
@@ -1196,12 +1197,89 @@ impl App {
             }
             return;
         }
-        self.wait_to_close(CloseWait::Save(prompt));
+        self.closing.writing = Some(prompt);
+        self.show_close_wait();
         if !self.write_document_with(id, Some(path), false, true) {
             self.cancel_pending_close();
-        } else if self.closing.io_wait.is_some() {
+        } else if self.closing.writing.is_some() {
             self.resume_pending_close();
         }
+    }
+
+    fn show_close_wait(&mut self) {
+        self.pin_notice(
+            NoticeKey::Closing,
+            t!("close-wait-saving"),
+            NoticeAction::CancelClose,
+        );
+    }
+
+    fn queue_close_io(
+        &mut self,
+        request: CloseRequest,
+        discarded: Vec<(DocumentId, (u64, u64))>,
+        wait: CloseWait,
+    ) {
+        self.closing.waiting = Some(Box::new(Waiting {
+            request,
+            discarded,
+            wait,
+        }));
+        self.show_close_wait();
+    }
+
+    pub(in crate::app) fn cancel_pending_close(&mut self) {
+        let cancelled = self
+            .closing
+            .waiting
+            .take_if(|w| {
+                matches!(
+                    w.wait,
+                    CloseWait::Saving(_) | CloseWait::Backup | CloseWait::Path(_)
+                )
+            })
+            .is_some();
+        if self.closing.writing.take().is_some() || cancelled {
+            self.keep_no_backups();
+            self.dismiss_notice(NoticeKey::Closing);
+            quit_abandoned();
+        }
+    }
+
+    pub(in crate::app) fn resume_pending_close(&mut self) {
+        if let Some(prompt) = self.closing.writing.as_ref() {
+            if prompt
+                .dirty
+                .first()
+                .is_some_and(|&(id, _)| self.saving(id) || self.save_deferred(id))
+            {
+                return;
+            }
+            let Some(prompt) = self.closing.writing.take() else {
+                return;
+            };
+            self.dismiss_notice(NoticeKey::Closing);
+            if prompt
+                .dirty
+                .first()
+                .is_some_and(|&(id, _)| self.editor.document(id).is_none_or(Document::is_dirty))
+            {
+                self.keep_no_backups();
+                quit_abandoned();
+                self.notify(NoticeKind::Warning, t!("close-wait-not-saved"));
+            } else {
+                self.save_then_close(prompt);
+            }
+        } else {
+            self.resume_page_close();
+        }
+    }
+    /// 另存为未启动、取消或失败时停止本次关闭。
+    pub(in crate::app) fn cancel_save_as(&mut self, prompt: SavePrompt) {
+        if prompt.request == Some(CloseRequest::Quit) {
+            quit_abandoned();
+        }
+        self.resume_page_close();
     }
 
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
@@ -1237,13 +1315,15 @@ impl App {
                     self.resume_page_close();
                 }
             }
+            CloseRequest::CloseWindow { .. } if !self.window_close_quits() => {
+                self.close_window_now();
+            }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
-            CloseRequest::Quit => {
+            CloseRequest::Quit | CloseRequest::CloseWindow { .. } => {
                 self.quit_backups();
                 self.closing.approved = self.unsaved_on_quit();
                 self.closing.quit_requested = true;
             }
-            CloseRequest::CloseWindow => self.close_window_now(),
             CloseRequest::Switch(folder) => {
                 self.stage_closed_workspace();
                 self.remove_all_tabs();
@@ -1257,7 +1337,7 @@ impl App {
                 self.drop_closed_backups();
                 self.close_folder_now();
                 if let Some(target) = disconnect {
-                    winc_backend::remote::disconnect(&target);
+                    self.disconnect_unused(&target);
                 }
             }
         }
@@ -1319,7 +1399,8 @@ impl App {
         self.leave_lsp();
         self.hits.plugin_page.clear();
         self.hits.page_images.clear();
-        self.hits.page_media.clear();
+        self.hits.page_contexts.clear();
+        self.hits.page_popovers.clear();
         self.hits.page_items.clear();
         self.hits.page_tables.clear();
         self.hide_window();
@@ -1415,9 +1496,33 @@ impl App {
                 self.remember_session();
             }
             self.relayout();
+            self.clamp_text_scroll();
             self.request_redraw();
         }
         taken
+    }
+
+    /// 最后一个显示该文档的标签被移除后，释放窗口持有的文档状态和后台任务。
+    fn forget_closed_document(&mut self, doc: &mut Document, closing: bool) {
+        // 移到其他窗口时历史随文档一起交给新窗口。
+        if closing {
+            self.editor.keep_history(doc);
+        }
+        self.caches.line_widths.forget(doc.id);
+        self.forget_preview_tab(doc.id);
+        self.debug.forget_opened(doc.id);
+        if doc.terminal {
+            self.close_editor_terminal_session(doc.id);
+        }
+        self.http.responses.remove(&doc.id);
+        self.panels.global.result_editors.remove(&doc.id);
+        self.stop_stdin(doc.id);
+        self.cancel_load(doc.id);
+        self.backup.forget_recovery(doc.id);
+        self.forget_git_document(doc.id, doc.path.as_deref());
+        self.forget_previews(doc.id);
+        self.forget_plugin_page(doc.id);
+        self.forget_document_find(doc.id);
     }
 
     /// 直接关闭标签 `id`，不询问、不播放关闭动画、不记入最近关闭的标签；用于替换预览标签。
@@ -1430,21 +1535,15 @@ impl App {
         if self.vim.is_some() {
             self.vim_store_marks(id);
         }
-        if let Some(doc) = self.editor.close(index) {
-            self.forget_preview_tab(doc.id);
+        if let Some(mut doc) = self.editor.close(index) {
+            self.forget_closed_document(&mut doc, true);
             self.lsp_documents_changed();
             self.watch_document_dirs();
-            self.http.responses.remove(&doc.id);
-            self.cancel_load(doc.id);
-            self.forget_git_document(doc.id, doc.path.as_deref());
-            self.forget_previews(doc.id);
-            self.forget_plugin_page(doc.id);
             self.refresh_closed(std::slice::from_ref(&doc));
         }
         if self.tabs.preview == Some(id) {
             self.tabs.preview = None;
         }
-        self.bars.search.current = None;
         self.check_waiting();
     }
 
@@ -1477,31 +1576,16 @@ impl App {
         }
         self.animate_tab_close(index);
         // 不是前台窗格的标签：已经从各窗格去掉了，文档直接关掉。
-        let closed = match self.editor.documents.get(index) {
+        let mut closed = match self.editor.documents.get(index) {
             Some(doc) if index >= self.editor.tab_count() => self.editor.close_everywhere(doc.id),
             _ => self.editor.close(index),
         };
-        if let Some(doc) = &closed {
-            self.forget_preview_tab(doc.id);
-            self.debug.forget_opened(doc.id);
-            if doc.terminal {
-                self.close_editor_terminal_session(doc.id);
-            }
-            self.http.responses.remove(&doc.id);
-            self.panels.global.result_editors.remove(&doc.id);
-            self.cancel_load(doc.id);
-            self.forget_git_document(doc.id, doc.path.as_deref());
-            self.forget_previews(doc.id);
-            self.forget_plugin_page(doc.id);
+        if let Some(doc) = &mut closed {
+            self.forget_closed_document(doc, closing);
         }
-        self.bars.search.current = None;
         self.check_waiting();
 
         if self.editor.documents.is_empty() {
-            // 最后一个标签关闭后，查找条和跳转条随之关闭。「只显示匹配的行」也必须关闭，
-            // 否则之后打开其他文件并查找下一个时，该文件会因残留的筛选状态而被隐藏一部分行。
-            self.bars.find.open = false;
-            self.bars.find.filter_lines = false;
             let goto_open = self.bars.goto_input.take().is_some();
 
             // 文件树中输入名字同样使用 `Focus::Prompt`；只有跳转条打开时，该焦点才属于跳转条。
@@ -1562,21 +1646,6 @@ impl App {
     }
 }
 
-/// 后台写入完成后继续的关闭阶段。
-enum CloseWait {
-    Prepare(CloseRequest, Vec<(DocumentId, (u64, u64))>),
-    Backup(CloseRequest, Vec<(DocumentId, (u64, u64))>),
-    Save(SavePrompt),
-}
-
-impl CloseWait {
-    fn request(&self) -> Option<&CloseRequest> {
-        match self {
-            Self::Prepare(request, _) | Self::Backup(request, _) => Some(request),
-            Self::Save(prompt) => prompt.request.as_ref(),
-        }
-    }
-}
 #[derive(PartialEq, Eq)]
 enum ActionTarget {
     Change(Option<String>, Option<DocumentId>),
@@ -1593,7 +1662,14 @@ struct PageAction {
 struct Waiting {
     request: CloseRequest,
     discarded: Vec<(DocumentId, (u64, u64))>,
-    limits: Vec<PageLimit>,
+    wait: CloseWait,
+}
+
+enum CloseWait {
+    Inbox(Vec<PageLimit>),
+    Path(DocumentId),
+    Saving(Vec<DocumentId>),
+    Backup,
 }
 
 /// 关闭与退出流程的状态，包括进行中的确认和退出条件。
@@ -1614,7 +1690,7 @@ pub struct Closing {
     /// 为 `Some` 期间，退出流程尚未得出结果（见 [`crate::winc`]）。
     pub(crate) confirming: Option<CloseRequest>,
     /// 等待后台保存或备份完成，取消时只撤销关闭而不停止写入。
-    io_wait: Option<CloseWait>,
+    writing: Option<SavePrompt>,
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
     /// 同意退出时允许放弃的文档及其版本。

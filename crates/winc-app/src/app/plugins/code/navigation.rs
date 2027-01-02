@@ -1,7 +1,7 @@
 //! 页面的定位权限只属于最近操作的页面，正在显示的收缩栏页面另可滚动自身的内容。焦点和滚动通知
 //! 不授予其他操作权限。
 
-use super::super::pages::{NodeKind, PageAction, Reveal, controls::HIGH};
+use super::super::pages::{NodeKind, PageAction, Reveal, URL_KEY, controls::HIGH};
 use super::editor::Failure;
 use super::*;
 use crate::plugin_page::PageBars;
@@ -90,42 +90,82 @@ impl App {
             if let Some(window) = &self.window.handle {
                 crate::macos::publish_page_control(window, None);
             }
-            self.page_notice(doc, "winc/focused", ("id", Json::Null));
+            self.page_notice(doc, "winc/focused", [("id", Json::Null)]);
         }
     }
 
     /// 页面被遮挡时不接受定位请求。
-    fn page_covered(&self) -> bool {
-        self.settings.open
-            || self.modal_open()
-            || self.overlays.has_dialog()
-            || self.overlays.picker.open
-            || (self.window.handle.is_some() && !self.window.focused)
+    pub(super) fn page_covered(&self) -> bool {
+        self.page_focus_blocked() || self.popup().is_some()
     }
 
-    /// 插件 `plugin` 的收缩栏页面 `name` 正在显示时返回它的标识，给出的标签编号 `tab` 须相符。
-    fn shown_section_page(&self, plugin: &str, name: &str, tab: Option<u64>) -> Option<DocumentId> {
+    // 上下文菜单保留控件焦点，但不接受插件的定位请求。
+    fn page_focus_blocked(&self) -> bool {
+        self.settings.open
+            || self.overlays.has_dialog()
+            || self.overlays.picker.open
+            || self.overlays.alert.is_some()
+            || (self.window.has_ui() && !self.window.focused)
+    }
+
+    /// 显式指定的标签须属于请求页面。省略标签时优先取键盘所在页，否则只接受唯一可见的页面。
+    fn selection_page(&self, plugin: &str, name: &str, tab: Option<u64>) -> Option<DocumentId> {
+        let tabs = self.plugins.as_ref()?.pages.tabs(plugin, name)?;
+        if let Some(tab) = tab {
+            return tabs.get(&tab).copied().map(DocumentId);
+        }
+        if let Some(doc) = self.keyboard_page().filter(|doc| tabs.contains(&doc.0)) {
+            return Some(doc);
+        }
+        let mut visible = tabs
+            .iter()
+            .copied()
+            .map(DocumentId)
+            .filter(|&doc| self.page_visible(doc));
+        let doc = visible.next()?;
+        visible.next().is_none().then_some(doc)
+    }
+
+    /// 应答插件 `plugin` 的 `winc/getPageSelection`。先确定页面，没有选区时不借用其他标签的选区。
+    pub(super) fn code_page_selection(&self, plugin: &str, name: &str, tab: Option<u64>) -> Json {
+        let found = self
+            .selection_page(plugin, name, tab)
+            .and_then(|doc| Some((doc, self.page_selection(doc)?)));
+        let Some((doc, (text, node))) = found else {
+            return Json::object([("text", Json::Null)]);
+        };
+        Json::object([
+            ("text", Json::String(text)),
+            ("tab", Json::Number(doc.0 as f64)),
+            ("node", node.map_or(Json::Null, Json::String)),
+        ])
+    }
+
+    /// 插件 `plugin` 的收缩栏页面或右侧面板页面 `name` 正在显示时返回它的标识，给出的标签编号
+    /// `tab` 须相符。
+    fn shown_side_page(&self, plugin: &str, name: &str, tab: Option<u64>) -> Option<DocumentId> {
         let doc = self.plugins.as_ref()?.pages.docked(plugin, name)?;
-        (tab.is_none_or(|tab| tab == doc.0) && self.section_page_shown(doc)).then_some(doc)
+        let shown = self.section_page_shown(doc) || self.shown_panel_page() == Some(doc);
+        (tab.is_none_or(|tab| tab == doc.0) && shown).then_some(doc)
     }
 
     /// 核对接收时刻、进程、标签和实际显示的子树，避免排队中的请求移动其他页面的光标。
     ///
-    /// 只滚动（`end` 为 `None`）正在显示的收缩栏页面时，不要求它是最近操作的页面，也不要求它
-    /// 正在接收键盘输入。
+    /// 只滚动（`end` 为 `None`）正在显示的收缩栏页面或右侧面板页面时，不要求它是最近操作的页面，
+    /// 也不要求它正在接收键盘输入。
     pub(super) fn navigate_page(
         &mut self,
         plugin: &str,
         name: &str,
         tab: Option<u64>,
         id: String,
-        end: Option<bool>,
+        (end, top): (Option<bool>, bool),
         received: Instant,
     ) -> Result<(), Failure> {
-        let section = (end.is_none())
-            .then(|| self.shown_section_page(plugin, name, tab))
+        let side = (end.is_none())
+            .then(|| self.shown_side_page(plugin, name, tab))
             .flatten();
-        let (doc, pane, since) = section
+        let (doc, pane, since) = side
             .map(|doc| (doc, None, received))
             .or_else(|| self.plugins.as_ref()?.pages.interaction)
             .ok_or(Failure::PageDenied)?;
@@ -135,7 +175,7 @@ impl App {
             || page.page != name
             || tab.is_some_and(|tab| tab != doc.0)
             || page.detached()
-            || section.is_none() && self.page_covered()
+            || side.is_none() && self.page_covered()
         {
             return Err(Failure::PageDenied);
         }
@@ -152,12 +192,10 @@ impl App {
                 field: "id",
             }));
         }
-        if (section.is_none() || self.keyboard_page() == Some(doc))
-            && (!self.ime.preedit.is_empty() || !self.ime.field_preedit.is_empty())
-        {
+        if (side.is_none() || self.keyboard_page() == Some(doc)) && self.ime_awaiting_commit() {
             return Err(Failure::Composing);
         }
-        if section.is_none() && self.page_with_keyboard() != Some(doc)
+        if side.is_none() && self.page_with_keyboard() != Some(doc)
             || pane.is_some_and(|pane| pane != self.editor.panes.focused)
             || page.sidebar && (!self.sidebar_open() || self.shown_sidebar_page() != Some(doc))
             || page.panel && self.shown_panel_page() != Some(doc)
@@ -185,7 +223,11 @@ impl App {
         self.plugin_page_mut(doc)
             .ok_or(Failure::PageDenied)?
             .view
-            .reveal = Some(Reveal::Node(id));
+            .reveal = Some(if top {
+            Reveal::Top(id)
+        } else {
+            Reveal::Node(id)
+        });
         self.request_redraw();
         Ok(())
     }
@@ -241,8 +283,7 @@ impl App {
                 .is_some_and(|(id, pane, _)| {
                     id == doc && pane.is_none_or(|p| p == self.editor.panes.focused)
                 })
-            || !self.ime.preedit.is_empty()
-            || !self.ime.field_preedit.is_empty()
+            || self.ime_awaiting_commit()
             || !self.plugin_page(doc).is_some_and(|page| {
                 (end.is_none() || !page.detached())
                     && page.action_of(&id) == Some(PageAction::Field)
@@ -262,7 +303,12 @@ impl App {
         self.report_page_focus();
     }
 
-    fn page_notice(&mut self, doc: DocumentId, method: &str, field: (&str, Json)) {
+    fn page_notice<const N: usize>(
+        &mut self,
+        doc: DocumentId,
+        method: &str,
+        fields: [(&str, Json); N],
+    ) {
         let Some(plugins) = self.plugins.as_mut() else {
             return;
         };
@@ -287,11 +333,14 @@ impl App {
         else {
             return;
         };
-        let params = Json::object([
-            ("page", Json::String(name)),
-            ("tab", Json::Number(doc.0 as f64)),
-            field,
-        ]);
+        let params = Json::object(
+            [
+                ("page", Json::String(name)),
+                ("tab", Json::Number(doc.0 as f64)),
+            ]
+            .into_iter()
+            .chain(fields),
+        );
         process.send(messages::notification(method, params), Instant::now());
     }
 
@@ -302,13 +351,7 @@ impl App {
         let doc = self.keyboard_page()?;
         let page = self.plugin_page(doc)?;
         let key = page.focus.as_deref()?;
-        if page.detached()
-            || self.settings.open
-            || self.overlays.has_dialog()
-            || self.overlays.picker.open
-            || self.overlays.alert.is_some()
-            || (self.window.handle.is_some() && !self.window.focused)
-        {
+        if page.detached() || self.page_focus_blocked() {
             return None;
         }
         let PageState::Ready(tree) = &page.state else {
@@ -363,29 +406,49 @@ impl App {
         if let Some((doc, _)) = old
             && current.as_ref().is_none_or(|(next, _)| doc != *next)
         {
-            self.page_notice(doc, "winc/focused", ("id", Json::Null));
+            self.page_notice(doc, "winc/focused", [("id", Json::Null)]);
         }
         if let Some((doc, id)) = current {
-            self.page_notice(doc, "winc/focused", ("id", Json::String(id.to_string())));
+            self.page_notice(doc, "winc/focused", [("id", Json::String(id.to_string()))]);
         }
     }
 
     /// 首次完整布局和重新渲染后报告当前位置，滚动期间合并短时间内的变化。
-    pub(crate) fn page_scroll_state(&mut self, doc: DocumentId, near: bool, bars: &mut PageBars) {
+    pub(crate) fn page_scroll_state(&mut self, doc: DocumentId, bars: &mut PageBars) {
         let Some(page) = self.plugin_page_mut(doc) else {
             return;
         };
-        if page.view.near_end.is_some_and(|(last, _)| last == near) {
-            return;
-        }
         let now = Instant::now();
-        if let Some((_, next)) = page.view.near_end
-            && now < next
-        {
-            bars.schedule(next);
-            return;
+        if let Some((last, next)) = &page.view.scroll_report {
+            if last == &bars.scroll {
+                return;
+            }
+            if now < *next {
+                bars.schedule(*next);
+                return;
+            }
         }
-        page.view.near_end = Some((near, now + Duration::from_millis(100)));
-        self.page_notice(doc, "winc/scrolled", ("nearEnd", Json::Bool(near)));
+        let scroll = &bars.scroll;
+        page.view.scroll_report = Some((scroll.clone(), now + Duration::from_millis(100)));
+        let containers = scroll.containers.iter().map(|(id, near, at_end)| {
+            let id = if id.starts_with(URL_KEY) {
+                Json::Null
+            } else {
+                Json::String(id.to_string())
+            };
+            Json::object([
+                ("id", id),
+                ("nearEnd", Json::Bool(*near)),
+                ("atEnd", Json::Bool(*at_end)),
+            ])
+        });
+        self.page_notice(
+            doc,
+            "winc/scrolled",
+            [
+                ("nearEnd", Json::Bool(scroll.near_end)),
+                ("containers", Json::Array(containers.collect())),
+            ],
+        );
     }
 }

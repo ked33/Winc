@@ -1,7 +1,7 @@
 //! 插件页面中代码块的排版：按语言着色，行太长时在字之间折行。
 
 use cpui_render::Font;
-use winc_syntax::TokenKind;
+use winc_syntax::{TokenKind, TokenScope};
 
 /// 代码块的字号与正文字号之比。
 const SCALE: f32 = 0.85;
@@ -25,8 +25,8 @@ pub(crate) struct CodeRun {
     pub text: String,
     /// 在代码原文中的起始字节。
     pub start: usize,
-    /// 着色使用的类别，没有指定语言时都是普通文本。
-    pub kind: TokenKind,
+    /// 着色使用的类别和细分类别，没有指定语言时都是普通文本。
+    pub class: (TokenKind, TokenScope),
     /// 左边距这一行起点的距离（逻辑像素）。
     pub x: f32,
 }
@@ -83,16 +83,16 @@ pub(super) fn code_runs(
     let mut base = 0;
     for (n, line) in text.split('\n').enumerate() {
         let chars: Vec<_> = line.char_indices().filter(|&(_, c)| c != '\r').collect();
-        let mut kinds = vec![TokenKind::Text; chars.len()];
+        let mut kinds = vec![(TokenKind::Text, TokenScope::PLAIN); chars.len()];
         for token in tokens.get(n).map_or(&[][..], Vec::as_slice) {
             let (start, end) = (token.start.min(chars.len()), token.end.min(chars.len()));
             if start < end {
-                kinds[start..end].fill(token.kind);
+                kinds[start..end].fill((token.kind, token.scope));
             }
         }
         lines.push(base);
         let mut pen = 0.;
-        for (&(i, c), &kind) in chars.iter().zip(&kinds) {
+        for (&(i, c), &class) in chars.iter().zip(&kinds) {
             let c = if c == '\t' { ' ' } else { c };
             let w = match c.is_ascii() {
                 true => cell,
@@ -104,14 +104,14 @@ pub(super) fn code_runs(
             }
             match lines.runs.last_mut() {
                 Some(run)
-                    if pen > 0. && run.kind == kind && run.start + run.text.len() == base + i =>
+                    if pen > 0. && run.class == class && run.start + run.text.len() == base + i =>
                 {
                     run.text.push(c)
                 }
                 _ => lines.runs.push(CodeRun {
                     text: c.to_string(),
                     start: base + i,
-                    kind,
+                    class,
                     x: pen,
                 }),
             }

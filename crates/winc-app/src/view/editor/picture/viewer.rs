@@ -49,11 +49,11 @@ fn draw_image(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(pixels) = bitmap {
         let visible = shown.whole().intersect(area);
         for strip in outside(visible, sharp.map(|(_, part)| part)) {
-            blit(frame, shown.whole(), shown.size, pixels, strip);
+            blit(frame, shown.whole(), pixels, strip);
         }
     }
     if let Some((raster, at)) = sharp {
-        draw_part(frame, &shown, raster, at);
+        blit(frame, at, &raster.pixels, shown.clip);
     }
     if direct || view.picture.is_none() {
         return;

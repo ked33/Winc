@@ -145,10 +145,18 @@ impl Icon {
         pixels
     }
 
-    /// 立即生成着色的位图，不经过共用的缓存（仅用于 macOS 离屏系统菜单图标）。
+    /// 系统菜单只绘制一次，可以直接使用已解析的图形。
     #[cfg(any(test, target_os = "macos"))]
-    pub(in crate::app::plugins) fn tinted_now(&self, edge: u32, colour: Color) -> Pixels {
-        tinted(&self.mask(edge.clamp(1, 256)), colour)
+    pub(in crate::app::plugins) fn menu_pixels(
+        &self,
+        edge: u32,
+        colour: Option<Color>,
+    ) -> Arc<Pixels> {
+        let mask = self.mask(edge.clamp(1, 256));
+        match colour {
+            Some(colour) => Arc::new(tinted(&mask, colour)),
+            None => mask,
+        }
     }
 
     /// 仍在使用的 `edge` 尺寸蒙版。后台正在绘制蒙版时不等待，返回 `None`。
@@ -170,10 +178,7 @@ impl Icon {
     }
 
     fn raster(&self, app: &App, edge: u32, colour: Option<Color>) -> IconPixels {
-        let Some(plugins) = &app.plugins else {
-            return IconPixels::Failed;
-        };
-        let cache = plugins.interface.rasters.get_or_init(Default::default);
+        let cache = app.plugin_runtime.rasters.get_or_init(Default::default);
         let edge = edge.clamp(1, 256);
         let tint = colour.map(|c| [c.r, c.g, c.b, c.a].map(f32::to_bits));
         let key = (self.0.id, edge, tint);
@@ -244,7 +249,7 @@ struct Raster {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Rasters {
+pub(in crate::app::plugins) struct Rasters {
     ready: std::collections::HashMap<RasterKey, Raster>,
     order: std::collections::VecDeque<RasterKey>,
     pending: HashSet<RasterKey>,
@@ -331,26 +336,44 @@ pub(in crate::app::plugins) fn load_icons(folder: &Path, plugin: &mut Plugin) ->
     icons
 }
 
-/// 读取各文件图标条目的 SVG 文件，顺序同清单中的条目。无法读取或超出单个插件内存预算的图标
-/// 记为插件的问题。
-pub(in crate::app::plugins) fn load_file_icons(
-    folder: &Path,
-    plugin: &mut Plugin,
-) -> Vec<Option<Icon>> {
-    const MAX_PLUGIN_FILE_ICON_BYTES: usize = 8 * 1024 * 1024;
+/// 按名称匹配的 SVG 资源，各列顺序同清单。内置图标不读取文件。
+#[derive(Debug, Default)]
+pub(in crate::app::plugins) struct NamedIcons {
+    pub(in crate::app::plugins) files: Vec<Option<Icon>>,
+    pub(in crate::app::plugins) directories: Vec<Option<Icon>>,
+    pub(in crate::app::plugins) agents: Vec<Option<Icon>>,
+}
+
+/// 三种映射共享文件去重和单个插件的内存预算。无法读取或超出预算的图标记为插件的问题。
+pub(in crate::app::plugins) fn load_named_icons(folder: &Path, plugin: &mut Plugin) -> NamedIcons {
+    const MAX_PLUGIN_ICON_BYTES: usize = 16 * 1024 * 1024;
     let mut problems = Vec::new();
-    let paths = plugin
+    let files = plugin
         .file_icons
         .iter()
         .map(|entry| Some(entry.icon.as_path()));
-    let icons = load_svg_icons(
+    let directories = plugin
+        .directory_icons
+        .iter()
+        .map(|entry| Some(entry.icon.as_path()));
+    let agents = plugin.agent_icons.iter().map(|entry| match &entry.icon {
+        ButtonIcon::File(path) => Some(path.as_path()),
+        ButtonIcon::Builtin(_) => None,
+    });
+    let mut icons = load_svg_icons(
         folder,
-        paths,
-        Some(MAX_PLUGIN_FILE_ICON_BYTES),
+        files.chain(directories).chain(agents),
+        Some(MAX_PLUGIN_ICON_BYTES),
         &mut problems,
     );
     plugin.problems.extend(problems);
-    icons
+    let agents = icons.split_off(plugin.file_icons.len() + plugin.directory_icons.len());
+    let directories = icons.split_off(plugin.file_icons.len());
+    NamedIcons {
+        files: icons,
+        directories,
+        agents,
+    }
 }
 
 /// 读取各页面的 SVG 图标，顺序同清单中的页面。没有 SVG 图标的页面为 `None`，无法读取的图标
@@ -411,6 +434,12 @@ mod tests {
         let mask = icon.mask(16);
         assert_eq!((mask.width, mask.height), (16, 8));
         assert!(Arc::ptr_eq(&mask, &icon.mask(16)));
+        // 终端保留输出期间，关闭插件模块也不能让显式图标丢失。
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.plugins = None;
+        assert!(
+            matches!(icon.natural(&app, 16), IconPixels::Ready(pixels) if Arc::ptr_eq(&pixels, &mask))
+        );
         let color = tinted(&mask, Color::hex(0x1188ee));
         assert_eq!(color.rgba[0..4], [0x11, 0x88, 0xee, 255]);
         let exact = format!("{svg:width$}", width = ICON_LIMIT as usize);

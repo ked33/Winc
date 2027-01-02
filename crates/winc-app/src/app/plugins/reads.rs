@@ -143,26 +143,30 @@ fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
 fn referenced(plugin: &Plugin) -> impl Iterator<Item = &Path> {
     let grammars =
         (plugin.definitions.iter()).filter_map(|spec| spec.grammar.as_ref()?.as_ref().ok());
-    fn file(icon: &Option<ButtonIcon>) -> Option<&PathBuf> {
-        match icon {
-            Some(ButtonIcon::File(path)) => Some(path),
-            _ => None,
-        }
-    }
-    let icons = (plugin
-        .buttons
-        .iter()
-        .filter_map(|button| file(&button.icon)))
-    .chain(plugin.pages.iter().filter_map(|page| file(&page.icon)));
     // 与当前版本不兼容的插件只读清单、译文和文档。
     (plugin.compatible.then_some(()).into_iter()).flat_map(move |()| {
         (plugin.themes.iter())
             .chain(grammars.clone())
             .chain(&plugin.grammar_fragments)
             .chain(plugin.snippets.iter().map(|file| &file.path))
-            .chain(icons.clone())
-            .chain(plugin.file_icons.iter().map(|entry| &entry.icon))
+            .chain(icon_paths(plugin))
             .chain(plugin.localizations.iter().map(|pack| &pack.path))
             .map(PathBuf::as_path)
     })
+}
+
+/// 清单中引用的图标文件，开发时的校验、打包和热重载共用这份列表。
+pub(super) fn icon_paths(plugin: &Plugin) -> impl Iterator<Item = &PathBuf> {
+    plugin
+        .buttons
+        .iter()
+        .filter_map(|button| button.icon.as_ref())
+        .chain(plugin.pages.iter().filter_map(|page| page.icon.as_ref()))
+        .chain(plugin.agent_icons.iter().map(|entry| &entry.icon))
+        .filter_map(|icon| match icon {
+            ButtonIcon::File(path) => Some(path),
+            ButtonIcon::Builtin(_) => None,
+        })
+        .chain(plugin.file_icons.iter().map(|entry| &entry.icon))
+        .chain(plugin.directory_icons.iter().map(|entry| &entry.icon))
 }

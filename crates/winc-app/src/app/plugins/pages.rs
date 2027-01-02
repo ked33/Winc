@@ -20,9 +20,9 @@ pub(super) use tree::after_removal;
 mod typeset;
 
 pub(crate) use super::interface::{Icon as ButtonImage, IconPixels};
-use controls::{Controls, InputKind};
+use controls::{Controls, InputKind, QueuedChange};
 pub(crate) use item_tree::{
-    ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, TreeItem, TreeState,
+    ItemIcon, ItemTree, MAX_TREE_DEPTH, MAX_TREE_ITEMS, Pick, TreeItem, TreeState,
 };
 
 pub(crate) use media::{
@@ -34,9 +34,9 @@ pub(crate) use shown::{
     title_mark,
 };
 pub(crate) use tree::{
-    CodeAction, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA, MAX_NODES,
-    MAX_PAGE_TEXT, MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span, SpanColor,
-    SpanStyle, TextTarget, Tone, tabs_key,
+    CodeAction, CodeDocument, MAX_CODE_INPUTS, MAX_CONTROLS, MAX_DEPTH, MAX_INPUTS, MAX_METADATA,
+    MAX_NODES, MAX_PAGE_TEXT, MAX_VIEWS, NodeKind, Nodes, PageNode, PageTree, RichText, Span,
+    SpanColor, SpanStyle, TextTarget, Tone, tabs_key,
 };
 pub(super) use typeset::record_controls;
 pub(crate) use typeset::{
@@ -58,7 +58,7 @@ pub(crate) const MAX_LINES: usize = 30;
 pub(crate) const MAX_CODE_TEXT: usize = 100_000;
 
 /// 返回可原样编辑的代码字符数，超长或含不支持的控制字符时拒绝整段文字。
-pub(super) fn code_length(text: &str) -> Option<usize> {
+pub(in crate::app) fn code_length(text: &str) -> Option<usize> {
     if text.len() > 4 * MAX_CODE_TEXT {
         return None;
     }
@@ -288,6 +288,15 @@ pub(crate) struct PluginPage {
     pub controls: Controls,
 }
 
+/// 插件设置输入框文字后的处理方式。
+pub(super) enum InputUpdate {
+    Refused,
+    Replaced,
+    Inserted,
+    Deferred(PageEvent),
+    Unchanged,
+}
+
 /// 页面上一个输入框的状态。
 #[derive(Debug, Clone)]
 pub(crate) struct PageField {
@@ -316,6 +325,16 @@ pub(crate) struct PageField {
 }
 
 impl PageField {
+    /// 只有待定粘贴的文字分支发生变化时，事件等到该分支生效后才投递。
+    pub(super) fn deferred_event(&self) -> PageEvent {
+        let mut value = self.field.field_value();
+        value.deferred_only = true;
+        PageEvent::Input {
+            id: self.id.clone(),
+            value,
+        }
+    }
+
     /// 只有编辑方式不变时，旧输入框的组字、按键和提交才仍适用于新节点。
     pub(super) fn compatible(&self, tree: &PageTree) -> bool {
         matches!(tree.find(&self.id).map(|n| &n.kind),
@@ -449,8 +468,9 @@ impl PluginPage {
             PageEvent::Input { id, value } => value.applies() && self.editing.persists(id, true),
             PageEvent::Activate(id)
             | PageEvent::ViewClick(id, _)
-            | PageEvent::Click(id)
+            | PageEvent::Click(id, _)
             | PageEvent::ClickItem { id, .. }
+            | PageEvent::NodeMenu { id, .. }
             | PageEvent::Expand { id, .. }
             | PageEvent::Submit { id, .. } => self.editing.persists(id, false),
             PageEvent::Change { id, .. } => self.editing.control(id, self.widget(id)),
@@ -507,44 +527,60 @@ impl PluginPage {
     }
 
     /// 把普通输入框 `id` 的文字换成 `value`，尚未发出的改动作废。单行输入框中的换行变为
-    /// 空格。找不到普通输入框时返回空，超出文字限额时返回假。
-    pub(crate) fn set_input(
+    /// 空格。找不到普通输入框时返回空。
+    ///
+    /// `insert` 为真时只替换选区，没有选区时在光标处插入，可以撤销。此时不改动禁用的输入框，
+    /// 改动由调用方记录。
+    pub(super) fn set_input(
         &mut self,
         id: &str,
-        value: &Arc<String>,
-        single: &Arc<String>,
+        (value, single): (&Arc<String>, &Arc<String>),
+        insert: bool,
         window: &mut usize,
         room: usize,
-    ) -> Option<bool> {
+    ) -> Option<InputUpdate> {
         let page = self.static_chars() + self.live_chars();
         let input = self
             .inputs
             .iter_mut()
-            .find(|input| input.id == id && input.language.is_none())?;
+            .find(|input| input.id == id && input.language.is_none())
+            .filter(|input| !insert || !input.disabled)?;
         let input = &mut **input;
-        let chars = value.chars().count();
-        if chars > input.chars
-            && (page - input.chars + chars > MAX_PAGE_TEXT
-                || *window - input.chars + chars > WINDOW_FIELD_CHARS
-                || chars - input.chars > room)
+        let kept = if insert {
+            input.chars - input.field.selected_text().chars().count()
+        } else {
+            0
+        };
+        let chars = kept + value.chars().count();
+        if chars > MAX_FIELD_TEXT
+            || chars > input.chars
+                && (page - input.chars + chars > MAX_PAGE_TEXT
+                    || *window - input.chars + chars > WINDOW_FIELD_CHARS
+                    || chars - input.chars > room)
         {
-            return Some(false);
+            return Some(InputUpdate::Refused);
+        }
+        let multiline = input.field.is_multiline();
+        let text = if multiline { value } else { single };
+        if insert {
+            return Some(match input.field.edit(&|field| field.insert_once(text)) {
+                (true, _) => InputUpdate::Inserted,
+                (false, true) if !input.changed => InputUpdate::Deferred(input.deferred_event()),
+                _ => InputUpdate::Unchanged,
+            });
         }
         *window = *window - input.chars + chars;
         self.live = self.live - input.chars + chars;
         input.chars = chars;
-        let text = if input.field.is_multiline() {
+        if multiline {
             self.view.geometry += 1;
             self.view.revision += 1;
-            value
-        } else {
-            single
-        };
+        }
         input.field.set_shared(text.clone());
         input.edited();
         input.changed = false;
         input.local = false;
-        Some(true)
+        Some(InputUpdate::Replaced)
     }
 
     /// 键盘焦点所在的输入框，焦点不在输入框上时返回 `None`。
@@ -743,8 +779,8 @@ pub(crate) struct PluginPages {
     pub(super) views: std::collections::HashMap<u32, (String, code::CodePage)>,
     /// 下一个新侧栏页面的视图序号。
     pub(super) next_view: u32,
-    /// 尚未发出的控件改动：（标签，控件标识，属性，值），同一控件的同一属性只留最新的值。
-    changes: Vec<(DocumentId, Arc<str>, &'static str, Json)>,
+    /// 尚未发出的控件改动，同一控件的同一属性只留最新的值。
+    changes: Vec<QueuedChange>,
 }
 
 /// 尚未发出的一项控件改动：（标签，插件，页面，事件）。
@@ -818,26 +854,6 @@ impl PluginPages {
         }
     }
 
-    /// 记下标签 `doc` 中控件 `id` 的属性 `property` 改为 `value`，留待合并发送。
-    pub(crate) fn queue_change(
-        &mut self,
-        doc: DocumentId,
-        id: Arc<str>,
-        property: &'static str,
-        value: Json,
-    ) {
-        let position = self
-            .queued
-            .entry((doc, id.clone(), property))
-            .or_insert(self.changes.len());
-        if let Some(change) = self.changes.get_mut(*position) {
-            change.3 = value;
-        } else {
-            self.changes.push((doc, id, property, value));
-        }
-        self.pending = true;
-    }
-
     /// 只取出指定标签的文字输入，控件拖动仍按帧合并。
     pub(super) fn field_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
         let mut events = Vec::new();
@@ -857,51 +873,6 @@ impl PluginPages {
         }
         self.pending = !self.edited.is_empty() || !self.changes.is_empty();
         events
-    }
-
-    /// 只取出即将关闭的页面上的事件，其他页面继续合并。
-    pub(super) fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
-        let mut events = self.field_events(doc);
-        if self.changes.is_empty() {
-            return events;
-        }
-        self.changes.retain(|(owner, id, property, value)| {
-            if *owner != doc {
-                return true;
-            }
-            events.push(PageEvent::Change {
-                id: id.to_string(),
-                property,
-                value: value.clone(),
-            });
-            false
-        });
-        self.queued.clear();
-        self.queued.extend(
-            self.changes
-                .iter()
-                .enumerate()
-                .map(|(i, (doc, id, property, _))| ((*doc, id.clone(), *property), i)),
-        );
-        events
-    }
-
-    /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
-    pub(crate) fn take_value_changes(&mut self) -> Vec<PendingChange> {
-        self.pending = !self.edited.is_empty();
-        self.queued.clear();
-        let changes = std::mem::take(&mut self.changes);
-        (changes.into_iter())
-            .filter_map(|(doc, id, property, value)| {
-                let page = self.get(doc)?;
-                let event = PageEvent::Change {
-                    id: id.to_string(),
-                    property,
-                    value,
-                };
-                Some((doc, page.plugin.clone(), page.page.clone(), event))
-            })
-            .collect()
     }
 
     /// 取出各页面输入框尚未发出的改动：（标签，插件，页面，输入框标识，文字）。
@@ -936,14 +907,6 @@ impl PluginPages {
             }
         }
         changes
-    }
-
-    pub(super) fn removed(&mut self, doc: DocumentId, removal: &(String, usize, usize, bool)) {
-        for (target, group, property, value) in &mut self.changes {
-            if *target == doc && *property == "selected" && **group == removal.0 {
-                remap_selection(value, removal);
-            }
-        }
     }
 
     /// 登记有文字变化的页面。
@@ -1045,7 +1008,8 @@ impl PluginPages {
         self.storage.bytes += page.field_bytes;
         self.storage
             .retire(std::mem::replace(&mut page.state, state));
-        Some(page)
+        self.reconcile_selection(at);
+        Some(&mut self.pages[at])
     }
 
     /// 同一次运行的图片库只计费一次，最后一个引用关闭时释放。

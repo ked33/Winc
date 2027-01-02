@@ -137,6 +137,71 @@ fn malformed_keep_is_rejected_without_dropping_server_items() {
     assert_eq!(ok.reply.keep, Some(vec![0, 2]));
 }
 
+fn completion_server() -> ServerKey {
+    ServerKey {
+        root: std::path::PathBuf::new(),
+        program: std::path::PathBuf::from("fake-ls"),
+        args: Vec::new(),
+        options: None,
+        user_options: None,
+        env: Vec::new(),
+        overrides: Vec::new(),
+        plugin_env: false,
+        python: None,
+        project: None,
+    }
+}
+
+/// 缩进空格的候选与新标识符不匹配，无论应答早晚都只补查一次。
+#[test]
+fn unmatched_trigger_retries_once_even_when_the_server_replies_late() {
+    use winc_editor::Command;
+
+    let reply = || {
+        let list = Completion {
+            incomplete: false,
+            items: vec![CompletionItem::new("return".into())],
+        };
+        vec![(completion_server(), PositionEncoding::Utf16, list)]
+    };
+    for late in [false, true] {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.new_file();
+        let doc = app.editor.active_mut().unwrap();
+        doc.path = Some(std::env::temp_dir().join("main.lua"));
+        doc.attach_lsp(1, PositionEncoding::Utf16, winc_lsp::SyncKind::Full)
+            .unwrap();
+        app.focus = crate::app::Focus::Editor;
+        app.run(Command::Insert(" ".into()));
+        let cursor = app.completion_cursor().unwrap();
+        let text = app.editor.active().unwrap().text().rope().unwrap().clone();
+        app.lsp.completion.seen = Some(cursor.position());
+        app.lsp.completion.trigger_character = true;
+        if late {
+            // 插件先给出空列表，继续输入时保留在途的触发字符请求。
+            app.lsp.completion.list = Some(List::empty(cursor, text.clone(), 1, true));
+            app.lsp.completion.lsp_pending = Some((cursor, text, true));
+        } else {
+            app.lsp_completion_result(reply());
+        }
+        app.run(Command::Insert("i".into()));
+        app.lsp_completion_tick(Instant::now());
+        if late {
+            app.lsp_completion_result(reply());
+        }
+        assert_eq!(
+            app.lsp.completion.due.take().map(|(_, trigger)| trigger),
+            Some(CompletionTrigger::Invoked)
+        );
+
+        app.lsp.completion.trigger_character = false;
+        app.lsp_completion_result(reply());
+        app.run(Command::Insert("f".into()));
+        app.lsp_completion_tick(Instant::now());
+        assert!(app.lsp.completion.due.is_none());
+    }
+}
+
 #[test]
 fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     use winc_config::Json;
@@ -187,17 +252,7 @@ fn fast_plugin_and_transform_chain_survive_continued_identifier_typing() {
     assert!(app.lsp.completion.plugin.busy());
     app.preview.markdown.suggest.selected = 1;
 
-    let server = ServerKey {
-        root: std::path::PathBuf::new(),
-        program: std::path::PathBuf::from("fake-ls"),
-        args: Vec::new(),
-        options: None,
-        user_options: None,
-        env: Vec::new(),
-        overrides: Vec::new(),
-        plugin_env: false,
-        project: None,
-    };
+    let server = completion_server();
     let lsp_list = Completion {
         incomplete: false,
         items: vec![
@@ -270,17 +325,7 @@ fn stale_incomplete_lsp_reply_after_backspace_keeps_valid_popup() {
     app.focus = crate::app::Focus::Editor;
     app.run(Command::Insert("fo".into()));
 
-    let server = ServerKey {
-        root: std::path::PathBuf::new(),
-        program: std::path::PathBuf::from("fake-ls"),
-        args: Vec::new(),
-        options: None,
-        user_options: None,
-        env: Vec::new(),
-        overrides: Vec::new(),
-        plugin_env: false,
-        project: None,
-    };
+    let server = completion_server();
     let initial = Completion {
         incomplete: true,
         items: vec![

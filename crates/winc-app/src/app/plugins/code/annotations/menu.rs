@@ -165,7 +165,7 @@ impl App {
             let Some(id) = &shown.note.id else {
                 continue;
             };
-            let choice = |item: Option<&MenuItem>| Choice {
+            let choice = |item: Option<&MenuItem<NoteIcon>>| Choice {
                 plugin: shown.plugin.to_owned(),
                 id: id.clone(),
                 item: item.map(|item| item.id.clone()),

@@ -50,14 +50,15 @@ pub use accessibility::{SelectedText, expose_selection, publish_selection};
 pub use pasteboard::{
     pasteboard_has_image, pasteboard_png, pasteboard_vscode_files, set_pasteboard_png,
 };
-pub use recent_documents::sync_recent_documents;
+pub use recent_documents::{apply_recent_documents, sync_recent_documents};
 pub use text_input::{
     InputContext, hook_text_input, show_definition, system_word_at, with_inserted_text,
 };
 pub use updates::{check as check_for_updates, start as start_updates};
+pub(crate) use window::watch_app_visibility;
 pub use window::{
-    TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location, os_version,
-    preferred_language, reduce_motion, show_without_focus, sync_apple_languages,
+    TrafficLights, cancel_sheet, has_sheet, keep_title_bar_drags, make_invisible, mouse_location,
+    os_version, preferred_language, reduce_motion, show_without_focus, sync_apple_languages,
     title_bar_double_click, topmost_at_cursor, under_cursor, window_corner_radii,
 };
 pub use window_menu::{add_window_menus, relocalize_window_menus};

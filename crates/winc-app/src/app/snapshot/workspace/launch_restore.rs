@@ -36,7 +36,7 @@ fn launch(args: &Args, state: State, backup: Option<&Path>) -> App {
     let mut app = App::for_test(editor, Config::default());
     app.state = state;
     app.restore_text_places();
-    app.load_at_launch(opened.jumps);
+    app.load_at_launch(opened.jumps, None);
     app.backup.root = backup.map(Path::to_path_buf);
     app.adopt_restored(restored);
     if !args.targets.is_empty()

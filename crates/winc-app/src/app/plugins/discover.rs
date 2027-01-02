@@ -429,27 +429,29 @@ impl App {
     /// 字段的标题。输入的默认值恰为 `${setting:<key>}` 时跟随该设置，设置跟随它自己。
     fn discover_need(&self, plugin_id: &str, spec: &Input, platform: Option<Platform>) -> Need {
         let manifest = self.input_plugin_manifest(plugin_id);
-        let listed: Vec<&Requirement> = manifest.map_or_else(Vec::new, |manifest| {
+        let mut listed = manifest.into_iter().flat_map(|manifest| {
             let commands = manifest
                 .commands
                 .iter()
                 .flat_map(|command| &command.requires);
-            manifest.requires.iter().chain(commands).collect()
+            manifest.requires.iter().chain(commands)
         });
         let followed = spec.default_setting().unwrap_or(&spec.key);
         let patterns = spec
             .discover
             .as_ref()
             .map_or(&[][..], |d| d.path.on(platform));
-        let named = |requirement: &&&Requirement| {
-            let name = requirement.unset(platform).unwrap_or(&requirement.program);
-            patterns
-                .iter()
-                .any(|pattern| plugin::glob_matches(pattern, name, false))
+        let named = |requirement: &&Requirement| {
+            requirement.unset(platform).is_some_and(|name| {
+                patterns
+                    .iter()
+                    .any(|pattern| plugin::glob_matches(pattern, name, false))
+            })
         };
-        let found = (listed.iter())
+        let found = listed
+            .clone()
             .find(|requirement| requirement.setting.as_deref() == Some(followed))
-            .or_else(|| listed.iter().find(named));
+            .or_else(|| listed.find(named));
         let wanted = found.and_then(|requirement| requirement.wanted(|_| Some(""), platform));
         Need {
             wanted: wanted.unwrap_or_else(|| Wanted::Program(spec.title.clone())),

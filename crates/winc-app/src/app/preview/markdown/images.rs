@@ -120,6 +120,10 @@ impl App {
 
     /// 复制 Markdown 图片；data 图片保留压缩来源并在后台取原尺寸像素。
     pub(in crate::app) fn copy_markdown_picture(&mut self, path: PathBuf) {
+        if self.preview.markdown.embedded_image(&path).is_some() {
+            self.copy_markdown_image(path);
+            return;
+        }
         if let Some(source) = self
             .preview
             .markdown
@@ -192,7 +196,7 @@ impl App {
     {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
-        let embedded = self.preview.markdown.embedded.get(&path).cloned();
+        let embedded = self.preview.markdown.embedded_image(&path).cloned();
         let memory = self
             .preview
             .markdown

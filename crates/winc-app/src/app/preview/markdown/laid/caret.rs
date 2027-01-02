@@ -75,7 +75,8 @@ fn image_at_source(laid: &Laid, block: usize, source: usize, upstream: bool) -> 
 }
 
 /// 返回预览内容中 `(x, y)` 处最近的字（`x` 相对 [`Laid::left`]，`y` 相对内容顶部的留白之下）。
-pub(super) fn hit_in(laid: &Laid, x: f32, y: f32) -> Option<Hit> {
+pub(super) fn hit_in(laid: &Laid, x: f32, y: f32, character: bool) -> Option<Hit> {
+    let threshold = if character { 1.0 } else { 0.5 };
     let mut best: Option<((f32, f32), Hit)> = None;
     // 只看鼠标所在的块和上下各一块。
     let i = laid.tops.partition_point(|&t| t <= y).saturating_sub(1);
@@ -115,7 +116,7 @@ pub(super) fn hit_in(laid: &Laid, x: f32, y: f32) -> Option<Hit> {
         let mut pen = ix;
         let mut at = span.advances.len();
         for (k, w) in span.advances.iter().enumerate() {
-            if x < pen + w / 2.0 {
+            if x < pen + w * threshold {
                 at = k;
                 break;
             }

@@ -10,8 +10,6 @@
 
 use std::borrow::Cow;
 
-use sha2::{Digest, Sha256};
-
 #[cfg(all(target_os = "macos", not(test)))]
 #[path = "credentials/macos.rs"]
 mod imp;
@@ -203,10 +201,7 @@ fn key_digest(key: &str) -> String {
     let Ok(bytes) = std::fs::read(&*key_path(key)) else {
         return String::new();
     };
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::digest::sha256(bytes)
 }
 
 /// 把 `ssh` 提示中的路径换成本系统可打开的写法：Windows 上 Git 附带的 `ssh` 把 `C:/` 写作

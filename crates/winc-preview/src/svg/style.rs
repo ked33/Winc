@@ -213,7 +213,7 @@ impl<'a, 'input> Parser<'a, 'input> {
                 .matching(node)
                 .map(|(name, value)| (Cow::Borrowed(name), value)),
         );
-        if let Some(style) = node.attribute("style") {
+        if let Some(style) = plain_attr(node, "style") {
             out.extend(css::declarations(style));
         }
         out

@@ -1,4 +1,4 @@
-//! 代码插件使用的文档服务器接口：列出文档关联的服务器，向其中一个发出原始请求。
+//! 代码插件使用的文档服务器接口：列出或重启文档已关联的服务器，向其中一个发出原始请求。
 
 use winc_lsp::{PositionEncoding, Request};
 
@@ -33,27 +33,9 @@ impl Attached {
 impl App {
     /// 按文档 `id` 的服务器顺序（主服务器在前）返回已关联、已就绪的服务器。
     pub(in crate::app) fn lsp_attached(&self, id: DocumentId) -> Vec<Attached> {
-        let hub = self.link.shared.lsp.borrow();
-        let Some(doc) = self.editor.document(id).filter(|doc| doc.lsp_attached()) else {
-            return Vec::new();
-        };
-        if !hub.running() {
-            return Vec::new();
-        }
         let mut found = Vec::new();
-        let mut stems: Vec<String> = Vec::new();
-        for key in self.lsp.keys(id) {
-            let Some(caps) = hub
-                .get(key)
-                .filter(|s| !s.stopping)
-                .and_then(|s| s.caps.as_ref())
-            else {
-                continue;
-            };
-            let sent = (self.lsp.sessions.get(key)).and_then(|session| session.documents.get(&id));
-            let Some(sent) = sent.filter(|sent| doc.lsp_attached_to(sent.server)) else {
-                continue;
-            };
+        let mut stems = Vec::new();
+        self.find_attached_lsp(id, |key, caps, uri| {
             let stem = (key.program.file_stem())
                 .unwrap_or(key.program.as_os_str())
                 .to_string_lossy()
@@ -68,10 +50,24 @@ impl App {
                 name,
                 key: key.clone(),
                 encoding: caps.encoding,
-                uri: sent.uri.clone(),
+                uri: uri.to_owned(),
             });
-        }
+            None::<()>
+        });
         found
+    }
+
+    /// 只重启已接收文档 `id` 的服务器。同一文件在多个窗口打开时，只有登记它的窗口可以重启。
+    pub(in crate::app) fn restart_attached_lsp(&mut self, id: DocumentId) -> bool {
+        let mut keys = Vec::new();
+        self.lsp_find_in(id, |key, _| {
+            keys.push(key.clone());
+            None::<()>
+        });
+        for key in &keys {
+            self.stop_lsp(key, true);
+        }
+        !keys.is_empty()
     }
 
     /// 把方法 `method` 与参数 `params`（JSON 原文）交给服务器 `server`，作为文档 `id` 的请求，

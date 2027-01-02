@@ -36,7 +36,7 @@ fn discarding_a_tab_waits_for_its_pending_backup() {
     let index = app.editor.new_untitled();
     app.run(winc_editor::Command::Insert("草稿".into()));
 
-    let (writes, removes, _) = app.backup_plan(false);
+    let (writes, removes, _) = app.backup_plan(BackupMode::Regular);
     let [(id, revision, snapshot)] = writes.as_slice() else {
         panic!("预期一份待写的备份");
     };
@@ -396,7 +396,7 @@ fn changed_or_interrupted_backups_cannot_authorize_closing() {
     app.backup.root = Some(root.clone());
     app.editor.new_untitled();
     app.run(winc_editor::Command::Insert("draft".into()));
-    let (writes, removes, _) = app.backup_plan(false);
+    let (writes, removes, _) = app.backup_plan(BackupMode::Regular);
     let [(id, revision, snapshot)] = writes.as_slice() else {
         panic!("one draft")
     };
@@ -463,8 +463,11 @@ fn first_edit_goes_to_the_requested_file_in_its_saved_encoding() {
     crate::open_targets(&mut editor, &args);
     assert!(crate::open_session_folder(&mut editor, &session));
     restore_at_launch(&mut editor, Some(&session), None);
-    assert!(editor.documents[1].is_pending());
-    let doc = editor.active_mut().unwrap();
+    let mut app = App::for_test(editor, winc_config::Config::default());
+    app.load_at_launch(Vec::new(), None);
+    app.poll_loads();
+    assert!(app.editor.documents[1].is_pending());
+    let doc = app.editor.active_mut().unwrap();
     doc.execute(winc_editor::Command::Insert("中".into()), 20, 4);
     doc.save().unwrap();
     let gbk = winc_editor::Encoding::from_key("GBK").unwrap();

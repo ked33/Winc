@@ -556,23 +556,6 @@ impl App {
         source.resolve(doc, &plugins.pages, &plugins.code).cloned()
     }
 
-    /// 右键点在插件页面 `doc` 的图片上时返回对应的菜单目标。
-    pub(in crate::app) fn page_image_context_target(
-        &self,
-        doc: DocumentId,
-        x: f32,
-        y: f32,
-    ) -> Option<crate::app::input::context_menu::MenuTarget> {
-        self.hits
-            .page_media
-            .iter()
-            .rev()
-            .find(|(rect, d, _)| *d == doc && rect.contains(x, y))
-            .map(|(_, _, source)| {
-                crate::app::input::context_menu::MenuTarget::PageImage(doc, source.clone())
-            })
-    }
-
     /// 记录本帧显示的页面，在重排或页面重新出现后更新依赖的图片。
     pub(crate) fn page_image_layout(
         &mut self,

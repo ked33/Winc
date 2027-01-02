@@ -1,9 +1,13 @@
 //! 页面控件的取值、步长和标签内的临时改动。
 
-use super::{NodeKind, PageState, PageTree, PluginPage};
+use super::{
+    NodeKind, PageEvent, PageState, PageTree, PendingChange, PluginPage, PluginPages,
+    remap_selection,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use winc_config::Json;
+use winc_editor::DocumentId;
 
 /// 范围滑块上限的焦点键后缀。
 pub(crate) const HIGH: &str = "\u{1}hi";
@@ -201,6 +205,8 @@ pub(crate) enum Widget {
         options: Arc<[String]>,
         /// 选项可选分组名（与 `options` 等长），用于下拉菜单分组显示。
         groups: Option<Arc<[Option<String>]>>,
+        /// 选项可选的备注（与 `options` 等长），只在展开的下拉菜单中显示在选项文字下方。
+        notes: Option<Arc<[Option<String>]>>,
         /// 升序的不重复序号。
         selected: Vec<u16>,
         /// 下拉菜单是否按当前值定宽并省去边框，其他排列方式恒为假。
@@ -339,6 +345,142 @@ impl Controls {
     }
 }
 
+/// 同一帧内的控件改动。树形列表只登记标识，发送或替换内容时再取出选区。
+#[derive(Debug)]
+pub(super) struct QueuedChange {
+    doc: DocumentId,
+    id: Arc<str>,
+    property: &'static str,
+    /// 树形列表尚未生成选区值时为 `None`。控件的空值用 `Some(Json::Null)` 表示。
+    value: Option<Json>,
+}
+
+impl QueuedChange {
+    fn take_value(&mut self, page: &PluginPage) -> Option<Json> {
+        self.value
+            .take()
+            .or_else(|| page.view.trees.get(&self.id)?.value())
+    }
+
+    fn event(&mut self, page: &PluginPage) -> Option<PageEvent> {
+        Some(PageEvent::Change {
+            id: self.id.to_string(),
+            property: self.property,
+            value: self.take_value(page)?,
+        })
+    }
+}
+
+impl PluginPages {
+    /// 每个控件的每个属性只保留最后一次改动。树形列表延迟生成选区数组。
+    pub(in crate::app::plugins) fn queue_change(
+        &mut self,
+        doc: DocumentId,
+        id: Arc<str>,
+        property: &'static str,
+        value: impl Into<Option<Json>>,
+    ) {
+        let value = value.into();
+        let position = self
+            .queued
+            .entry((doc, id.clone(), property))
+            .or_insert(self.changes.len());
+        if let Some(change) = self.changes.get_mut(*position) {
+            change.value = value;
+        } else {
+            self.changes.push(QueuedChange {
+                doc,
+                id,
+                property,
+                value,
+            });
+        }
+        self.pending = true;
+    }
+
+    /// 只取出即将关闭的页面上的事件，其他页面继续合并。
+    pub(in crate::app::plugins) fn closing_events(&mut self, doc: DocumentId) -> Vec<PageEvent> {
+        let mut events = self.field_events(doc);
+        if self.changes.is_empty() {
+            return events;
+        }
+        let Some(at) = self.index(doc) else {
+            return events;
+        };
+        self.changes.retain_mut(|change| {
+            if change.doc != doc {
+                return true;
+            }
+            events.extend(change.event(&self.pages[at]));
+            false
+        });
+        self.reindex_changes();
+        events
+    }
+
+    /// 取出尚未发出的控件改动，标签已关闭的改动被丢弃。
+    pub(in crate::app::plugins) fn take_value_changes(&mut self) -> Vec<PendingChange> {
+        self.pending = !self.edited.is_empty();
+        self.queued.clear();
+        std::mem::take(&mut self.changes)
+            .into_iter()
+            .filter_map(|mut change| {
+                let page = self.get(change.doc)?;
+                let event = change.event(page)?;
+                Some((change.doc, page.plugin.clone(), page.page.clone(), event))
+            })
+            .collect()
+    }
+
+    /// 删除标签后，按剩余子项换算排队的索引。
+    pub(in crate::app::plugins) fn removed(
+        &mut self,
+        doc: DocumentId,
+        removal: &(String, usize, usize, bool),
+    ) {
+        for change in &mut self.changes {
+            if change.doc == doc
+                && change.property == "selected"
+                && *change.id == removal.0
+                && let Some(value) = &mut change.value
+            {
+                remap_selection(value, removal);
+            }
+        }
+    }
+
+    /// 发布新内容后，视图尚未同步。先取出旧选区，按新列表核对，避免从新内容读取旧事件的值。
+    pub(super) fn reconcile_selection(&mut self, at: usize) {
+        let page = &self.pages[at];
+        let before = self.changes.len();
+        self.changes.retain_mut(|change| {
+            if change.doc != page.doc || change.property != "selected" {
+                return true;
+            }
+            let Some(value) = change.take_value(page) else {
+                return false;
+            };
+            let keep = page.accepts_change(&change.id, change.property, &value);
+            change.value = Some(value);
+            keep
+        });
+        if self.changes.len() != before {
+            self.reindex_changes();
+        }
+    }
+
+    /// 取走或删除部分改动后，更新同一控件继续合并时使用的位置。
+    fn reindex_changes(&mut self) {
+        self.queued.clear();
+        self.queued.extend(
+            self.changes
+                .iter()
+                .enumerate()
+                .map(|(i, change)| ((change.doc, change.id.clone(), change.property), i)),
+        );
+    }
+}
+
 impl PluginPage {
     /// 在发布新树之前对比两棵树，事件本身不需要持有原控件或选项列表。
     pub(in crate::app::plugins) fn keeps_change(
@@ -347,35 +489,35 @@ impl PluginPage {
         id: &str,
         removed: Option<&str>,
     ) -> bool {
-        let Some(next) = tree.find(id) else {
+        let PageState::Ready(old) = &self.state else {
             return false;
         };
-        match &next.kind {
-            NodeKind::Control(caption, widget) => {
-                !caption.disabled && self.widget(id).is_some_and(|old| old.same_domain(widget))
+        let (Some(before), Some(after)) = (old.find(id), tree.find(id)) else {
+            return false;
+        };
+        match (&before.kind, &after.kind) {
+            (old, NodeKind::Control(caption, widget)) => {
+                !caption.disabled
+                    && self
+                        .active_widget(id, old)
+                        .is_some_and(|old| old.same_domain(widget))
             }
-            NodeKind::Tabs {
-                accordion, titles, ..
-            } => {
-                let PageState::Ready(old) = &self.state else {
-                    return false;
-                };
-                let Some(NodeKind::Tabs {
+            (
+                NodeKind::Tabs {
                     accordion: previous,
                     titles: names,
                     ..
-                }) = old.find(id).map(|node| &node.kind)
-                else {
-                    return false;
-                };
-                previous == accordion && (removed == Some(id) || names == titles)
-            }
-            NodeKind::Tree(_) => true,
+                },
+                NodeKind::Tabs {
+                    accordion, titles, ..
+                },
+            ) => previous == accordion && (removed == Some(id) || names == titles),
+            (NodeKind::Tree(before), NodeKind::Tree(after)) => before.multiple == after.multiple,
             _ => false,
         }
     }
 
-    /// 标签删除后，排队的选择已按剩余子项重新编号。
+    /// 排队的选择仍须符合当前控件的类型和选项。标签删除后，选择已按剩余子项重新编号。
     pub(in crate::app::plugins) fn accepts_change(
         &self,
         id: &str,
@@ -395,7 +537,11 @@ impl PluginPage {
                 ..
             }) => (accordion, children),
             Some(NodeKind::Tree(items)) => {
-                return value.as_str().is_none_or(|id| items.find(id).is_some());
+                return self
+                    .view
+                    .trees
+                    .get(id)
+                    .is_some_and(|state| state.accepts_selection(items, value));
             }
             _ => return false,
         };
@@ -424,7 +570,11 @@ impl PluginPage {
         let PageState::Ready(tree) = &self.state else {
             return None;
         };
-        let NodeKind::Control(caption, widget) = &tree.find(id)?.kind else {
+        self.active_widget(id, &tree.find(id)?.kind)
+    }
+
+    fn active_widget<'a>(&'a self, id: &str, node: &'a NodeKind) -> Option<&'a Widget> {
+        let NodeKind::Control(caption, widget) = node else {
             return None;
         };
         (!caption.disabled).then(|| self.controls.patches.get(id).unwrap_or(widget))

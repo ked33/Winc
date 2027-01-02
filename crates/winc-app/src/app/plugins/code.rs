@@ -4,6 +4,7 @@
 //! 过代码插件的窗口不创建线程，也不占用额外的内存。
 
 mod annotations;
+mod appearance;
 mod argv;
 mod asks;
 pub(super) mod assets;
@@ -12,11 +13,13 @@ pub(super) mod base64;
 mod buffers;
 mod colors;
 mod commands;
+mod commit;
 pub(in crate::app) mod completion;
 mod decorations;
 mod diagnostics;
 mod diffs;
 mod documents;
+mod edit_suggestion;
 mod editor;
 mod editor_keys;
 mod events;
@@ -25,10 +28,12 @@ mod folders;
 pub(in crate::app) mod format;
 mod ghost;
 mod host;
+pub(in crate::app) mod hover;
 mod language;
 mod lifetime;
 mod mailbox;
 mod marks;
+pub(in crate::app::plugins) mod menus;
 pub(in crate::app) mod messages;
 mod navigation;
 pub(in crate::app::plugins) mod nodes;
@@ -40,6 +45,7 @@ mod saving;
 pub(super) mod scope;
 mod secrets;
 mod selection;
+mod show_page;
 mod spec;
 mod status;
 mod symbols;
@@ -181,6 +187,8 @@ struct Process {
     deferred_bytes: usize,
     /// 发给进程的最近一份设置值。
     settings: Json,
+    /// 发给进程的最近一份配色与字体。
+    appearance: Json,
     /// 最近一次插件活动，不计入向所有进程广播的通知和延迟写入。
     activity: Instant,
     /// 最近显示通知的时刻。
@@ -279,6 +287,7 @@ impl Process {
             outgoing: VecDeque::new(),
             deferred_bytes: 0,
             settings: Json::Null,
+            appearance: Json::Null,
             activity: now,
             notices: Vec::new(),
             ignored: 0,
@@ -361,11 +370,24 @@ impl Process {
             .is_some_and(|at| at.elapsed() <= INTERACTION_WINDOW)
     }
 
+    /// 收到消息之前是否有仍在有效时间内的操作，不取用它。
+    fn has_interaction(&self, received: Instant) -> bool {
+        self.interaction
+            .is_some_and(|at| at <= received && at.elapsed() <= INTERACTION_WINDOW)
+    }
+
     /// 已入队的协议消息可能还在等待窗口处理唤醒事件。
     fn has_unread(&self) -> bool {
         self.peer
             .as_ref()
             .is_some_and(|peer| self.read < peer.received())
+    }
+
+    /// 只等首次检查时已入队的消息，后续输出不延长等待。
+    fn waiting_for_messages(&self, through: &mut Option<u64>) -> bool {
+        self.peer
+            .as_ref()
+            .is_some_and(|peer| self.read < *through.get_or_insert_with(|| peer.received()))
     }
 
     fn idle(&self) -> bool {
@@ -644,6 +666,10 @@ impl CodeProcesses {
 }
 
 impl App {
+    fn code_process_mut(&mut self, plugin: &str) -> Option<&mut Process> {
+        self.plugins.as_mut()?.code.running.get_mut(plugin)
+    }
+
     /// 把插件 `plugin` 的页面 `page` 上发生的 `event` 交给插件进程，事件发生在页面最先打开的
     /// 标签中。
     #[cfg(test)]
@@ -728,6 +754,13 @@ impl App {
             fields.extend(version.map(|v| ("version", Json::Number(v as f64))));
             Json::object(fields)
         };
+        let click = |pairs: &[(&str, &str)], modifiers| {
+            let mut params = with_tab(pairs);
+            if let Json::Object(fields) = &mut params {
+                fields.insert("modifiers".into(), editor_keys::modifier_names(modifiers));
+            }
+            params
+        };
         let submit = matches!(event, PageEvent::Submit { .. });
         match event {
             PageEvent::Change {
@@ -735,6 +768,13 @@ impl App {
                 property,
                 value,
             } => {
+                if property == "selected"
+                    && let Some(state) = tab
+                        .and_then(|doc| self.plugin_page_mut(doc))
+                        .and_then(|page| page.view.trees.get_mut(id.as_str()))
+                {
+                    state.sent(&value);
+                }
                 // 定时递增也发送改动，操作权限只在手动改变控件时授予。
                 let mut params = with_tab(&[("page", page), ("id", &id), ("property", property)]);
                 if let Json::Object(fields) = &mut params {
@@ -755,15 +795,25 @@ impl App {
                 }
                 self.code_send(plugin, "winc/click", params);
             }
-            PageEvent::Click(id) => {
+            PageEvent::Click(id, modifiers) => {
                 self.code_interacted(plugin);
-                let params = with_tab(&[("page", page), ("id", &id)]);
+                let params = click(&[("page", page), ("id", &id)], modifiers);
                 self.code_send(plugin, "winc/click", params);
             }
-            PageEvent::ClickItem { id, item } => {
+            PageEvent::ClickItem {
+                id,
+                item,
+                modifiers,
+            } => {
                 self.code_interacted(plugin);
-                let params = with_tab(&[("page", page), ("id", &id), ("item", &item)]);
+                let params = click(&[("page", page), ("id", &id), ("item", &item)], modifiers);
                 self.code_send(plugin, "winc/click", params);
+            }
+            PageEvent::NodeMenu { id, item, entry } => {
+                self.code_interacted(plugin);
+                let mut pairs = vec![("page", page), ("id", &id), ("entry", &entry)];
+                pairs.extend(item.as_deref().map(|item| ("item", item)));
+                self.code_send(plugin, "winc/nodeMenu", with_tab(&pairs));
             }
             // 定位选中项时 Winc 也会展开上级，授权由用户操作的入口给出。
             PageEvent::Expand { id, item, open } => {
@@ -774,21 +824,36 @@ impl App {
                 }
                 self.code_send(plugin, "winc/change", params);
             }
-            PageEvent::ClickUrl(url) => {
+            PageEvent::ClickUrl(url, modifiers) => {
                 self.code_interacted(plugin);
-                let params = with_tab(&[("page", page), ("url", &url)]);
+                let params = click(&[("page", page), ("url", &url)], modifiers);
                 self.code_send(plugin, "winc/click", params);
             }
-            PageEvent::Drop { id, paths } => {
+            PageEvent::SelectionMenu { id, text, node } => {
                 self.code_interacted(plugin);
-                let paths = self.code_grant_files(plugin, &paths);
-                if paths.is_empty() {
+                let mut pairs = vec![("page", page), ("id", &id), ("text", &text)];
+                pairs.extend(node.as_deref().map(|node| ("node", node)));
+                self.code_send(plugin, "winc/selectionMenu", with_tab(&pairs));
+            }
+            PageEvent::Drop { id, items } => {
+                let paths = self.code_grant_files(plugin, items.files);
+                let groups = [
+                    ("folders", items.folders),
+                    ("remote", items.remote),
+                    ("remoteFolders", items.remote_folders),
+                ];
+                if paths.is_empty() && groups.iter().all(|(_, items)| items.is_empty()) {
                     return;
                 }
+                self.code_interacted(plugin);
                 let mut params = with_tab(&[("page", page), ("id", &id)]);
                 if let Json::Object(fields) = &mut params {
-                    let list = paths.into_iter().map(Json::String).collect();
-                    fields.insert("paths".into(), Json::Array(list));
+                    fields.insert("paths".into(), Json::Array(paths));
+                    for (key, list) in groups {
+                        if !list.is_empty() {
+                            fields.insert(key.into(), Json::Array(list));
+                        }
+                    }
                 }
                 self.code_send(plugin, "winc/drop", params);
             }
@@ -934,10 +999,11 @@ impl App {
 
     /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
+        let folders = self.extra_folders();
         let code = &mut self.plugins.as_mut()?.code;
         if !code.running.contains_key(plugin) {
             code.begin(
-                (self.editor.root(), Vec::new()),
+                (self.editor.root(), folders),
                 plugin,
                 Process::new(Instant::now()),
             );
@@ -971,6 +1037,7 @@ impl App {
                     patterns: Vec::new(),
                     completion: None,
                     formatting: None,
+                    hover: Vec::new(),
                     worktrees: false,
                     messages: false,
                 }),

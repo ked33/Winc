@@ -11,9 +11,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sha2::{Digest, Sha256};
 use winc_backend::remote::Program;
 use winc_i18n::t;
+
+use crate::digest::sha256;
 
 /// 远端服务程序下载进度回调（百分比 `0..=99`）。
 pub(super) type Progress = Arc<dyn Fn(u8) + Send + Sync>;
@@ -100,14 +101,6 @@ fn parse_manifest(text: &str) -> Vec<Listed> {
         .map(entry)
         .collect::<Option<_>>()
         .unwrap_or_default()
-}
-
-/// 返回内容 `bytes` 的 SHA-256，小写十六进制。
-fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// `name` 是否为「系统-架构」的写法（如 `Linux-x86_64`）：目录中名字相近的其他文件不算
@@ -321,7 +314,7 @@ fn describe_failure(failure: &crate::web::Failure) -> String {
         Failure::NotFound => t!("workspace-remote-error-not-found").to_owned(),
         Failure::RateLimited => t!("workspace-remote-error-rate-limited").to_owned(),
         Failure::Invalid => t!("workspace-remote-error-checksum").to_owned(),
-        Failure::Server | Failure::Other(_) => failure.message(),
+        Failure::Server | Failure::Tls | Failure::Other(_) => failure.message(),
     }
 }
 

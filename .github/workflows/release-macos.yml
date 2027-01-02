@@ -231,9 +231,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           overwrite: true
-      # If signing/notarization fails, stage the unsigned .app and .dmg as a clearly named Actions
+      # If signing/notarization fails, stage an Apple-Sign-ready ZIP as a clearly named Actions
       # artifact (never pushed to the release) so a maintainer can either re-run only this job or
-      # sign locally and finish via `Release · Finalize`.
+      # drag it directly into Apple Sign and finish via `release/macos/manual-sign.sh` + `Release · Finalize`.
       - name: Prepare unsigned fallback artifacts
         id: unsigned_fallback
         if: failure()
@@ -244,28 +244,37 @@ jobs:
           app="$bundle/macos/winc.app"
           dmg="$bundle/dmg/Winc-$version-macos-$ARCH.dmg"
           out="$RUNNER_TEMP/macos-unsigned"
-          mkdir -p "$out"
+          stage="$RUNNER_TEMP/macos-unsigned-stage"
+          rm -rf "$out" "$stage"
+          mkdir -p "$out" "$stage"
           has_files=false
-          if [[ -d "$app" ]]; then
-            ditto -c -k --keepParent "$app" "$out/Winc-$version-macos-$ARCH-unsigned.app.zip"
-            has_files=true
-            if [[ ! -s "$dmg" ]]; then
-              bash release/macos/package.sh dmg "$TARGET" || true
-            fi
-          fi
+          dmg_ready=false
           if [[ -s "$dmg" ]]; then
-            cp "$dmg" "$out/Winc-$version-macos-$ARCH-unsigned.dmg"
+            # Outer DMG signing failed: inner .app is already signed; wrap the single .dmg directly
+            # at the ZIP root so it can be dragged straight into Apple Sign.
+            zip -q -j "$out/Winc-$version-macos-$ARCH.dmg.zip" "$dmg"
+            has_files=true
+            dmg_ready=true
+          elif [[ -d "$app" ]]; then
+            # App signing failed before DMG creation: wrap the .app at the ZIP root with ditto.
+            ditto "$app" "$stage/Winc-$version-macos-$ARCH.app"
+            ditto -c -k --keepParent "$stage/Winc-$version-macos-$ARCH.app" "$out/Winc-$version-macos-$ARCH.app.zip"
             has_files=true
           fi
           echo "has_files=$has_files" >> "$GITHUB_OUTPUT"
           if [[ "$has_files" == true ]]; then
+            if [[ "$dmg_ready" == true ]]; then
+              hint="Inner \`winc.app\` is already signed. Download \`macos-unsigned-$ARCH\`, upload \`Winc-$version-macos-$ARCH.dmg.zip\` directly to Apple Sign (or check Apple Sign history), then run \`bash release/macos/manual-sign.sh submit ${GITHUB_RUN_ID} <signed-dmg.zip>\`."
+            else
+              hint="Download \`macos-unsigned-$ARCH\`, upload \`Winc-$version-macos-$ARCH.app.zip\` directly to Apple Sign, run \`bash release/macos/manual-sign.sh wrap-dmg <signed-app.zip>\`, upload the resulting \`.dmg.zip\` to Apple Sign, then run \`bash release/macos/manual-sign.sh submit ${GITHUB_RUN_ID} <signed-dmg.zip>\`."
+            fi
             cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           ### macOS ($ARCH) signing fallback
 
           The Rust binaries are already compiled in artifact \`macos-compiled-$ARCH\`.
 
           - **Retry in CI**: Click **Re-run failed jobs** to retry only \`Package and sign\` without recompiling.
-          - **Sign locally**: Download artifact \`macos-unsigned-$ARCH\`, sign & notarize locally into \`Winc-$version-macos-$ARCH.dmg\`, upload it to the draft release for \`v$version\`, and run **Release · Finalize** with \`run_id: ${GITHUB_RUN_ID}\`.
+          - **Sign manually**: ${hint}
           EOF
           fi
       - name: Upload unsigned fallback artifacts

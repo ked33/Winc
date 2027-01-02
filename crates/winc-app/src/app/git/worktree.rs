@@ -229,7 +229,7 @@ impl App {
             return;
         }
         let choice = self.config.git_open_worktree.unwrap_or_default();
-        if choice == WorktreeOpen::Ask && self.window.handle.is_some() {
+        if choice == WorktreeOpen::Ask && self.window.has_ui() {
             let name = winc_editor::git::repo_name(&path);
             let message = t!("git-worktree-open-ask", name = name.as_str());
             let detail = t!("git-worktree-open-ask-detail");
@@ -517,8 +517,10 @@ impl App {
     pub(super) fn worktree_done(&mut self, then: Then) {
         match then {
             Then::Nothing
+            | Then::Pushed
             | Then::ConfirmRemove(_)
             | Then::ConfirmForcePush(_)
+            | Then::ChoosePull(_)
             | Then::ConfirmForceDelete(..)
             | Then::RebasePlan(_)
             | Then::History(_)
@@ -593,7 +595,7 @@ impl App {
 
     /// 要移除的工作树在另一个窗口里开着：请用户先关闭那个窗口，可以直接切过去。
     fn ask_close_worktree_window(&mut self, name: &str, path: &Path) {
-        if self.window.handle.is_some() {
+        if self.window.has_ui() {
             let message = t!("git-worktree-open-elsewhere", name = name);
             let detail = t!("git-worktree-open-elsewhere-detail");
             let buttons = vec![
@@ -627,7 +629,7 @@ impl App {
         let deletable = branch.filter(|_| check.merged);
         let name = winc_editor::git::repo_name(&path);
         let message = t!("git-worktree-remove-confirm", name = name.as_str());
-        if self.window.handle.is_some() {
+        if self.window.has_ui() {
             // 远端主机上没有废纸篓：目录由 `git worktree remove` 直接删除。
             let mut detail = if winc_backend::is_remote(&path) {
                 t!("git-worktree-remove-confirm-detail-remote").to_owned()

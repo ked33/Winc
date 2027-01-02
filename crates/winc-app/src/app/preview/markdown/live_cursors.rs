@@ -264,7 +264,8 @@ impl App {
         let Some((laid, layout)) = md.layout_for_cursors(doc) else {
             return;
         };
-        let Some(hit) = laid::hit(self, x, y).filter(|hit| laid.drag_geometry(hit.block)) else {
+        let Some(hit) = laid::hit(self, x, y, false).filter(|hit| laid.drag_geometry(hit.block))
+        else {
             return;
         };
         let Some(source) = hit

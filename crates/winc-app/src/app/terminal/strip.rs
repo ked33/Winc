@@ -34,6 +34,8 @@ pub(crate) struct Ghost {
     pub at: usize,
     /// 标签上的文字。
     pub label: String,
+    /// 关闭前的图标与状态点。
+    pub icon: super::TabIcon,
     /// 收起前沿排列方向的长度（逻辑像素）。
     pub size: f32,
     /// 关掉时是否是正在看的标签。
@@ -285,8 +287,9 @@ impl App {
             return;
         };
         let clock = fade.then(TAB_SLIDE);
+        let icon = self.terminal.tabs[index].tab_icon(self, self.terminal_group_right());
         let t = &mut self.terminal;
-        let label = t.tabs[index].label().to_owned();
+        let label = t.tabs[index].tab_label().into_owned();
         for ghost in &mut t.strip.closing {
             if ghost.at > index {
                 ghost.at -= 1;
@@ -295,6 +298,7 @@ impl App {
         t.strip.closing.push(Ghost {
             at: index,
             label,
+            icon,
             size,
             active: index == t.active,
             fade,

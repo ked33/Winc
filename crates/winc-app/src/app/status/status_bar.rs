@@ -82,7 +82,7 @@ impl App {
         if let StatusItem::Plugin(serial) = item {
             return self.code_status_clicked(serial);
         }
-        // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
+        // 面板开着时再次点击会在 `mouse_pressed` / `settle_outside_press` 中直接收起，不再打开。
         if item == StatusItem::Branch {
             return self.open_branch_picker(crate::app::GitAnchor::Status);
         }
@@ -234,7 +234,7 @@ impl App {
             self.reopen_with_encoding(id, encoding);
             return;
         }
-        if self.window.handle.is_some() {
+        if self.window.has_ui() {
             let message = t!("workspace-reopen-confirm");
             let detail = t!("workspace-reopen-confirm-detail");
             let button = t!("workspace-reopen-discard");
@@ -442,7 +442,7 @@ impl App {
         self.editor.redetect_active_language();
     }
 
-    /// 扩展名设置改变时按本窗口的规则重新识别，保留手动选择的语言。
+    /// 文件类型关联改变时按本窗口的规则重新识别，保留手动选择的语言。
     pub(in crate::app) fn extension_languages_changed(&mut self) {
         install_extension_languages(&self.config);
         self.refresh_tree_file_types();
@@ -479,10 +479,8 @@ impl App {
     }
 }
 
-/// 把配置 `config` 中扩展名所用的语言交给语法高亮，此后按文件名识别语言时都按它识别。
+/// 将用户的文件类型关联用于语言识别。
 pub(crate) fn install_extension_languages(config: &winc_config::Config) {
     let pairs = config.extension_languages.iter();
-    winc_syntax::set_extension_languages(
-        pairs.map(|(extension, id)| (extension.as_str(), id.as_str())),
-    );
+    winc_syntax::set_extension_languages(pairs.map(|(key, id)| (key.as_str(), id.as_str())));
 }

@@ -11,6 +11,7 @@ use cpui_render::Color;
 use winc_editor::{Document, DocumentId};
 use winc_theme::Palette;
 
+use super::menus::{MenuItem, optional};
 use super::messages::{Inbound, MAX_INTEGER, Reason, integer, plain, valid_id};
 use super::*;
 use crate::app::lsp::Shift;
@@ -28,10 +29,6 @@ pub(super) const MAX_ITEMS: usize = 10_000;
 pub(super) const MAX_TEXT: usize = 200;
 /// 悬停提示最多保留的字符数。
 pub(super) const MAX_TOOLTIP: usize = 1000;
-/// 一个标注的菜单最多的项数。
-pub(super) const MAX_MENU: usize = 32;
-/// 菜单项标题最多保留的字符数。
-const MAX_MENU_TITLE: usize = 200;
 
 /// 标注的颜色，绘制时才换成主题的颜色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,16 +94,6 @@ impl NoteColor {
     }
 }
 
-/// 标注菜单中的一项。
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MenuItem {
-    /// 选中时发回的标识。
-    id: Box<str>,
-    title: Box<str>,
-    icon: Option<NoteIcon>,
-    disabled: bool,
-}
-
 /// 一行上的一个标注，行尾文字与图标至少有一个。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Note {
@@ -125,7 +112,7 @@ pub(crate) struct Note {
     /// 点击时发回的标识，没有时不能点击。
     id: Option<Box<str>>,
     /// 点击时弹出的菜单，为空时点击立即发回标识。
-    menu: Box<[MenuItem]>,
+    menu: Box<[MenuItem<NoteIcon>]>,
 }
 
 impl Note {
@@ -233,11 +220,10 @@ impl Notes {
 
     pub(super) fn bytes(&self) -> usize {
         let note = |note: &Note| {
-            let menu = |item: &MenuItem| size_of::<MenuItem>() + item.id.len() + item.title.len();
             note.text.len()
                 + note.tooltip.len()
                 + note.id.as_ref().map_or(0, |id| id.len())
-                + note.menu.iter().map(menu).sum::<usize>()
+                + menus::bytes(&note.menu)
         };
         (self.0.iter())
             .map(|(name, provider)| {
@@ -294,32 +280,6 @@ impl<'a> ShownNotes<'a> {
     }
 }
 
-/// 读取 `item` 中的可选字段 `key`，字段缺失或为 `null` 时返回 `Some(None)`，无效时返回 `None`。
-fn optional<'a, T>(
-    item: &'a Json,
-    key: &str,
-    read: impl FnOnce(&'a Json) -> Option<T>,
-) -> Option<Option<T>> {
-    match item.get(key) {
-        None | Some(Json::Null) => Some(None),
-        Some(value) => read(value).map(Some),
-    }
-}
-
-/// 读取一个菜单项。
-fn menu_item(item: &Json, icons: &mut IconPaths) -> Option<MenuItem> {
-    let id = item.get("id")?.as_str().filter(|id| valid_id(id))?;
-    let title = plain(item.get("title")?.as_str()?, MAX_MENU_TITLE, false);
-    let title = title.trim();
-    (!title.is_empty()).then_some(())?;
-    Some(MenuItem {
-        id: Box::from(id),
-        title: Box::from(title),
-        icon: optional(item, "icon", |icon| icons.read(icon))?,
-        disabled: optional(item, "disabled", Json::as_bool)?.unwrap_or_default(),
-    })
-}
-
 /// 读取一个标注，引用的插件自带图标记入 `icons`。
 fn note(item: &Json, icons: &mut IconPaths) -> Option<Note> {
     let line = integer(item.get("line"), 1.0, MAX_INTEGER)?;
@@ -334,10 +294,7 @@ fn note(item: &Json, icons: &mut IconPaths) -> Option<Note> {
     let tooltip_icon = optional(item, "tooltipIcon", |icon| icons.read(icon))?;
     let id = optional(item, "id", |id| id.as_str().filter(|id| valid_id(id)))?;
     let menu = optional(item, "menu", |menu| {
-        (menu.as_array()?.iter())
-            .map(|each| menu_item(each, icons))
-            .collect::<Option<Box<[_]>>>()
-            .filter(|menu| menu.len() <= MAX_MENU && (menu.is_empty() || id.is_some()))
+        menus::read(menu, |icon| icons.read(icon)).filter(|menu| menu.is_empty() || id.is_some())
     })?;
     let note = Note {
         line: usize::try_from(line).ok()? - 1,
