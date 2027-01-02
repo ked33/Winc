@@ -116,6 +116,8 @@ pub enum Setting {
     CloseWhenEmpty,
     /// 启动时打开上次退出时打开的目录和标签。
     RestoreFolder,
+    /// 文件树跟随活动文件，打开文件时延续标签（`editor.followFileAndRestoreTabs`）。
+    FollowFileAndRestoreTabs,
     /// 启动且无可恢复的内容时打开的页面（`editor.startupView`）。
     StartupView,
     /// 打开的目录记入最近列表（`editor.recordRecentFolders`）。
@@ -237,6 +239,8 @@ pub enum Setting {
     TabMaxWidth,
     /// 隐藏标签栏左侧的后退和前进按钮（与 `editor.tabBarNavigation` 取值相反）。
     TabBarNavigation,
+    /// 按住快捷键修饰键时显示标签编号（`editor.tabNumberHints`）。
+    TabNumberHints,
     /// 在编辑器标签页上显示关闭按钮（`editor.tabActionCloseVisibility`）。
     TabActionCloseVisibility,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。

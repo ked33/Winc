@@ -879,6 +879,8 @@ fn round_trips_through_json() {
         quit_on_last_window_close: Some(true),
         close_when_empty: Some(true),
         restore_folder: Some(false),
+        follow_file_and_restore_tabs: Some(false),
+        tab_number_hints: Some(true),
         startup_view: Some(StartupView::NewFile),
         record_recent_folders: Some(false),
         record_recent_files: Some(false),

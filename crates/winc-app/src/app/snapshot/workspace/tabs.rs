@@ -937,6 +937,11 @@ fn tab_number_hints_follow_bound_modifier_delay_and_cancel_on_other_keys() {
     let t0 = Instant::now();
     app.pointer.modifiers = ModifiersState::ALT;
     app.update_tab_number_hints_with(&win_vscode, t0);
+    assert_eq!(app.tab_number_hints_tick(t0), None);
+    assert_eq!(app.tab_number_hint(0), None);
+
+    app.config.tab_number_hints = Some(true);
+    app.update_tab_number_hints_with(&win_vscode, t0);
     assert_eq!(app.tab_number_hint(0), None);
     let due = app.tab_number_hints_tick(t0).unwrap();
     assert_eq!(app.tab_number_hint(0), None);
@@ -981,6 +986,23 @@ fn tab_number_hints_follow_bound_modifier_delay_and_cancel_on_other_keys() {
     app.pointer.modifiers = ModifiersState::empty();
     app.update_tab_number_hints_with(&win_vscode, due2);
     assert_eq!(app.tab_number_hint(0), None);
+
+    // 设置窗口关掉提示时，已显示的编号和尚未到期的计时都应立即清除。
+    app.pointer.modifiers = ModifiersState::ALT;
+    for shown in [false, true] {
+        app.config.tab_number_hints = Some(true);
+        app.update_tab_number_hints_with(&win_vscode, due2);
+        let due = app.tab_number_hints_tick(due2).unwrap();
+        if shown {
+            app.tab_number_hints_tick(due);
+            assert_eq!(app.tab_number_hint(0), Some('1'));
+        }
+        let mut config = app.config.clone();
+        config.tab_number_hints = Some(false);
+        app.adopt_config(config);
+        assert_eq!(app.tab_number_hints_tick(due2), None);
+        assert_eq!(app.tab_number_hint(0), None);
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

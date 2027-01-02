@@ -170,7 +170,12 @@ fn session_is_saved_on_exit_and_restored_next_time() {
     assert!(crate::open_session_folder(&mut switched, &session));
     let prepared =
         crate::app::lifecycle::backup::prepare_restore(switched.root(), Some(&session), None);
-    crate::app::lifecycle::backup::restore_prepared(&mut switched, Some(&session), prepared, true);
+    crate::app::lifecycle::backup::restore_prepared(
+        &mut switched,
+        Some(&session),
+        prepared,
+        &Config::default(),
+    );
     assert!(switched.documents.iter().all(|d| d.is_pending()));
     restored.activate_tab(0);
     assert!(!restored.editor.documents[0].is_pending());

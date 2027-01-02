@@ -199,6 +199,55 @@ fn switching_modes_keeps_the_place() {
 }
 
 #[test]
+fn choosing_preview_after_scrolling_past_the_caret_keeps_the_task_list_in_view() {
+    let dir = sample_folder("md-switch-scrolled-tasks");
+    let path = dir.join("tasks.txt");
+    let tasks = "- [ ] 检查一项任务\n".repeat(12);
+    let text: String = (0..20)
+        .map(|i| format!("## 第 {i} 组\n\n{tasks}\n"))
+        .collect();
+    std::fs::write(&path, winc_editor::Encoding::Utf16Le.encode(&text).unwrap()).unwrap();
+    let mut app = app_with(&path, false);
+    app.use_language(winc_syntax::find("markdown").unwrap());
+    paint(&mut app);
+    let line = text[..text.find("## 第 10 组").unwrap()].lines().count();
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = winc_core::Selection::point(0);
+    doc.scroll_line = doc.row_of(line) as f64;
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let top = app.markdown_top_line().unwrap();
+    assert!((top - line as f32).abs() < 2.0, "{top}");
+    assert_eq!(app.editor.active().unwrap().selection.head, 0);
+    app.scroll_markdown_to(100.0);
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 100.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn source_caret_overrides_the_previous_preview_position_without_layout_cache() {
+    let text = "一段正文\n\n".repeat(120);
+    let (mut app, dir) = live_doc("md-switch-old-place", &text);
+    app.config.markdown_keep_preview_cache = Some(false);
+    app.choose_preview_mode(PreviewMode::Source);
+    app.advance_markdown();
+    let pos = app.editor.active().unwrap().text().line_col_to_pos(120, 1);
+    app.select(pos, pos);
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let md = &app.preview.markdown;
+    let (_, y, h) = md
+        .layout
+        .as_ref()
+        .unwrap()
+        .caret_point(app.live_caret_source().unwrap())
+        .unwrap();
+    assert!((y + h / 2.0 - md.scroll() - md.area.h / 2.0).abs() <= 1.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn switching_editable_views_centers_the_active_end_and_keeps_the_selection() {
     use std::sync::Arc;
     use winc_core::Selection;

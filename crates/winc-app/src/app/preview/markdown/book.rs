@@ -29,6 +29,11 @@ impl BookPlaces {
     pub(super) fn tracking(&self) -> bool {
         self.path.is_some()
     }
+
+    /// 手动切换视图时以当前源码位置为准，继续记录此后在预览中读到的位置。
+    pub(super) fn cancel_restore(&mut self) {
+        self.hold = None;
+    }
 }
 
 /// 排版结果 `laid` 中滚动位置 `scroll` 对应的阅读位置；没有块时为 `None`。

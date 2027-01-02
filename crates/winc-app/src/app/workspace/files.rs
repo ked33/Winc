@@ -1198,7 +1198,11 @@ impl App {
         now: Instant,
     ) {
         let mods = winc_keymap::Mods::from_winit(self.pointer.modifiers);
-        if !self.window.focused || self.tab_switch.list.is_some() || self.editor.tab_count() == 0 {
+        if self.config.tab_number_hints != Some(true)
+            || !self.window.focused
+            || self.tab_switch.list.is_some()
+            || self.editor.tab_count() == 0
+        {
             self.clear_tab_number_hints();
             return;
         }

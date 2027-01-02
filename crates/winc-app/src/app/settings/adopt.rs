@@ -11,6 +11,9 @@ impl App {
         let (lsp, debug) = (self.lsp_enabled(), self.debug_enabled());
         let watch = self.workspace_watch_enabled();
         let old = std::mem::replace(&mut self.config, config);
+        if old.follow_file_and_restore_tabs() != self.config.follow_file_and_restore_tabs() {
+            self.sync_file_following();
+        }
         if self.config.find_diagnostics != Some(true) {
             self.stop_find_diagnostics();
         }
@@ -43,6 +46,9 @@ impl App {
                 eprintln!("winc: {problem}");
             }
             self.keymap_changed();
+        }
+        if old.tab_number_hints != self.config.tab_number_hints {
+            self.update_tab_number_hints();
         }
         let new = &self.config;
         let zoom = old.ui_zoom != new.ui_zoom;

@@ -131,6 +131,7 @@ pub(super) const EDITOR: &[Field] = &[
     bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
     bool_field!("closeWhenEmpty", close_when_empty),
     bool_field!("restoreFolder", restore_folder),
+    bool_field!("followFileAndRestoreTabs", follow_file_and_restore_tabs),
     Field {
         key: "startupView",
         hint: Hint::String,
@@ -408,6 +409,7 @@ pub(super) const EDITOR: &[Field] = &[
         write: |config| config.tab_max_width.map(|width| Json::Number(width as f64)),
     },
     bool_field!("tabBarNavigation", tab_bar_navigation),
+    bool_field!("tabNumberHints", tab_number_hints),
     bool_field!("tabActionCloseVisibility", tab_action_close_visibility),
     bool_field!("closeTabOnDoubleClick", close_tab_on_double_click),
     bool_field!("renameOnTabClick", rename_on_tab_click),

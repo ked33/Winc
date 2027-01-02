@@ -1348,7 +1348,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 完成用户确认的标签关闭。界面显示关闭结果之前，先清除备份并提交新的会话。
+    /// 完成用户确认的标签关闭。清除备份，启用标签延续时同步更新会话。
     fn close_requested_tabs(&mut self, ids: &[DocumentId]) -> bool {
         if !ids.iter().any(|&id| self.editor.index_of(id).is_some()) {
             return false;
@@ -1359,7 +1359,10 @@ impl App {
         if root.as_deref() != self.editor.root() {
             self.move_backups_after_tab_close();
         }
-        if self.session_key().is_some() && !self.restoring_tabs() {
+        if self.config.follow_file_and_restore_tabs()
+            && self.session_key().is_some()
+            && !self.restoring_tabs()
+        {
             self.remember_session();
             if self.store.state_path.is_some() && self.link.proxy.is_some() {
                 winc_config::state_writer::flush();

@@ -194,6 +194,7 @@ impl Setting {
             | Setting::QuitOnLastWindowClose
             | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
+            | Setting::FollowFileAndRestoreTabs
             | Setting::RecordRecentFolders
             | Setting::RecordRecentFiles
             | Setting::DetectLanguageOnPaste
@@ -250,6 +251,7 @@ impl Setting {
             | Setting::FullTabNames
             | Setting::WrapTabs
             | Setting::TabBarNavigation
+            | Setting::TabNumberHints
             | Setting::TabActionCloseVisibility
             | Setting::CloseTabOnDoubleClick
             | Setting::RenameOnTabClick

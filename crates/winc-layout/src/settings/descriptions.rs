@@ -80,6 +80,9 @@ impl Setting {
             Setting::QuitOnLastWindowClose => Some(t!("settings-quit-on-last-window-close-desc")),
             Setting::CloseWhenEmpty => Some(t!("settings-close-when-empty-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
+            Setting::FollowFileAndRestoreTabs => {
+                Some(t!("settings-follow-file-and-restore-tabs-desc"))
+            }
             Setting::StartupView => Some(t!("settings-startup-view-desc")),
             Setting::CopyPathSeparator => Some(t!("settings-copy-path-separator-desc")),
             Setting::CopyRelativePathSeparator => {
@@ -158,6 +161,7 @@ impl Setting {
             Setting::WrapTabs => Some(t!("settings-wrap-tabs-desc")),
             Setting::TabMaxWidth => Some(t!("settings-tab-max-width-desc")),
             Setting::TabBarNavigation => Some(t!("settings-tab-bar-navigation-desc")),
+            Setting::TabNumberHints => Some(t!("settings-tab-number-hints-desc")),
             Setting::TabActionCloseVisibility => {
                 Some(t!("settings-tab-action-close-visibility-desc"))
             }

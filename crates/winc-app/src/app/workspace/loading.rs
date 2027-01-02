@@ -192,13 +192,30 @@ impl LaunchRead {
 }
 
 impl App {
+    /// 开关只影响自动跟随和标签快照。关闭时保留已打开的目录、标签及显式行列跳转。
+    pub(in crate::app) fn sync_file_following(&mut self) {
+        if self.config.follow_file_and_restore_tabs() {
+            self.open_active_file_parent();
+        } else {
+            self.disk.loads.parents.clear();
+            self.disk.loads.then.retain(|(_, action)| {
+                !matches!(action, Then::FollowParent { .. } | Then::Checkpoint)
+            });
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 为启动时显式指定的本机文件登记父目录加载；每个文件在成为当前标签并读好后执行。
     ///
     /// 已读好的文件同样留到首次绘制前、会话恢复后处理，仅切换浏览目录，保留恢复的标签。
     /// 不恢复新父目录的旧现场或终端；项目和目录组保持各自根目录。只登记给出的文件，恢复的
     /// 备份或内部标签不触发；首个目标不是文本时，切到后面的文本文件同样可加载其目录。
     pub(crate) fn open_file_parents_at_launch(&mut self, targets: &[crate::cli::Target]) {
-        if self.one_off.enabled || self.frame.bench.silent() {
+        if !self.config.follow_file_and_restore_tabs()
+            || self.one_off.enabled
+            || self.frame.bench.silent()
+        {
             return;
         }
         let paths: HashSet<_> = targets
@@ -221,7 +238,10 @@ impl App {
 
     /// 排在父目录跟随之后；恢复期间即使文件已经读好，也等旧标签全部就位再记录。
     pub(super) fn checkpoint_after_open(&mut self, id: DocumentId) {
-        if self.store.state_path.is_none() || self.one_off.enabled {
+        if !self.config.follow_file_and_restore_tabs()
+            || self.store.state_path.is_none()
+            || self.one_off.enabled
+        {
             return;
         }
         self.disk.loads.then.push((id, Then::Checkpoint));
@@ -234,7 +254,7 @@ impl App {
     /// 读好后进行，不恢复父目录的旧标签、终端或目录组；临时打开、测量、远端文件、新文件和
     /// 特殊预览保持原来的方式。读取期间切走时，等切回这个标签再加载目录。
     pub(crate) fn open_active_file_parent(&mut self) {
-        if !self.follows_file_parents() {
+        if !self.config.follow_file_and_restore_tabs() || !self.can_switch_folders() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -268,7 +288,7 @@ impl App {
     }
 
     /// 普通本机工作区可以随文件切换浏览目录；显式项目、目录组和临时模式保持根目录。
-    fn follows_file_parents(&self) -> bool {
+    fn can_switch_folders(&self) -> bool {
         !self.one_off.enabled
             && !self.frame.bench.silent()
             && !self.disk.solo
@@ -281,7 +301,7 @@ impl App {
 
     /// 当前窗口能否浏览另一个本机目录；菜单可用性与实际切换共用相同限制。
     pub(in crate::app) fn can_browse_local_folder(&self, parent: &Path) -> bool {
-        self.follows_file_parents()
+        self.can_switch_folders()
             && !winc_backend::is_remote(parent)
             && self.editor.root() != Some(parent)
     }

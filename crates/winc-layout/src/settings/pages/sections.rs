@@ -84,7 +84,11 @@ fn general() -> Vec<Section> {
         group(t!("settings-group-language"), vec![S::Language]),
         group(
             t!("settings-group-launch"),
-            vec![S::RestoreFolder, S::StartupView],
+            vec![
+                S::RestoreFolder,
+                S::FollowFileAndRestoreTabs,
+                S::StartupView,
+            ],
         ),
         group(
             t!("settings-group-window"),
@@ -274,6 +278,7 @@ fn files() -> Vec<Section> {
                 S::PreviewOnClick,
                 S::FullTabNames,
                 S::TabBarNavigation,
+                S::TabNumberHints,
                 S::TabActionCloseVisibility,
                 S::WrapTabs,
                 S::TabMaxWidth,

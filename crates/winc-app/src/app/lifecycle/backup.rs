@@ -408,7 +408,7 @@ pub(crate) fn restore_prepared(
     editor: &mut Editor,
     session: Option<&Session>,
     prepared: Prepared,
-    plugins: bool,
+    config: &Config,
 ) -> Restored {
     let Prepared {
         lock,
@@ -486,7 +486,9 @@ pub(crate) fn restore_prepared(
         put_back(editor, backup);
     }
     // 同一个文档在现场中出现不止一次时（文件同时开着文本标签）留作文本标签。
-    if let Some(session) = session.filter(|s| plugins && !s.page_tabs.is_empty()) {
+    if let Some(session) =
+        session.filter(|s| config.plugins_enabled == Some(true) && !s.page_tabs.is_empty())
+    {
         let mut counts = HashMap::<DocumentId, usize>::new();
         for &id in opened.iter().flatten() {
             *counts.entry(id).or_default() += 1;
@@ -537,15 +539,16 @@ pub(crate) fn restore_prepared(
         }
     }
 
-    // 已经打开的文件也按现场中的位置排列；open_pending 复用标签时不会移动它。
-    // 拆分现场随后按各窗格自己的顺序重排；这里只有前台标签可移动。
-    let mut ordered = Vec::new();
-    for id in opened.iter().flatten().copied() {
-        if !ordered.contains(&id)
-            && let Some(from) = editor.index_of(id).filter(|&at| at < editor.tab_count())
-        {
-            editor.move_document(from, ordered.len());
-            ordered.push(id);
+    // 延续标签时把已经打开的文件也放回现场顺序；关闭后沿用 open_pending 复用标签的位置。
+    if config.follow_file_and_restore_tabs() {
+        let mut ordered = Vec::new();
+        for id in opened.iter().flatten().copied() {
+            if !ordered.contains(&id)
+                && let Some(from) = editor.index_of(id).filter(|&at| at < editor.tab_count())
+            {
+                editor.move_document(from, ordered.len());
+                ordered.push(id);
+            }
         }
     }
 
@@ -575,7 +578,8 @@ pub(crate) fn restore_prepared(
             .collect();
     }
     // 显式打开的文件可能已属于恢复出的其他窗格：聚焦它所在的窗格，不复制标签或改变拆分。
-    if let Some(id) = earlier_active
+    if config.follow_file_and_restore_tabs()
+        && let Some(id) = earlier_active
         && editor
             .index_of(id)
             .is_some_and(|at| at >= editor.tab_count())
@@ -620,7 +624,7 @@ pub(crate) fn restore_launch(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
-    plugins: bool,
+    config: &Config,
 ) -> Restored {
     // 命令行文件先于所在目录打开，按目录的写法匹配现场中的标签和备份。
     if let Some(workspace) = &editor.workspace {
@@ -638,7 +642,7 @@ pub(crate) fn restore_launch(
         }
     }
     let prepared = prepare_restore(editor.root(), session, root);
-    restore_prepared(editor, session, prepared, plugins)
+    restore_prepared(editor, session, prepared, config)
 }
 
 #[cfg(test)]
@@ -647,7 +651,15 @@ pub(crate) fn restore_at_launch(
     session: Option<&Session>,
     root: Option<&Path>,
 ) -> Restored {
-    restore_launch(editor, session, root, true)
+    restore_launch(
+        editor,
+        session,
+        root,
+        &Config {
+            plugins_enabled: Some(true),
+            ..Config::default()
+        },
+    )
 }
 
 /// 恢复之前在后台一并读好的备份正文和对应文件的上限（字节，按文件大小合计 64 MiB）。

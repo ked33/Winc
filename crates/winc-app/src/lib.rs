@@ -316,31 +316,13 @@ pub fn run() {
         );
         std::process::exit(1);
     }
-    // 普通文件冷启动继承旧现场；目标所在的既有项目可提供恢复上下文，缺少目录现场时恢复独立窗口。
-    let restore = config.restore_folder != Some(false) && restore_previous(&args);
-    let home = restore
-        .then(|| launch_home(&state, &args, &config))
-        .flatten();
-    let last = home.as_deref().or(state.last.as_deref());
-    let last_project = last
-        .filter(|last| restore && app::workspace::project::is_project(last))
-        .map(Path::to_path_buf);
-    let session = (restore && last_project.is_none())
-        .then(|| state.session_for(last?))
-        .flatten()
-        .filter(|session| {
-            editor.root() == Some(session.folder.as_path())
-                || open_session_folder(&mut editor, session)
-        });
-    if session.is_none()
-        && last_project.is_none()
-        && let Some(home) = &home
-    {
-        let _ = editor.open_folder(home);
-    }
-    let standalone = (restore && session.is_none() && last_project.is_none())
-        .then(|| standalone_at_launch(&state, &config, &args, &editor, &opened))
-        .flatten();
+    let LaunchSessions {
+        session,
+        standalone,
+        last_project,
+        restore_others,
+        follow_parents,
+    } = launch_sessions(&state, &config, &args, &mut editor, &opened);
     let restored_folder = session.is_some();
     let restored_standalone = standalone.is_some();
     // 从命令行打开的目录没有现场，只恢复其未保存的内容；临时打开时不恢复任何内容。
@@ -351,15 +333,14 @@ pub fn run() {
             &mut editor,
             standalone.or(session),
             backup_root.as_deref(),
-            config.plugins_enabled == Some(true),
+            &config,
         )
     };
     // 现场、编码与备份已恢复。本机文件与建立事件循环并行，未读完的继续在后台读取。
     let initial_read = App::start_launch_read(&editor, &bench);
     let startup_trace = bench.startup_trace();
     let silent = bench.silent();
-    // 恢复上次的现场时，其余窗口仍各自恢复，启动时指定的新文件留在当前窗口。
-    let others = if restore {
+    let others = if restore_others {
         state.others.clone()
     } else {
         Vec::new()
@@ -530,10 +511,7 @@ pub fn run() {
         {
             app.open_folder_now(file);
         }
-        if !args.targets.is_empty()
-            && opened.project.is_none()
-            && (restore || app.editor.workspace.is_none())
-        {
+        if follow_parents {
             app.open_file_parents_at_launch(&args.targets);
         }
         // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
@@ -610,6 +588,74 @@ fn exit_after_cleanup(code: u32) -> ! {
     std::process::exit(i32::try_from(code).unwrap_or(1));
 }
 
+/// 打开命令行目标后、恢复标签和备份前选定的现场。
+struct LaunchSessions<'a> {
+    session: Option<&'a Session>,
+    standalone: Option<&'a Session>,
+    last_project: Option<PathBuf>,
+    restore_others: bool,
+    follow_parents: bool,
+}
+
+fn launch_sessions<'a>(
+    state: &'a State,
+    config: &Config,
+    args: &cli::Args,
+    editor: &mut Editor,
+    opened: &Opened,
+) -> LaunchSessions<'a> {
+    // 自动跟随开启时，普通文件可以继承上次目录的标签。关闭时按上游的窗口归属规则，
+    // 先找匹配的工作区，再考虑无目录窗口；单独指定的目录也可以恢复自己的现场。
+    let follow = config.follow_file_and_restore_tabs();
+    let (home, mut standalone, restore) = if follow {
+        let restore = config.restore_folder != Some(false) && restore_previous(args);
+        let home = restore.then(|| launch_home(state, args, config)).flatten();
+        (home, None, restore)
+    } else {
+        let home = launch_home(state, args, config);
+        let standalone = home
+            .is_none()
+            .then(|| standalone_at_launch(state, config, args, editor, opened))
+            .flatten();
+        let restore =
+            (args.targets.is_empty() || home.is_some()) && !args.one_off() && standalone.is_none();
+        (home, standalone, restore)
+    };
+    let last = home.as_deref().or(state.last.as_deref());
+    let last_project = last
+        .filter(|last| restore && app::workspace::project::is_project(last))
+        .map(Path::to_path_buf);
+    let session = (restore && last_project.is_none())
+        .then(|| state.session_for(last?))
+        .flatten()
+        .filter(|session| {
+            editor.root() == Some(session.folder.as_path()) || open_session_folder(editor, session)
+        });
+    if session.is_none()
+        && last_project.is_none()
+        && let Some(home) = &home
+    {
+        let _ = editor.open_folder(home);
+    }
+    if follow && restore && session.is_none() && last_project.is_none() {
+        standalone = standalone_at_launch(state, config, args, editor, opened);
+    }
+    LaunchSessions {
+        session,
+        standalone,
+        last_project,
+        restore_others: if follow {
+            restore
+        } else {
+            args.targets.is_empty() && !args.one_off()
+        },
+        follow_parents: follow
+            && !args.targets.is_empty()
+            && opened.project.is_none()
+            && (restore || editor.workspace.is_none()),
+    }
+}
+
 /// 普通文件启动继承上次现场；显式工作区、远端和有目标的独立实例保持原来的启动语义。
 pub(crate) fn restore_previous(args: &cli::Args) -> bool {
     if args.one_off() || args.add || !args.merges.is_empty() {
@@ -652,8 +698,8 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
 
 /// 按命令行参数打开目录和文件。
 ///
-/// 此处只打开显式给出的目录；只给出文件时，窗口初始化后由 [`App::open_file_parents_at_launch`]
-/// 加载父目录。`文件:行` 形式的目标会跳到对应行（行号和列号从 0 起）。
+/// 此处只打开显式给出的目录。启用文件树跟随后，由 [`App::open_file_parents_at_launch`]
+/// 在窗口初始化后加载文件的父目录。`文件:行` 形式的目标会跳到对应行（行号和列号从 0 起）。
 /// 不存在的文件打开为新文件，保存时才写入磁盘（见 [`Editor::open_tab_or_new`]）。
 /// 普通启动时先开标签，恢复现场中的编码和书签后再读取。临时打开（`--wait`、`-`）时不接受
 /// 目录，直接读取小文件。远端的目标（`ssh://`）在连接之后打开，见 [`cli::remote_open`]。

@@ -149,6 +149,8 @@ pub struct Config {
     ///
     /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
     pub restore_folder: Option<bool>,
+    /// 文件树跟随本机文本文件，启动打开文件时延续上次的标签，默认为是。
+    pub follow_file_and_restore_tabs: Option<bool>,
     /// 启动或新建窗口且无可恢复的目录和标签时打开的页面，默认为开始页。
     pub startup_view: Option<StartupView>,
     /// 打开的目录是否记入最近列表，默认为是。
@@ -298,6 +300,8 @@ pub struct Config {
     pub tab_max_width: Option<usize>,
     /// 在标签栏最左侧显示后退和前进按钮，默认为否。
     pub tab_bar_navigation: Option<bool>,
+    /// 按住标签切换快捷键的修饰键时显示标签编号，默认为否。
+    pub tab_number_hints: Option<bool>,
     /// 在编辑器标签页上显示关闭按钮，默认为是。
     pub tab_action_close_visibility: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
@@ -1228,6 +1232,11 @@ impl ThemeChoice {
 }
 
 impl Config {
+    /// 关闭时沿用普通工作区的目录及启动恢复规则。
+    pub fn follow_file_and_restore_tabs(&self) -> bool {
+        self.follow_file_and_restore_tabs != Some(false)
+    }
+
     /// Markdown 预览图片的亮度百分比；没有配置时为 70，100 表示原始亮度。
     pub fn markdown_image_brightness(&self) -> u8 {
         self.markdown_image_brightness

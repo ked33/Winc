@@ -251,9 +251,11 @@ pub(crate) struct TableBar {
     pub content: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum ModeAlignment {
     Top,
+    /// 手动从源码切入时，光标留在视口上方。切换前按原来的折行记录首行。
+    SourceTop(f32),
     Edge {
         bottom: bool,
     },
@@ -2073,7 +2075,7 @@ impl App {
 
     /// 在切换显示方式之前调用：返回只看预览时预览顶部对应的原文行号（小数）。
     ///
-    /// 保持阅读位置时按视口顶部换算。用户在源码与可编辑预览之间切换时改为定位选区活动端。
+    /// 手动切换时定位选区活动端。若已向下滚过空选区的光标，保留正在阅读的源码位置。
     pub(in crate::app) fn leave_markdown_mode(
         &mut self,
         mode: PreviewMode,
@@ -2100,7 +2102,14 @@ impl App {
         }
         self.preview.markdown.align = None;
         if mode == PreviewMode::Preview {
-            let align = if center_caret {
+            let align = if center_caret
+                && doc.scroll_line >= 1.0
+                && doc.selection.is_empty()
+                && !doc.has_cursors()
+                && (doc.row_at(doc.selection.head) as f64) < doc.scroll_line.floor()
+            {
+                ModeAlignment::SourceTop(text_line(doc, doc.scroll_line))
+            } else if center_caret {
                 ModeAlignment::Caret
             } else {
                 ModeAlignment::Top

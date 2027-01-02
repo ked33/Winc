@@ -461,8 +461,7 @@ impl App {
         };
         self.disk.restoring = None;
         // 恢复期间打开的文件排在恢复的标签之后，仍是当前标签（见 `restore_prepared`）。
-        let plugins = self.plugins_enabled();
-        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared, plugins);
+        let restored = restore_prepared(&mut self.editor, session.as_ref(), prepared, &self.config);
         self.reveal_restored();
         self.adopt_restored(restored);
         self.restore_session_extras(session.as_ref());

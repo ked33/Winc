@@ -134,10 +134,11 @@ impl TreeMotion {
 }
 
 impl App {
-    /// 未命名文档平时显示空状态；拖动标签及输入另存名字期间露出保留的目录作为目标。
+    /// 自动跟随时未命名文档显示空状态，拖动标签及输入另存名字期间露出保留的目录。
     pub(crate) fn sidebar_has_folder(&self) -> bool {
         self.editor.workspace.is_some()
-            && (self.tab_dragging()
+            && (!self.config.follow_file_and_restore_tabs()
+                || self.tab_dragging()
                 || self
                     .panels
                     .name_input

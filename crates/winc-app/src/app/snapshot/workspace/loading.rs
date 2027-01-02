@@ -301,6 +301,37 @@ fn text_tab_activation_follows_parent_and_keeps_documents() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn disabling_file_following_during_load_keeps_the_root_and_explicit_actions() {
+    let dir = sample_folder("loading-parent-disabled");
+    let mut app = unscoped_app(Editor::default());
+    app.open_path(&dir.join("a.txt"));
+    let first = app.editor.active().unwrap().id;
+    let second = dir.join("src/main.rs");
+    let load = open_unloaded(&mut app, &second);
+    app.open_active_file_parent();
+    app.when_loaded(|app| app.select(1, 1));
+    let mut config = app.config.clone();
+    config.follow_file_and_restore_tabs = Some(false);
+    app.adopt_config(config);
+    deliver(&mut app, load);
+    app.run_when_loaded();
+    assert_eq!(app.editor.active().unwrap().selection.head, 1);
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    app.activate_tab(app.editor.index_of(first).unwrap());
+    app.open_path(&second);
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    assert!(app.can_browse_local_folder(second.parent().unwrap()));
+    app.new_file();
+    assert!(app.sidebar_has_folder());
+    app.activate_tab(app.editor.index_of(first).unwrap());
+    app.activate_tab(tab_of(&app, &second).unwrap());
+    assert_eq!(app.editor.root(), Some(dir.as_path()));
+    app.settings_reset(Setting::FollowFileAndRestoreTabs);
+    assert_eq!(app.editor.root(), second.parent());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 未读好时重复激活仅登记一次；后台读完的非当前标签不能抢走当前目录。
 #[test]
 fn a_pending_tab_follows_its_parent_once_when_selected() {

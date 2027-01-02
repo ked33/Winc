@@ -104,6 +104,44 @@ fn wrap_tabs_is_listed_persisted_and_enabled_by_default() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn tab_hints_and_file_following_have_independent_defaults_and_reset() {
+    let dir = sample_folder("settings-tab-hints-and-following");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let path = dir.join("config.json");
+    app.store.config_path = Some(path.clone());
+    let hints = Setting::TabNumberHints;
+    let follow = Setting::FollowFileAndRestoreTabs;
+    assert_eq!(hints.page(), SettingsPage::Files);
+    assert_eq!(follow.page(), SettingsPage::General);
+    assert_eq!(hints.key(), Some("editor.tabNumberHints"));
+    assert_eq!(follow.key(), Some("editor.followFileAndRestoreTabs"));
+    assert!(!app.switch_on(hints));
+    assert!(app.switch_on(follow));
+    app.open_settings();
+    for setting in [hints, follow] {
+        assert_eq!(setting.control(), crate::layout::SettingControl::Switch);
+        app.settings_show_page(setting.page());
+        assert!(app.settings_layout().row(setting).is_some());
+        app.settings_toggle(setting);
+    }
+    let (saved, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(saved.tab_number_hints, Some(true));
+    assert_eq!(saved.follow_file_and_restore_tabs, Some(false));
+    assert_eq!(saved.restore_folder, None);
+    app.settings_reset(follow);
+    assert!(app.switch_on(follow) && app.switch_on(hints));
+    app.settings_reset(hints);
+    assert!(!app.switch_on(hints));
+    let (reset, problems) = Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(reset.tab_number_hints, None);
+    assert_eq!(reset.follow_file_and_restore_tabs, None);
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 隐藏开关默认开启，旧配置仍以 true 表示显示，隐藏后首个标签接管原按钮区域。
 #[test]
 fn hiding_tab_navigation_reclaims_space_and_preserves_the_config_key() {

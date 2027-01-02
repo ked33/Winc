@@ -23,6 +23,7 @@ impl App {
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
+            Setting::FollowFileAndRestoreTabs => self.config.follow_file_and_restore_tabs(),
             Setting::RecordRecentFolders => self.config.record_recent_folders != Some(false),
             Setting::RecordRecentFiles => self.records_recent_files(),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
@@ -68,6 +69,7 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::WrapTabs => self.config.wrap_tabs != Some(false),
             Setting::TabBarNavigation => !self.tab_bar_navigation_enabled(),
+            Setting::TabNumberHints => self.config.tab_number_hints == Some(true),
             Setting::TabActionCloseVisibility => self.tab_close_button_visible(),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click != Some(false),
@@ -240,6 +242,10 @@ impl App {
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
+            Setting::FollowFileAndRestoreTabs => {
+                self.config.follow_file_and_restore_tabs = Some(on);
+                self.sync_file_following();
+            }
             Setting::RecordRecentFolders => self.config.record_recent_folders = Some(on),
             Setting::RecordRecentFiles => self.config.record_recent_files = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),
@@ -324,6 +330,10 @@ impl App {
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::WrapTabs => self.config.wrap_tabs = Some(on),
             Setting::TabBarNavigation => self.config.tab_bar_navigation = Some(!on),
+            Setting::TabNumberHints => {
+                self.config.tab_number_hints = Some(on);
+                self.update_tab_number_hints();
+            }
             Setting::TabActionCloseVisibility => self.config.tab_action_close_visibility = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::RenameOnTabClick => self.config.rename_on_tab_click = Some(on),

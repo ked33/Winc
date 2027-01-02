@@ -215,6 +215,7 @@ impl Setting {
         match self {
             S::Language
             | S::RestoreFolder
+            | S::FollowFileAndRestoreTabs
             | S::StartupView
             | S::RestoreWindow
             | S::OpenFolderInNewWindow
@@ -306,6 +307,7 @@ impl Setting {
             | S::FilesEncoding
             | S::FullTabNames
             | S::TabBarNavigation
+            | S::TabNumberHints
             | S::TabActionCloseVisibility
             | S::TabMaxWidth
             | S::WrapTabs

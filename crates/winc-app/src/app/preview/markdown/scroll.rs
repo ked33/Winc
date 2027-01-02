@@ -659,28 +659,36 @@ impl App {
                 let (line, total) = preview_line(doc, md.lines.as_deref(), doc.scroll_line);
                 laid.y_of_line(line, total)
             }
+            ModeAlignment::SourceTop(line) => laid.y_of_line(line, doc.text().line_count()),
             ModeAlignment::Caret | ModeAlignment::CaretWhileLoading { .. } => {
                 if md.checked != Some(doc.revision) {
                     return false;
                 }
-                let Some((y, h)) = self
+                let (y, h) = self
                     .live_layout_source()
                     .and_then(|source| laid.navigation_row(source))
-                else {
-                    // 首次分帧排版尚未排到光标时保留定位请求，不能把缺失位置当作文首。
-                    return false;
-                };
+                    .unwrap_or_else(|| {
+                        // 离屏块尚未排到或标记没有文字坐标时，先把排版窗口移到目标行附近。
+                        let text = doc.text();
+                        let line = text.line_of(doc.selection.head);
+                        (laid.y_of_line(line as f32, text.line_count()), 0.0)
+                    });
                 y + h / 2.0 - md.area.h / 2.0
             }
         };
         let md = &mut self.preview.markdown;
         if !matches!(align, ModeAlignment::Edge { .. }) {
-            let waiting = align != ModeAlignment::Top
-                && (laid.pending()
-                    || md
-                        .images
-                        .values()
-                        .any(|image| matches!(image, ImageSlot::Loading)));
+            if align != ModeAlignment::Top {
+                md.book.cancel_restore();
+            }
+            let waiting = matches!(
+                align,
+                ModeAlignment::Caret | ModeAlignment::CaretWhileLoading { .. }
+            ) && (laid.pending()
+                || md
+                    .images
+                    .values()
+                    .any(|image| matches!(image, ImageSlot::Loading)));
             md.align = waiting.then_some((
                 id,
                 ModeAlignment::CaretWhileLoading {

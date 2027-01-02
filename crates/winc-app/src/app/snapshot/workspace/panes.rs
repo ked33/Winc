@@ -86,7 +86,12 @@ fn splits_are_saved_with_the_session_and_restored() {
     editor.open_folder(&root).unwrap();
     let prepared =
         crate::app::lifecycle::backup::prepare_restore(editor.root(), Some(&session), None);
-    crate::app::lifecycle::backup::restore_prepared(&mut editor, Some(&session), prepared, true);
+    crate::app::lifecycle::backup::restore_prepared(
+        &mut editor,
+        Some(&session),
+        prepared,
+        &Config::default(),
+    );
     assert!(editor.panes.is_split());
     assert_eq!(editor.panes.focused, PaneId(1));
     assert_eq!(editor.tab_count(), 1);
